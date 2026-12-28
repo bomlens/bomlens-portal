@@ -16,6 +16,8 @@ Sub-routers:
   - ``scans``  — ``/v1/admin/scans/*``   (PR #14: cross-team queue + cancel)
   - ``notifications``: ``/v1/admin/notifications/deliveries`` (what each
     notification did on each channel)
+  - ``report_downloads``: ``/v1/admin/report-downloads`` (SBOM and report
+    downloads across the installation)
   - ``tasks``: ``/v1/admin/tasks/*`` (scheduled tasks: state and run history)
   - ``disk``   — ``/v1/admin/disk``      (PR #14: workspace + DB telemetry)
   - ``usage``: ``/v1/admin/usage``    (AM-9: monthly scans, stages, storage)
@@ -68,6 +70,7 @@ from . import (
     notifications,
     organizations,
     registry_credentials,
+    report_downloads,
     sca_verdict_cutover,
     scans,
     tasks,
@@ -113,6 +116,7 @@ router.include_router(vcs_connections.router)
 router.include_router(commit_status_hooks.router)
 router.include_router(webhook_deliveries.router)
 router.include_router(tasks.router)
+router.include_router(report_downloads.router)
 
 
 __all__ = ["router"]

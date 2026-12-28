@@ -65,7 +65,8 @@
         "mfa": "Second factor",
         "mfa_on": "Required",
         "mfa_off": "Not set up",
-        "last_activity_at": "Last activity"
+        "last_activity_at": "Last activity",
+        "downloads_link": "View download history"
       },
       "toast": {
         "role_updated": "Role updated.",
@@ -1443,6 +1444,68 @@
         "unknown": "How the latest attempt ended is not known."
       },
       "no_record_short": "No delivery result"
+    },
+    "downloads": {
+      "title": "Download history",
+      "subtitle": "Who downloaded which SBOM or report, across every project.",
+      "refresh": "Refresh",
+      "load_more": "Load more",
+      "clear": "Clear filters",
+      "deleted_user": "Deleted user",
+      "filter": {
+        "user": "User",
+        "user_all": "All users",
+        "user_search": "Search by name or email",
+        "project": "Project",
+        "project_all": "All projects",
+        "project_search": "Search projects",
+        "team": "Team",
+        "team_all": "All teams",
+        "team_search": "Search teams",
+        "type": "Type",
+        "type_all": "All types",
+        "period": "Period (UTC)",
+        "from": "From",
+        "to": "To"
+      },
+      "picker": {
+        "loading": "Loading",
+        "empty": "No match",
+        "failed": "The list could not be loaded.",
+        "truncated": "Only the first {{count}} are shown. Type to narrow the list."
+      },
+      "type": {
+        "sbom": "SBOM",
+        "notice": "NOTICE file",
+        "vuln_pdf": "Vulnerability report (PDF)",
+        "vuln_xlsx": "Vulnerability report (Excel)",
+        "vex_export": "VEX export"
+      },
+      "column": {
+        "when": "When",
+        "user": "User",
+        "type": "Downloaded",
+        "project": "Project",
+        "team": "Team",
+        "size": "Size",
+        "scan": "Scan"
+      },
+      "empty": {
+        "filtered_title": "No download matches",
+        "filtered": "No recorded download matches these filters. That does not prove there was none: see the notes below.",
+        "nothing_title": "No downloads recorded",
+        "nothing": "No SBOM or report download has been recorded in the period that is kept."
+      },
+      "error": {
+        "period_required": "Filtering by type alone needs a period of at most {{days}} days. Choose a period, a user or a project.",
+        "filter_unknown": "One of the filters names something that no longer exists. Clear it and choose again.",
+        "filter_invalid": "One of the values in the address cannot be read."
+      },
+      "note": {
+        "recorded": "Recorded: SBOM export, NOTICE file (including viewing it), vulnerability report as PDF or Excel, and VEX export.",
+        "not_recorded": "Not recorded: SBOM signature, certificate, attestation and signature bundle (the bundle contains the SBOM), CSV exports, source files, scan logs, security check documents, backups, the audit log export and user exports.",
+        "kept": "Records are kept for a set period (365 days by default). Deleting a team removes its records; the audit log shows the deletion, not the records. A record can be missing when saving it failed, so a missing row does not prove that nothing was downloaded. Anonymising a user keeps their records and erases the client address and browser stored with them."
+      }
     }
   }
 }

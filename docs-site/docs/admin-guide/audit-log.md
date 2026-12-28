@@ -109,9 +109,10 @@ do **not** create an `audit_logs` row in this release:
 - API-key revocation explicit event (`api_key.revoked`; the
   underlying `api_keys.update` ORM row IS in `audit_logs`)
 
-For compliance audits of "who downloaded what when", check
-`docker-compose logs backend | grep sbom_exported` and your Loki /
-journald aggregator. SBOM and NOTICE downloads are recorded in the project's report history (**Recent activity** on the **Reports** tab).
+For compliance audits of "who downloaded what when", use
+[Download history](./download-history.md), which lists SBOM, NOTICE,
+vulnerability report and VEX downloads across every project. One project's own
+downloads are under **Recent activity** on its **Reports** tab.
 :::
 
 Background jobs (Celery) are different: the automatic recorder is attached to the API process only, so a worker leaves a row only where its code writes one on purpose (backups, anonymisation, automatic approval enrolment and similar, listed below).

@@ -160,6 +160,7 @@ const sidebars: SidebarsConfig = {
           "admin-guide/scheduled-tasks",
           "admin-guide/logs",
           "admin-guide/audit-log",
+          "admin-guide/download-history",
           "admin-guide/oncall-runbook",
           "admin-guide/backup-and-restore",
           "admin-guide/postgres-tuning",

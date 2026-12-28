@@ -7,6 +7,7 @@
 import {
   ArchiveIcon,
   BellIcon,
+  DownloadIcon,
   ClockIcon,
   ChecklistIcon,
   DatabaseIcon,
@@ -53,6 +54,7 @@ export const NAV_ICON: Record<string, Icon> = {
   "/admin/connections": PlugIcon,
   "/admin/disk": DatabaseIcon,
   "/admin/usage": GraphIcon,
+  "/admin/downloads": DownloadIcon,
   "/admin/audit": NoteIcon,
   "/admin/webhooks": WebhookIcon,
   "/admin/backup": ArchiveIcon,

@@ -42,14 +42,14 @@ CLAUDE.md compliance:
   - Core rule #11: every setting is read via ``os.getenv`` at call time.
   - §5: structlog JSON, one event per line.
   - §6: forward-only, no schema change. ``webhook_deliveries`` already has a
-    plain ``received_at`` index (``ix_webhook_deliveries_received_at``);
-    ``notifications`` and ``report_downloads`` only have composite indexes
-    led by ``user_id`` / ``project_id`` / ``team_id``, so this sweep's plain
-    ``created_at`` predicate falls back to a sequential scan on those two.
-    Acceptable for a once-daily background sweep at today's scale: the
-    concurrency plan's §0.5 puts this whole unit at "1-2 years out, not
-    urgent". A plain ``created_at`` index on either table is a follow-up for
-    db-designer if a deployment's table size makes the daily scan costly.
+    plain ``received_at`` index (``ix_webhook_deliveries_received_at``) and
+    ``report_downloads`` has ``ix_report_downloads_created_at_id``, led by
+    ``created_at``. ``notifications`` only has composite indexes led by
+    ``user_id``, so this sweep's plain ``created_at`` predicate falls back to
+    a sequential scan there. Acceptable for a once-daily background sweep at
+    today's scale: the concurrency plan's §0.5 puts this whole unit at "1-2
+    years out, not urgent". A plain ``created_at`` index on it is a follow-up
+    for db-designer if a deployment's table size makes the daily scan costly.
 """
 
 from __future__ import annotations

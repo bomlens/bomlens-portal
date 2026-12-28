@@ -398,6 +398,8 @@ _DEMO_ADMIN_READ_ALLOWLIST: tuple[re.Pattern[str], ...] = tuple(
         # shows no scan or other run that carries somebody's ids.
         r"^/v1/admin/tasks/schedules$",
         r"^/v1/admin/tasks/runs$",
+        # Left out on purpose: /v1/admin/report-downloads names accounts across
+        # every organization, and a demo install records no download itself.
     )
 )
 

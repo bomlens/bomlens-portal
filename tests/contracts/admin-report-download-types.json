@@ -1,0 +1,4 @@
+{
+  "types": ["notice", "sbom", "vuln_pdf", "vex_export", "vuln_xlsx"],
+  "type_period_days": 31
+}

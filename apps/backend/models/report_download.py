@@ -17,7 +17,7 @@ Conventions (CLAUDE.md core rules + neighboring model files):
   - TIMESTAMPTZ for ``created_at``; this row is **append-only** — there is
     deliberately no ``updated_at``. A correction is a new row, not an UPDATE.
   - Every FK column gets an explicit Index — Postgres does not auto-create
-    them. The three compound indexes below also cover the FK-only equality
+    them. The compound indexes below also cover the FK-only equality
     paths via the leftmost-prefix rule.
   - Closed enum (``report_type``) uses a native Postgres ENUM type
     (``report_type_enum``); the migration owns CREATE TYPE so the model binds
@@ -233,6 +233,12 @@ class ReportDownload(Base):
         # path too. Nullable scan_id means the index has fewer entries
         # than the table (Postgres b-tree skips NULLs efficiently).
         Index("ix_report_downloads_scan_id", "scan_id"),
+        # Organization-wide list (/v1/admin/report-downloads), newest first,
+        # paged by (created_at, id). Also serves the retention sweep.
+        Index("ix_report_downloads_created_at_id", "created_at", "id"),
+        # The same list narrowed to one user: without it a user with few or
+        # old downloads would be found by reading the whole table.
+        Index("ix_report_downloads_user_created_at", "user_id", "created_at", "id"),
     )
 
 
