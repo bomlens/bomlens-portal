@@ -985,6 +985,67 @@ async def test_a_deadline_that_passed_is_decided_before_it_moves(
     assert (row.outcome, row.due_on, row.decided_on) == ("missed", passed, today())
 
 
+async def test_only_the_deadlines_a_refresh_moves_are_decided_before_it(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not one that stays, not a row outside ``finding_ids``, and not one of
+    another gate, whose window is not the one the refresh works with."""
+    from services.security_finding_sla import refresh_pair
+
+    window(monkeypatch, 5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    mine = {f.id for f in with_deadline(scene.project_id)}
+    assert len(mine) > 1
+    passed = START + timedelta(days=5)
+    with sync_session_scope() as session:
+        other = SecurityFinding(
+            project_id=scene.project_id,
+            check_type="sast",
+            fingerprint=uuid.uuid4().hex * 2,
+            fingerprint_version=1,
+            tool_family="semgrep",
+            rule_id="r1",
+            location_uri="src/a.py",
+            fingerprint_basis="line",
+            severity="high",
+            status="new",
+            first_seen_at=T0,
+            last_seen_at=T0,
+            first_seen_baseline_at=T0,
+            last_seen_baseline_at=T0,
+            first_detected_at=T0,
+            sla_started_at=T0,
+            due_on=passed,
+        )
+        session.add(other)
+        session.commit()
+        other_id = other.id
+    decided: list[set[uuid.UUID]] = []
+    judge = fd.judge_before_move
+
+    def spy(session: Any, finding_ids: Any, **kwargs: Any) -> Any:
+        decided.append(set(finding_ids))
+        return judge(session, finding_ids, **kwargs)
+
+    monkeypatch.setattr(fd, "judge_before_move", spy)
+
+    def refresh(**kwargs: Any) -> set[uuid.UUID]:
+        decided.clear()
+        with sync_session_scope() as session:
+            refresh_pair(session, scene.project_id, "iac", today=today(), **kwargs)
+            session.commit()
+        return set().union(*decided)
+
+    assert passed < today()
+    assert refresh() == set()
+    window(monkeypatch, 900)
+    first = min(mine, key=str)
+    assert refresh(finding_ids=[first]) == {first}
+    assert set(by_finding(scene.project_id)) == {first}
+    assert refresh() == mine - {first}
+    assert other_id not in by_finding(scene.project_id)
+
+
 @pytest.mark.parametrize("left", ["busy", "failed"])
 async def test_the_hourly_task_leaves_out_only_the_pairs_it_did_not_refresh(
     scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch, left: str

@@ -190,7 +190,7 @@ def _problem_for(request: Request, exc: Exception) -> Response:
         # parent's token and lose the distinction this exists for.
         reason=_REASON_FOR.get(type(exc)) or (variant[1] if variant is not None else "conflict"),
     )
-    if isinstance(exc, ApprovalSubjectBusy):
+    if isinstance(exc, ApprovalSubjectBusy) and exc.retry:
         response.headers["Retry-After"] = str(_BUSY_RETRY_AFTER_SECONDS)
     return response
 
@@ -321,7 +321,9 @@ async def request_transition_endpoint(
         503: {
             "description": (
                 "An upload or a scan of the same check is being judged; retry after "
-                "``Retry-After``."
+                "``Retry-After``. Without that header, approving the exception held "
+                "its locks for 90 seconds with projects left and was taken back; "
+                "ask for a narrower one."
             )
         },
     },

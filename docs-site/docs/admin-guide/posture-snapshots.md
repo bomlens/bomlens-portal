@@ -14,26 +14,27 @@ computed later from those inputs changes as they go.
 
 `POSTURE_SNAPSHOTS_ENABLED` records the posture of every live project once per
 UTC day in the table `posture_daily_snapshots`. A history starts on the day
-you turn it on: days before that cannot be filled in. No screen reads the rows
-yet.
+it is first on (the day you upgrade to 0.31.1, or the day you turn it back on):
+days before that cannot be filled in. No screen reads the rows yet.
 
 :::note Audience
 `super_admin` running the portal, with access to `.env` (or the Helm values)
 and to the database.
 :::
 
-## Turn it on {#enable}
+## The switch {#enable}
 
-Off by default. Set it, then create the backend, the workers and the beat again
-(`docker-compose restart` does not re-read `.env`; see
+On by default since 0.31.1. To switch it off, set it, then create the backend,
+the workers and the beat again (`docker-compose restart` does not re-read
+`.env`; see
 [Apply a change to `.env`](../installation/docker-compose.md#apply-env-changes)):
 
 ```bash
-POSTURE_SNAPSHOTS_ENABLED=true
+POSTURE_SNAPSHOTS_ENABLED=false
 ```
 
-On Helm, set `env.postureSnapshots: true`. Only `true`, `1`, `yes` or `on` turn
-it on.
+On Helm, set `env.postureSnapshots: false`. Only `true`, `1`, `yes` or `on`
+count as on; any other value switches it off.
 
 The beat task `trustedoss.posture_snapshot` runs hourly at :48 UTC and is in
 the default schedule. While the setting is off the task returns before it

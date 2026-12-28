@@ -5,7 +5,7 @@
  * the reader's language.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { AxiosRequestConfig } from "axios";
 import { MemoryRouter } from "react-router-dom";
@@ -264,6 +264,36 @@ describe("findings requests in the approval queue", () => {
     expect(notice).toHaveTextContent(text);
     expect(notice).not.toHaveTextContent("refused in English");
     expect(screen.queryByTestId("transition-error-s")).toBeNull();
+  });
+
+  it.each([
+    [en, "Ask for the exception on a lower group", "Try again in 5 seconds"],
+    [ko, "더 낮은 그룹에 예외를 요청하거나", "5초 뒤에"],
+  ])("advises a lower group only when the refusal names no wait", (bundle, advice, wait) => {
+    const t = i18n.getFixedT(bundle === en ? "en" : "ko", "approvals");
+    const text = (seconds: number | null, approvesGroupRule: boolean) =>
+      refusalMessage(problem(503, null, "subject_busy", seconds), t, { approvesGroupRule }).text;
+    expect(text(null, true)).toContain(advice);
+    expect(text(5, true)).toContain(wait);
+    expect(text(5, true)).not.toContain(advice);
+    expect(text(null, false)).not.toContain(advice);
+  });
+
+  it.each([
+    ["g", "approve", true],
+    ["g", "reject", false],
+    ["e", "approve", false],
+  ])("gives that advice on the approval of a group rule only (%s, %s)", async (id, decision, advised) => {
+    answer = async () => {
+      throw problem(503, null, "subject_busy");
+    };
+    renderPanel();
+    const row = within(await screen.findByTestId(`transition-approval-${id}`));
+    if (decision === "reject") await userEvent.type(row.getByRole("textbox"), "Too wide");
+    await userEvent.click(row.getByTestId(`transition-${decision}-${id}`));
+    const notice = await screen.findByTestId(`transition-error-${id}`);
+    expect(notice).toHaveAttribute("data-error", "subject_busy");
+    expect(/lower group/.test(notice.textContent ?? "")).toBe(advised);
   });
 
   it("falls back to the generic sentence for a refusal it cannot name", async () => {

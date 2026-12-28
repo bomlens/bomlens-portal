@@ -9,6 +9,8 @@ reuse it; before unit 2b-08c it was rendered as a 503 without the header.
 
 from __future__ import annotations
 
+import json
+
 from starlette.requests import Request
 
 from api.v1.transition_approvals import _problem_for
@@ -33,6 +35,13 @@ def test_the_approvals_busy_refusal_carries_retry_after() -> None:
     response = _problem_for(_request(), ApprovalSubjectBusy("busy"))
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "5"
+
+
+def test_an_approval_taken_back_for_its_width_carries_none() -> None:
+    response = _problem_for(_request(), ApprovalSubjectBusy("too wide", retry=False))
+    assert response.status_code == 503
+    assert "Retry-After" not in response.headers
+    assert json.loads(bytes(response.body))["reason"] == "subject_busy"
 
 
 def test_a_conflict_carries_none() -> None:

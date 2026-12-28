@@ -100077,7 +100077,7 @@
             },
             {
               "id": "180fd3eb-7f1a-46b0-8f21-b9be53ffc4bc",
-              "name": "An upload or a scan of the same check is being judged; retry after ``Retry-After``.",
+              "name": "An upload or a scan of the same check is being judged; retry after ``Retry-After``. Without that header, approving the exception held its locks for 90 seconds with projects left and was taken back; ask for a narrower one.",
               "originalRequest": {
                 "url": {
                   "path": [

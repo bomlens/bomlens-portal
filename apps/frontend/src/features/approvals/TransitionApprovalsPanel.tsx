@@ -180,7 +180,13 @@ function ApprovalRow({
   // Refusing an exception needs its reason (plan UI 9); the server says so
   // too (`note_required`).
   const rejectNeedsNote = isException && note.trim().length === 0;
-  const failure = decide.isError ? refusalMessage(decide.error, t) : null;
+  // An exception without a project is a rule of a whole group.
+  const groupRule = isException && item.project_id === null;
+  const failure = decide.isError
+    ? refusalMessage(decide.error, t, {
+        approvesGroupRule: groupRule && decide.variables.approve,
+      })
+    : null;
 
   const onDecide = (approve: boolean) => {
     decide.mutate(
@@ -198,7 +204,9 @@ function ApprovalRow({
         onError: (error) => {
           // The token, translated here. The server's own sentence is
           // English and always will be.
-          const { token, text } = refusalMessage(error, t);
+          const { token, text } = refusalMessage(error, t, {
+            approvesGroupRule: groupRule && approve,
+          });
           toast(text, { tone: "error", key: `transition-decision-${token}` });
         },
       },

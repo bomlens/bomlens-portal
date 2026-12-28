@@ -115,7 +115,14 @@ class ApprovalAlreadyDecided(TransitionApprovalError):
 
 class ApprovalSubjectBusy(TransitionApprovalError):
     """The judgment lock was not free in time; an upload or a scan save of the
-    subject's pair is being judged (503 with ``Retry-After``)."""
+    subject's pair is being judged (503 with ``Retry-After``).
+
+    ``retry=False`` leaves the header out: asking again at once would only hold
+    the same locks for as long again."""
+
+    def __init__(self, message: str, *, retry: bool = True) -> None:
+        super().__init__(message)
+        self.retry = retry
 
 
 #: Postgres SQLSTATE for a unique violation.

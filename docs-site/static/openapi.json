@@ -49790,7 +49790,7 @@
             "description": "Validation error"
           },
           "503": {
-            "description": "An upload or a scan of the same check is being judged; retry after ``Retry-After``."
+            "description": "An upload or a scan of the same check is being judged; retry after ``Retry-After``. Without that header, approving the exception held its locks for 90 seconds with projects left and was taken back; ask for a narrower one."
           }
         },
         "security": [

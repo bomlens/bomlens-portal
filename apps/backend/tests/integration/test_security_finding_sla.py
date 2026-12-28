@@ -1241,10 +1241,13 @@ async def test_the_refresh_does_not_go_quadratic_without_statistics(
         session.execute(sa.insert(SecurityFinding), _bulk_findings(scene.project_id, _NEW_ROWS))
 
         plans: list[dict[str, Any]] = []
+        kinds: list[str] = []
 
         def explain(conn: Any, cursor: Any, statement: str, parameters: Any, *_: Any) -> None:
-            if not statement.startswith("WITH sla_refresh"):
+            text = " ".join(statement.split())
+            if not text.startswith(("WITH sla_refresh", "SELECT security_findings.id ")):
                 return
+            kinds.append(text.split()[0])
             probe = conn.connection.cursor()
             probe.execute("SAVEPOINT explain_refresh")
             probe.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + statement, parameters)
@@ -1266,8 +1269,9 @@ async def test_the_refresh_does_not_go_quadratic_without_statistics(
 
     assert len(changed) == _NEW_ROWS
     assert tuple(due) == (_NEW_ROWS, _NEW_ROWS)
-    # The update, and with the history on the look for deadlines about to move.
-    assert len(plans) == (2 if history == "true" else 1)
+    # The update, and with the history on the look for deadlines about to move,
+    # which must not work out the whole pair a second time.
+    assert kinds == (["SELECT", "WITH"] if history == "true" else ["WITH"])
     for plan in plans:
         # A few passes over the whole table are fine. The join that compared
         # every new finding with every other goes through millions.

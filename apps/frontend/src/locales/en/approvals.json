@@ -117,6 +117,7 @@
       "rejected_exception": "Rejected. The exception does not apply.",
       "failed_subject_busy_after": "Results are being processed. Try again in {{count}} second.",
       "failed_subject_busy_after_other": "Results are being processed. Try again in {{count}} seconds.",
+      "failed_group_rule_busy": "This rule covers too many projects to apply at once, or their results are being processed. Ask for the exception on a lower group, or try again later.",
       "failed_rate_limited": "Too many changes in a short time. Wait a minute and try again.",
       "failed_rate_limited_after": "Too many changes in a short time. Try again in {{count}} second.",
       "failed_rate_limited_after_other": "Too many changes in a short time. Try again in {{count}} seconds.",

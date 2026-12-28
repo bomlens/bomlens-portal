@@ -67,7 +67,7 @@ def test_no_column_has_a_foreign_key() -> None:
 
 @pytest.mark.parametrize(
     ("raw", "expected"),
-    [(None, False), ("", False), ("false", False), ("no", False), ("true", True), ("ON", True)],
+    [(None, True), ("", False), ("false", False), ("no", False), ("true", True), ("ON", True)],
 )
 def test_the_switch(monkeypatch: pytest.MonkeyPatch, raw: str | None, expected: bool) -> None:
     if raw is None:
@@ -216,7 +216,7 @@ def test_where_the_time_starts() -> None:
 REPO = Path(__file__).resolve().parents[4]
 KO = REPO / "docs-site" / "i18n" / "ko" / "docusaurus-plugin-content-docs" / "current"
 SURFACES = (
-    ("FINDING_HISTORY_ENABLED", "findingHistory", "false", False),
+    ("FINDING_HISTORY_ENABLED", "findingHistory", "true", True),
     ("FINDING_HISTORY_RETENTION_DAYS", "findingHistoryRetentionDays", "1095", 1095),
 )
 

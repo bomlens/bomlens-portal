@@ -23,10 +23,12 @@ through a session that did not write them (hardening rule 6). What it pins:
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1050,6 +1052,119 @@ async def test_an_upload_being_judged_answers_busy_in_time(
     # Nothing was written.
     status = (await _exception(client, exception["id"])).status
     assert status == ("approved" if path == "revoke" else "requested")
+
+
+def _slowly(monkeypatch: pytest.MonkeyPatch, seconds: float) -> list[uuid.UUID]:
+    """Every pair takes ``seconds`` longer to calculate; the pairs calculated."""
+    from services import finding_exception_apply
+
+    calculate = finding_exception_apply.recompute_pair
+    done: list[uuid.UUID] = []
+
+    def slow(session: Any, project_id: uuid.UUID, *args: Any, **kwargs: Any) -> Any:
+        time.sleep(seconds)
+        done.append(project_id)
+        return calculate(session, project_id, *args, **kwargs)
+
+    monkeypatch.setattr(finding_exception_apply, "recompute_pair", slow)
+    return done
+
+
+async def _group_rule(client: AsyncClient, scene: Scene) -> dict[str, Any]:
+    """A rule over two projects, asked for and not decided."""
+    opened = await client.post(
+        _group_route(scene.group_id),
+        headers=_auth(scene.admin),
+        json=_body(check_type="sast", rule_id="r1"),
+    )
+    assert opened.status_code == 201, opened.text
+    rule: dict[str, Any] = opened.json()
+    return rule
+
+
+async def _revoke_rule(client: AsyncClient, scene: Scene, rule: dict[str, Any]) -> Any:
+    return await client.post(
+        _group_route(scene.group_id, f"/{rule['id']}/revoke"),
+        headers=_auth(scene.admin),
+        json={"reason": "no longer needed"},
+    )
+
+
+async def test_a_long_calculation_does_not_answer_busy(client, states_on, monkeypatch) -> None:
+    """Nobody holds a lock. The calculation alone takes longer than the limit
+    of the wait for one, on the approval and on the revocation."""
+    from services import finding_approval_service, finding_exception_service
+
+    for module in (finding_approval_service, finding_exception_service):
+        monkeypatch.setattr(module, "security_finding_api_lock_timeout_seconds", lambda: 1)
+    scene = await _seed(client)
+    rule = await _group_rule(client, scene)
+    done = _slowly(monkeypatch, 1.1)
+    decided = await _decide(client, scene.admin2, rule["approval_id"])
+    assert decided.status_code == 200, decided.text
+    revoked = await _revoke_rule(client, scene, rule)
+    assert revoked.status_code == 200, revoked.text
+    assert len(done) == 4
+
+
+async def test_an_approval_that_holds_its_locks_too_long_is_taken_back(
+    client, states_on, monkeypatch
+) -> None:
+    """The first project is calculated and written, the second is not begun."""
+    from services import finding_exception_service
+
+    scene = await _seed(client)
+    rule = await _group_rule(client, scene)
+    # The clock jumps past the limit after the first pair, however slow the
+    # server is before it.
+    real = time.monotonic
+    done = _slowly(monkeypatch, 0)
+    clock = SimpleNamespace(monotonic=lambda: real() + 1000 * len(done))
+    monkeypatch.setattr(finding_exception_service, "time", clock)
+    refused = await _decide(client, scene.admin2, rule["approval_id"])
+    assert refused.status_code == 503, refused.text
+    assert (refused.json()["reason"], refused.json()["type"]) == ("subject_busy", "about:blank")
+    assert "narrower" in refused.json()["detail"]
+    assert "Retry-After" not in refused.headers
+    assert len(done) == 1
+    assert (await _exception(client, rule["id"])).status == "requested"
+    assert not any((await _recorded(client, scene)).values())
+    assert await _finding_audits(client, "exception_approved", rule["id"]) == []
+
+    # The request is still open. Once approved, revoking it has no such limit:
+    # refusing that would leave the exception in force.
+    monkeypatch.setattr(finding_exception_service, "time", time)
+    decided = await _decide(client, scene.admin2, rule["approval_id"])
+    assert decided.status_code == 200, decided.text
+    done.clear()
+    monkeypatch.setattr(finding_exception_service, "time", clock)
+    revoked = await _revoke_rule(client, scene, rule)
+    assert revoked.status_code == 200, revoked.text
+    assert len(done) == 2
+    assert not any((await _recorded(client, scene)).values())
+
+
+async def test_the_limit_of_an_approval_counts_from_its_first_lock(
+    client, states_on, monkeypatch
+) -> None:
+    """The locks are taken before the request is checked, so that time counts."""
+    from services import finding_exception_service
+
+    scene = await _seed(client)
+    rule = await _group_rule(client, scene)
+    monkeypatch.setattr(finding_exception_service, "APPROVAL_HOLD_LIMIT_SECONDS", 1)
+    check = finding_exception_service.approval_expiry_problem
+
+    def slow_check(exception: Any) -> Any:
+        time.sleep(1.1)
+        return check(exception)
+
+    monkeypatch.setattr(finding_exception_service, "approval_expiry_problem", slow_check)
+    done = _slowly(monkeypatch, 0)
+    refused = await _decide(client, scene.admin2, rule["approval_id"])
+    assert refused.status_code == 503, refused.text
+    assert "narrower" in refused.json()["detail"]
+    assert done == []
 
 
 async def test_an_exception_past_its_day_is_not_applied_anew(client, states_on) -> None:

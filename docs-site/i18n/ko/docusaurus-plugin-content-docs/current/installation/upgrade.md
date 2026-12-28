@@ -237,6 +237,21 @@ attestation을 모두 공개 Rekor 로그에도 기록했습니다. 업그레이
 keyless 서명(`COSIGN_KEYLESS=true`)은 바뀌지 않습니다.
 [공개 Rekor 로그](../ci-integration/sbom-signature-verification.md#rekor)를 참고하십시오.
 
+## 0.31.1로 올릴 때: 기록 스위치 기본 켬 {#record-switches}
+
+`FINDING_HISTORY_ENABLED`와 `POSTURE_SNAPSHOTS_ENABLED`는 0.31.1부터 기본으로
+켜집니다. 처음 도는 매시 작업이 그때 열려 있는 결과마다 회차를 열고, 첫 스냅샷은 올린
+날 기록합니다. 아직 이 기록을 읽는 곳은 없습니다. 계속 꺼 두려면 `.env`에서 변수를
+`false`로 정하십시오. Helm에서 `helm upgrade --reuse-values`는
+이전 릴리스의 values를 그대로 쓰므로 `env.findingHistory`와 `env.postureSnapshots`는
+꺼진 채 남습니다. `true`로 정하거나 `--reset-then-reuse-values` 또는 values 파일로 업그레이드하십시오.
+
+큰 SBOM을 처음 처리하는 시간이 조금 늘고, 업그레이드한 뒤 처음 도는 작업이 이미 있는
+취약점의 이력을 채웁니다. 시험 서버(`worker-scan` CPU 4개, PostgreSQL CPU 2개)에서
+구성요소 58,725개와 취약점 15,671건이 있는 SBOM의 첫 업로드는 45초에서 약 51초로
+늘었고, 취약점 62,684건의 이력을 채우는 데 16초가 걸렸습니다. 실제 시간은 서버와
+데이터에 따라 다릅니다.
+
 ## 0.31.0으로 올릴 때 {#upgrade-0-31-0}
 
 | 지금 버전 | 올리는 순서 |

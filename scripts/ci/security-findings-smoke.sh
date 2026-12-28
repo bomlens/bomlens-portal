@@ -8,7 +8,8 @@
 #
 # Usage: scripts/ci/security-findings-smoke.sh <state-file>
 #   state-file: JSON with "project_id" (written by upgrade-smoke.sh seed).
-# Environment: ADMIN_EMAIL, ADMIN_PASSWORD, DOMAIN.
+# Environment: ADMIN_EMAIL, ADMIN_PASSWORD, DOMAIN; SMOKE_BASE_URL to reach a
+# plain-http backend instead of the proxy.
 set -euo pipefail
 
 STATE_FILE="${1:?usage: security-findings-smoke.sh <state-file>}"
@@ -17,9 +18,16 @@ STATE_FILE="${1:?usage: security-findings-smoke.sh <state-file>}"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-BASE_URL="https://${DOMAIN}"
-# The runner has no certificate for the domain; Traefik serves its own.
-CURL=(curl -sS --insecure --resolve "${DOMAIN}:443:127.0.0.1")
+# SMOKE_BASE_URL names a plain-http backend (install-uat); without it the stack
+# is reached through the proxy.
+if [ -n "${SMOKE_BASE_URL:-}" ]; then
+  BASE_URL="${SMOKE_BASE_URL}"
+  CURL=(curl -sS)
+else
+  BASE_URL="https://${DOMAIN}"
+  # The runner has no certificate for the domain; Traefik serves its own.
+  CURL=(curl -sS --insecure --resolve "${DOMAIN}:443:127.0.0.1")
+fi
 
 json_field() {
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"

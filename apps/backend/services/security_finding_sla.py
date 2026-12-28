@@ -436,13 +436,17 @@ def refresh_pair(
     if finding_history_enabled():
         from services.finding_deadlines import judge_before_move
 
+        # Read from the overdue rows alone, not through ``desired``, which works
+        # out every row of the pair.
         moving = list(
             session.execute(
-                select(desired.c.finding_id)
-                .join(F, F.id == desired.c.finding_id)
-                .where(
+                select(F.id).where(
+                    F.project_id == project_id,
+                    F.check_type == check_type,
+                    only,
+                    live,
                     F.due_on < today,
-                    desired.c.due_on.is_distinct_from(F.due_on),
+                    F.due_on.is_distinct_from(new_due),
                 )
             ).scalars()
         )

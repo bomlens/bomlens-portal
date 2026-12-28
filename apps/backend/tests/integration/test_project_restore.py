@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -240,6 +241,30 @@ async def test_a_judgment_in_progress_answers_busy_and_holds_no_project_lock(
     project = await _project(client, scene)
     assert project is not None and project.archived_at is not None
     assert (await _restore(client, scene)).status_code == 200
+
+
+async def test_a_long_calculation_is_not_a_busy_project(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The limit is for waiting on a lock. Nobody holds one here; bringing the
+    findings of a large project up to date only takes longer than the limit."""
+    from services import finding_exception_apply
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    monkeypatch.setattr(
+        "services.finding_exception_service.security_finding_api_lock_timeout_seconds", lambda: 1
+    )
+    calculate = finding_exception_apply.recompute_pair
+
+    def slowly(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(0.6)
+        return calculate(*args, **kwargs)
+
+    monkeypatch.setattr(finding_exception_apply, "recompute_pair", slowly)
+    scene = await _seed(client)
+    response = await _restore(client, scene)
+    assert response.status_code == 200, response.text
+    assert response.json()["archived_at"] is None
 
 
 async def test_two_restores_at_once_restore_once(client: AsyncClient) -> None:
