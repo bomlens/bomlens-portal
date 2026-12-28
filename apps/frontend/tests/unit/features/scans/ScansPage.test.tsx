@@ -257,8 +257,8 @@ describe("ScansPage", () => {
     // On a 390 px phone the table is wider than the screen; its frame scrolls
     // sideways instead of clipping the right-hand columns (narrow gate).
     expect(table.parentElement?.className).toContain("overflow-auto");
-    expect(screen.getByTestId("scans-page-prev")).toBeDisabled();
-    expect(screen.getByTestId("scans-page-next")).toBeDisabled();
+    expect(screen.getByTestId("scans-page-prev")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("scans-page-next")).toHaveAttribute("aria-disabled", "true");
   });
 
   it("Next button advances the page when there are more results", async () => {

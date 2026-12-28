@@ -9,6 +9,7 @@
  * `/v1/about` (`features.services`). With it off the routes answer 404.
  */
 import {
+  keepPreviousData,
   useMutation,
   useQueries,
   useQuery,
@@ -119,9 +120,22 @@ export function useServiceDeployments(serviceId: string, page: number, enabled: 
         })
       ).data,
     enabled,
+    placeholderData: keepWhilePaging(serviceId),
   });
 }
 const KEY = ["services"] as const;
+
+/**
+ * Keep the rows while another page of the same service's list loads, so that
+ * the pager under them stays and keeps the focus. The keys here are
+ * `[...KEY, list, serviceId, page]`.
+ */
+function keepWhilePaging(serviceId: string) {
+  return <T>(
+    previous: T | undefined,
+    previousQuery: { queryKey: readonly unknown[] } | undefined,
+  ): T | undefined => (previousQuery?.queryKey[2] === serviceId ? previous : undefined);
+}
 
 /** How a panel that reads many services at once asks for them. */
 export interface PanelQueryOptions {
@@ -141,6 +155,7 @@ export function useServices(page: number, options?: PanelQueryOptions) {
           params: { page, page_size: SERVICES_PAGE_SIZE },
         })
       ).data,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -175,6 +190,7 @@ export function useServiceHistory(serviceId: string, page: number) {
           { params: { page, page_size: HISTORY_PAGE_SIZE } },
         )
       ).data,
+    placeholderData: keepWhilePaging(serviceId),
   });
 }
 

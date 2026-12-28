@@ -513,7 +513,7 @@ One row above the table ([principle 12](#filter-bar-and-tables)): the search (`s
 - **Labels.** Each dropdown sits in a `FilterField`, which puts a visible `<label>` to its left on the same line, so every control in the row shares one baseline and none goes unnamed. Dropdowns and the search are the small (28 px) size.
 - **Dates.** A date range is a `DateRangeFilter`: a dropdown of common ranges and a custom range typed as two ISO dates (`YYYY-MM-DD`), applied once each is a real date. The browser's own date input is not used, because it draws its calendar in the operating system's language.
 - **Quiet actions.** A refresh is an invisible icon button with a name, at the right end with Export.
-- **Paging.** A paged list puts `ListPagination` directly under its table: the position on the left, Previous and Next on the right, nothing pinned to the bottom of the window.
+- **Paging.** A paged list puts `ListPagination` directly under its table: the position on the left, Previous and Next on the right, nothing pinned to the bottom of the window. On the first and last page the button with nowhere to go is `aria-disabled` rather than `disabled`, so it keeps the keyboard focus. Keep the pager on screen while the next page loads, for the same reason: give the query `placeholderData`.
 
 ### Counter and counted filter chips {#counter-and-counted-filter-chips}
 

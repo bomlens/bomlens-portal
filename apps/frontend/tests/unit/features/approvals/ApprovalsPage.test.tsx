@@ -391,9 +391,9 @@ describe("ApprovalsPage", () => {
     );
     renderPage();
     await waitFor(() => {
-      expect(screen.getByTestId("approvals-page-prev")).toBeDisabled();
+      expect(screen.getByTestId("approvals-page-prev")).toHaveAttribute("aria-disabled", "true");
     });
-    expect(screen.getByTestId("approvals-page-next")).not.toBeDisabled();
+    expect(screen.getByTestId("approvals-page-next")).not.toHaveAttribute("aria-disabled");
     // Directly under the table, inside the same scroll region, rather
     // than a footer pinned below it.
     expect(screen.getByTestId("approvals-list")).toContainElement(
@@ -405,7 +405,7 @@ describe("ApprovalsPage", () => {
     mockedList.mockResolvedValue(page([], 3));
     renderPage({ initialUrl: "/approvals?page=3" });
     const prev = await screen.findByTestId("approvals-page-prev");
-    expect(prev).not.toBeDisabled();
+    expect(prev).not.toHaveAttribute("aria-disabled");
     await userEvent.click(prev);
     await waitFor(() => {
       expect(mockedList.mock.calls.at(-1)?.[0]).toMatchObject({ page: 2 });
@@ -449,7 +449,7 @@ describe("ApprovalsPage", () => {
     });
 
     const nextBtn = screen.getByTestId("approvals-page-next");
-    expect(nextBtn).not.toBeDisabled();
+    expect(nextBtn).not.toHaveAttribute("aria-disabled");
     await userEvent.click(nextBtn);
 
     await waitFor(() => {
@@ -697,5 +697,17 @@ describe("ApprovalsPage (B2)", () => {
     expect(await screen.findByTestId("project-stub")).toBeInTheDocument();
     // The row's own click (open the drawer) did not fire on the way.
     expect(mockedGet).not.toHaveBeenCalled();
+  });
+
+  it("does not show the rows of another filter while it loads", async () => {
+    mockedList.mockResolvedValue(page([approval()]));
+    renderPage();
+    await screen.findByTestId("approvals-row");
+    mockedList.mockReturnValue(new Promise(() => {}));
+    await userEvent.selectOptions(screen.getByTestId("approval-status-filter"), "approved");
+    await waitFor(() => {
+      expect(mockedList.mock.calls.at(-1)?.[0]).toMatchObject({ status: "approved" });
+    });
+    expect(screen.queryByTestId("approvals-row")).toBeNull();
   });
 });

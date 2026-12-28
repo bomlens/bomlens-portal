@@ -284,8 +284,8 @@ describe("AdminUsersPage", () => {
     await waitFor(() => {
       expect(screen.getByTestId("admin-users-page-prev")).toBeInTheDocument();
     });
-    expect(screen.getByTestId("admin-users-page-prev")).toBeDisabled();
-    expect(screen.getByTestId("admin-users-page-next")).toBeDisabled();
+    expect(screen.getByTestId("admin-users-page-prev")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("admin-users-page-next")).toHaveAttribute("aria-disabled", "true");
   });
 
   it("keeps a wide table inside a sideways-scrolling frame (390 px gate)", async () => {
