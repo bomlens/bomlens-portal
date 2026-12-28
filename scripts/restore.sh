@@ -538,14 +538,8 @@ fi
 # one more reason why a failure here does not fail a finished restore. The
 # values go in as psql variables, quoted by psql; the statement comes on stdin
 # because psql does not read variables in -c.
-revision=""
-if [[ -f "$BACKUP_DIR/manifest.json" ]]; then
-  revision=$(python3 -c 'import json, sys
-print(json.load(open(sys.argv[1], encoding="utf-8")).get("alembic_head") or "")' \
-    "$BACKUP_DIR/manifest.json" 2>/dev/null) || revision=""
-fi
 if recorded="$(PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD "$PSQL_SERVICE" \
-    psql -v ON_ERROR_STOP=1 -v name="$(basename "$BACKUP_DIR")" -v revision="$revision" \
+    psql -v ON_ERROR_STOP=1 -v name="$(basename "$BACKUP_DIR")" -v revision="$backup_schema" \
     -h postgres -U trustedoss -d trustedoss 2>&1 <<'SQL'
 INSERT INTO audit_logs (target_table, target_id, action, user_agent, diff)
 VALUES ('backups', left(:'name', 64), 'backup.restored', 'scripts/restore.sh',

@@ -35,7 +35,7 @@ from core.config import (
     scan_hard_time_limit_seconds,
 )
 from core.plural import count_noun
-from core.readiness import check_schema_readiness, revisions_are_known
+from core.readiness import check_schema_readiness, known_revisions
 from models import AuditLog, Organization, Scan
 from models.audit_export import AuditExportCursor
 from models.task_run import TaskRun
@@ -509,7 +509,7 @@ async def probe_migrations(session: AsyncSession) -> HealthComponent:
             f"Schema at revision {current}",
             params=params,
         )
-    if not revisions_are_known(result.current):
+    if not known_revisions().issuperset(result.current):
         return _component(
             "migrations",
             "down",

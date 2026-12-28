@@ -157,16 +157,6 @@ def compute_expected_heads(*, config_path: Path | None = None) -> tuple[str, ...
     return tuple(sorted(_script_directory(config_path).get_heads()))
 
 
-def revisions_are_known(revisions: tuple[str, ...]) -> bool:
-    """Whether this release ships every one of ``revisions``.
-
-    One it does not ship was written by another release, normally a newer one
-    whose image was rolled back. ``upgrade head`` cannot help there.
-    """
-    shipped = {script.revision for script in _script_directory().walk_revisions()}
-    return shipped.issuperset(revisions)
-
-
 def _script_directory(config_path: Path | None = None) -> ScriptDirectory:
     cfg = Config(str(config_path or _ALEMBIC_INI))
     # script_location in alembic.ini is the relative "alembic"; resolve it
@@ -177,10 +167,7 @@ def _script_directory(config_path: Path | None = None) -> ScriptDirectory:
 
 def known_revisions() -> frozenset[str]:
     """Every revision this code's ``alembic/versions`` tree knows."""
-    cfg = Config(str(_ALEMBIC_INI))
-    cfg.set_main_option("script_location", str(_BACKEND_ROOT / "alembic"))
-    script = ScriptDirectory.from_config(cfg)
-    return frozenset(revision.revision for revision in script.walk_revisions())
+    return frozenset(revision.revision for revision in _script_directory().walk_revisions())
 
 
 async def fetch_db_revisions(session: AsyncSession) -> tuple[str, ...]:
@@ -283,5 +270,5 @@ __all__ = [
     "check_schema_readiness",
     "compute_expected_heads",
     "fetch_db_revisions",
-    "revisions_are_known",
+    "known_revisions",
 ]

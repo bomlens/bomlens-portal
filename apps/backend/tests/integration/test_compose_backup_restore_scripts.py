@@ -930,11 +930,12 @@ def test_the_dump_is_replayed_by_the_worker_image_with_the_password_in_the_envir
     connection = ["-h", "postgres", "-U", "trustedoss", "-d", "trustedoss"]
     assert psql_calls[0] == [*worker_psql, "psql", *connection, "-tAc", "select 1"], psql_calls
     replays = psql_calls[1:]
-    # The last one records the restore in the audit log.
+    # The last one records the restore in the audit log. The seeded database has
+    # no schema revision to record.
     assert replays[1:] == [
         [
             *worker_psql,
-            *("psql", "-v", "ON_ERROR_STOP=1", "-v", "name=worker-psql", "-v", "revision=0120"),
+            *("psql", "-v", "ON_ERROR_STOP=1", "-v", "name=worker-psql", "-v", "revision="),
             *connection,
         ]
     ], replays
@@ -998,6 +999,7 @@ def test_a_restore_is_recorded_as_one_from_the_app_is(
     result = target.run("restore.sh", "--confirm", str(backup))
     assert result.returncode == 0, result.stdout + result.stderr
     assert "restore recorded in the audit log" in result.stdout
+    revision = _head_revision() if schema == "head" else schema
 
     row = target.sql(
         "SELECT row_to_json(r) FROM (SELECT target_table, target_id, action, diff, actor_user_id,"
@@ -1008,7 +1010,7 @@ def test_a_restore_is_recorded_as_one_from_the_app_is(
         "target_table": "backups",
         "target_id": "it's; one",
         "action": "backup.restored",
-        "diff": {"revision_before": "0120", "revision_after": "0120"},
+        "diff": {"revision_before": revision, "revision_after": revision},
         "actor_user_id": None,
         "recent": True,
     }
@@ -1069,6 +1071,13 @@ def test_restore_stops_every_service_that_writes_whatever_the_compose_file_has(
         i for i, argv in enumerate(calls) if "PGAPPNAME=bomlens-portal-restore" in argv
     ]
     assert worker in calls[replay]
+    [audit] = [
+        i
+        for i, argv in enumerate(calls)
+        if "ON_ERROR_STOP=1" in argv and "PGAPPNAME=bomlens-portal-restore" not in argv
+    ]
+    assert worker in calls[audit]
+    assert replay < audit < min(i for i, argv in enumerate(calls) if argv[0] == "up")
     assert set(calls[stop][1:]) == set(services) - INFRASTRUCTURE
     assert calls[removal] == ["rm", "-f", *calls[stop][1:]]
     assert stop < removal < replay
