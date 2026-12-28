@@ -361,7 +361,7 @@ title "Stopping application containers"
 # docker-compose stops nothing at all when one name is unknown to it, so an
 # unknown name is dropped and the rest tried again. Any other failure ends the
 # restore: replaying a dump under a running application would mix the two.
-APP_SERVICES=(backend frontend worker-scan worker-default worker-security-check beat worker-engine celery-worker celery-beat)
+APP_SERVICES=(backend frontend worker-scan worker-build worker-default worker-security-check beat worker-engine celery-worker celery-beat)
 until stopped="$(dc stop "${APP_SERVICES[@]}" 2>&1)"; do
   known=()
   for service in "${APP_SERVICES[@]}"; do

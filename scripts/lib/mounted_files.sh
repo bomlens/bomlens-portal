@@ -71,22 +71,27 @@ check_mounted_files() {
   fi
   if [ -n "$key$registry" ]; then
     # shellcheck disable=SC2016  # expanded in the container
-    if ! out="$("$@" run --rm --no-deps -T --entrypoint sh worker-scan -c '
-        if [ -n "$1" ]; then
-          if ! [ -x /cosign ]; then echo "unreadable:key-dir:"
-          elif ! (: <"$1") 2>/dev/null; then echo "unreadable:key:${1#/cosign/}"; fi
+    out=""
+    if [ -n "$key" ] && { ! out="$("$@" run --rm --no-deps -T --entrypoint sh worker-scan -c '
+        if ! [ -x /cosign ]; then echo "unreadable:key-dir:"
+        elif ! (: <"$1") 2>/dev/null; then echo "unreadable:key:${1#/cosign/}"; fi
+        echo checked' sh "$key" 2>&1)" || ! grep -q '^checked' <<<"$out"; }; then
+      printf '%s\n' "$out" >&2
+      _mounted_files_say "could not check the files the worker reads (see above)"
+      return 1
+    fi
+    key="$out"
+    # shellcheck disable=SC2016  # expanded in the container
+    if [ -n "$registry" ] && { ! out="$("$@" run --rm --no-deps -T --entrypoint sh worker-build -c '
+        if cd /etc/bomlens-portal/registry 2>/dev/null && [ -r . ]; then
+          for f in * .[!.]*; do
+            case "$f" in *"*"* | .gitkeep) continue ;; esac
+            (: <"$f") 2>/dev/null || echo "unreadable:registry:$f"
+          done
+        else
+          echo "unreadable:registry-dir:"
         fi
-        if [ -n "$2" ]; then
-          if cd /etc/bomlens-portal/registry 2>/dev/null && [ -r . ]; then
-            for f in * .[!.]*; do
-              case "$f" in *"*"* | .gitkeep) continue ;; esac
-              (: <"$f") 2>/dev/null || echo "unreadable:registry:$f"
-            done
-          else
-            echo "unreadable:registry-dir:"
-          fi
-        fi
-        echo checked' sh "$key" "$registry" 2>&1)" || ! grep -q '^checked' <<<"$out"; then
+        echo checked' 2>&1)" || ! grep -q '^checked' <<<"$out"; }; then
       printf '%s\n' "$out" >&2
       _mounted_files_say "could not check the files the worker reads (see above)"
       return 1
@@ -113,7 +118,7 @@ check_mounted_files() {
         *-dir) _mounted_files_say "  sudo chgrp 1000 $path && sudo chmod g+rx $path" ;;
         *) _mounted_files_say "  sudo chgrp 1000 $path && sudo chmod g+r $path" ;;
       esac
-    done < <(tr -d '\r' <<<"$out" | grep '^unreadable:')
+    done < <(printf '%s\n%s\n' "$key" "$([ -z "$registry" ] || printf '%s' "$out")" | tr -d '\r' | grep '^unreadable:')
   fi
   return "$bad"
 }

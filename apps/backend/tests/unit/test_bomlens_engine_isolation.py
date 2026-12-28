@@ -396,41 +396,14 @@ def test_in_process_build_is_refused_before_prep_runs(
 def test_govulncheck_is_refused_where_docker_is_reachable(
     no_docker: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The full reachability path up to govulncheck, with the guard tripped."""
-    from integrations import govulncheck as gv
-    from models import Project, Scan
-    from tasks import scan_reachability as sr
-    from tests.unit.tasks.test_scan_reachability import (
-        _FakeSession,
-        _make_tarball,
-        _patch_session,
-    )
+    from integrations.build_worker import job
 
-    scan_id, proj_id = uuid.uuid4(), uuid.uuid4()
-
-    class _Scan:
-        kind = "source"
-        project_id = proj_id
-
-    class _Project:
-        id = proj_id
-
-    _patch_session(
-        monkeypatch, _FakeSession({(Scan, scan_id): _Scan(), (Project, proj_id): _Project()})
-    )
-    tarball = tmp_path / "src.tar.gz"
-    _make_tarball(tarball, {"go.mod": "module x\n", "main.go": "package main\n"})
-    monkeypatch.setattr("tasks.scan_reachability.scan_source_tarball_path", lambda p, s: tarball)
     called: list[bool] = []
-
-    def spy(**_k: Any) -> gv.ReachabilityResult:
-        called.append(True)
-        return gv.ReachabilityResult(verdicts={}, analysed=False)
-
-    monkeypatch.setattr(gv, "run_govulncheck", spy)
+    monkeypatch.setattr(job, "run_govulncheck", lambda **_k: called.append(True))
     monkeypatch.setenv("DOCKER_HOST", "tcp://docker-socket-proxy:2375")
 
-    sr._run(scan_uuid=scan_id, workspace=tmp_path / "ws")
+    with pytest.raises(DockerApiReachable, match="govulncheck"):
+        job._govulncheck({"project_root": str(tmp_path)})
 
     assert called == []
 

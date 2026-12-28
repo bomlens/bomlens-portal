@@ -367,6 +367,7 @@ NOT_PASSED_TO_CONTAINERS: dict[str, str] = {
     "WORKER_DEFAULT_REPLICAS": "compose",
     "WORKER_REPLICAS": "compose",
     "WORKER_SCAN_QUEUES": "compose",
+    "WORKER_BUILD_MEMORY_LIMIT": "compose",
     "WORKER_SECURITY_CHECK_MEMORY_LIMIT": "compose",
     "SECURITY_CHECK_PROXY_MAX_BODY_BYTES": "compose",
     "CDXGEN_VERSION": "image",
@@ -401,6 +402,7 @@ DELIBERATE_COMPOSE_DEFAULTS: dict[str, str] = {
     # default; the code and the demo stay on the in-process engine.
     "SCAN_ENGINE": "compose and Helm run the BomLens engine by default; the code does not",
     "SCAN_CONTAINER_ENGINE": "compose and Helm run the BomLens engine by default; code does not",
+    "WORKER_BUILD_URL": "names the service of this file; the code has none to fall back to",
     "SCAN_WORKSPACE_MOUNT": "the workspace volume is mounted at /workspace here",
     # renamed_env's second argument is the old name, not a default: empty lets
     # the code fall back to TRUSCA_INSTANCE_ID, then read empty as 'default'.
@@ -677,10 +679,10 @@ def _dockerfile_env_keys() -> set[str]:
 def _anchor_defaults() -> dict[str, str | None]:
     """Anchor keys written `${KEY:-default}` or `${KEY-default}` (the default)
     or `${KEY}` (None), and the ones the backend service adds of its own.
-    worker-scan's own keys, the registry file pointers only cdxgen's worker
-    gets, are read with them."""
+    worker-scan's and worker-build's own keys are read with them."""
     services = _compose(COMPOSE_PROD)["services"]
     entries = {
+        **services["worker-build"]["environment"],
         **services["worker-scan"]["environment"],
         **services["backend"]["environment"],
     }
@@ -774,7 +776,7 @@ def test_every_documented_setting_reaches_a_container_or_says_why_not() -> None:
 
 
 # Settings one service of the backend image gets and the backend does not.
-_OWN_SETTINGS = {"worker-engine": {"DOCKER_HOST"}}
+_OWN_SETTINGS = {"worker-engine": {"DOCKER_HOST"}, "worker-scan": {"WORKER_BUILD_URL"}}
 # Shared settings a service is given a value of its own for: how it runs, not
 # what an operator wrote in .env for the whole installation.
 _OWN_VALUES = {
@@ -839,6 +841,7 @@ DOCUMENTED_DEFAULT_DIFFERS = {
     "CORS_ALLOWED_ORIGINS": "the wizard writes it; the code's default is for dev",
     "SCANCODE_ENABLED": "the row names both the compose and the code default",
     "TRIVY_CACHE_DIR": "docker-compose.yml passes the path of the cache volume",
+    "WORKER_BUILD_URL": "docker-compose.yml names its service; the code has no default",
 }
 
 

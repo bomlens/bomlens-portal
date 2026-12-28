@@ -354,8 +354,6 @@ x-backend-env: &backend-env
   SCAN_SIDECAR_MEMORY: ${SCAN_SIDECAR_MEMORY:-4g}
   SCAN_SIDECAR_NETWORK: ${SCAN_SIDECAR_NETWORK:-}
   SCAN_SIDECAR_PIDS_LIMIT: ${SCAN_SIDECAR_PIDS_LIMIT:-4096}
-  SCAN_VOLUMES_FROM_ACK: ${SCAN_VOLUMES_FROM_ACK:-}
-  SCAN_WORKER_CONTAINER: ${SCAN_WORKER_CONTAINER:-}
   # NOTE: /workspace here (not the /tmp/trustedoss code default), because this file's
   # named volume mounts the worker/beat/backend at /workspace (see the
   # `volumes:` section below). _docker_volume._workspace_mount()'s own
@@ -1081,36 +1079,8 @@ services:
     stop_grace_period: 4200s
     environment:
       <<: *backend-env
-      # Private package-registry auth for source-scan dependency
-      # resolution (Maven / npm / pip). Empty by default: a public registry
-      # needs none of this. Each variable only has an effect once BOTH (a) the
-      # matching config file exists under the /etc/bomlens-portal/registry mount (see
-      # volumes below, driven by REGISTRY_CONFIG_HOST_PATH) and
-      # (b) integrations/_subprocess_env.py's cdxgen allowlist forwards the
-      # variable name into the cdxgen subprocess env - setting it here alone
-      # does not make cdxgen see it. MVN_ARGS is cdxgen's OWN mechanism for
-      # extra `mvn` arguments (verified in @cyclonedx/cdxgen's
-      # lib/cli/index.js and lib/helpers/utils.js: cdxgen splits MVN_ARGS on
-      # spaces and appends it to the `mvn` invocation, and its own console
-      # guidance for a discovered settings.xml is literally
-      # `MVN_ARGS='--settings <path>'`). There is no such thing as a
-      # `MAVEN_SETTINGS` environment variable - Maven itself only reads
-      # `~/.m2/settings.xml` or a `-s`/`--settings` CLI flag, so a settings.xml
-      # under the mount has no effect unless MVN_ARGS points `mvn` at it.
-      # NPM_CONFIG_USERCONFIG and PIP_CONFIG_FILE are npm's / pip's own
-      # documented environment variables for an alternate config file path,
-      # cdxgen does nothing special for these beyond inheriting the env when it
-      # shells out to `npm install` / `pip install`, so this is standard
-      # npm/pip behaviour, not a cdxgen feature. `.netrc` (generic HTTP/Git
-      # basic-auth, e.g. private Go-module VCS hosts) has no such pointer
-      # variable - every tool that honours it reads `$HOME/.netrc`
-      # unconditionally, so see the commented-out volume line below
-      # to actually put it there.
-      # Only on this worker, which runs cdxgen: the engine worker has neither
-      # the mount nor a use for these names.
-      MVN_ARGS: ${MVN_ARGS:-}
-      NPM_CONFIG_USERCONFIG: ${NPM_CONFIG_USERCONFIG:-}
-      PIP_CONFIG_FILE: ${PIP_CONFIG_FILE:-}
+      # Where the build tools run (the worker-build service below).
+      WORKER_BUILD_URL: ${WORKER_BUILD_URL:-http://worker-build:8090}
     volumes:
       - workspace:/workspace
       # v2.3-s1 — cosign signing keys (read-only). COSIGN_KEYS_HOST_PATH points
@@ -1121,32 +1091,12 @@ services:
       # cosign signing happens in tasks/scan_source.py, which only ever runs on
       # this service; worker-default does not mount this.
       - ${COSIGN_KEYS_HOST_PATH:-./secrets/cosign}:/cosign:ro
-      # Private package-registry auth for source-scan dependency
-      # resolution. REGISTRY_CONFIG_HOST_PATH points at an operator-provided
-      # directory (default ./secrets/registry) holding whichever of
-      # settings.xml / .npmrc / pip.conf / .netrc it needs - cdxgen tolerates
-      # the rest being absent. Mounted read-only at a FIXED container path
-      # (never derived from project/user input - an arbitrary-file-read
-      # guard); an empty/absent host dir is harmless, same as the cosign
-      # mount above. settings.xml / .npmrc / pip.conf only take effect once
-      # you ALSO set MVN_ARGS / NPM_CONFIG_USERCONFIG / PIP_CONFIG_FILE above
-      # to point at the file under this mount - nothing reads
-      # /etc/bomlens-portal/registry on its own. Scan-only, same reasoning as the
-      # cosign mount: worker-default never runs cdxgen.
-      - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}:/etc/bomlens-portal/registry:ro
-      # The same directory at the path releases before 0.27.0 used, so an .env
-      # whose MVN_ARGS / NPM_CONFIG_USERCONFIG / PIP_CONFIG_FILE still name
-      # /etc/trusca/registry keeps working (the worker logs a deprecation
-      # warning for each). A later release removes it.
-      - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}:/etc/trusca/registry:ro
-      # .netrc is the one file above with no pointer variable - every tool
-      # that honours it (git, go, curl-based fetchers) reads $HOME/.netrc
-      # unconditionally, and this image's HOME is /home/trustedoss, not
-      # /etc/bomlens-portal/registry. Uncomment ONLY if you created
+      # A login for git clones of private hosts. git reads $HOME/.netrc and has
+      # no variable for another path. Uncomment ONLY if you created
       # <REGISTRY_CONFIG_HOST_PATH>/.netrc: a bind mount whose host source is
       # missing gets silently auto-created as an empty DIRECTORY at the
-      # container path (a well-known Docker bind-mount gotcha), which would
-      # shadow anything else expecting that path to be a file.
+      # container path. The package managers' own files are mounted into
+      # worker-build below.
       # - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}/.netrc:/home/trustedoss/.netrc:ro
       # Persistent Trivy DB cache. The worker downloads the DB
       # (~500 MiB) on boot via the worker_ready signal hook and refreshes it
@@ -1160,7 +1110,7 @@ services:
       # Every toolchain cache in one mount. See the volume declaration at the
       # bottom of this file for why the image pins them all under HOME and
       # what goes wrong when nothing is mounted here.
-      - worker-scan-cache:/home/trustedoss
+      - worker-scan-home:/home/trustedoss
     depends_on:
       postgres:
         condition: service_healthy
@@ -1184,6 +1134,7 @@ services:
         condition: service_healthy
     networks:
       - trustedoss
+      - scan-build
     healthcheck:
       test:
         - "CMD-SHELL"
@@ -1216,6 +1167,131 @@ services:
           memory: 2G
 
   # ---------------------------------------------------------------------------
+  # Build worker - runs the build tools of in-process source scans (cdxgen and
+  # the package managers it starts) and govulncheck. Those tools run code of the
+  # scanned project, so this container is given nothing of the portal's: no
+  # shared environment, no volume of another service, and a network it shares
+  # with worker-scan alone. worker-scan sends it one source at a time and
+  # reads the SBOM back; every process and file of a build is gone before the
+  # next one starts.
+  #
+  # Keep it that way: do not add `<<: *backend-env`, the trustedoss network,
+  # `init: true` or a shared volume here. It checks what it can at start and
+  # does not run otherwise.
+  #
+  # Nothing waits for this service. Without it an in-process source scan fails
+  # and says so; scans of the default engine continue, without the
+  # reachability analysis of Go modules.
+  #
+  # One build at a time: `--scale worker-build=N` runs N at once.
+  # ---------------------------------------------------------------------------
+  worker-build:
+    image: ${IMAGE_REGISTRY:-ghcr.io/bomlens}/bomlens-portal-backend-worker:${IMAGE_TAG:-0.31.1}
+    restart: unless-stopped
+    logging: *logging
+    # exec keeps the server process 1, which it checks.
+    command:
+      - sh
+      - -c
+      - |
+        if [ ! -d integrations/build_worker ]; then
+          echo "worker-build: this image is of an older release than docker-compose.yml. Use the compose files and the IMAGE_TAG of one release." >&2
+          sleep 10
+          exit 1
+        fi
+        exec python -s -m integrations.build_worker.server
+    stop_grace_period: 60s
+    environment:
+      APP_ENV: ${APP_ENV:-prod}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # The path worker-scan uses, so an SBOM names the same files.
+      WORKSPACE_HOST_PATH: /workspace
+      WORKER_BUILD_JOB_SECONDS: ${WORKER_BUILD_JOB_SECONDS:-5400}
+      CDXGEN_FETCH_LICENSE: ${CDXGEN_FETCH_LICENSE:-}
+      GOVULNCHECK_MAX_OUTPUT_BYTES: ${GOVULNCHECK_MAX_OUTPUT_BYTES:-67108864}
+      GOVULNCHECK_TIMEOUT_SECONDS: ${GOVULNCHECK_TIMEOUT_SECONDS:-600}
+      # Private package-registry auth for source-scan dependency
+      # resolution (Maven / npm / pip). Empty by default: a public registry
+      # needs none of this. Each variable only has an effect once BOTH (a) the
+      # matching config file exists under the /etc/bomlens-portal/registry mount (see
+      # volumes below, driven by REGISTRY_CONFIG_HOST_PATH) and
+      # (b) integrations/_subprocess_env.py's cdxgen allowlist forwards the
+      # variable name into the cdxgen subprocess env - setting it here alone
+      # does not make cdxgen see it. MVN_ARGS is cdxgen's OWN mechanism for
+      # extra `mvn` arguments (verified in @cyclonedx/cdxgen's
+      # lib/cli/index.js and lib/helpers/utils.js: cdxgen splits MVN_ARGS on
+      # spaces and appends it to the `mvn` invocation, and its own console
+      # guidance for a discovered settings.xml is literally
+      # `MVN_ARGS='--settings <path>'`). There is no such thing as a
+      # `MAVEN_SETTINGS` environment variable - Maven itself only reads
+      # `~/.m2/settings.xml` or a `-s`/`--settings` CLI flag, so a settings.xml
+      # under the mount has no effect unless MVN_ARGS points `mvn` at it.
+      # NPM_CONFIG_USERCONFIG and PIP_CONFIG_FILE are npm's / pip's own
+      # documented environment variables for an alternate config file path,
+      # cdxgen does nothing special for these beyond inheriting the env when it
+      # shells out to `npm install` / `pip install`, so this is standard
+      # npm/pip behaviour, not a cdxgen feature. `.netrc` (generic HTTP/Git
+      # basic-auth, e.g. private Go-module VCS hosts) has no such pointer
+      # variable - every tool that honours it reads `$HOME/.netrc`
+      # unconditionally, so see the commented-out volume line below
+      # to actually put it there.
+      # Only on this service: no other one runs a package manager.
+      MVN_ARGS: ${MVN_ARGS:-}
+      NPM_CONFIG_USERCONFIG: ${NPM_CONFIG_USERCONFIG:-}
+      PIP_CONFIG_FILE: ${PIP_CONFIG_FILE:-}
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 4096
+    tmpfs:
+      - /tmp:exec,mode=1777,size=1g
+    volumes:
+      # A disk of its own for each container, emptied after every build.
+      - /workspace
+      - /home/trustedoss
+      # Private package-registry auth for source-scan dependency
+      # resolution. REGISTRY_CONFIG_HOST_PATH points at an operator-provided
+      # directory (default ./secrets/registry) holding whichever of
+      # settings.xml / .npmrc / pip.conf / .netrc it needs - cdxgen tolerates
+      # the rest being absent. Mounted read-only at a FIXED container path
+      # (never derived from project/user input - an arbitrary-file-read
+      # guard); an empty/absent host dir is harmless, same as the cosign
+      # mount above. settings.xml / .npmrc / pip.conf only take effect once
+      # you ALSO set MVN_ARGS / NPM_CONFIG_USERCONFIG / PIP_CONFIG_FILE above
+      # to point at the file under this mount - nothing reads
+      # /etc/bomlens-portal/registry on its own. Only here: no other
+      # service runs a package manager.
+      - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}:/etc/bomlens-portal/registry:ro
+      # The same directory at the path releases before 0.27.0 used, so an .env
+      # whose MVN_ARGS / NPM_CONFIG_USERCONFIG / PIP_CONFIG_FILE still name
+      # /etc/trusca/registry keeps working (worker-build logs a deprecation
+      # warning for each). A later release removes it.
+      - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}:/etc/trusca/registry:ro
+      # .netrc is the one file above with no pointer variable - every tool
+      # that honours it (git, go, curl-based fetchers) reads $HOME/.netrc
+      # unconditionally, and this image's HOME is /home/trustedoss, not
+      # /etc/bomlens-portal/registry. Uncomment ONLY if you created
+      # <REGISTRY_CONFIG_HOST_PATH>/.netrc: a bind mount whose host source is
+      # missing gets silently auto-created as an empty DIRECTORY at the
+      # container path (a well-known Docker bind-mount gotcha), which would
+      # shadow anything else expecting that path to be a file.
+      # - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}/.netrc:/home/trustedoss/.netrc:ro
+    networks:
+      - scan-build
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8090/v1/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    # Honoured by plain `docker-compose up`, unlike `deploy.resources`.
+    mem_limit: ${WORKER_BUILD_MEMORY_LIMIT:-4g}
+    # The same share of the host as worker-scan, which waits meanwhile.
+    cpus: "${WORKER_CPU_LIMIT:-4.0}"
+
+  # ---------------------------------------------------------------------------
   # Celery default-queue worker - notifications, audit export,
   # ticket webhooks, catalog-refresh beats, workspace/tarball retention
   # sweeps, the scan-schedule poll. Never forks a cdxgen/scancode/Trivy
@@ -1246,7 +1322,7 @@ services:
       # preserved SBOMs through the same toolchain), so it fills the same
       # caches and needs the same mount. Measured: 2.0 GB of Maven and npm in
       # its writable layer over 48 hours, against worker-scan's 2.3 GB.
-      - worker-default-cache:/home/trustedoss
+      - worker-default-home:/home/trustedoss
     depends_on:
       postgres:
         condition: service_healthy
@@ -1581,6 +1657,11 @@ networks:
     name: trustedoss-docker-api
     driver: bridge
     internal: true
+  # worker-scan and worker-build, and nothing else. Not `internal`: builds
+  # download their dependencies through it.
+  scan-build:
+    name: trustedoss-scan-build
+    driver: bridge
   # Where the engine's dependency-resolution containers reach the package
   # registries, and its image scans the image registries
   # (SCAN_BOMLENS_NETWORK). No service joins it, so compose does not
@@ -1623,8 +1704,11 @@ volumes:
   # Size is held by ``trustedoss.toolchain_cache_cleaner`` (beat, 6-hourly,
   # TOOLCHAIN_CACHE_MAX_BYTES). A deployment that would rather give the
   # caches their own disk can redirect these two to a bind mount.
-  worker-scan-cache:
-  worker-default-cache:
+  #
+  # Named worker-scan-cache and worker-default-cache before 0.31.2. Nothing
+  # reads those two any more; remove them once the upgrade is done.
+  worker-scan-home:
+  worker-default-home:
   # Uploaded security check documents (SECURITY_CHECK_STORAGE_PATH). Mounted
   # into the backend and worker-security-check only.
   security-checks-data:

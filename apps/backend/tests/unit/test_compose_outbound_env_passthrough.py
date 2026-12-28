@@ -75,7 +75,7 @@ HOOK_RUNS = (
 
 #: Process basics in the allowlist that the image or runtime sets, not the
 #: operator. Everything else in it is a trust or proxy setting.
-_PROCESS_BASICS = frozenset({"PATH", "HOME", "LANG", "LC_ALL", "TZ"})
+_PROCESS_BASICS = frozenset({"PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TZ"})
 
 CA_VARIABLES = frozenset(
     name
