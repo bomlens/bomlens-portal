@@ -1037,3 +1037,30 @@ def test_a_running_scans_registry_files_are_not_archived(
     with tarfile.open(target) as tf:
         files = {m.name.split("/", 2)[2] for m in tf.getmembers() if m.isfile()}
     assert files == set(kept)
+
+
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        ("0145 (head)\n", "0145"),
+        ("0144 (head)\n0145 (head)\n", ""),
+        ("", ""),
+    ],
+    ids=["one-line", "two-lines", "empty"],
+)
+def test_alembic_head_is_read_only_from_a_single_revision(
+    monkeypatch: pytest.MonkeyPatch, stdout: str, expected: str
+) -> None:
+    from tasks import backup as task_module
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@postgres:5432/db")
+    calls: list[list[str]] = []
+
+    def _run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(task_module.subprocess, "run", _run)
+
+    assert task_module._alembic_head() == expected
+    assert calls == [["alembic", "current"]]
