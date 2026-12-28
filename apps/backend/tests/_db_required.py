@@ -60,12 +60,25 @@ import pytest
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 
 REQUIRE_ENV = "BOMLENS_PORTAL_TESTS_REQUIRE_DB"
+APP_ROLE_ENV = "BOMLENS_PORTAL_TESTS_REQUIRE_APP_ROLE"
 _TRUE = frozenset({"1", "true", "yes", "on"})
 
 
 def database_is_required() -> bool:
     """Whether an unavailable database should fail the run rather than skip it."""
     return os.getenv(REQUIRE_ENV, "").strip().lower() in _TRUE
+
+
+def no_app_role(reason: str) -> None:
+    """A test needs the application's database role and it is not there.
+
+    CI creates the role with scripts/postgres-init.sh, as a first boot does,
+    and sets ``BOMLENS_PORTAL_TESTS_REQUIRE_APP_ROLE``: there this is a failure.
+    Without the flag, a single-role database skips.
+    """
+    if os.getenv(APP_ROLE_ENV, "").strip().lower() in _TRUE:
+        pytest.fail(f"{reason}\n({APP_ROLE_ENV} is set, so this is not a skip.)")
+    pytest.skip(reason)
 
 
 def _unavailable(reason: str) -> None:

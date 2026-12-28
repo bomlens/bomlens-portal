@@ -49,7 +49,7 @@ from models.service import Service, ServiceProject
 from services import deployment_record_retention as retention
 from services import finding_priority_store as store
 from services.finding_priority import PriorityInputs, compute_priority
-from tests._db_required import migrate_to_head
+from tests._db_required import migrate_to_head, no_app_role
 
 pytestmark = pytest.mark.integration
 
@@ -605,7 +605,7 @@ def test_the_application_role_may_not_update_a_record() -> None:
             ).scalars()
         )
     if not granted:
-        pytest.skip("the application role does not exist in this database")
+        no_app_role("the application role does not exist in this database")
     assert granted == {"SELECT", "INSERT", "DELETE"}
 
 
