@@ -1,23 +1,22 @@
 """Which routes an API key gets through, read from the source.
 
-A route is found by following names: from the functions that turn a bearer key
-into a key row, to every function in ``core`` and ``api`` that mentions one of
-those, and so on up to the route handlers. A new dependency that resolves a key
-is therefore found without anybody adding it to a list.
+A route is found by following names: from the functions that check a key's
+secret, to every function, method and class in ``core``, ``services`` and
+``api`` that mentions one of those, and so on up to the route handlers. A new
+dependency that resolves a key, or a handler that asks the service itself, is
+therefore found without anybody adding it to a list.
 """
 
 from __future__ import annotations
 
 import ast
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 _BACKEND = Path(__file__).resolve().parents[1]
-#: Every request path that accepts a key starts here.
-_ROOT = "get_current_api_key"
-#: Mentions a key without letting one in: the rate-limit bucket reads the
-#: prefix only.
-_NOT_A_GATE = frozenset({"authenticate_api_key"})
+#: Whatever accepts a key goes through one of these.
+_ROOTS = frozenset({"authenticate_api_key", "verify_api_key_plaintext"})
 
 
 def _mentions(node: ast.AST) -> set[str]:
@@ -30,23 +29,33 @@ def _mentions(node: ast.AST) -> set[str]:
     return names
 
 
-def _functions() -> dict[tuple[str, str], set[str]]:
-    """(module, top-level function) -> the names it mentions, decorators and
-    parameter defaults included."""
-    found: dict[tuple[str, str], set[str]] = {}
-    for folder in ("core", "api"):
-        for source in (_BACKEND / folder).rglob("*.py"):
-            module = ".".join(source.relative_to(_BACKEND).with_suffix("").parts)
-            for node in ast.parse(source.read_text(encoding="utf-8")).body:
-                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                    found[(module, node.name)] = _mentions(node) - _NOT_A_GATE
-    return found
+def _definitions(tree: ast.Module) -> Iterator[tuple[str, ast.AST]]:
+    """Top-level functions and classes, and the methods as ``Class.method``."""
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            yield node.name, node
+        elif isinstance(node, ast.ClassDef):
+            yield node.name, node
+            for method in node.body:
+                if isinstance(method, ast.FunctionDef | ast.AsyncFunctionDef):
+                    yield f"{node.name}.{method.name}", method
 
 
-def functions_that_admit_a_key() -> set[tuple[str, str]]:
-    functions = _functions()
+def _functions(backend: Path) -> dict[tuple[str, str], set[str]]:
+    """(module, function, class or method) -> the names it mentions, decorators
+    and parameter defaults included."""
+    return {
+        (".".join(source.relative_to(backend).with_suffix("").parts), name): _mentions(node)
+        for folder in ("core", "services", "api")
+        for source in (backend / folder).rglob("*.py")
+        for name, node in _definitions(ast.parse(source.read_text(encoding="utf-8")))
+    }
+
+
+def functions_that_admit_a_key(backend: Path = _BACKEND) -> set[tuple[str, str]]:
+    functions = _functions(backend)
     admitted: set[tuple[str, str]] = set()
-    names = {_ROOT}
+    names = set(_ROOTS)
     while True:
         new = {
             key for key, mentioned in functions.items() if key not in admitted and mentioned & names
@@ -54,7 +63,21 @@ def functions_that_admit_a_key() -> set[tuple[str, str]]:
         if not new:
             return admitted
         admitted |= new
-        names |= {name for _, name in new}
+        # A method is called by its last name; ``__init__`` and the like are
+        # everybody's, and their class is in the set already.
+        names |= {
+            last for _, name in new if not (last := name.rsplit(".", 1)[-1]).startswith("__")
+        }
+
+
+def admits_a_key(call: Callable[..., Any], admitted: set[tuple[str, str]]) -> bool:
+    """Whether a handler or dependency is one of ``admitted``: a function, one
+    made inside a function, a method, a class, or an instance that is called."""
+    named = call if hasattr(call, "__qualname__") else type(call)
+    parts = named.__qualname__.split(".")
+    # ``Class.method``, or what stands before ``<locals>``.
+    own = parts[: parts.index("<locals>")] if "<locals>" in parts else parts
+    return (named.__module__, ".".join(own)) in admitted
 
 
 def key_routes() -> dict[tuple[str, str], str]:
@@ -67,18 +90,17 @@ def key_routes() -> dict[tuple[str, str], str]:
 
     def looks_up_a_key(dependant: Any) -> bool:
         return any(
-            (sub.call.__module__, sub.call.__qualname__.split(".")[0]) in admitted
-            or looks_up_a_key(sub)
+            admits_a_key(sub.call, admitted) or looks_up_a_key(sub)
             for sub in dependant.dependencies
-            if hasattr(sub.call, "__qualname__")
         )
 
     routes: dict[tuple[str, str], str] = {}
     for route in app.routes:
         if not isinstance(route, APIRoute):
             continue
-        handler = route.endpoint
-        if (handler.__module__, handler.__name__) in admitted or looks_up_a_key(route.dependant):
+        if admits_a_key(route.endpoint, admitted) or looks_up_a_key(route.dependant):
             for method in route.methods - {"HEAD", "OPTIONS"}:
-                routes[(method, route.path)] = handler.__name__
+                routes[(method, route.path)] = getattr(
+                    route.endpoint, "__name__", type(route.endpoint).__name__
+                )
     return routes

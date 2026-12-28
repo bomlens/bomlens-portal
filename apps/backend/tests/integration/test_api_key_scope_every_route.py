@@ -32,11 +32,14 @@ from typing import Any
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import update
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from core.api_key_auth import synthesize_api_key_principal
 from core.authz import can_access_group, is_super_admin
+from core.security import create_access_token
 from models import APIKey, Membership, Project, SbomConformance, SecurityCheckRun, User
+from models.auth import Group
+from models.service import Service, ServiceProject
 from services.security_check_access import (
     effective_project_role,
     key_meets_baseline_conditions,
@@ -58,8 +61,9 @@ pytestmark = pytest.mark.integration
 _P = "/v1/projects/{project_id}"
 
 #: route -> (in scope, out of scope). The state each project is in makes the
-#: answer inside the scope one only a permitted caller gets: a scan is already
-#: running (409), or the body is not a valid one (415, 422).
+#: answer inside the scope one only a permitted caller gets: a record is stored
+#: (201), a scan is already running (409), or the body is not a valid one (415,
+#: 422).
 KEY_ROUTES: dict[tuple[str, str], tuple[int, int]] = {
     ("GET", "/v1/scans/{scan_id}"): (200, 403),
     ("GET", "/v1/scans/{scan_id}/provenance"): (200, 403),
@@ -68,7 +72,7 @@ KEY_ROUTES: dict[tuple[str, str], tuple[int, int]] = {
     ("GET", f"{_P}/gate-result/sarif"): (200, 404),
     ("GET", f"{_P}/scans/{{scan_id}}/conformance"): (200, 404),
     ("POST", "/v1/scans/{scan_id}/post-pr-comment"): (422, 404),
-    ("POST", f"{_P}/deployments"): (422, 404),
+    ("POST", f"{_P}/deployments"): (201, 404),
     ("POST", f"{_P}/gate-verdicts"): (422, 404),
     ("POST", f"{_P}/sbom-ingest"): (409, 403),
     ("POST", f"{_P}/scans"): (409, 403),
@@ -138,10 +142,25 @@ class _World:
     groups: dict[str, uuid.UUID]
     projects: dict[str, uuid.UUID]
     scans: dict[str, uuid.UUID]
+    #: project -> a service its own group owns, linked to it
+    services: dict[str, uuid.UUID]
     #: (scope, breadth) -> (key id, plaintext)
     keys: dict[tuple[str, str], tuple[uuid.UUID, str]]
     #: (scope, breadth, project) -> a run that key uploaded there
     runs: dict[tuple[str, str, str], uuid.UUID]
+
+
+async def _service(session: AsyncSession, owner: Any, project_id: uuid.UUID) -> uuid.UUID:
+    service = Service(
+        organization_id=owner.organization_id,
+        owner_group_id=owner.id,
+        name=f"svc-{uuid.uuid4().hex[:8]}",
+    )
+    session.add(service)
+    await session.flush()
+    session.add(ServiceProject(service_id=service.id, project_id=project_id))
+    await session.commit()
+    return service.id
 
 
 @pytest.fixture
@@ -158,6 +177,7 @@ async def world(db_factory: async_sessionmaker[Any]) -> _World:
         groups = {"parent": parent, "child": child, "elsewhere": elsewhere, "stranger": stranger}
         projects: dict[str, uuid.UUID] = {}
         scans: dict[str, uuid.UUID] = {}
+        services: dict[str, uuid.UUID] = {}
         for name, group in zip(PROJECTS, (parent, parent, child, elsewhere, stranger), strict=True):
             project = await make_project(session, team=group)
             done = await make_scan(session, project=project, kind="sbom", status="succeeded")
@@ -180,6 +200,7 @@ async def world(db_factory: async_sessionmaker[Any]) -> _World:
             await session.commit()
             await make_scan(session, project=project, status="queued")
             projects[name], scans[name] = project.id, done.id
+            services[name] = await _service(session, group, project.id)
 
     keys: dict[tuple[str, str], tuple[uuid.UUID, str]] = {}
     for scope in REACH:
@@ -218,6 +239,7 @@ async def world(db_factory: async_sessionmaker[Any]) -> _World:
         groups={name: group.id for name, group in groups.items()},
         projects=projects,
         scans=scans,
+        services=services,
         keys=keys,
         runs=runs,
     )
@@ -230,6 +252,14 @@ async def client() -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=app, raise_app_exceptions=False)
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
         yield ac
+
+
+def _deployment(service_id: uuid.UUID) -> dict[str, str]:
+    return {
+        "service_id": str(service_id),
+        "environment": "non_production",
+        "release_label": "v1",
+    }
 
 
 async def _call(
@@ -255,6 +285,8 @@ async def _call(
             extra["json"] = {"kind": "source"}
         elif path.endswith("post-pr-comment"):
             extra["json"] = {"repo_full_name": "acme/app", "pr_number": 1, "dry_run": False}
+        elif path.endswith("/deployments"):
+            extra["json"] = _deployment(world.services[project])
         else:
             extra["json"] = {}
     _, plaintext = world.keys[scope, breadth]
@@ -343,6 +375,49 @@ async def test_token_only_routes_answer_no_key(client: AsyncClient, world: _Worl
                 observed[cell] = status
                 expected[cell] = 401 if project in reach and label == "v1" else unresolved
     assert observed == expected
+
+
+async def test_a_service_of_a_group_above_takes_reports_from_that_groups_keys(
+    client: AsyncClient, world: _World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """The parent group owns the service and the child's project is linked to
+    it. A key of the child does not see the service, as a member of the child
+    does not; a key of the parent and an org key do."""
+    async with db_factory() as session:
+        parent = await session.get(Group, world.groups["parent"])
+        child = await session.get(Group, world.groups["child"])
+        service_id = await _service(session, parent, world.projects["child"])
+        member = await make_user(session)
+        await make_membership(session, user=member, team=child, role="developer")
+    tokens = {"member of the child": create_access_token(subject=str(member.id))}
+    for name, scope, group in (
+        ("team key of the child", "team", "child"),
+        ("project key", "project", "child"),
+        ("team key of the parent", "team", "parent"),
+        ("org key", "org", "parent"),
+    ):
+        _, tokens[name] = await issue_key(
+            db_factory,
+            issuer=world.issuer,
+            scope=scope,
+            team_id=world.groups[group],
+            project_id=world.projects["child"],
+        )
+    observed = {}
+    for name, token in tokens.items():
+        response = await client.post(
+            f"/v1/projects/{world.projects['child']}/deployments",
+            json=_deployment(service_id),
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        observed[name] = response.status_code
+    assert observed == {
+        "member of the child": 404,
+        "team key of the child": 404,
+        "project key": 404,
+        "team key of the parent": 201,
+        "org key": 201,
+    }
 
 
 async def _principal(db_factory: async_sessionmaker[Any], key_id: uuid.UUID) -> Any:

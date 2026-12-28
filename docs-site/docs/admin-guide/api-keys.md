@@ -69,6 +69,10 @@ The key inherits the role of the issuing user at request time, narrowed by its o
 
 A `team` or `project` key issued by a super-admin does not carry super-admin rights. Inside its scope, the team and its subgroups or the one project, a read-write key acts as a Team Admin and a read-only key as a viewer, whether or not the super-admin is a member of that team. Outside its scope it can do nothing. For a pipeline that works across teams, issue one key per team or project, or an `org` key.
 
+This follows what the issuer is at the time of the request. When someone becomes a super-admin, the `team` and `project` keys they issued before also act as a Team Admin (read-only: a viewer) inside their scope.
+
+A [deployment record](../reference/deployment-records-api.md) names a service, and a key sees the services a member of its team sees. For a service that a parent group owns, use a `team` key of that group or an `org` key; a key of a subgroup or of a project in it gets **404**.
+
 There is no finer-grained "effective role" or per-action allow-list in this release. Permission checks fall through to the same RBAC code path as a JWT-authenticated request.
 
 ### Permission breadth
