@@ -1941,8 +1941,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # Also after a passing run: a test that failed once and passed on the
+      # retry keeps the trace of the failed attempt, and only that shows what
+      # happened. test-results/ holds failed attempts only, so a clean run
+      # uploads nothing.
       - name: Upload Playwright traces / screenshots
-        if: failure()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: playwright-test-results-${{ matrix.shard }}
