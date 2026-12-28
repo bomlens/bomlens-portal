@@ -762,11 +762,11 @@ async def get_gate_result_sarif_endpoint(
     how code scanning learns that previously-reported alerts are gone, and a
     404 here would either fail the job or leave stale alerts standing forever.
 
-    With ``GATE_FIELD_REFLECTS_EXCEPTIONS`` on, findings the gate does not
-    count because of an approved exception are left out, and the run's
-    ``properties`` carry the gate's verdict and how many critical findings it
-    does not count for that reason. That can be more than the document lost:
-    a suppressed finding was never in it, but the gate counts it.
+    Where the gate does not count findings an approved exception released,
+    the document leaves them out too, and the run's ``properties`` carry the
+    gate's verdict and how many critical findings it does not count for that
+    reason. That can be more than the document lost: a suppressed finding was
+    never in it, but the gate counts it.
     """
     try:
         await _load_project_for_gate(session, project_id, actor)

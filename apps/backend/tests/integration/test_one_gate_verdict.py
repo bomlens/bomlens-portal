@@ -296,6 +296,48 @@ async def test_the_verdict_of_a_release_follows_its_exception(
     assert (await surfaces(client, s, s.older, current=False))["release"] == ("fail", 0)
 
 
+@pytest.mark.parametrize("surface", ["header", "release", "diff"])
+async def test_a_scan_finishing_mid_request_cannot_release_the_older_scan(
+    world, db_factory, client, monkeypatch, surface: str
+) -> None:
+    """As for the SARIF document and the comment: a new scan records a path
+    exception right after the request read which scan is current."""
+    from services import gate_checks, release_snapshot_service
+
+    monkeypatch.setenv(SWITCH, "true")
+    s = await scene(world, db_factory, excepted=False)
+    target = critical_of(s)
+    path = exception(world, days=10, check_type="sca", scope_kind="path_pattern", path_pattern="**")
+    fired: list[uuid.UUID | None] = []
+
+    async def then_a_new_scan(*args: Any, **kwargs: Any) -> uuid.UUID | None:
+        current = await latest_succeeded_scan_id(*args, **kwargs)
+        if not fired:
+            fired.append(current)
+            world.persist(world.scan(ref="main", created_at=T0 + timedelta(hours=2)))
+            world.set_finding(target, sla_started_at=datetime.now(tz=UTC))
+            record_exception(world, target, path)
+        return current
+
+    module = release_snapshot_service if surface == "release" else gate_checks
+    monkeypatch.setattr(module, "latest_succeeded_scan_id", then_a_new_scan)
+    base = f"/v1/projects/{s.project_id}"
+    if surface == "header":
+        gate = (await _json(client, s, f"{base}/governance"))["gate"]
+        said = (gate["scan_id"], gate["status"], gate["released_by_exception"])
+    elif surface == "release":
+        rows = (await _json(client, s, f"{base}/releases"))["items"]
+        (row,) = [r for r in rows if r["scan_id"] == str(s.current)]
+        said = (row["scan_id"], row["gate_status"], row["gate_released_by_exception"])
+    else:
+        # The base is judged first, with the scan that was current before.
+        ids = {"base": str(s.current), "target": str(s.older)}
+        gate = (await _json(client, s, f"{base}/diff", **ids))["summary"]["gate"]
+        said = (ids["base"], gate["base"], gate["base_released_by_exception"])
+    assert said == (str(s.current), "fail", 0)
+    assert fired == [s.current]
+
+
 async def test_the_batched_current_scans_are_the_single_ones(world, db_factory) -> None:
     from services.scan_resolution import current_scan_ids
 

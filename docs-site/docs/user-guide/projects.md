@@ -359,7 +359,7 @@ Every time a scan reaches a terminal `succeeded` status the portal records a **r
 | **Date** | When the scan completed. |
 | **Risk** | The risk score at snapshot time. |
 | **Severity** | Critical / High / Medium / Low counts at snapshot time. |
-| **Gate** | The build gate verdict at snapshot time. |
+| **Gate** | The build gate verdict on that scan, judged when you open the tab. |
 
 The gate of a release is judged when you open the tab, with the policies, triage and exceptions of that moment, not with those of the release date. When the operator turned on [exceptions in gate](../reference/gate-result-checks.md#same-verdict), the tab says so and shows beside the gate how many critical findings an exception released. The release comparison and the release you open do the same.
 

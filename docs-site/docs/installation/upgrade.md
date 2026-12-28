@@ -225,10 +225,10 @@ See [a deployment with one administrator](../reference/change-requests-api.md#on
 
 ## Upgrading to 0.32.0: one gate verdict on every screen {#one-gate-verdict}
 
-With `GATE_FIELD_REFLECTS_EXCEPTIONS` on, the project header, the Releases tab,
-the release comparison and the dashboard's list of blocked builds state the same
-verdict as the gate result: a critical finding that an approved exception
-released does not block. Before you turn it on, know that:
+With `GATE_FIELD_REFLECTS_EXCEPTIONS` on, the project header, the Releases tab
+and the release comparison state the same verdict as the gate result: a critical
+finding that an approved exception released does not block. Before you turn it
+on, know that:
 
 - **An older release can change from Blocked to Pass**, and back when its
   exception ends. A release's gate is not a record of the release date. It is

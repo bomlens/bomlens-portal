@@ -247,8 +247,8 @@ class GateResultResponse(BaseModel):
         exclude_if=lambda value: value is None,
         description=(
             "Critical findings ``gate`` and ``critical_cve_count`` leave out "
-            "because an approved exception released them. Present only while "
-            "``GATE_FIELD_REFLECTS_EXCEPTIONS`` is on."
+            "because an approved exception released them. Absent where "
+            "the deployment counts excepted findings."
         ),
     )
     excluded_component_count: int | None = Field(

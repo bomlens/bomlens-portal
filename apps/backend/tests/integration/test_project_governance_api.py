@@ -279,16 +279,18 @@ async def test_the_gate_matches_evaluate_gate(db_session: AsyncSession) -> None:
     scan = await make_scan(db_session, project=project, status="succeeded")
     await _critical_finding(db_session, scan_id=scan.id)
 
+    # Reading the band may end the session's transaction, which expires rows.
+    project_id, scan_id = project.id, scan.id
     band = await get_project_governance(
         db_session,
         project_id=project.id,
         actor=principal_for(user, team_ids=[project.team_id]),
     )
-    verdict = await evaluate_gate(db_session, project.id)
+    verdict = await evaluate_gate(db_session, project_id)
 
     assert band.gate.status == verdict.gate == "fail"
     assert band.gate.critical_cve_count == verdict.critical_cve_count == 1
-    assert band.gate.scan_id == verdict.scan_id == scan.id
+    assert band.gate.scan_id == verdict.scan_id == scan_id
 
 
 async def test_the_score_matches_the_overview_tab(db_session: AsyncSession) -> None:
@@ -306,8 +308,10 @@ async def test_the_score_matches_the_overview_tab(db_session: AsyncSession) -> N
     await _critical_finding(db_session, scan_id=scan.id, severity="high")
 
     actor = principal_for(user, team_ids=[project.team_id])
+    # Reading the band may end the session's transaction, which expires rows.
+    project_id = project.id
     band = await get_project_governance(db_session, project_id=project.id, actor=actor)
-    overview = await get_project_overview(db_session, project_id=project.id, actor=actor)
+    overview = await get_project_overview(db_session, project_id=project_id, actor=actor)
 
     assert band.risk_score == overview["risk_score"]
     assert band.risk_score > 0
@@ -383,13 +387,15 @@ async def test_a_failed_scan_does_not_become_the_current_snapshot(
         db_session, project=project, status="failed", created_at=now - timedelta(hours=1)
     )
 
+    # Reading the band may end the session's transaction, which expires rows.
+    succeeded_id = succeeded.id
     band = await get_project_governance(
         db_session,
         project_id=project.id,
         actor=principal_for(user, team_ids=[project.team_id]),
     )
 
-    assert band.gate.scan_id == succeeded.id
+    assert band.gate.scan_id == succeeded_id
     assert band.gate.status == "fail"
     assert band.scanned is True
 
@@ -414,8 +420,10 @@ async def test_the_score_matches_the_tab_when_the_licence_axis_decides_it(
         await _unlicensed_component(db_session, scan_id=scan.id)
 
     actor = principal_for(user, team_ids=[project.team_id])
+    # Reading the band may end the session's transaction, which expires rows.
+    project_id = project.id
     band = await get_project_governance(db_session, project_id=project.id, actor=actor)
-    overview = await get_project_overview(db_session, project_id=project.id, actor=actor)
+    overview = await get_project_overview(db_session, project_id=project_id, actor=actor)
 
     assert overview["severity_distribution"]["critical"] == 0
     assert overview["license_distribution"]["unknown"] == 2
@@ -451,19 +459,21 @@ async def test_every_number_anchors_on_the_newest_succeeded_scan(
     )
     await _critical_finding(db_session, scan_id=newer.id)
 
+    # Reading the band may end the session's transaction, which expires rows.
+    older_id, newer_id = older.id, newer.id
     band = await get_project_governance(
         db_session,
         project_id=project.id,
         actor=principal_for(user, team_ids=[project.team_id]),
     )
 
-    assert band.gate.scan_id == newer.id
+    assert band.gate.scan_id == newer_id
     assert band.gate.critical_cve_count == 1, "the gate read the older scan"
     # The older scan's overdue KEV must not be counted: it is not the current
     # posture, and counting every historical snapshot would inflate the tile.
     assert band.kev_sla.overdue == 0
     # The trend carries both, oldest first, with each scan's own count.
-    assert [point.scan_id for point in band.trend] == [older.id, newer.id]
+    assert [point.scan_id for point in band.trend] == [older_id, newer_id]
     assert [point.critical for point in band.trend] == [4, 1]
 
 

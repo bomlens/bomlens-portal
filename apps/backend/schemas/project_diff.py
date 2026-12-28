@@ -109,8 +109,8 @@ class DiffGateDelta(BaseModel):
         exclude_if=lambda value: value is None,
         description=(
             "Base: critical findings the verdict leaves out because an approved "
-            "exception released them. Present only while "
-            "``GATE_FIELD_REFLECTS_EXCEPTIONS`` is on."
+            "exception released them. Absent where the "
+            "deployment counts excepted findings."
         ),
     )
     target_released_by_exception: int | None = Field(
@@ -119,8 +119,8 @@ class DiffGateDelta(BaseModel):
         exclude_if=lambda value: value is None,
         description=(
             "Target: critical findings the verdict leaves out because an approved "
-            "exception released them. Present only while "
-            "``GATE_FIELD_REFLECTS_EXCEPTIONS`` is on."
+            "exception released them. Absent where the "
+            "deployment counts excepted findings."
         ),
     )
 

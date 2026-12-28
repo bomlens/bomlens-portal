@@ -359,7 +359,7 @@ CVE — Common Vulnerabilities and Exposures, EPSS — Exploit Prediction Scorin
 | **날짜** | 스캔이 끝난 시각. |
 | **리스크** | 스냅샷 시점의 리스크 점수. |
 | **심각도** | 스냅샷 시점의 Critical / High / Medium / Low 건수. |
-| **게이트** | 스냅샷 시점의 빌드 게이트 판정. |
+| **게이트** | 탭을 여는 시점에 판정한 그 스캔의 빌드 게이트 결과. |
 
 릴리스의 게이트는 릴리스 당시가 아니라 탭을 여는 시점의 정책, 분류, 예외로 판정합니다. 운영자가 [gate의 예외 반영](../reference/gate-result-checks.md#same-verdict)을 켜면 탭이 그 사실을 알리고, 예외로 풀린 critical 결과의 수를 게이트 옆에 보여 줍니다. 릴리스 비교와 지난 릴리스를 연 화면도 같습니다.
 

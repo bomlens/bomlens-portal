@@ -26,9 +26,8 @@ class GateBlockedProject(BaseModel):
     critical_cve_count: int = Field(
         ge=0,
         description=(
-            "Open critical findings, without those an approved exception "
-            "released while ``GATE_FIELD_REFLECTS_EXCEPTIONS`` is on. Zero "
-            "when something else blocks."
+            "Open critical findings the gate counts. Zero when something else "
+            "blocks."
         ),
     )
     forbidden_license_count: int = Field(

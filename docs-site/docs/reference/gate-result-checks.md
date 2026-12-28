@@ -287,11 +287,12 @@ The dashboard's list of blocked builds and the project list filtered by
 blocker was released is no longer listed. With the setting off, the fields for
 the released number are absent and every place counts excepted findings.
 
-A verdict is never stored. The verdict of an older release is computed when you
-open it, with the policies, triage and exceptions of that moment, and not with
-those of the release date. It can therefore change without a new scan: a release
-that shows as passing because of an exception shows as blocked again after the
-exception ends.
+The verdicts in this table are never stored (a verdict recorded for a commit
+with [`POST gate-verdicts`](gate-verdicts-api.md) is). The verdict of an older
+release is computed when you open it, with the policies, triage and exceptions
+of that moment, and not with those of the release date. It can therefore change
+without a new scan: a release that shows as passing because of an exception
+shows as blocked again after the exception ends.
 
 ## Pinning a scan {#pinning}
 
@@ -327,20 +328,22 @@ the project's **Overview** tab does for a release you open. Any succeeded scan
 of the project can then be given as `scan_id` or `release`, and the answer has
 two more fields:
 
-- `view` is `snapshot`. Such an answer is for reading, not for a build.
+- `view` is `snapshot`. Such an answer is for reading: do not decide a build
+  with an answer that has `view`.
 - `current` is `true` when the scan is the project's current result or that of
   the `ref` in the request, otherwise `false`.
 
-It has no effect for an API key, whatever the key's scope: an older scan stays a
-422, and the two fields are absent, so a build cannot pass on an older scan by
-sending it. The project's 404 comes before every 422, as in the table below. A
-value other than `snapshot` is a 422. With `GATE_CHECKS_ENABLED` off the
-parameter is ignored.
+Use an API key in CI. The parameter has no effect for an API key, whatever the
+key's scope: an older scan stays a 422, and the two fields are absent, so a
+build cannot pass on an older scan by sending it. The project's 404 comes
+before every 422, as in the table below. A value other than `snapshot` is a
+422. With `GATE_CHECKS_ENABLED` off the parameter is ignored.
 
 The [SARIF document](../ci-integration/github-actions.md#sarif-exceptions) of an
 older scan is answered with 200, with or without `view`, because uploading a
 document does not judge a build. With `GATE_FIELD_REFLECTS_EXCEPTIONS` on, it
-names its scan and says whether that is the current result.
+names its scan and says whether that is the current result. Its
+`properties.gate` is there to read, not to decide a build with.
 
 ## Errors {#errors}
 

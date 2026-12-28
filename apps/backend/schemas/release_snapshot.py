@@ -120,8 +120,8 @@ class ReleaseSnapshot(BaseModel):
         exclude_if=lambda value: value is None,
         description=(
             "Critical findings the verdict leaves out because an approved exception "
-            "released them. Present only while ``GATE_FIELD_REFLECTS_EXCEPTIONS`` "
-            "is on."
+            "released them. Absent where the deployment counts excepted "
+            "findings."
         ),
     )
     component_count: int = Field(
