@@ -15,7 +15,7 @@
     "hint_severity": "Select to filter",
     "hint_license": "Select to filter",
     "no_findings": "No findings",
-    "box_source": "Source: the latest successful scan of each project you can see."
+    "box_source": "Source: the current scan of each project you can see."
   },
   "recent_scans": {
     "heading": "Recent scans",
@@ -89,7 +89,7 @@
       "critical": "Open critical",
       "kev": "Open KEV"
     },
-    "box_source": "Source: the latest successful scan of each project you can see, day by day."
+    "box_source": "Source: the current scan of each project you can see, day by day."
   },
   "portfolio": {
     "heading": "Portfolio by team",
@@ -103,7 +103,7 @@
     "team_truncated": "Showing the worst {{shown}} of {{total}}.",
     "truncated": "Showing {{shown}} of {{total}} projects, worst first (teams shown: {{shownTeams}} of {{teams}}). Open the project list for the rest.",
     "never_scanned_hint": "No scan has ever succeeded for this project, so there is nothing measured to show.",
-    "box_source": "Source: the latest successful scan of each project you can see.",
+    "box_source": "Source: the current scan of each project you can see.",
     "box_limit": "Archived projects are left out. With many teams or projects only the worst are shown, and a note says so."
   },
   "onboarding": {

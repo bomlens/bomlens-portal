@@ -9,9 +9,9 @@ the chart:
   day, attributed to the day a scan finished. A day with no scan has zero flow
   because nothing was observed, not because nothing changed.
 * ``critical_open`` / ``kev_open`` are **levels** — the portfolio's standing
-  exposure on that day, carried forward from each project's most recent
-  succeeded scan on or before it. A day with no scan repeats the previous
-  level rather than dropping to zero.
+  exposure on that day, read from the scan that was each project's current
+  one. A day with no scan repeats the previous level rather than dropping to
+  zero.
 
 ``scan_count`` is what lets the UI tell those two apart honestly: it says
 whether the level on that day was measured or inherited.
@@ -74,7 +74,9 @@ class TrendPoint(BaseModel):
         ge=0,
         description=(
             "Open critical findings across every accessible project, counted "
-            "from each project's latest succeeded scan on or before this day."
+            "from the scan that was each project's current one at the end of this "
+            "day: the latest succeeded scan of its default branch, or of any "
+            "branch until that one has a scan."
         ),
     )
     kev_open: int = Field(

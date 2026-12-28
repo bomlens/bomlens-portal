@@ -113,12 +113,14 @@ async def test_every_current_state_reader_skips_an_older_commits_pin(
     db_session: AsyncSession, later: str
 ) -> None:
     from models import Project, ScanArtifact
-    from services.dashboard_service import _latest_succeeded_scan_ids
     from services.dashboard_trends_service import _anchor_scan_stmt, _window_scan_rows
     from services.project_governance_service import _recent_succeeded_scans
-    from services.project_list_enrichment import _latest_succeeded_scan_id_map
     from services.sbom_signature import KIND_SIGNATURE, signed_scan_stmt
-    from services.scan_resolution import latest_succeeded_scan_id, latest_succeeded_scan_select
+    from services.scan_resolution import (
+        current_scans,
+        latest_succeeded_scan_id,
+        latest_succeeded_scan_select,
+    )
     from services.security_check_self_scan import _latest_succeeded_scan_ids as self_scan_ids
 
     project_id, b_id, late_id = await _seed(db_session, later)
@@ -131,11 +133,8 @@ async def test_every_current_state_reader_skips_an_older_commits_pin(
     # Inventory, search.
     rows = await db_session.execute(latest_succeeded_scan_select(Project.id == project_id))
     assert [tuple(r) for r in rows] == [(project_id, expected)]
-    # Project list risk badge, portfolio dashboard.
-    assert await _latest_succeeded_scan_id_map(db_session, project_ids=[project_id]) == {
-        project_id: expected
-    }
-    assert await _latest_succeeded_scan_ids(db_session, project_ids=[project_id]) == [expected]
+    # The gate over many projects, the dashboard, the project list.
+    assert await current_scans(db_session, [project_id]) == {project_id: expected}
     # SBOM signature, with both scans signed.
     db_session.add_all(
         ScanArtifact(scan_id=scan_id, kind=KIND_SIGNATURE, storage_path="unread")
@@ -319,13 +318,12 @@ async def test_rematch_picks_the_current_result_not_an_older_pin(
 #: the current result call it once per query; readers of history, of an
 #: explicit release label or scan id, or of the latest scan that observed a
 #: component (the drawer, superseded scans included) call it zero times on
-#: purpose. ``tasks/scan_retention.py`` calls it to let the keep-last sweep
-#: retire older-commit pins.
+#: purpose, and so do the modules that take the scans from ``current_scans``.
+#: ``tasks/scan_retention.py`` calls it to let the keep-last sweep retire
+#: older-commit pins.
 CALL_SITES = {
     "services/baseline_scan.py": 1,
     "services/scan_resolution.py": 3,
-    "services/project_list_enrichment.py": 1,
-    "services/dashboard_service.py": 1,
     "services/dashboard_trends_service.py": 4,
     "services/project_governance_service.py": 1,
     "services/security_check_self_scan.py": 1,
@@ -342,6 +340,8 @@ CALL_SITES = {
     "services/release_snapshot_service.py": 0,
     "api/v1/_snapshot_anchor.py": 0,
     "services/action_queue_service.py": 0,
+    "services/dashboard_service.py": 0,
+    "services/project_list_enrichment.py": 0,
     "services/security_check_baseline_source.py": 0,
 }
 

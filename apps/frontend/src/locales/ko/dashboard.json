@@ -15,7 +15,7 @@
     "hint_severity": "눌러서 거르기",
     "hint_license": "눌러서 거르기",
     "no_findings": "발견 없음",
-    "box_source": "출처: 볼 수 있는 프로젝트마다 최신 성공 스캔입니다."
+    "box_source": "출처: 볼 수 있는 프로젝트마다 현재 스캔입니다."
   },
   "recent_scans": {
     "heading": "최근 스캔",
@@ -89,7 +89,7 @@
       "critical": "미해결 치명",
       "kev": "미해결 KEV"
     },
-    "box_source": "출처: 볼 수 있는 프로젝트마다 그날의 최신 성공 스캔입니다."
+    "box_source": "출처: 볼 수 있는 프로젝트마다 그날의 현재 스캔입니다."
   },
   "portfolio": {
     "heading": "팀별 포트폴리오",
@@ -103,7 +103,7 @@
     "team_truncated": "{{total}}개 중 위험이 큰 {{shown}}개를 표시합니다.",
     "truncated": "팀 {{teams}}개 중 {{shownTeams}}개, 프로젝트 {{total}}개 중 {{shown}}개를 위험이 큰 순서로 표시합니다. 나머지는 프로젝트 목록에서 확인하세요.",
     "never_scanned_hint": "이 프로젝트는 성공한 스캔이 없어 아직 측정된 값이 없습니다.",
-    "box_source": "출처: 볼 수 있는 프로젝트마다 최신 성공 스캔입니다.",
+    "box_source": "출처: 볼 수 있는 프로젝트마다 현재 스캔입니다.",
     "box_limit": "보관된 프로젝트는 뺍니다. 팀이나 프로젝트가 많으면 위험이 큰 것만 보여 주고, 그렇게 했다고 적습니다."
   },
   "onboarding": {

@@ -37,7 +37,7 @@ class PortfolioProject(BaseModel):
     )
     last_scan_at: datetime.datetime | None = Field(
         default=None,
-        description="When the latest succeeded scan started. Null when never scanned.",
+        description="When the current scan started. Null when never scanned.",
     )
 
 

@@ -60,7 +60,7 @@ class ScanStatusCounts(BaseModel):
 
 
 class VulnerabilitySeverityCounts(BaseModel):
-    """Component findings by worst severity, over each project's latest succeeded scan.
+    """Component findings by worst severity, over each project's current scan.
 
     A finding's persisted severity of ``unknown`` is folded into ``info``.
     """
@@ -73,7 +73,7 @@ class VulnerabilitySeverityCounts(BaseModel):
 
 
 class LicenseCategoryCounts(BaseModel):
-    """Component license verdicts over each project's latest succeeded scan.
+    """Component license verdicts over each project's current scan.
 
     ``prohibited`` is the UI label for the persisted ``forbidden`` category;
     ``permissive`` is the UI label for ``allowed``. ``conditional`` and
@@ -95,7 +95,7 @@ class ProjectSeverityCounts(BaseModel):
     ``/projects?severity=...``, so a project-shaped count is what makes the
     click land on the set the segment just described.
 
-    A project whose latest succeeded scan carries no finding at all is in
+    A project whose current scan carries no finding at all is in
     ``none``; a project with no succeeded scan is in no bucket, because we know
     nothing about it rather than knowing it is clean.
     """

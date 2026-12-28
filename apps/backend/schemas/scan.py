@@ -649,7 +649,7 @@ class LicenseCategorySummary(BaseModel):
     Mirrors :class:`SeveritySummary` but indexed by license category instead
     of CVE severity. Counts are the number of *components* (component_versions)
     whose worst license-category rank lands in each bucket, over the project's
-    latest **succeeded** scan. Buckets follow the dashboard's rank ordering:
+    current scan. Buckets follow the dashboard's rank ordering:
     ``forbidden`` (worst) → ``conditional`` → ``allowed`` → ``unknown``. The
     Projects-page "License classification" card collapses each project's
     counts to its worst non-zero bucket; the segment-click filter narrows the
@@ -669,9 +669,8 @@ class SeveritySummary(BaseModel):
 
     Counts are the number of *components* (component_versions) landing in each
     severity bucket — the worst CVE finding per component — within the project's
-    latest **succeeded** scan (resolved via
-    ``services.scan_resolution.latest_succeeded_scan_id``, the same anchor the
-    overview / build-gate use). Only the four risk-bearing buckets are surfaced
+    current scan (``services.scan_resolution.current_scans``, the one the
+    overview and the build gate read). Only the four risk-bearing buckets are surfaced
     (``info`` / ``none`` are not actionable on a list-row indicator). A project
     with a succeeded scan but no CVE findings yields all-zero counts; a project
     that has never succeeded a scan surfaces ``severity_summary = null`` instead
@@ -802,8 +801,8 @@ class ProjectPublic(BaseModel):
     severity_summary: SeveritySummary | None = Field(
         default=None,
         description=(
-            "Vulnerability-severity component counts from the project's latest "
-            "*succeeded* scan (the same anchor the overview / build-gate use). "
+            "Vulnerability-severity component counts from the project's current "
+            "scan (the one the overview and the build gate read). "
             "`null` when the project has no succeeded scan. Drives the per-row "
             "risk indicator. Note this can be non-null even when "
             "`latest_scan_status` is 'failed' — the last *attempt* failed but an "
@@ -813,8 +812,8 @@ class ProjectPublic(BaseModel):
     license_category_summary: LicenseCategorySummary | None = Field(
         default=None,
         description=(
-            "License-category component counts from the project's latest "
-            "*succeeded* scan (same anchor as severity_summary). `null` when "
+            "License-category component counts from the project's current "
+            "scan (the same scan as severity_summary). `null` when "
             "the project has no succeeded scan. Drives the Projects-page "
             "by-project license distribution card + segment-click filter; the "
             "FE collapses each project's counts to its worst non-zero bucket. "
