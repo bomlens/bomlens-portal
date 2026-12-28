@@ -88,6 +88,18 @@ describe("ProjectHeaderMeta", () => {
     expect(meta.innerHTML).not.toMatch(/bg-(status|risk|destructive)/);
   });
 
+  it("says how many criticals an exception released beside the verdict", async () => {
+    apiGet.mockResolvedValue({
+      data: band({
+        gate: { ...NEVER_RAN, status: "pass", scan_id: "s-1", released_by_exception: 1 },
+      }),
+    });
+    renderWith(<ProjectHeaderMeta projectId="p-1" />);
+    expect(await screen.findByTestId("project-header-gate-released")).toHaveTextContent(
+      "1 critical CVE released by an exception",
+    );
+  });
+
   it("marks a blocked gate with the word in the danger colour, not a red panel", async () => {
     apiGet.mockResolvedValue({
       data: band({ gate: { ...NEVER_RAN, status: "fail", scan_id: "s-1" } }),

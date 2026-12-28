@@ -56,10 +56,20 @@ export interface DiffValuePair<T> {
   target: T;
 }
 
+/**
+ * The gate of both snapshots, computed when the comparison is read. The counts
+ * are the critical findings an approved exception released; absent while
+ * `GATE_FIELD_REFLECTS_EXCEPTIONS` is off.
+ */
+export interface DiffGate extends DiffValuePair<DiffGateStatus | null> {
+  base_released_by_exception?: number;
+  target_released_by_exception?: number;
+}
+
 export interface DiffSummary {
   risk_score: DiffValuePair<number | null>;
   severity: Record<DiffSeverityBucket, DiffValuePair<number>>;
-  gate: DiffValuePair<DiffGateStatus | null>;
+  gate: DiffGate;
   component_count: DiffValuePair<number>;
 }
 

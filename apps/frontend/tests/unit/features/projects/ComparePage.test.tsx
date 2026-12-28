@@ -244,6 +244,29 @@ describe("ComparePage", () => {
     vi.useRealTimers();
   });
 
+  it("shows what exceptions released on each side, only when the portal says so", async () => {
+    const applied = diff();
+    applied.summary.gate = {
+      base: "fail",
+      target: "pass",
+      base_released_by_exception: 0,
+      target_released_by_exception: 1,
+    };
+    mockedDiff.mockResolvedValue(applied);
+    const view = renderCompare(COMPARE_PATH);
+    expect(await screen.findByTestId("compare-gate-released-target")).toHaveTextContent(
+      "1 critical CVE released by an exception",
+    );
+    expect(screen.queryByTestId("compare-gate-released-base")).not.toBeInTheDocument();
+    expect(screen.getByTestId("compare-summary")).toHaveTextContent(/today's policies/);
+    view.unmount();
+
+    mockedDiff.mockResolvedValue(diff());
+    renderCompare(COMPARE_PATH);
+    expect(await screen.findByTestId("compare-summary")).not.toHaveTextContent(/today's policies/);
+    expect(screen.queryByTestId("compare-gate-released-target")).not.toBeInTheDocument();
+  });
+
   it("renders the summary delta strip (risk / severity / gate / components)", async () => {
     mockedDiff.mockResolvedValue(diff());
     renderCompare(COMPARE_PATH);

@@ -1680,6 +1680,9 @@
       "render_failed": "Could not render the dependency graph."
     }
   },
+  "gate_released": "{{count}} critical CVE released by an exception",
+  "gate_released_other": "{{count}} critical CVEs released by an exception",
+  "gate_basis": "The gate is judged with today's policies and exceptions, not those of the release date.",
   "governance": {
     "risk": "Risk score",
     "gate": "Build gate",
