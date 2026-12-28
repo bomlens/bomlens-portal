@@ -14,7 +14,7 @@ before it has been proven installable from the exact images users will pull.**
 
 ## The gate at a glance
 
-The workflow first runs two checks, `tag-signature` and `release-refs`, in parallel; `build` waits for both. After that it runs these jobs, each depending on the ones before it. `image-scan-release` scans the pushed images and `release-gate` waits for it as well as for `release`:
+The workflow first runs two checks, `tag-signature` and `release-refs`, in parallel; `build` waits for both. After that it runs these jobs, each depending on the ones before it. `image-scan-release` scans the pushed images, `offline-install` installs them without a network, and `release-gate` waits for both as well as for `release`:
 
 1. **`build`**: builds each image (`bomlens-portal-backend`, `bomlens-portal-backend-worker`,
    `bomlens-portal-frontend`) on native amd64 + arm64 runners and pushes them to GitHub
@@ -30,7 +30,12 @@ The workflow first runs two checks, `tag-signature` and `release-refs`, in paral
    and attaches the generated Python SDK packages. The images carry a build
    provenance attestation (see [Release verification](../ci-integration/release-verification.md)).
    An SCA product ships its own SBOM.
-4. **`release-gate`** — pulls the freshly published `X.Y.Z` images, boots the
+4. **`offline-install`**: runs after `release`, next to `image-scan-release`.
+   It builds a bundle with the tag's `scripts/bundle-offline.sh`, cuts Docker off
+   the network and runs `scripts/install.sh --offline` from the bundle. It is the
+   same check the weekly install UAT runs
+   (`.github/workflows/offline-install.yml`) and takes about 7 to 15 minutes.
+5. **`release-gate`**: pulls the freshly published `X.Y.Z` images, boots the
    **production** `docker-compose.yml` (with the small
    [`docker-compose.smoke.yml`](https://github.com/bomlens/bomlens-portal/blob/main/docker-compose.smoke.yml)
    overlay that publishes the backend + frontend ports so the smoke can run
@@ -41,10 +46,10 @@ The workflow first runs two checks, `tag-signature` and `release-refs`, in paral
    [The static demo](#the-static-demo)).
 
 ```
-build ──▶ merge ──▶ release (draft) ──▶ release-gate ──▶ reveal (draft=false)
- push       tag        GitHub Release      pull + boot        public + latest
- by         version    stays hidden        published images   only if smoke
- digest     tags                           + first-scan smoke passed
+build ──▶ merge ──▶ release (draft) ──▶ offline-install ──▶ release-gate ──▶ reveal (draft=false)
+ push       tag        GitHub Release                          pull + boot        public + latest
+ by         version    stays hidden                            published images   only if smoke
+ digest     tags                                               + first-scan smoke passed
 ```
 
 :::note The `latest` tag on the old `trusca-*` packages
@@ -68,8 +73,9 @@ until that proof succeeds.
 
 ## Failure semantics
 
-If any `release-gate` step fails, the reveal step is skipped (it has no
-`if: always()` guard, so it only runs on the success path). The result is:
+If `offline-install` or `image-scan-release` fails, `release-gate` does not run.
+If a `release-gate` step fails, the reveal step is skipped (it has no
+`if: always()` guard, so it only runs on the success path). Either way:
 
 - **The image tags stay published and pullable.** `X.Y.Z` and `X.Y` were pushed
   in the `merge` stage and are not rolled back. An operator can still pull them,
@@ -78,11 +84,19 @@ If any `release-gate` step fails, the reveal step is skipped (it has no
   is not marked `latest`, and does not notify watchers. Nothing announces a
   release whose images failed to boot.
 
-To recover, fix the underlying problem and re-run the workflow for the same tag
-(or dispatch it manually with the `tag` input). The `release` job is idempotent:
-it leaves an existing draft untouched, and `release-gate` re-pulls the same
-published images and re-runs the smoke. Only when the smoke passes does the
-draft flip to public.
+Re-run the same tag only for a temporary fault of a registry or a runner: use
+**Re-run failed jobs**. The `release` job is idempotent: it leaves an existing
+draft untouched, and `release-gate` re-pulls the same published images and
+re-runs the smoke. Only when the smoke passes does the draft flip to public.
+
+If the cause is in a file of the tag (`scripts/bundle-offline.sh`,
+`scripts/install.sh`, a compose file or the workflow itself), a re-run reads the
+same file again. Fix it and release a new patch version.
+
+To dispatch the workflow by hand, run it on the tag:
+`gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z`. A run on a branch
+stops at its first step, because `build` would publish that branch's code under
+the tag's version.
 
 :::note Manual reveal
 If you have independently verified a release whose gate is failing for an

@@ -30,6 +30,8 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 #: moved tag reaches users.
 WORKFLOWS = (
     ".github/workflows/release.yml",
+    # A release calls this one before it is revealed.
+    ".github/workflows/offline-install.yml",
     # A release calls these two: the static demo is built, attached to the
     # release and published with the documentation site.
     ".github/workflows/demo-bundle.yml",
