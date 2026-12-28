@@ -30,6 +30,7 @@ import structlog
 from core.config import notification_http_timeout_seconds, slack_webhook_url
 
 from . import NotificationDeliveryError, NotificationDisabled, NotificationError
+from .webhook_errors import network_failure_code, odd_status, rejection_code
 
 log = structlog.get_logger("notifications.slack")
 
@@ -48,7 +49,7 @@ async def send_slack(
     text: str,
     blocks: list[dict[str, Any]] | None = None,
     webhook_url: str | None = None,
-) -> None:
+) -> int | None:
     """POST a Slack incoming-webhook payload.
 
     Args:
@@ -58,6 +59,9 @@ async def send_slack(
         blocks: Optional Slack Block Kit payload.
         webhook_url: Override for the env-derived URL. The dispatcher passes
             the per-recipient URL when teams have their own integrations.
+
+    Returns the reply number when it is not a 2xx, 4xx or 5xx (still treated as
+    sent), otherwise ``None``.
 
     Raises:
         NotificationDisabled: webhook URL unset.
@@ -89,7 +93,8 @@ async def send_slack(
             error=str(exc)[:200],
         )
         raise NotificationDeliveryError(
-            f"Slack webhook network failure: {type(exc).__name__}"
+            f"Slack webhook network failure: {type(exc).__name__}",
+            code=network_failure_code(exc),
         ) from exc
 
     if 500 <= response.status_code < 600:
@@ -100,6 +105,8 @@ async def send_slack(
         )
         raise NotificationDeliveryError(
             f"Slack webhook {response.status_code}",
+            code="http_5xx",
+            status=response.status_code,
         )
 
     if 400 <= response.status_code < 500:
@@ -113,10 +120,13 @@ async def send_slack(
             body=response.text[:200],
         )
         raise NotificationError(
-            f"Slack webhook rejected payload: {response.status_code}"
+            f"Slack webhook rejected payload: {response.status_code}",
+            code=rejection_code(response.status_code),
+            status=response.status_code,
         )
 
     log.info("slack_send_ok", host=safe_host, status=response.status_code)
+    return odd_status(response.status_code)
 
 
 __all__ = ["send_slack"]

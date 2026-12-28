@@ -183,6 +183,12 @@ const ADMIN_ROUTES: RouteEntry[] = [
     adminOnly: true,
   },
   {
+    to: "/admin/notifications",
+    labelKey: "common:nav.admin.notifications",
+    icon: NAV_ICON["/admin/notifications"],
+    adminOnly: true,
+  },
+  {
     to: "/admin/connections",
     labelKey: "common:nav.admin.connections",
     icon: NAV_ICON["/admin/connections"],

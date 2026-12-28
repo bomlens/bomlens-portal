@@ -217,6 +217,7 @@ sent only while the findings workflow is on
 ## Troubleshooting
 
 - **Bell badge never updates** — the tab may be hidden behind another window. Bring it to the foreground; the immediate poll on focus refreshes the count.
+- **To see why a message did not go out**: a super admin can open [Notification delivery](../admin-guide/notification-delivery.md), which lists each channel's result.
 - **Email never arrives.** The portal does not email a person's own notifications. Besides the password reset message, mail goes only to addresses an administrator added with a routing rule. Setting up SMTP does not change that.
 - **Slack message never arrives** — confirm the operator has set `SLACK_WEBHOOK_URL` and that the channel still exists. Slack returns 404 silently when a webhook is revoked.
 

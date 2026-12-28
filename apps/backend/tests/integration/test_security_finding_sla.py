@@ -1215,7 +1215,14 @@ def _bulk_findings(project_id: uuid.UUID, count: int) -> list[dict[str, Any]]:
 
 
 def _rows_read(node: dict[str, Any]) -> float:
-    """The most rows any one node of the plan went through, over its loops."""
+    """The most rows any one node of the plan went through, over its loops.
+
+    Reads of ``finding_exceptions`` do not count. Each finding looks its
+    exception up by id, and with the few exceptions other tests leave behind
+    the planner reads that small table whole instead of using its index.
+    """
+    if node.get("Relation Name") == "finding_exceptions":
+        return 0.0
     own = (
         node.get("Actual Rows", 0)
         + node.get("Rows Removed by Join Filter", 0)

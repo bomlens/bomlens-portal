@@ -40,6 +40,7 @@ sending once more is preferable to losing the notification.
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any, Protocol
 
 import structlog
@@ -58,6 +59,7 @@ LEDGER_TTL_SECONDS = 7 * 24 * 60 * 60
 CLAIM_TTL_SECONDS = 5 * 60
 
 _KEY_PREFIX = "bomlens_portal:notify:delivery"
+_SUMMARY_PREFIX = "bomlens_portal:notify:summary"
 
 #: The prefix releases before 0.27.0 wrote. Never written now; read for one
 #: release so an event the previous release had started delivering is not sent
@@ -84,11 +86,16 @@ class DeliveryLedger(Protocol):
 
     def is_done(self, unit: str) -> bool: ...
 
-    def mark_done(self, unit: str) -> None: ...
+    def mark_done(self, unit: str, mark: str = "1") -> None: ...
+    def finished(self, unit: str) -> str | None: ...
 
     def claim(self, unit: str, *, ttl_seconds: int = CLAIM_TTL_SECONDS) -> bool: ...
 
     def release(self, unit: str) -> None: ...
+
+    def load_summary(self) -> dict[str, Any] | None: ...
+
+    def save_summary(self, params: dict[str, Any]) -> None: ...
 
 
 class NullLedger:
@@ -98,13 +105,22 @@ class NullLedger:
     def is_done(self, unit: str) -> bool:  # noqa: ARG002
         return False
 
-    def mark_done(self, unit: str) -> None:  # noqa: ARG002
+    def finished(self, unit: str) -> str | None:  # noqa: ARG002
+        return None
+
+    def mark_done(self, unit: str, mark: str = "1") -> None:  # noqa: ARG002
         return None
 
     def claim(self, unit: str, *, ttl_seconds: int = CLAIM_TTL_SECONDS) -> bool:  # noqa: ARG002
         return True
 
     def release(self, unit: str) -> None:  # noqa: ARG002
+        return None
+
+    def load_summary(self) -> dict[str, Any] | None:
+        return None
+
+    def save_summary(self, params: dict[str, Any]) -> None:  # noqa: ARG002
         return None
 
 
@@ -114,6 +130,10 @@ class RedisDeliveryLedger:
     def __init__(self, *, event_id: str, client: Any) -> None:
         self._event_id = event_id
         self._client = client
+        #: Set once Redis has failed. The calls made only for the history are
+        #: then skipped, so an unresponsive Redis does not add their timeouts to
+        #: every attempt. The delivery calls are made as before.
+        self._unreachable = False
 
     def _key(self, unit: str) -> str:
         return f"{_KEY_PREFIX}:{self._event_id}:{unit}"
@@ -125,13 +145,30 @@ class RedisDeliveryLedger:
         try:
             return bool(self._client.exists(self._key(unit), self._legacy_key(unit)))
         except Exception as exc:  # noqa: BLE001 (deliver rather than lose it)
+            self._unreachable = True
             log.warning("notification_ledger_read_failed", unit=unit, error=str(exc)[:200])
             return False
 
-    def mark_done(self, unit: str) -> None:
+    def finished(self, unit: str) -> str | None:
+        """The mark of a finished unit, for the history only: once Redis has
+        not answered it is not asked again."""
+        if self._unreachable:
+            return None
         try:
-            self._client.set(self._key(unit), "1", ex=LEDGER_TTL_SECONDS)
+            mark = self._client.get(self._key(unit))
+            if mark is None and self._client.exists(self._legacy_key(unit)):
+                return "1"
+            return None if mark is None else str(mark)
+        except Exception as exc:  # noqa: BLE001 (history must not stop a delivery)
+            self._unreachable = True
+            log.warning("notification_ledger_read_failed", unit=unit, error=str(exc)[:200])
+            return None
+
+    def mark_done(self, unit: str, mark: str = "1") -> None:
+        try:
+            self._client.set(self._key(unit), mark, ex=LEDGER_TTL_SECONDS)
         except Exception as exc:  # noqa: BLE001 (the send already happened)
+            self._unreachable = True
             log.warning("notification_ledger_write_failed", unit=unit, error=str(exc)[:200])
 
     def claim(self, unit: str, *, ttl_seconds: int = CLAIM_TTL_SECONDS) -> bool:
@@ -141,6 +178,7 @@ class RedisDeliveryLedger:
                 return False
             return bool(self._client.set(self._key(unit), "1", nx=True, ex=ttl_seconds))
         except Exception as exc:  # noqa: BLE001 (deliver rather than lose it)
+            self._unreachable = True
             log.warning("notification_ledger_claim_failed", unit=unit, error=str(exc)[:200])
             return True
 
@@ -148,7 +186,39 @@ class RedisDeliveryLedger:
         try:
             self._client.delete(self._key(unit))
         except Exception as exc:  # noqa: BLE001
+            self._unreachable = True
             log.warning("notification_ledger_release_failed", unit=unit, error=str(exc)[:200])
+
+    def _summary_key(self) -> str:
+        # Outside the unit keys: it records no delivery.
+        return f"{_SUMMARY_PREFIX}:{self._event_id}"
+
+    # What the event's attempts did so far (``notifications.outcome``), so the
+    # latest attempt's history row tells the whole notification.
+
+    def load_summary(self) -> dict[str, Any] | None:
+        if self._unreachable:
+            return None
+        try:
+            raw = self._client.get(self._summary_key())
+        except Exception as exc:  # noqa: BLE001 (history must not stop a delivery)
+            self._unreachable = True
+            log.warning("notification_summary_read_failed", error_type=type(exc).__name__)
+            return None
+        try:
+            data = json.loads(raw) if raw else None
+            return data if isinstance(data, dict) else None
+        except Exception as exc:  # noqa: BLE001 (history must not stop a delivery)
+            log.warning("notification_summary_read_failed", error_type=type(exc).__name__)
+            return None
+
+    def save_summary(self, params: dict[str, Any]) -> None:
+        if self._unreachable:
+            return
+        try:
+            self._client.set(self._summary_key(), json.dumps(params), ex=LEDGER_TTL_SECONDS)
+        except Exception as exc:  # noqa: BLE001 (history must not stop a delivery)
+            log.warning("notification_summary_write_failed", error_type=type(exc).__name__)
 
 
 def redis_client() -> Any:

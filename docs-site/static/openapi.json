@@ -4276,6 +4276,81 @@
         "title": "ChangeRequestOut",
         "type": "object"
       },
+      "ChannelDeliveryOut": {
+        "properties": {
+          "already_sent": {
+            "title": "Already Sent",
+            "type": "integer"
+          },
+          "channel": {
+            "enum": [
+              "email",
+              "slack",
+              "teams",
+              "ticket"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Codes",
+            "type": "array"
+          },
+          "not_configured": {
+            "title": "Not Configured",
+            "type": "integer"
+          },
+          "permanent": {
+            "title": "Permanent",
+            "type": "integer"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "permanent",
+              "temporary",
+              "no_record",
+              "sent",
+              "not_configured"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "statuses": {
+            "additionalProperties": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Statuses",
+            "type": "object"
+          },
+          "temporary": {
+            "title": "Temporary",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel",
+          "state",
+          "sent",
+          "already_sent",
+          "not_configured",
+          "temporary",
+          "permanent",
+          "codes",
+          "statuses"
+        ],
+        "title": "ChannelDeliveryOut",
+        "type": "object"
+      },
       "CheckFieldSourceOut": {
         "properties": {
           "floored_group_id": {
@@ -6584,6 +6659,119 @@
           "reason"
         ],
         "title": "DegradedStage",
+        "type": "object"
+      },
+      "DeliveryOut": {
+        "description": "One notification: every attempt of one background task.",
+        "properties": {
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelDeliveryOut"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "run_outcome": {
+            "enum": [
+              "running",
+              "succeeded",
+              "failed",
+              "skipped",
+              "retrying",
+              "interrupted"
+            ],
+            "title": "Run Outcome",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "notification",
+              "ticket"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "permanent",
+              "temporary",
+              "sent",
+              "not_configured",
+              "no_record"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "kind",
+          "status",
+          "run_outcome",
+          "attempt",
+          "started_at",
+          "channels"
+        ],
+        "title": "DeliveryOut",
+        "type": "object"
+      },
+      "DeliveryPageOut": {
+        "properties": {
+          "has_more": {
+            "description": "Whether a next page exists. Rows are not counted.",
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "title": "DeliveryPageOut",
         "type": "object"
       },
       "DependencyChangeOut": {
@@ -30495,6 +30683,201 @@
           }
         ],
         "summary": "Malicious-package snapshot status (admin) — age / counters / next beat",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/notifications/deliveries": {
+      "get": {
+        "operationId": "get_deliveries_v1_admin_notifications_deliveries_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "failed",
+                    "permanent",
+                    "temporary",
+                    "sent",
+                    "not_configured",
+                    "no_record"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "channel",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "email",
+                    "slack",
+                    "teams",
+                    "ticket"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Channel"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Notification delivery history (admin) - newest first, no total",
         "tags": [
           "admin",
           "admin"

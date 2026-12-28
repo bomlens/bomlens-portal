@@ -103,7 +103,8 @@
       "webhooks": "Incoming webhooks",
       "health": "System health",
       "backup": "Backups",
-      "tasks": "Scheduled tasks"
+      "tasks": "Scheduled tasks",
+      "notifications": "Notification delivery"
     },
     "group": {
       "portfolio": "Portfolio",

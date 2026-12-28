@@ -675,6 +675,11 @@ CAPTURES: tuple[Capture, ...] = (
     Capture("/v1/admin/tasks/schedules", ADMIN),
     Capture("/v1/admin/tasks/runs", ADMIN, queries=("limit=20",)),
     Capture("/v1/admin/backup", DEMO_HIDDEN),
+    Capture(
+        "/v1/admin/notifications/deliveries",
+        DEMO_HIDDEN,
+        queries=("status=failed&limit=50",),
+    ),
     Capture("/v1/admin/sca-verdict-cutover", DEMO_HIDDEN),
 )
 

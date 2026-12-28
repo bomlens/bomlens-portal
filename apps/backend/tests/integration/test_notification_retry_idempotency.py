@@ -146,6 +146,5 @@ def test_retry_and_redelivery_write_one_inbox_row(worker_like, monkeypatch) -> N
             assert CLAIM_TTL_SECONDS < ttl <= LEDGER_TTL_SECONDS
     finally:
         leftover = client.keys(f"bomlens_portal:notify:delivery:{task_id}:*")
-        if leftover:
-            client.delete(*leftover)
+        client.delete(f"bomlens_portal:notify:summary:{task_id}", *leftover)
         client.close()

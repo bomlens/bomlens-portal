@@ -204,6 +204,9 @@ export const VISUAL_COVERAGE: Record<string, VisualCoverage> = {
   AdminTasksPage: {
     exempt: "Admin table on shared parts; its rows and times change with the schedule.",
   },
+  AdminNotificationsPage: {
+    exempt: "Admin table on shared parts; its rows are whatever was last sent.",
+  },
   AdminAuditPage: { exempt: "Same admin list template as AdminUsersPage." },
   AdminWebhooksPage: { exempt: "Same admin list template as AdminUsersPage." },
   AdminUsagePage: {

@@ -40,7 +40,18 @@ from __future__ import annotations
 
 
 class NotificationError(Exception):
-    """Base class for notification errors. Mirrors the AuthError pattern."""
+    """Base class for notification errors. Mirrors the AuthError pattern.
+
+    ``code`` (one of ``notifications.outcome.CODES``) and ``status`` (the HTTP or
+    SMTP reply number) are what the delivery history keeps about a failure.
+    """
+
+    def __init__(
+        self, message: str = "", *, code: str = "unexpected", status: int | None = None
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status = status
 
 
 class NotificationDisabled(NotificationError):

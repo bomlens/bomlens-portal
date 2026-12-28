@@ -30,6 +30,7 @@ from core.config import (
     ticket_webhook_url,
 )
 from core.product_identity import PRODUCT_ID
+from notifications.webhook_errors import network_failure_code, rejection_code
 
 log = structlog.get_logger("integrations.ticket_webhook")
 
@@ -43,11 +44,22 @@ class TicketWebhookDisabled(Exception):
     """No URL configured. Not an error, and not retried."""
 
 
-class TicketWebhookDeliveryError(Exception):
+class _TicketWebhookFailure(Exception):
+    """``code`` and ``status`` are what the delivery history keeps."""
+
+    def __init__(
+        self, message: str, *, code: str = "unexpected", status: int | None = None
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
+class TicketWebhookDeliveryError(_TicketWebhookFailure):
     """Transient: a timeout, a network failure, or a 5xx. Worth retrying."""
 
 
-class TicketWebhookRejected(Exception):
+class TicketWebhookRejected(_TicketWebhookFailure):
     """Permanent: the receiver answered 4xx. Retrying would repeat it."""
 
 
@@ -113,12 +125,17 @@ async def post_event(*, event: str, context: dict[str, Any]) -> dict[str, Any]:
             error_type=type(exc).__name__,
         )
         raise TicketWebhookDeliveryError(
-            f"ticket webhook network failure: {type(exc).__name__}"
+            f"ticket webhook network failure: {type(exc).__name__}",
+            code=network_failure_code(exc),
         ) from exc
 
     if 500 <= response.status_code < 600:
         log.warning("ticket_webhook_5xx", host=host, event_kind=event, status=response.status_code)
-        raise TicketWebhookDeliveryError(f"ticket webhook {response.status_code}")
+        raise TicketWebhookDeliveryError(
+            f"ticket webhook {response.status_code}",
+            code="http_5xx",
+            status=response.status_code,
+        )
 
     if 400 <= response.status_code < 500:
         # Permanent. A receiver that rejects the document will reject it again
@@ -131,7 +148,9 @@ async def post_event(*, event: str, context: dict[str, Any]) -> dict[str, Any]:
             body=response.text[:200],
         )
         raise TicketWebhookRejected(
-            f"ticket webhook rejected the event: {response.status_code}"
+            f"ticket webhook rejected the event: {response.status_code}",
+            code=rejection_code(response.status_code),
+            status=response.status_code,
         )
 
     log.info("ticket_webhook_ok", host=host, event_kind=event, status=response.status_code)

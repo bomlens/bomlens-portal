@@ -63,6 +63,7 @@ from celery.worker.request import Request
 
 from models.sync_state import TASK_SKIPPED_IGNORED
 from models.task_run import TASK_RUN_CANCELLED, TASK_RUN_EXPIRED
+from notifications.outcome import attached_result
 from services.beat_signal import record_beat_publish
 from services.task_run_recorder import record_finish, record_start, record_stopped_by_parent
 
@@ -270,6 +271,10 @@ def close_task_run(
     value says it did no work.
     """
     outcome, error, summary = _outcome_of(state, retval)
+    if summary is None:
+        # A run that raised returns nothing; a delivery leaves its summary, and
+        # only that type, on the exception.
+        summary = attached_result(error)
     run_id = _run_id_of(task)
     if run_id is not None:
         record_finish(run_id=run_id, outcome=outcome, retval=summary, error=error)
