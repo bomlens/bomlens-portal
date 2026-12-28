@@ -197,7 +197,8 @@ env:
   # and a Helm install could not set any of them. These two keys close that
   # gap for the ones already shipped and the ones not written yet.
   #
-  # `extraEnv` is a plain map, injected into backend, worker and beat. It is
+  # `extraEnv` is a plain map, injected into backend, worker, beat and the hook
+  # Jobs (check-config, sca-verdict-check, migrate). It is
   # for non-secret settings; the reference for what exists is
   # `docs-site/docs/reference/env-variables.md`:
   #
@@ -223,7 +224,11 @@ env:
   extraEnvFrom: []
 
   # `extraVolumes` and `extraVolumeMounts` are raw lists, appended to backend,
-  # beat and both workers. They exist because a setting that names a file needs
+  # beat, the workers and the hook Jobs (check-config, sca-verdict-check,
+  # migrate). The hook Jobs run before the release is applied, so a Secret or
+  # ConfigMap named here or in `extraEnvFrom` has to exist before
+  # `helm install` or `helm upgrade`, and a ReadWriteOnce volume that a running
+  # pod holds can keep a Job from starting. They exist because a setting that names a file needs
   # the file: the certificate variables for a private authority can be set
   # through `extraEnv`, and without a mount they name a path that is not there.
   # The default `readOnlyRootFilesystem: true` also rules out writing one in at

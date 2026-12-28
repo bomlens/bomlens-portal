@@ -101,6 +101,63 @@ Sizing Postgres' own memory parameters for your instance is standard Postgres ad
 
 The Helm chart's bundled Postgres is a single Pod with no replication - suitable for evaluation, not production HA (`postgres.bundled: true`, see [Install on Kubernetes with Helm](../installation/helm.md#self-hosted-ha)). For production, that guide recommends `postgres.bundled: false` against a managed instance (Cloud SQL, RDS) or a dedicated in-cluster operator (CloudNativePG, the Zalando operator). In that shape, memory tuning, storage IOPS, replication, and failover are the managed service's or the operator's job, not this chart's. What stays BomLens Portal's job either way is the connection-budget math above: hand your DBA (or your managed-instance console) the `total` you calculated and ask for `max_connections` at least that high, with headroom for future replica growth.
 
+### TLS to an external PostgreSQL {#database-tls}
+
+The portal takes the TLS settings of an external PostgreSQL from two standard environment variables, which the API, the workers, the migration and the in-app backup and restore all read:
+
+- `PGSSLMODE`: use `verify-full`, which encrypts the connection and checks the certificate and the host name. `require` encrypts without checking who answers.
+- `PGSSLROOTCERT`: the path, inside the container, of the certificate authority that signed the server's certificate. The containers do not run as root, so the file has to be readable by other users.
+
+Do not put `sslmode` or a certificate option in `DATABASE_URL`, `DATABASE_URL_APP` or `DATABASE_URL_OWNER`. The API cannot connect with such an address.
+
+With Docker Compose, add the variables and the file to each service that connects, then run `docker-compose up -d`:
+
+```yaml
+# docker-compose.override.yml
+x-database-tls: &database-tls
+  environment:
+    PGSSLMODE: verify-full
+    PGSSLROOTCERT: /etc/bomlens/database-ca.crt
+  volumes:
+    - ./database-ca.crt:/etc/bomlens/database-ca.crt:ro
+
+services:
+  backend: *database-tls
+  worker-scan: *database-tls
+  worker-default: *database-tls
+  worker-security-check: *database-tls
+  beat: *database-tls
+  worker-engine: *database-tls
+```
+
+Use these settings only with an external database. The bundled PostgreSQL does not serve TLS, and `scripts/backup.sh` and `scripts/restore.sh` work on the bundled database only. Back up an external database with your database service or with the [in-app backup](./backup-and-restore.md).
+
+With Helm, create the Secret before you install or upgrade, because the migration and check Jobs run before the release is applied (`kubectl -n trustedoss create secret generic database-ca --from-file=ca.crt`). The Jobs take these values from chart 0.32.0 on:
+
+```yaml
+env:
+  extraEnv:
+    PGSSLMODE: verify-full
+    PGSSLROOTCERT: /etc/bomlens/database-ca.crt
+  extraVolumes:
+    - name: database-ca
+      secret:
+        secretName: database-ca
+  extraVolumeMounts:
+    - name: database-ca
+      mountPath: /etc/bomlens/database-ca.crt
+      subPath: ca.crt
+      readOnly: true
+```
+
+To check the connections, run this on the database while the portal is running. Every row should show `ssl` as `t`:
+
+```sql
+SELECT a.client_addr, a.application_name, s.ssl, s.version
+FROM pg_stat_activity a JOIN pg_stat_ssl s USING (pid)
+WHERE a.datname = current_database() AND a.client_addr IS NOT NULL;
+```
+
 ## Verify it worked
 
 - `docker-compose -f docker-compose.yml logs --tail=100 backend | grep connection_budget` - a clean boot logs nothing from this check; an over-budget deployment logs `connection_budget.over_max_connections` with every input value it computed from, so you can see exactly which term is too large.

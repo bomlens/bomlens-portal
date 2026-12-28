@@ -309,6 +309,8 @@ worker:
 두 경로는 [Helm의 엔진](../admin-guide/scan-engine.md#engine-helm)에서
 설명합니다.
 
+TLS를 요구하는 외부 데이터베이스는 [외부 PostgreSQL에 TLS로 접속하기](../admin-guide/postgres-tuning.md#database-tls)를 따릅니다.
+
 ### 기동 시 데이터베이스 역할 확인 {#database-role-check}
 
 백엔드는 기동할 때 PostgreSQL에 지금 접속한 역할이 무엇을 할 수 있는지 묻고 그 결과를
@@ -549,8 +551,8 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 | `worker.scan.replicaCount` | `2` | 파드별 `concurrency`보다 워커 파드 스케일링을 권장. |
 | `env.extraEnv` | `{}` | 차트가 이름으로 다루지 않는 런타임 변수. 아래 참고. |
 | `env.extraEnvFrom` | `[]` | 직접 만든 Secret을 붙이는 `envFrom` 항목. 아래 참고. |
-| `env.extraVolumes` | `[]` | backend와 worker와 beat에 붙는 `volumes` 항목입니다. 사설 인증기관 인증서가 여기로 들어갑니다. |
-| `env.extraVolumeMounts` | `[]` | 같은 셋에 붙는 `volumeMounts` 항목입니다. [사설 인증기관](../admin-guide/private-ca.md)을 봅니다. |
+| `env.extraVolumes` | `[]` | backend, worker, beat, hook Job에 붙는 `volumes` 항목입니다. 사설 인증기관 인증서가 여기로 들어갑니다. |
+| `env.extraVolumeMounts` | `[]` | 같은 대상에 붙는 `volumeMounts` 항목입니다. [사설 인증기관](../admin-guide/private-ca.md)을 봅니다. |
 | `backups.persistence.storageClassName` | `""` | 백업 볼륨용 RWX 클래스. [Helm 설치의 백업](../admin-guide/backup-and-restore.md#helm)을 봅니다. |
 | `backups.persistence.size` | `50Gi` | 백업 볼륨 크기. 대략 (데이터베이스 덤프 + workspace) x 8. |
 | `image.backendDigest` / `workerDigest` / `frontendDigest` | `""` | 이미지를 다이제스트로 고정합니다. [이미지 다이제스트](#image-digests)를 봅니다. |
@@ -759,7 +761,8 @@ networkPolicy:
 
 위의 키들은 대부분 하나씩 명시되어 있습니다. 차트가 무엇을 지원하는지 분명해지는
 대신, 릴리스마다 포털보다 뒤처집니다. `env.extraEnv`와 `env.extraEnvFrom`이 그
-나머지를 담당하며, 백엔드·워커·beat 파드에 모두 전달됩니다. 어떤 변수가 있는지는
+나머지를 담당하며, 백엔드·워커·beat 파드와 check-config·sca-verdict-check·migrate Job에
+전달됩니다. 어떤 변수가 있는지는
 [환경변수](../reference/env-variables.md)에 정리되어 있습니다.
 
 비밀이 아닌 설정은 `env.extraEnv`에 넣습니다.
@@ -796,6 +799,8 @@ env:
 
 Helm 설치에서 OAuth 로그인, SMTP·Slack·Teams 알림, 저장소에 포함된 코드 식별
 서비스, Jira 연동에 닿는 방법이 이것입니다.
+
+hook Job은 릴리스를 적용하기 전에 실행됩니다. `env.extraEnvFrom`이나 `env.extraVolumes`에 적은 Secret과 ConfigMap은 `helm install`이나 `helm upgrade` 전에 있어야 하며, 실행 중인 파드가 잡고 있는 ReadWriteOnce 볼륨은 Job이 시작하지 못하게 할 수 있습니다.
 
 ## 크기 산정과 차트가 남기는 것 {#sizing}
 
