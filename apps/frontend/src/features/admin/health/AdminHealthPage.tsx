@@ -7,8 +7,9 @@
  * last_24h_errors). Each card pairs a coloured status badge with an i18n
  * label so the colour signal is not the only cue (CLAUDE.md "Accessibility").
  *
- * The query polls every 30s. There is no manual mutation surface — operators
- * use the per-component pages (DT / Scans / Disk) for actions.
+ * The query polls every 30s. Nothing is changed from here: operators use the
+ * per-component pages (DT / Scans / Disk) for actions. The diagnostics file is
+ * made on request only (DiagnosticsDownload).
  */
 import {
   AlertIcon,
@@ -37,6 +38,7 @@ import {
   AnonymisationBacklogStaticDemo,
 } from "@/features/admin/health/AnonymisationBacklogPanel";
 import { CommitStatusHooksPanel } from "@/features/admin/health/CommitStatusHooksPanel";
+import { DiagnosticsDownload } from "@/features/admin/health/DiagnosticsDownload";
 import { EolPanel } from "@/features/admin/health/EolPanel";
 import { MaliciousPanel } from "@/features/admin/health/MaliciousPanel";
 import { ScaVerdictCutoverPanel } from "@/features/admin/health/ScaVerdictCutoverPanel";
@@ -233,16 +235,20 @@ export function AdminHealthPage() {
           ) : null
         }
         actions={
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => healthQuery.refetch()}
-            disabled={healthQuery.isFetching}
-            data-testid="admin-health-refresh"
-          >
-            <SyncIcon className={cn("h-4 w-4", healthQuery.isFetching && "animate-spin")} />
-            {t("admin.health.actions.refresh")}
-          </Button>
+          <>
+            {/* The static demo has no installation behind it. */}
+            {isStaticDemo() ? null : <DiagnosticsDownload />}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => healthQuery.refetch()}
+              disabled={healthQuery.isFetching}
+              data-testid="admin-health-refresh"
+            >
+              <SyncIcon className={cn("h-4 w-4", healthQuery.isFetching && "animate-spin")} />
+              {t("admin.health.actions.refresh")}
+            </Button>
+          </>
         }
       />
 

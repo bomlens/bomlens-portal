@@ -1,7 +1,7 @@
 /**
  * AdminHealthHarness — Phase 4 PR #14 §4.8.
  */
-import { expect, type Page } from "@playwright/test";
+import { type Download, expect, type Page } from "@playwright/test";
 import { DEFAULT_BASE_URL } from "./urls";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -98,6 +98,41 @@ export class AdminHealthHarness {
   async refresh(): Promise<void> {
     await this.page.getByTestId("admin-health-refresh").click();
     await this.expectMounted();
+  }
+
+  // ───── Diagnostics file ─────
+
+  /** Open the dialog, which says what the file holds before it is made. */
+  async openDiagnostics(): Promise<void> {
+    await this.page.getByTestId("admin-diagnostics-open").click();
+    await expect(this.page.getByTestId("admin-diagnostics-included")).toBeVisible();
+    await expect(this.page.getByTestId("admin-diagnostics-excluded")).toBeVisible();
+  }
+
+  /** Press the dialog's button and wait for the file. */
+  async downloadDiagnostics(): Promise<Download> {
+    // The server works on it for up to 20 seconds.
+    const saved = this.page.waitForEvent("download", { timeout: 25_000 });
+    await this.requestDiagnostics();
+    return saved;
+  }
+
+  async requestDiagnostics(): Promise<void> {
+    await this.page.getByTestId("admin-diagnostics-submit").click();
+  }
+
+  /** The file was saved, whole or with the missing parts named. */
+  async expectDiagnosticsSaved(): Promise<void> {
+    await expect(
+      this.page
+        .getByTestId("admin-diagnostics-done")
+        .or(this.page.getByTestId("admin-diagnostics-incomplete")),
+    ).toBeVisible();
+  }
+
+  /** The command to use on the server, offered when the screen could not. */
+  async getDiagnosticsCommand(): Promise<string> {
+    return this.page.getByTestId("admin-diagnostics-command").innerText();
   }
 
   // ───── Phase C — CISA KEV feed panel ────────────────────────────────────

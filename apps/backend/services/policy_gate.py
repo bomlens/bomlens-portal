@@ -645,10 +645,10 @@ def _resolve_epss_threshold() -> float | None:
     try:
         value = float(raw)
     except (TypeError, ValueError):
-        log.warning("policy_gate.epss_threshold_unparseable", raw=raw)
+        log.warning("policy_gate.epss_threshold_unparseable", env_var="GATE_EPSS_THRESHOLD")
         return None
     if not (0.0 <= value <= 1.0):
-        log.warning("policy_gate.epss_threshold_out_of_range", value=value)
+        log.warning("policy_gate.epss_threshold_out_of_range", env_var="GATE_EPSS_THRESHOLD")
         return None
     return value
 
@@ -659,15 +659,17 @@ def _resolve_epss_on_missing_data() -> str:
     Defaults to ``allow`` and falls back to it for any unrecognised value: a
     typo in a gate policy must never make builds start failing, and it must
     never silently relax anything either, which ``allow`` (the historical
-    behaviour) satisfies on both counts. The unrecognised value is logged so
-    the operator can see their setting was not applied rather than concluding
+    behaviour) satisfies on both counts. The setting's name is logged, not the
+    value, so the operator can see it was not applied rather than concluding
     the option does nothing.
     """
     raw = (os.getenv("GATE_EPSS_ON_MISSING_DATA") or "").strip().lower()
     if not raw:
         return EPSS_MISSING_ALLOW
     if raw not in EPSS_ON_MISSING_DATA_VALUES:
-        log.warning("policy_gate.epss_on_missing_data_unrecognised", raw=raw)
+        log.warning(
+            "policy_gate.epss_on_missing_data_unrecognised", env_var="GATE_EPSS_ON_MISSING_DATA"
+        )
         return EPSS_MISSING_ALLOW
     return raw
 
@@ -685,15 +687,15 @@ def _resolve_axis_on_missing_data(env_name: str) -> str:
     """Read an axis's undecided-data policy at evaluation time (rule #11).
 
     Same fallback reasoning as ``_resolve_epss_on_missing_data``: an
-    unrecognised value falls back to ``allow`` (the historical behaviour) and is
-    logged, so a typo neither starts failing builds nor silently relaxes
+    unrecognised value falls back to ``allow`` (the historical behaviour) and the
+    setting is named in the log, so a typo neither starts failing builds nor silently relaxes
     anything without saying so.
     """
     raw = (os.getenv(env_name) or "").strip().lower()
     if not raw:
         return ON_MISSING_ALLOW
     if raw not in ON_MISSING_DATA_VALUES:
-        log.warning("policy_gate.axis_on_missing_data_unrecognised", env=env_name, raw=raw)
+        log.warning("policy_gate.axis_on_missing_data_unrecognised", env_var=env_name)
         return ON_MISSING_ALLOW
     return raw
 

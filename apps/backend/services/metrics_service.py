@@ -270,7 +270,9 @@ async def _scans_finished(session: AsyncSession) -> dict[str, int]:
     return counts
 
 
-async def _scan_stages_degraded(session: AsyncSession) -> dict[tuple[str, str], int]:
+async def _scan_stages_degraded(
+    session: AsyncSession, hours: int = _SCAN_OUTCOME_WINDOW_HOURS
+) -> dict[tuple[str, str], int]:
     """Scans per (stage, reason) whose ``stage_outcomes`` recorded a degradation.
 
     Read in the database with ``jsonb_each`` so a scrape does not pull the
@@ -288,7 +290,7 @@ async def _scan_stages_degraded(session: AsyncSession) -> dict[tuple[str, str], 
                 "WHERE s.completed_at >= now() - make_interval(hours => :hours) "
                 "GROUP BY 1, 2"
             ),
-            {"hours": _SCAN_OUTCOME_WINDOW_HOURS},
+            {"hours": hours},
         )
     ).all()
     out: dict[tuple[str, str], int] = {}
@@ -301,7 +303,9 @@ async def _scan_stages_degraded(session: AsyncSession) -> dict[tuple[str, str], 
     return out
 
 
-async def _scancode_skipped(session: AsyncSession) -> dict[str, int]:
+async def _scancode_skipped(
+    session: AsyncSession, hours: int = _SCAN_OUTCOME_WINDOW_HOURS
+) -> dict[str, int]:
     """Scans per reason whose first-party licence detection did not run (#496)."""
     counts = dict.fromkeys(scan_outcome.SCANCODE_SKIP_REASONS, 0)
     rows = (
@@ -312,7 +316,7 @@ async def _scancode_skipped(session: AsyncSession) -> dict[str, int]:
                 "AND s.metadata -> 'scancode_skipped' IS NOT NULL "
                 "GROUP BY 1"
             ),
-            {"hours": _SCAN_OUTCOME_WINDOW_HOURS},
+            {"hours": hours},
         )
     ).all()
     for reason, count in rows:
@@ -321,7 +325,9 @@ async def _scancode_skipped(session: AsyncSession) -> dict[str, int]:
     return counts
 
 
-async def _license_lookups_skipped(session: AsyncSession) -> dict[str, int]:
+async def _license_lookups_skipped(
+    session: AsyncSession, hours: int = _SCAN_OUTCOME_WINDOW_HOURS
+) -> dict[str, int]:
     """Licence lookups not made, summed per reason over the window (#496).
 
     The count is ``not_looked_up`` from each scan's ``license_enrichment``
@@ -339,7 +345,7 @@ async def _license_lookups_skipped(session: AsyncSession) -> dict[str, int]:
                 "WHERE s.completed_at >= now() - make_interval(hours => :hours)) AS x "
                 "WHERE le IS NOT NULL GROUP BY 1"
             ),
-            {"hours": _SCAN_OUTCOME_WINDOW_HOURS},
+            {"hours": hours},
         )
     ).all()
     for reason, total in rows:

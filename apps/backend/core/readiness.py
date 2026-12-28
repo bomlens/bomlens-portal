@@ -28,7 +28,8 @@ for both via keyword arguments.
 
 Security: the 503 detail summarises a revision *mismatch* (short revision ids
 only) and never echoes the DSN, credentials, or a raw driver traceback — those
-go to the structured log at WARNING/ERROR, not the HTTP body.
+stay out of the structured log too, which names the exception's type and
+PostgreSQL's five-character code only.
 
 Redis status (issue #399): the response also carries a ``redis`` field, either
 ``"ok"`` or ``"degraded"``, from :func:`check_redis_status`. It never changes
@@ -42,9 +43,10 @@ probe an orchestrator is already polling, without the probe acting on it.
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from weakref import WeakKeyDictionary
 
@@ -57,6 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from core.config import redis_url
+from core.sqlstate import sqlstate_of
 
 log = structlog.get_logger("readiness")
 
@@ -114,6 +117,10 @@ _BACKEND_ROOT = Path(__file__).resolve().parent.parent
 _ALEMBIC_INI = _BACKEND_ROOT / "alembic.ini"
 
 
+#: The form of every revision id this product ships.
+_REVISION = re.compile(r"[0-9]{4}")
+
+
 @dataclass(frozen=True)
 class ReadinessResult:
     """Outcome of a schema-readiness check.
@@ -129,6 +136,9 @@ class ReadinessResult:
     expected: tuple[str, ...]
     current: tuple[str, ...]
     error: str | None = None
+    #: What stopped the check, for a caller that tells a time limit from any
+    #: other failure. Its message may name a host or a role: not for output.
+    exception: Exception | None = field(default=None, repr=False, compare=False)
 
     def summary(self) -> str:
         """Human-readable, non-sensitive one-liner for the 503 ``detail`` field."""
@@ -198,8 +208,8 @@ async def check_schema_readiness(
     * ``db_revisions``   — defaults to :func:`fetch_db_revisions`.
 
     Any exception from either source is caught and folded into a non-ready result
-    with a generic, non-sensitive ``error`` reason (the real exception is logged
-    at WARNING with the path of failure, not returned to the caller).
+    with a generic, non-sensitive ``error`` reason (the exception's type is
+    logged at WARNING, and nothing it says is returned to the caller).
     """
     heads_fn = expected_heads or compute_expected_heads
     db_fn = db_revisions or fetch_db_revisions
@@ -207,27 +217,33 @@ async def check_schema_readiness(
     try:
         expected = heads_fn()
     except Exception as exc:  # pragma: no cover - defensive; script tree is in-image
-        log.error("readiness.expected_heads_failed", error=str(exc))
+        log.error("readiness.expected_heads_failed", error_type=type(exc).__name__)
         return ReadinessResult(
             ready=False,
             expected=(),
             current=(),
             error="could not determine the expected schema revision",
+            exception=exc,
         )
 
     try:
         current = await db_fn(session)
     except Exception as exc:
         # alembic_version missing (fresh DB) or DB unreachable. Do NOT echo the
-        # driver message (it can carry host / role detail) — log it, return a
-        # terse reason. WARNING because this is an expected pre-migration state,
+        # driver message, in the answer or in the log: it can carry host / role
+        # detail. WARNING because this is an expected pre-migration state,
         # not a server defect.
-        log.warning("readiness.db_revision_failed", error=str(exc))
+        log.warning(
+            "readiness.db_revision_failed",
+            error_type=type(exc).__name__,
+            sqlstate=sqlstate_of(exc),
+        )
         return ReadinessResult(
             ready=False,
             expected=expected,
             current=(),
             error="database schema revision is unavailable (not yet migrated?)",
+            exception=exc,
         )
 
     ready = bool(expected) and expected == current
@@ -235,7 +251,8 @@ async def check_schema_readiness(
         log.warning(
             "readiness.schema_behind_head",
             expected=list(expected),
-            current=list(current),
+            # Whatever is in the table: only a revision's own form is logged.
+            current=[r if _REVISION.fullmatch(r) else "other" for r in current],
         )
     return ReadinessResult(ready=ready, expected=expected, current=current)
 
@@ -259,7 +276,7 @@ async def check_redis_status() -> str:
     try:
         ok = bool(await _redis_client().ping())
     except (RedisError, OSError) as exc:
-        log.warning("readiness.redis_degraded", error=str(exc))
+        log.warning("readiness.redis_degraded", error_type=type(exc).__name__)
         return "degraded"
     return "ok" if ok else "degraded"
 

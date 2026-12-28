@@ -104,7 +104,7 @@ def cache_ttl_seconds() -> int:
     try:
         value = int(raw)
     except ValueError:
-        log.warning("license_fetch_ttl_invalid", raw=raw)
+        log.warning("license_fetch_ttl_invalid", env_var="LICENSE_FETCH_TTL_SECONDS")
         return _DEFAULT_TTL_SECONDS
     if value <= 0:
         return _DEFAULT_TTL_SECONDS

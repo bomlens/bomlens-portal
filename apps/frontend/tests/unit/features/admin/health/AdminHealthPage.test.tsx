@@ -137,6 +137,23 @@ describe("AdminHealthPage", () => {
     demoMode.demoReadOnly = false;
   });
 
+  it("offers the diagnostics file, except in the static demo", async () => {
+    mockedGet.mockResolvedValue(fixture([component("postgres")]));
+    const page = renderPage();
+    expect(screen.getByTestId("admin-diagnostics-open")).toBeInTheDocument();
+    page.unmount();
+
+    vi.stubEnv("VITE_DEMO_DATA_BASE", "/demo-data");
+    try {
+      renderPage();
+      await screen.findByTestId("admin-health-card");
+      expect(screen.queryByTestId("admin-diagnostics-open")).toBeNull();
+      expect(screen.getByTestId("admin-health-refresh")).toBeInTheDocument();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("renders one card per backend component", async () => {
     mockedGet.mockResolvedValue(
       fixture([

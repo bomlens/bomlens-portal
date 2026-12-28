@@ -98,7 +98,7 @@ SELECT count(*)
 
 ## What gets logged
 
-An authenticated `POST`, `PATCH`, `PUT` or `DELETE` produces one entry for each database row it changes: several rows give several entries, and a request that changes nothing gives none. Read endpoints (`GET`) do not. Eleven tables are left out, among them `security_check_results`, `report_downloads` and `audit_export_cursors`. SBOM exports emit a structlog `sbom_exported` event but **do not** create an `audit_logs` row in this release; integrating exports into the audit table is on the roadmap.
+An authenticated `POST`, `PATCH`, `PUT` or `DELETE` produces one entry for each database row it changes: several rows give several entries, and a request that changes nothing gives none. Reading (`GET`) normally gives none. Making a [diagnostics file](./disk-and-health.md#diagnostics) on the screen does: it writes `diagnostics.exported`, with the names of its sections. Eleven tables are left out, among them `security_check_results`, `report_downloads` and `audit_export_cursors`. SBOM exports emit a structlog `sbom_exported` event but **do not** create an `audit_logs` row in this release; integrating exports into the audit table is on the roadmap.
 
 :::note What is not audited
 The following user-visible operations emit a `structlog` event but
@@ -129,6 +129,7 @@ Besides the verbs `create`, `update` and `delete`, these actions are written:
 | `backup.requested`, `backup.completed`, `backup.failed`, `backup.deleted`, `backup.pruned` | Backup lifecycle | `backups` |
 | `backup.restore_requested`, `backup.restored`, `backup.restore_failed` | Restore lifecycle | `backups` |
 | `commit_status.forged` | The forgery check found a status the portal did not post | `commit_statuses` |
+| `diagnostics.exported` | A diagnostics file is made on the health screen; `diff` holds the names of its sections | `diagnostics` |
 | `oauth.identity.unlinked` | A sign-in identity is unlinked | `oauth_identities` |
 | `sca_pr_comment.posted`, `sca_pr_comment.updated` | The scan comment on a pull request or merge request | `projects` |
 | `service.moved_in` | A project is moved into a service | `services` |
@@ -145,7 +146,7 @@ Examples of query strings:
 
 :::note Which `target_table` values can be filtered
 The filter accepts every name the portal writes: each audited table, the events
-written without a table of their own (`backups`), and `teams`, the name of
+written without a table of their own (`backups`, `diagnostics`), and `teams`, the name of
 `groups` before the rename. `target_table=groups` and `target_table=teams`
 both return the rows of either name, because rows written before the upgrade
 cannot be changed. Any other value returns `422`. Rows that an older release

@@ -50,6 +50,7 @@ module-level caching.
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import re
 import shutil
@@ -113,12 +114,28 @@ def _workspace_path() -> str:
     return os.getenv("WORKSPACE_HOST_PATH", "/opt/trustedoss/workspace")
 
 
+def _threshold(name: str, default: float) -> float:
+    """A value that is no percentage falls back, with a warning: it must not
+    take every volume's reading down with it."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value):
+        log.warning("admin.disk.threshold_invalid", env_var=name, fell_back_to=default)
+        return default
+    return value
+
+
 def _threshold_warning() -> float:
-    return float(os.getenv("DISK_THRESHOLD_WARNING_PCT", "80.0"))
+    return _threshold("DISK_THRESHOLD_WARNING_PCT", 80.0)
 
 
 def _threshold_critical() -> float:
-    return float(os.getenv("DISK_THRESHOLD_CRITICAL_PCT", "90.0"))
+    return _threshold("DISK_THRESHOLD_CRITICAL_PCT", 90.0)
 
 
 def _now() -> datetime:
@@ -144,6 +161,8 @@ def _classify(used_pct: float | None, *, warn: float, crit: float) -> HealthStat
 #: Longer than any of these reads takes on a volume or a Redis that answers.
 _READ_SECONDS = 5.0
 _REDIS_TIMEOUT_SECONDS = 1.0
+#: ``error`` of a volume that did not answer within ``_READ_SECONDS``.
+TIMED_OUT = "did not answer in time"
 
 
 def _unread(name: str, path: str | None, error: str) -> AdminDiskItem:
@@ -174,14 +193,14 @@ def _probe_filesystem(*, name: str, path: str) -> AdminDiskItem:
     try:
         usage = shutil.disk_usage(path)
     except OSError as exc:
-        # The full exception (type, errno, path) goes to the structured log
-        # for operators. The API/UI gets a stable, non-revealing reason so we
-        # never surface a raw Python traceback / errno to the browser.
+        # The volume's name and the errno say what is wrong; the path is the
+        # installation's own and stays out of the log. The API/UI gets a
+        # stable, non-revealing reason.
         log.warning(
             "admin.disk.probe_failed",
             name=name,
-            path=path,
-            error=str(exc),
+            error_type=type(exc).__name__,
+            errno=exc.errno,
         )
         return _unread(name, path, "path not found or inaccessible")
 
@@ -203,6 +222,11 @@ def _probe_filesystem(*, name: str, path: str) -> AdminDiskItem:
     )
 
 
+async def read_database_size(session: AsyncSession) -> int:
+    row = await session.execute(text("SELECT pg_database_size(current_database())"))
+    return int(row.scalar_one())
+
+
 async def _probe_postgres(session: AsyncSession) -> AdminDiskItem:
     """
     Return the active database's total size as ``used_bytes``.
@@ -215,10 +239,9 @@ async def _probe_postgres(session: AsyncSession) -> AdminDiskItem:
     warn = _threshold_warning()
     crit = _threshold_critical()
     try:
-        row = await session.execute(text("SELECT pg_database_size(current_database())"))
-        used_bytes = int(row.scalar_one())
+        used_bytes = await read_database_size(session)
     except Exception as exc:  # noqa: BLE001 — DB outage shouldn't 500 the endpoint
-        log.warning("admin.disk.postgres_probe_failed", error=str(exc))
+        log.warning("admin.disk.postgres_probe_failed", error_type=type(exc).__name__)
         return _unread("postgres", None, _strip_credentials(f"{type(exc).__name__}: {exc}"))
 
     return AdminDiskItem(
@@ -257,7 +280,7 @@ def _probe_redis() -> AdminDiskItem:
         max_bytes = int(max_bytes_raw)
         client.close()  # type: ignore[no-untyped-call]
     except Exception as exc:  # noqa: BLE001
-        log.warning("admin.disk.redis_probe_failed", error=str(exc))
+        log.warning("admin.disk.redis_probe_failed", error_type=type(exc).__name__)
         return _unread("redis", None, _strip_credentials(f"{type(exc).__name__}: {exc}"))
 
     used_pct: float | None
@@ -295,7 +318,7 @@ async def _read(name: str, path: str | None, probe: Callable[[], AdminDiskItem])
         return await blocking_read(f"disk.{name}", probe, seconds=_READ_SECONDS)
     except TimeoutError:
         log.warning("admin.disk.probe_timed_out", name=name)
-        return _unread(name, path, "did not answer in time")
+        return _unread(name, path, TIMED_OUT)
 
 
 async def read_workspace_volume() -> AdminDiskItem:
@@ -348,7 +371,9 @@ async def get_disk_telemetry(session: AsyncSession) -> AdminDiskOut:
 __all__ = [
     "AdminDiskError",
     "_strip_credentials",
+    "TIMED_OUT",
     "get_disk_telemetry",
+    "read_database_size",
     "read_volumes",
     "read_workspace_volume",
 ]

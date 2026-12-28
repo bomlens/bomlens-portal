@@ -24,6 +24,7 @@ import asyncio
 import base64
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from math import ceil
 from typing import Any, Final, cast
@@ -271,31 +272,62 @@ async def _latest_rows(
     return found
 
 
-async def list_schedules(
-    session: AsyncSession, *, now: datetime | None = None
-) -> TaskScheduleListOut:
-    now = now or datetime.now(UTC)
-    schedule = beat_schedule()
-    beat = await asyncio.to_thread(_read_beat)
+@dataclass(frozen=True)
+class ScheduleRows:
+    """What ``task_runs`` says about the entries, newest runs first."""
+
+    recent: dict[str, list[TaskRun]]
+    #: The newest run that succeeded, of an entry whose newest run did not.
+    succeeded: dict[str, list[TaskRun]]
+
+
+@dataclass(frozen=True)
+class LateEntry:
+    position: int
+    name: str
+    queue: str
+    sent_since: datetime
+
+
+@dataclass(frozen=True)
+class JudgedSchedules:
+    beat: BeatStatusOut
+    items: list[TaskScheduleOut]
+    #: Whose ``late_cause`` :func:`set_late_causes` still has to say.
+    late: list[LateEntry]
+
+
+def unlisted_names(beat: BeatState | None) -> list[str]:
+    """The entries beat knows and this process does not schedule."""
     known = (set(beat.entries) | set(beat.anchors)) if beat else set()
-    unlisted = sorted(known - set(schedule))[:_MAX_UNLISTED]
-    names = [*schedule, *unlisted]
-    recent = await _latest_rows(session, names, count=_recent_runs(schedule, now))
+    return sorted(known - set(beat_schedule()))
+
+
+async def read_schedule_rows(
+    session: AsyncSession, names: Iterable[str], now: datetime
+) -> ScheduleRows:
+    recent = await _latest_rows(session, names, count=_recent_runs(beat_schedule(), now))
     needs_success = [n for n, rows in recent.items() if rows[0].outcome != "succeeded"]
     succeeded = await _latest_rows(session, needs_success, outcome="succeeded")
+    return ScheduleRows(recent=recent, succeeded=succeeded)
+
+
+def beat_stale_after(now: datetime) -> timedelta:
+    """How long beat may publish nothing before it is taken to have stopped."""
+    return _STALE_INTERVALS * _shortest_period(beat_schedule(), now)
+
+
+def judge_schedules(
+    names: Iterable[str], rows_read: ScheduleRows, beat: BeatState | None, now: datetime
+) -> JudgedSchedules:
+    """The state of every entry, from facts already read."""
+    schedule = beat_schedule()
+    recent, succeeded = rows_read.recent, rows_read.succeeded
     retention = timedelta(days=task_run_retention_days())
-    shortest = _shortest_period(schedule, now)
-    stale_after = _STALE_INTERVALS * shortest
-    beat_state = beat_state_of(
-        beat.published_at if beat else None,
-        beat.started_at if beat else None,
-        first_interval=shortest,
-        stale_after=stale_after,
-        now=now,
-    )
+    beat_status = beat_status_of(beat, now)
 
     items: list[TaskScheduleOut] = []
-    late: list[tuple[int, str, str, datetime]] = []  # position, queue, name, sent since
+    late: list[LateEntry] = []
     for name in names:
         entry = schedule.get(name)
         rows = recent.get(name, [])
@@ -337,7 +369,7 @@ async def list_schedules(
                 due=verdict.due_at,
                 last_started=row.started_at if row else None,
             )
-            late.append((len(items), name, queue, since))
+            late.append(LateEntry(len(items), name, queue, since))
 
         next_run = None
         if entry:
@@ -377,46 +409,83 @@ async def list_schedules(
             )
         )
 
-    if late and beat is not None:
+    return JudgedSchedules(beat=beat_status, items=items, late=late)
+
+
+def set_late_causes(
+    judged: JudgedSchedules,
+    beat: BeatState,
+    *,
+    replied: bool | None,
+    consumed: set[str],
+    lengths: Mapping[str, int | None],
+) -> None:
+    """Say why each late entry is late.
+
+    ``replied`` is whether any worker answered, ``None`` when none could be
+    asked; ``consumed`` the queues of those that did.
+    """
+    from tasks.celery_app import _ENGINE_QUEUE
+
+    for entry in judged.late:
+        asked = entry.queue != _ENGINE_QUEUE
+        judged.items[entry.position].late_cause = cast(
+            Any,
+            late_cause(
+                CauseFacts(
+                    beat_state=judged.beat.state,
+                    entry_published_at=beat.entries.get(entry.name),
+                    sent_since=entry.sent_since,
+                    queue_length=lengths[entry.queue],
+                    has_consumer=entry.queue in consumed if replied and asked else None,
+                    workers_replied=replied if asked else None,
+                )
+            ),
+        )
+
+
+async def list_schedules(
+    session: AsyncSession, *, now: datetime | None = None
+) -> TaskScheduleListOut:
+    now = now or datetime.now(UTC)
+    beat = await asyncio.to_thread(_read_beat)
+    names = [*beat_schedule(), *unlisted_names(beat)[:_MAX_UNLISTED]]
+    judged = judge_schedules(names, await read_schedule_rows(session, names, now), beat, now)
+    items = judged.items
+
+    if judged.late and beat is not None:
         try:
             replied, consumed = await blocking_read(
                 "tasks.consumed_queues", _consumed_queues, seconds=_ASK_WORKERS_SECONDS
             )
         except TimeoutError:
             replied, consumed = None, set()
-        from tasks.celery_app import _ENGINE_QUEUE
-
         lengths = {
             queue: await asyncio.to_thread(_queue_length, queue)
-            for queue in {queue for _, _, queue, _ in late}
+            for queue in {entry.queue for entry in judged.late}
         }
-        for index, name, queue, since in late:
-            asked = queue != _ENGINE_QUEUE
-            items[index].late_cause = cast(
-                Any,
-                late_cause(
-                    CauseFacts(
-                        beat_state=beat_state,
-                        entry_published_at=beat.entries.get(name),
-                        sent_since=since,
-                        queue_length=lengths[queue],
-                        has_consumer=queue in consumed if replied and asked else None,
-                        workers_replied=replied if asked else None,
-                    )
-                ),
-            )
+        set_late_causes(judged, beat, replied=replied, consumed=consumed, lengths=lengths)
 
     rank = TASK_STATES.index
     items.sort(key=lambda item: (not item.needs_attention, rank(item.state), item.name))
     return TaskScheduleListOut(
         generated_at=now,
-        beat=_beat_status(beat, beat_state, stale_after),
+        beat=judged.beat,
         retention_days=task_run_retention_days(),
         items=items,
     )
 
 
-def _beat_status(beat: BeatState | None, state: str, stale_after: timedelta) -> BeatStatusOut:
+def beat_status_of(beat: BeatState | None, now: datetime) -> BeatStatusOut:
+    shortest = _shortest_period(beat_schedule(), now)
+    stale_after = _STALE_INTERVALS * shortest
+    state = beat_state_of(
+        beat.published_at if beat else None,
+        beat.started_at if beat else None,
+        first_interval=shortest,
+        stale_after=stale_after,
+        now=now,
+    )
     return BeatStatusOut(
         state=cast(Any, state),
         last_published_at=beat.published_at if beat else None,
@@ -431,18 +500,7 @@ def current_beat_status(now: datetime) -> BeatStatusOut | None:
     ``None`` when beat's notes cannot be read. Blocking; call it in a thread.
     """
     beat = _read_beat()
-    if beat is None:
-        return None
-    shortest = _shortest_period(beat_schedule(), now)
-    stale_after = _STALE_INTERVALS * shortest
-    state = beat_state_of(
-        beat.published_at,
-        beat.started_at,
-        first_interval=shortest,
-        stale_after=stale_after,
-        now=now,
-    )
-    return _beat_status(beat, state, stale_after)
+    return None if beat is None else beat_status_of(beat, now)
 
 
 async def unknown_filter_value(
@@ -562,12 +620,18 @@ __all__ = [
     "RUN_OUTCOME_FILTERS",
     "InvalidCursor",
     "InvalidTime",
+    "beat_stale_after",
+    "beat_status_of",
     "current_beat_status",
     "decode_cursor",
     "encode_cursor",
     "encode_position",
     "list_runs",
+    "judge_schedules",
     "list_schedules",
+    "read_schedule_rows",
     "run_out",
+    "set_late_causes",
+    "unlisted_names",
     "unknown_filter_value",
 ]

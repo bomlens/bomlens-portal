@@ -8,7 +8,8 @@ The audit filters accept these names and no others. Three sources:
   - every model table the flush listener audits (all of ``Base.metadata``
     minus ``core.audit._NON_AUDITED_TABLES``);
   - :data:`DIRECT_AUDIT_TARGETS`, names that code writes itself. Some are
-    model tables the listener skips, and ``backups`` is not a table at all;
+    model tables the listener skips, and ``backups`` and ``diagnostics``
+    are not tables at all;
   - :data:`LEGACY_AUDIT_TARGETS`, names older rows carry.
 
 ``schemas.admin_ops.AuditTargetTable`` lists the result, and
@@ -31,6 +32,7 @@ DIRECT_AUDIT_TARGETS: frozenset[str] = frozenset(
         "commit_status_pendings",
         "component_approvals",
         "deployment_records",
+        "diagnostics",
         "finding_exceptions",
         "gate_verdicts",
         "oauth_identities",

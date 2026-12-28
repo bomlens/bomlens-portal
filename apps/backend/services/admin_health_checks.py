@@ -35,7 +35,7 @@ from core.config import (
     scan_hard_time_limit_seconds,
 )
 from core.plural import count_noun
-from core.readiness import check_schema_readiness, known_revisions
+from core.readiness import ReadinessResult, check_schema_readiness, known_revisions
 from models import AuditLog, Organization, Scan
 from models.audit_export import AuditExportCursor
 from models.task_run import TaskRun
@@ -490,7 +490,10 @@ async def probe_audit_export(
 
 
 async def probe_migrations(session: AsyncSession) -> HealthComponent:
-    result = await check_schema_readiness(session)
+    return judge_migrations(await check_schema_readiness(session))
+
+
+def judge_migrations(result: ReadinessResult) -> HealthComponent:
     if result.error is not None:
         return _component(
             "migrations",
@@ -678,6 +681,7 @@ __all__ = [
     "judge_beat",
     "judge_engine",
     "judge_export",
+    "judge_migrations",
     "judge_queues",
     "judge_workers",
     "probe_audit_export",

@@ -12,6 +12,7 @@ the setting at all, with nothing anywhere saying so.
 from __future__ import annotations
 
 import pytest
+from structlog.testing import capture_logs
 
 from core.config import default_member_role
 
@@ -56,3 +57,19 @@ def test_spelling_is_forgiven_but_meaning_is_not(monkeypatch) -> None:
     monkeypatch.setenv("DEFAULT_MEMBER_ROLE", "  Viewer ")
 
     assert default_member_role() == "viewer"
+
+
+def test_the_warning_names_the_setting_and_not_what_was_written(monkeypatch) -> None:
+    monkeypatch.setenv("DEFAULT_MEMBER_ROLE", "Pasted-Secret")
+
+    with capture_logs() as logs:
+        assert default_member_role() == "viewer"
+
+    assert logs == [
+        {
+            "event": "config.default_member_role_unrecognised",
+            "log_level": "warning",
+            "env_var": "DEFAULT_MEMBER_ROLE",
+            "fell_back_to": "viewer",
+        }
+    ]

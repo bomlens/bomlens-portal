@@ -11,6 +11,7 @@ will not hand out.
 from __future__ import annotations
 
 import pytest
+from structlog.testing import capture_logs
 
 from integrations.oauth.base import OAuthUserInfo
 from services.oauth_service import _grade_for
@@ -69,6 +70,28 @@ def test_a_group_cannot_name_the_deployment_wide_grade(
 
     assert _grade_for(_info("admins")) == "viewer"
     assert _grade_for(_info("admins", "engineers")) == "developer"
+
+
+def test_a_dropped_pair_is_logged_by_its_place_and_not_by_what_it_says(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Counted as written, empty entries included, so the place can be found."""
+    monkeypatch.setenv(
+        "OIDC_GROUP_ROLE_MAP", "engineers:developer,,secret-project:team_admin,pasted-secret"
+    )
+
+    with capture_logs() as logs:
+        assert _grade_for(_info("engineers")) == "developer"
+
+    assert logs == [
+        {
+            "event": "config.oidc_group_role_map_unrecognised",
+            "log_level": "warning",
+            "env_var": "OIDC_GROUP_ROLE_MAP",
+            "entry": entry,
+        }
+        for entry in (3, 4)
+    ]
 
 
 def test_a_malformed_pair_does_not_take_the_rest_of_the_mapping_with_it(

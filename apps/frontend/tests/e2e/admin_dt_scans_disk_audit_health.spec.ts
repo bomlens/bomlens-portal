@@ -14,6 +14,8 @@
  *   - python3 + DATABASE_URL reachable (the seed fails with
  *     a descriptive reason if not).
  */
+import { readFileSync } from "node:fs";
+
 import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
@@ -255,6 +257,62 @@ test.describe("@critical admin scans / disk / audit / health", () => {
     }
     await database.expectTableRows();
     await database.refresh();
+  });
+
+  test("5c) Diagnostics file: said first, made once, recorded in the audit log", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const seed = seedE2eUser({
+      projectNames: ["admin-e2e-diagnostics"],
+      superAdmin: true,
+    });
+
+    const auth = new AuthHarness(page);
+    await auth.gotoLogin();
+    await auth.login(seed.email, seed.password);
+
+    const portal = new PortalPage(page);
+    const health = await portal.gotoAdminHealth();
+    let requests = 0;
+    page.on("request", (request) => {
+      if (request.url().endsWith("/v1/admin/diagnostics") && request.method() === "GET") {
+        requests += 1;
+      }
+    });
+
+    await health.openDiagnostics();
+    expect(requests).toBe(0);
+    const file = await health.downloadDiagnostics();
+    // The server's own name, which the browser reads only when the header is
+    // exposed across origins.
+    expect(file.suggestedFilename()).toMatch(
+      /^bomlens-portal-diagnostics-\d{8}T\d{6}Z\.json$/,
+    );
+    const text = readFileSync(await file.path(), "utf8");
+    expect(JSON.parse(text)).toMatchObject({ format_version: 1 });
+    expect(text).not.toContain(seed.email);
+    expect(text).not.toContain("admin-e2e-diagnostics");
+    await health.expectDiagnosticsSaved();
+    expect(requests).toBe(1);
+
+    // When the server cannot make it, the way that still works is shown.
+    await page.route("**/v1/admin/diagnostics", (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: "application/problem+json",
+        body: JSON.stringify({
+          type: "about:blank",
+          title: "Service Unavailable",
+          status: 503,
+          detail: "x",
+          instance: "/v1/admin/diagnostics",
+        }),
+      }),
+    );
+    await health.requestDiagnostics();
+    expect(await health.getDiagnosticsCommand()).toContain("scripts.diagnostics");
+    expect(requests).toBe(2);
   });
 
   test("6) KEV feed panel — renders on /admin/health with never-ran or a valid status (Phase C)", async ({

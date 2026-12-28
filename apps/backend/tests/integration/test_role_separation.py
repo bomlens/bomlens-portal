@@ -154,6 +154,61 @@ async def test_app_role_can_insert_into_audit_logs(
     assert row["n"] >= 1
 
 
+async def test_the_diagnostics_export_can_be_recorded_as_the_app_role(
+    app_role: tuple[asyncpg.Connection, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An install with separate roles writes this row with ``DATABASE_URL_APP``,
+    over a connection of its own. Without the row no file is sent."""
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    from core.config import database_url
+    from schemas.diagnostics import Diagnostics
+    from services import bounded_reads, diagnostics_service
+    from services.bounded_reads import bounded_write
+    from tests._helpers import make_user
+
+    conn, role_name = app_role
+
+    def _as_the_role(*args: Any, connect_args: dict[str, Any], **kwargs: Any) -> Any:
+        return create_async_engine(
+            *args,
+            connect_args={**connect_args, "server_settings": {"role": role_name}},
+            **kwargs,
+        )
+
+    monkeypatch.setattr(bounded_reads, "create_async_engine", _as_the_role)
+    asked: list[str] = []
+
+    async def _who_writes(work: Any, *, seconds: float) -> None:
+        async def _asked(session: Any) -> None:
+            asked.append(await session.scalar(text("SELECT current_user")))
+            await work(session)
+
+        await bounded_write(_asked, seconds=seconds)
+
+    monkeypatch.setattr(diagnostics_service, "bounded_write", _who_writes)
+    engine = create_async_engine(database_url())
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            actor = (await make_user(session, is_superuser=True)).id
+    finally:
+        await engine.dispose()
+    await diagnostics_service.record_export(
+        cast(Diagnostics, SimpleNamespace(incomplete_sections=["disk"])), actor
+    )
+    assert asked == [role_name]
+    rows = await conn.fetch(
+        "SELECT actor_user_id FROM audit_logs"
+        " WHERE action = 'diagnostics.exported' AND actor_user_id = $1",
+        actor,
+    )
+    assert [row["actor_user_id"] for row in rows] == [actor]
+
+
 async def test_app_role_cannot_update_audit_logs(
     app_role: tuple[asyncpg.Connection, str],
 ) -> None:
