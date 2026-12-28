@@ -30,15 +30,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import change_requests_enabled
 from core.db import get_db
 from core.errors import problem_response
+from core.pagination import DEFAULT_PAGE_SIZE, PageParams
 from core.ratelimit import security_finding_mutation_limit
 from core.security import CurrentUser, require_role
-from schemas.change_request import ChangeRequestOut
 from schemas.transition_approval import (
     TransitionApprovalDecisionIn,
     TransitionApprovalListOut,
     TransitionApprovalOut,
     TransitionApprovalRequestIn,
 )
+from services.change_request_names import change_requests_out
 from services.change_request_service import list_requests as list_change_requests
 from services.finding_approval_service import (
     ApprovalApplyUnavailable,
@@ -355,23 +356,31 @@ async def decide_endpoint(
     summary="Requests waiting on a decision, for the caller's teams",
 )
 async def list_pending_endpoint(
+    page: PageParams = Depends(),
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response:
     """Scoped to the caller's own groups, so the queue never shows another group's work.
 
-    Each row is scoped by the group of its subject as it is now.
+    Each row is scoped by the group of its subject as it is now. ``total`` is
+    the whole queue, whatever the page.
     """
-    views = await list_pending(session, actor)
-    items = [_out(view) for view in views]
-    body = TransitionApprovalListOut(items=items, total=len(items))
+    views, total = await list_pending(session, actor, limit=page.limit, offset=page.offset)
+    body = TransitionApprovalListOut(
+        items=[_out(view) for view in views],
+        total=total,
+        page=page.page,
+        page_size=page.page_size,
+    )
     if not change_requests_enabled():
-        # The queue as it was before change requests, byte for byte.
+        # Nothing about change requests, not even that there could be some.
         return Response(
-            content=body.model_dump_json(exclude={"change_requests"}),
+            content=body.model_dump_json(exclude={"change_requests", "change_requests_total"}),
             media_type="application/json",
             status_code=status.HTTP_200_OK,
         )
-    pending = await list_change_requests(session, actor, states=("pending",))
-    body.change_requests = [ChangeRequestOut.model_validate(row) for row in pending]
+    pending, body.change_requests_total = await list_change_requests(
+        session, actor, states=("pending",), limit=DEFAULT_PAGE_SIZE
+    )
+    body.change_requests = await change_requests_out(session, actor, pending)
     return _json(body, status.HTTP_200_OK)

@@ -11,9 +11,9 @@ sidebar_label: Change requests API
 Change requests are on by default since 0.32.0. `CHANGE_REQUESTS_ENABLED=false`
 (`env.changeRequests=false` for Helm) turns them off. While the setting is off,
 every path below answers 404 exactly as a path that does not exist, and the
-approvals queue (`GET /v1/transition-approvals`) has no `change_requests`
-field. The OpenAPI document (`/openapi.json`) leaves out both the paths and the
-field too.
+approvals queue (`GET /v1/transition-approvals`) has no `change_requests` or
+`change_requests_total` field. The OpenAPI document (`/openapi.json`) leaves out
+the paths and the fields too.
 :::
 
 A change request is a policy change that waits for a second person. When one of
@@ -38,9 +38,13 @@ Every endpoint needs a signed-in user. Errors are Problem Details
 (`application/problem+json`) with a `reason` token.
 
 `GET /v1/change-requests` takes `state` as a filter, and the parameter can be
-repeated (`?state=pending&state=applied`). It answers `{"items": [...], "total": N}`
-with every visible request in one answer: the list is not paged, and `total` is
-the number of items returned.
+repeated (`?state=pending&state=applied`). The answer is one page, oldest first:
+`{"items": [...], "total": N, "page": 1, "page_size": 50}`. `total` counts every
+request you can see that matches, so there is more to read while
+`page * page_size` is below it. `page` starts at 1, and `page_size` is 50 unless
+you ask for another size, up to 200; a value outside the bounds is a 422. A
+decided request leaves `state=pending` and the later ones move up, so after a
+decision read the same page again instead of the next one.
 
 ## What waits for approval, and what does not {#what-waits}
 
@@ -87,6 +91,8 @@ These apply at once, whatever the setting says:
 | `state` | `pending`, `applied`, `rejected`, `cancelled` or `expired`. |
 | `justification` | The reason the requester gave, or null. |
 | `requested_by_user_id` | Who opened the request; null when that account was deleted. |
+| `target_name`, `target_project_name` | The name of the target and, for `service_link`, of the project. Null when you cannot read that group, project or service yourself, and for an organization-wide request. The answers of a decision and a withdrawal leave them null. |
+| `requested_by_name` | The requester's name, or their address without one. Null when you cannot read the member list of `group_id`, or when they are not on it. |
 | `decided_by_user_id`, `decision_note` | Who decided it and the note they gave; null while pending. |
 | `created_at`, `closed_at` | When the request was opened and when it left `pending` (null while pending). |
 | `expires_at` | 14 days after the request. A pending request past this time is closed as `expired` within the hour and cannot be decided. |
@@ -191,5 +197,7 @@ target is in gets 404.
 ## In the approvals queue {#queue}
 
 While change requests are on, `GET /v1/transition-approvals` also returns the
-pending change requests you can see in a `change_requests` list, oldest first.
-`total` still counts the status requests in `items` only.
+oldest 50 pending change requests you can see in a `change_requests` list, and how
+many there are in `change_requests_total`. `page` and `page_size` move `items`
+only, and `total` still counts the status requests only; to read every change
+request, page through `GET /v1/change-requests?state=pending`.

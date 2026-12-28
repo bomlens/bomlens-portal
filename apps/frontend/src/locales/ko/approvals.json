@@ -80,6 +80,7 @@
     "components_title": "컴포넌트 요청"
   },
   "transitions": {
+    "pagination_label": "상태 변경 요청 페이지",
     "title": "승인을 기다리는 상태 변경",
     "description": "조직이 이 변경에는 다른 사람의 승인을 받도록 정했습니다. 요청한 사람은 스스로 승인할 수 없습니다.",
     "approve": "승인",
@@ -162,6 +163,7 @@
     "exception_sla_runs": "SLA는 계속 흐릅니다."
   },
   "changes": {
+    "pagination_label": "변경 요청 페이지",
     "tabs": {
       "label": "승인 화면",
       "queue": "승인",

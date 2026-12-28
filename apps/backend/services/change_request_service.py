@@ -580,21 +580,30 @@ async def list_requests(
     actor: CurrentUser,
     *,
     states: tuple[str, ...] | None = None,
-) -> list[ChangeRequest]:
-    """The requests the caller can see, oldest first, on the same basis as a
-    single read (:func:`_visibility`)."""
+    limit: int,
+    offset: int = 0,
+) -> tuple[list[ChangeRequest], int]:
+    """One page of the requests the caller can see, oldest first, on the same
+    basis as a single read (:func:`_visibility`), and how many there are."""
     if states is not None:
         unknown = set(states) - set(CHANGE_REQUEST_STATES)
         if unknown:
             raise ChangeRequestInvalid(f"unknown states {sorted(unknown)}")
-    stmt = select(ChangeRequest)
+    where: list[ColumnElement[bool]] = []
     visible = _visibility(actor)
     if visible is not None:
-        stmt = stmt.where(visible)
+        where.append(visible)
     if states is not None:
-        stmt = stmt.where(ChangeRequest.state.in_(states))
-    stmt = stmt.order_by(ChangeRequest.created_at.asc(), ChangeRequest.id.asc())
-    return list((await session.execute(stmt)).scalars().all())
+        where.append(ChangeRequest.state.in_(states))
+    total = await session.scalar(select(func.count()).select_from(ChangeRequest).where(*where))
+    rows = await session.execute(
+        select(ChangeRequest)
+        .where(*where)
+        .order_by(ChangeRequest.created_at.asc(), ChangeRequest.id.asc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return list(rows.scalars().all()), total or 0
 
 
 async def principal_of(session: AsyncSession, user_id: uuid.UUID) -> CurrentUser | None:

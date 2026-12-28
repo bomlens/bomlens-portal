@@ -10,6 +10,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.pagination import Page
+
 ChangeRequestTargetKind = Literal[
     "check_policy",
     "gate_policy",
@@ -51,11 +53,27 @@ class ChangeRequestOut(BaseModel):
     closed_at: datetime | None = Field(description="When the request left pending.")
     expires_at: datetime
     created_at: datetime
+    target_name: str | None = Field(
+        default=None,
+        description="The name of the group, project or service the request is about. "
+        "Null when the caller cannot read that group, project or service, for an "
+        "organization-wide request, and in the answers of a decision or a withdrawal.",
+    )
+    target_project_name: str | None = Field(
+        default=None,
+        description="For ``service_link``, the name of the project to link or unlink. "
+        "Null on the same terms.",
+    )
+    requested_by_name: str | None = Field(
+        default=None,
+        description="The name of the person who asked, or their address without one. "
+        "Null when the caller cannot read the group's member list or the person is "
+        "not on it, and on the same terms as ``target_name``.",
+    )
 
 
-class ChangeRequestListOut(BaseModel):
-    items: list[ChangeRequestOut]
-    total: int
+class ChangeRequestListOut(Page[ChangeRequestOut]):
+    """One page of policy change requests, oldest first."""
 
 
 class ChangeRequestDecisionIn(BaseModel):

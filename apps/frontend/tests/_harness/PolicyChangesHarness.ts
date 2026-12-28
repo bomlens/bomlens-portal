@@ -96,7 +96,7 @@ export class PolicyChangesHarness {
   }
 
   async apiPendingRequestId(token: string, groupId: string): Promise<string> {
-    const list = (await this.call(token, "get", "/v1/change-requests?state=pending")) as {
+    const list = (await this.call(token, "get", "/v1/change-requests?state=pending&page_size=200")) as {
       items: Array<{ id: string; group_id: string | null }>;
     };
     const found = list.items.find((item) => item.group_id === groupId);

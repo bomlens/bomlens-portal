@@ -311,6 +311,7 @@ SWITCHED_FIELDS: tuple[tuple[str, str, Any, tuple[str, ...]], ...] = (
         change_requests_enabled,
         ("ChangeRequestOut",),
     ),
+    ("TransitionApprovalListOut", "change_requests_total", change_requests_enabled, ()),
     # Stored finding priorities (unit 3-07): the findings list and detail
     # (the detail is a subclass, so its component repeats the fields) and the
     # Vulnerabilities tab's rows. The models leave the same fields out of the

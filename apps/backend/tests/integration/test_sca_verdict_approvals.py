@@ -504,7 +504,7 @@ async def test_a_cut_over_pair_keeps_its_approvals_with_the_findings_workflow_of
     async with db_factory() as s:
         view = await ask(s, world.actor, scene.vid(scene.tracked))
     async with db_factory() as s:
-        queued = {v.row.id for v in await list_pending(s, scene.admin)}
+        queued = {v.row.id for v in (await list_pending(s, scene.admin, limit=200))[0]}
     assert view.row.id in queued
     await answer(db_factory, scene.admin, view.row.id, True)
     assert scene.identity(scene.tracked).verdict_status == TARGET

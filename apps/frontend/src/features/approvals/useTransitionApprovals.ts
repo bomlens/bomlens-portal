@@ -8,7 +8,13 @@
  * screen showing the old status until something else happened to refetch it,
  * and the approver would reasonably read that as the approval not working.
  */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import {
   type RequestTransitionBody,
@@ -19,16 +25,26 @@ import {
   requestTransition,
 } from "@/lib/transitionApprovalsApi";
 
+import { QUEUE_PAGE_SIZE } from "./useQueuePage";
+
+const DECIDE_KEY = ["transition-approvals", "decide"] as const;
+
+/** Every page of the queue; a page's own key adds its number. */
 export function pendingTransitionsQueryKey() {
   return ["transition-approvals", "pending"] as const;
 }
 
-export function usePendingTransitions(enabled = true) {
+export function usePendingTransitions(page: number) {
   return useQuery<TransitionApprovalListOut, Error>({
-    queryKey: pendingTransitionsQueryKey(),
-    enabled,
-    queryFn: () => listPendingTransitions(),
+    queryKey: [...pendingTransitionsQueryKey(), page],
+    queryFn: () => listPendingTransitions({ page, page_size: QUEUE_PAGE_SIZE }),
+    placeholderData: keepPreviousData,
   });
+}
+
+/** Whether a decision on some row is on its way. */
+export function useDecidingTransition(): boolean {
+  return useIsMutating({ mutationKey: DECIDE_KEY }) > 0;
 }
 
 export function useRequestTransition() {
@@ -48,6 +64,7 @@ export function useDecideTransition() {
     Error,
     { approvalId: string; approve: boolean; note?: string | null }
   >({
+    mutationKey: DECIDE_KEY,
     mutationFn: ({ approvalId, approve, note }) =>
       decideTransition(approvalId, { approve, note }),
     onSuccess: () => {

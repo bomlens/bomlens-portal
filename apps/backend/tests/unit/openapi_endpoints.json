@@ -256,6 +256,8 @@
     "to"
   ],
   "GET /v1/change-requests": [
+    "page",
+    "page_size",
     "state"
   ],
   "GET /v1/change-requests/{change_request_id}": [
@@ -855,7 +857,10 @@
     "page_size",
     "service_id"
   ],
-  "GET /v1/transition-approvals": [],
+  "GET /v1/transition-approvals": [
+    "page",
+    "page_size"
+  ],
   "GET /v1/user-anonymisation/awaiting-execution": [],
   "GET /v1/users/me/export": [],
   "GET /v1/users/me/notification-prefs": [],

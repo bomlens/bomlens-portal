@@ -18,17 +18,22 @@ import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { StatusPill, type StatusPillTone } from "@/components/primer/status-pill";
 import { TableFrame } from "@/components/primer/TableFrame";
+import { QueuePager } from "@/features/approvals/QueuePager";
+import { useLastPageAtMost, useQueuePage } from "@/features/approvals/useQueuePage";
 import { problemMessage } from "@/lib/problemMessage";
 import type { ChangeRequest } from "@/lib/changeRequestsApi";
+import { useAuthStore } from "@/stores/authStore";
 
 import {
   shortId,
   useBaseRevisionState,
-  useRequesterName,
-  useTargetName,
+  useDecidingChangeRequest,
   usePendingChangeRequests,
   type BaseRevisionState,
 } from "./useChangeRequests";
+
+/** The tab's counter reads the same page, so the two are one request. */
+export const CHANGES_PAGE_PARAM = "changes_page";
 
 const REVISION_TONE: Record<BaseRevisionState, StatusPillTone> = {
   current: "success",
@@ -36,10 +41,26 @@ const REVISION_TONE: Record<BaseRevisionState, StatusPillTone> = {
   unknown: "neutral",
 };
 
+const SERVICE_KINDS: readonly string[] = ["service_attribute", "service_link"];
+const PROJECT_KINDS: readonly string[] = ["not_applicable", "baseline_key"];
+
+/**
+ * What the request is about: the group, project or service by name, a short id
+ * where the reader may not see the name, and "" for the organization.
+ */
+function targetName(request: ChangeRequest): string {
+  const { target_kind: kind } = request;
+  const ofGroup = !SERVICE_KINDS.includes(kind) && !PROJECT_KINDS.includes(kind);
+  if (kind === "org_setting" || (ofGroup && request.group_id === null)) return "";
+  const name = request.target_name ?? shortId(request.target_id);
+  const projectId = request.payload.project_id;
+  if (kind !== "service_link" || typeof projectId !== "string") return name;
+  return `${name} / ${request.target_project_name ?? shortId(projectId)}`;
+}
+
 export function TargetName({ request }: { request: ChangeRequest }) {
   const { t } = useTranslation("approvals");
-  const name = useTargetName(request);
-  if (name === null) return <Skeleton className="h-4 w-24" />;
+  const name = targetName(request);
   const check =
     request.target_kind === "check_policy" ||
     request.target_kind === "not_applicable" ||
@@ -57,14 +78,15 @@ export function TargetName({ request }: { request: ChangeRequest }) {
 
 export function RequesterName({ request }: { request: ChangeRequest }) {
   const { t } = useTranslation("approvals");
-  const who = useRequesterName(request);
-  if (who.kind === "you") return <span>{t("changes.you")}</span>;
-  if (who.kind === "name") return <span>{who.name}</span>;
+  const me = useAuthStore((s) => s.user?.id ?? null);
+  const id = request.requested_by_user_id;
+  if (id !== null && id === me) return <span>{t("changes.you")}</span>;
+  if (request.requested_by_name) return <span>{request.requested_by_name}</span>;
   return (
     <span className="text-muted-foreground">
-      {who.id === null
+      {id === null
         ? t("changes.removed_account")
-        : t("changes.other_user", { id: shortId(who.id) })}
+        : t("changes.other_user", { id: shortId(id) })}
     </span>
   );
 }
@@ -85,7 +107,10 @@ export function ChangeRequestsPanel({
   onOpen: (id: string) => void;
 }) {
   const { t, i18n } = useTranslation("approvals");
-  const query = usePendingChangeRequests(true);
+  const { page, setPage } = useQueuePage(CHANGES_PAGE_PARAM);
+  const query = usePendingChangeRequests(true, page);
+  const deciding = useDecidingChangeRequest();
+  useLastPageAtMost(page, setPage, query);
 
   if (query.isLoading) {
     return (
@@ -108,7 +133,9 @@ export function ChangeRequestsPanel({
     );
   }
   const items = query.data?.items ?? [];
-  if (items.length === 0) {
+  const total = query.data?.total ?? 0;
+  // A page past the end has no rows either, but the list is not empty.
+  if (total === 0) {
     return (
       <EmptyState
         data-testid="change-requests-empty"
@@ -122,7 +149,11 @@ export function ChangeRequestsPanel({
     <section className="space-y-3 px-6 py-4" data-testid="change-requests-panel">
       <p className="text-xs text-muted-foreground">{t("changes.description")}</p>
       <TableFrame className="isolate">
-        <table className="w-full min-w-[46rem] text-sm" data-testid="change-requests-table">
+        <table
+          className="w-full min-w-[46rem] text-sm"
+          data-testid="change-requests-table"
+          aria-busy={query.isPlaceholderData}
+        >
           <thead>
             <tr className="border-b text-left text-xs font-semibold text-muted-foreground">
               {(["kind", "target", "requester", "created", "expires", "base"] as const).map(
@@ -180,6 +211,14 @@ export function ChangeRequestsPanel({
           </tbody>
         </table>
       </TableFrame>
+      <QueuePager
+        page={page}
+        total={total}
+        onPage={setPage}
+        busy={deciding || (query.isFetching && !query.isPlaceholderData)}
+        label={t("changes.pagination_label")}
+        testId="change-requests-pagination"
+      />
     </section>
   );
 }

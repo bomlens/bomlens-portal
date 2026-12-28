@@ -211,11 +211,13 @@ async def test_switched_on_the_routes_exist(client: AsyncClient, enabled: None) 
     assert (await client.get(base, headers=_bearer(world.approver))).status_code == 200
 
 
-class _QueueBefore(BaseModel):
-    """The approvals queue as it was before change requests."""
+class _QueueAlone(BaseModel):
+    """The approvals queue without anything about change requests."""
 
     items: list[TransitionApprovalOut]
     total: int
+    page: int
+    page_size: int
 
 
 async def test_the_openapi_document_follows_the_switch(
@@ -224,19 +226,23 @@ async def test_the_openapi_document_follows_the_switch(
     """Off, ``/openapi.json`` has neither the routes nor the queue's
     ``change_requests`` field; the cached document follows each change."""
 
-    async def shape() -> tuple[list[str], bool, list[str]]:
+    async def shape() -> tuple[list[str], list[str], list[str]]:
         response = await client.get("/openapi.json")
         assert response.status_code == 200
         spec = response.json()
         schemas = spec["components"]["schemas"]
         return (
             sorted(p for p in spec["paths"] if p.startswith("/v1/change-requests")),
-            "change_requests" in schemas["TransitionApprovalListOut"]["properties"],
+            sorted(
+                name
+                for name in schemas["TransitionApprovalListOut"]["properties"]
+                if name.startswith("change_requests")
+            ),
             sorted(name for name in schemas if name.startswith("ChangeRequest")),
         )
 
     monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "false")
-    assert await shape() == ([], False, [])
+    assert await shape() == ([], [], [])
     monkeypatch.delenv("CHANGE_REQUESTS_ENABLED", raising=False)
     assert await shape() == (
         [
@@ -245,23 +251,23 @@ async def test_the_openapi_document_follows_the_switch(
             "/v1/change-requests/{change_request_id}/cancel",
             "/v1/change-requests/{change_request_id}/decision",
         ],
-        True,
+        ["change_requests", "change_requests_total"],
         ["ChangeRequestDecisionIn", "ChangeRequestListOut", "ChangeRequestOut"],
     )
     monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "false")
-    assert await shape() == ([], False, [])
+    assert await shape() == ([], [], [])
 
 
-async def test_switched_off_the_approvals_queue_is_unchanged(
+async def test_switched_off_the_approvals_queue_says_nothing_of_change_requests(
     client: AsyncClient, disabled: None
 ) -> None:
     world = await _world(client)
     await _open(client, world)
     response = await client.get("/v1/transition-approvals", headers=_bearer(world.approver))
     assert response.status_code == 200
-    assert set(response.json()) == {"items", "total"}
-    # Byte for byte what the old model serializes from the same content.
-    assert _QueueBefore.model_validate_json(response.content).model_dump_json().encode() == (
+    assert set(response.json()) == {"items", "total", "page", "page_size"}
+    # Byte for byte what a model without the fields serializes.
+    assert _QueueAlone.model_validate_json(response.content).model_dump_json().encode() == (
         response.content
     )
 

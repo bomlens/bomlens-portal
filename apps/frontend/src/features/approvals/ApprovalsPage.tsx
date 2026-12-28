@@ -43,7 +43,10 @@ import { Skeleton } from "@/components/primer/Skeleton";
 import { TableFrame } from "@/components/primer/TableFrame";
 import { ApprovalsDrawer } from "@/features/approvals/ApprovalsDrawer";
 import { ChangeRequestDrawer } from "@/features/approvals/changeRequests/ChangeRequestDrawer";
-import { ChangeRequestsPanel } from "@/features/approvals/changeRequests/ChangeRequestsPanel";
+import {
+  CHANGES_PAGE_PARAM,
+  ChangeRequestsPanel,
+} from "@/features/approvals/changeRequests/ChangeRequestsPanel";
 import {
   useChangeRequestsEnabled,
   usePendingChangeRequests,
@@ -53,6 +56,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primer/ta
 import { TransitionApprovalsPanel } from "@/features/approvals/TransitionApprovalsPanel";
 import { useToast } from "@/components/primer/toast";
 import { useApprovals } from "@/features/approvals/useApprovals";
+import { useQueuePage } from "@/features/approvals/useQueuePage";
 import RelativeTime from "@/components/RelativeTime";
 import { useAuthStore } from "@/stores/authStore";
 import { cn } from "@/lib/utils";
@@ -248,7 +252,10 @@ export function ApprovalsPage() {
   // serves them; otherwise the page is the queue alone, as before.
   const changesEnabled = useChangeRequestsEnabled();
   const tab = changesEnabled && searchParams.get("tab") === "changes" ? "changes" : "queue";
-  const pendingChanges = usePendingChangeRequests(changesEnabled);
+  const pendingChanges = usePendingChangeRequests(
+    changesEnabled,
+    useQueuePage(CHANGES_PAGE_PARAM).page,
+  );
   const changeId = parseDrawerParam(searchParams.get("change"));
   const setParam = useCallback(
     (key: string, next: string | null) => {

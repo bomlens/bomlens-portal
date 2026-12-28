@@ -4028,22 +4028,40 @@
         "type": "object"
       },
       "ChangeRequestListOut": {
+        "description": "One page of policy change requests, oldest first.",
         "properties": {
           "items": {
+            "description": "This page's rows, in sort order.",
             "items": {
               "$ref": "#/components/schemas/ChangeRequestOut"
             },
             "title": "Items",
             "type": "array"
           },
+          "page": {
+            "description": "1-based page number, echoed back.",
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "Rows per page, echoed back.",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
           "total": {
+            "description": "Rows matching the query, before paging.",
+            "minimum": 0.0,
             "title": "Total",
             "type": "integer"
           }
         },
         "required": [
           "items",
-          "total"
+          "total",
+          "page",
+          "page_size"
         ],
         "title": "ChangeRequestListOut",
         "type": "object"
@@ -4150,6 +4168,18 @@
             "title": "Payload",
             "type": "object"
           },
+          "requested_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name of the person who asked, or their address without one. Null when the caller cannot read the group's member list or the person is not on it, and on the same terms as ``target_name``.",
+            "title": "Requested By Name"
+          },
           "requested_by_user_id": {
             "anyOf": [
               {
@@ -4194,6 +4224,30 @@
             ],
             "title": "Target Kind",
             "type": "string"
+          },
+          "target_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name of the group, project or service the request is about. Null when the caller cannot read that group, project or service, for an organization-wide request, and in the answers of a decision or a withdrawal.",
+            "title": "Target Name"
+          },
+          "target_project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For ``service_link``, the name of the project to link or unlink. Null on the same terms.",
+            "title": "Target Project Name"
           }
         },
         "required": [
@@ -24428,7 +24482,7 @@
         "type": "object"
       },
       "TransitionApprovalListOut": {
-        "description": "The queue. Oldest first, so the longest wait is answered first.",
+        "description": "One page of the queue. Oldest first, so the longest wait is answered first.",
         "properties": {
           "change_requests": {
             "anyOf": [
@@ -24442,24 +24496,54 @@
                 "type": "null"
               }
             ],
-            "description": "Pending policy change requests the caller can see, oldest first (stage 4). Present only while change requests are switched on (``CHANGE_REQUESTS_ENABLED``); ``total`` counts ``items`` only.",
+            "description": "The oldest 50 pending policy change requests the caller can see (stage 4); ``page`` does not move them, ``GET /v1/change-requests`` pages through all of them. Present only while change requests are switched on (``CHANGE_REQUESTS_ENABLED``); ``total`` counts ``items`` only.",
             "title": "Change Requests"
           },
+          "change_requests_total": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many pending change requests the caller can see in all. Present on the same terms as ``change_requests``.",
+            "title": "Change Requests Total"
+          },
           "items": {
+            "description": "This page's rows, in sort order.",
             "items": {
               "$ref": "#/components/schemas/TransitionApprovalOut"
             },
             "title": "Items",
             "type": "array"
           },
+          "page": {
+            "description": "1-based page number, echoed back.",
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "Rows per page, echoed back.",
+            "minimum": 1.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
           "total": {
+            "description": "Rows matching the query, before paging.",
+            "minimum": 0.0,
             "title": "Total",
             "type": "integer"
           }
         },
         "required": [
           "items",
-          "total"
+          "total",
+          "page",
+          "page_size"
         ],
         "title": "TransitionApprovalListOut",
         "type": "object"
@@ -35232,6 +35316,7 @@
     },
     "/v1/change-requests": {
       "get": {
+        "description": "Oldest first. ``total`` counts every request that matches, whatever the page.",
         "operationId": "list_change_requests_endpoint_v1_change_requests_get",
         "parameters": [
           {
@@ -35260,6 +35345,34 @@
               ],
               "description": "Only requests in these states (repeat the parameter).",
               "title": "State"
+            }
+          },
+          {
+            "description": "1-based page number.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "1-based page number.",
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page, at most 200.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Rows per page, at most 200.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
             }
           }
         ],
@@ -55281,8 +55394,38 @@
     },
     "/v1/transition-approvals": {
       "get": {
-        "description": "Scoped to the caller's own groups, so the queue never shows another group's work.\n\nEach row is scoped by the group of its subject as it is now.",
+        "description": "Scoped to the caller's own groups, so the queue never shows another group's work.\n\nEach row is scoped by the group of its subject as it is now. ``total`` is\nthe whole queue, whatever the page.",
         "operationId": "list_pending_endpoint_v1_transition_approvals_get",
+        "parameters": [
+          {
+            "description": "1-based page number.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "1-based page number.",
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page, at most 200.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Rows per page, at most 200.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -55313,6 +55456,16 @@
               }
             },
             "description": "Not permitted for this caller"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
           }
         },
         "security": [

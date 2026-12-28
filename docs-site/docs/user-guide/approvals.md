@@ -161,7 +161,7 @@ Only decided requests carry. One still under review is a question, not an answer
 ## Requests of the findings workflow {#findings-requests}
 
 The panel of status changes above the queue lists every request waiting on
-you in one list. A row says its kind and, for a finding, its check:
+you in one list, oldest first and 25 to a page; the heading counts them all. A row says its kind and, for a finding, its check:
 
 - a **finding**'s status that the gate policy gives to two people. SCA and
   container vulnerabilities are findings like any other, so they share this
@@ -204,7 +204,8 @@ carries `check_type`, `vulnerability_finding_id` (the scan row the
 Vulnerabilities tab opens, null for a finding no scan row stands behind),
 `subject_ref`, `subject_package_purl`, `subject_location` and `severity`.
 The sidebar count and the project header count are component requests, not
-these status changes; the panel heading counts the rows it lists.
+these status changes; the panel heading counts every status change waiting, on
+all pages (`total`).
 
 ## Change requests {#change-requests}
 
@@ -216,7 +217,8 @@ changed until it is approved. License policies and group moves do not wait
 ([the full list](../reference/change-requests-api.md#what-waits)).
 
 Each row shows the kind of change, its target, who asked, when, when it expires
-and whether the policy moved since the request (**Policy since request**). Open
+and whether the policy moved since the request (**Policy since request**). The
+oldest come first, 25 to a page, and the number on the tab counts them all. Open
 a row to read the reason given and every value before and after.
 
 An administrator of the group the change reaches, other than the requester, can
