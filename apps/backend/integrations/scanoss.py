@@ -315,6 +315,8 @@ def _build_command(*, source_dir: Path, result_path: Path) -> list[str]:
         "--apiurl",
         scanoss_api_url(),
         "--skip-snippets",
+        # The scanned project's own scanoss.json: it can choose the server.
+        "--skip-settings-file",
     ]
     key = scanoss_api_key()
     if key:

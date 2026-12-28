@@ -27,6 +27,7 @@ from pathlib import Path
 import pytest
 
 from integrations import govulncheck as gv
+from integrations.build_worker import client
 from tasks import scan_reachability as sr
 from tests._db_required import migrate_to_head
 
@@ -182,7 +183,7 @@ def test_run_skips_missing_scan(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
     _patch_session(monkeypatch, _FakeSession({}))
     called = {"gv": False}
     monkeypatch.setattr(
-        gv, "run_govulncheck", lambda **_k: called.__setitem__("gv", True)
+        sr, "analyse_go_module", lambda **_k: called.__setitem__("gv", True)
     )
     sr._run(scan_uuid=uuid.uuid4(), workspace=tmp_path / "ws")
     assert called["gv"] is False
@@ -202,7 +203,7 @@ def test_run_skips_non_source_scan(
     _patch_session(monkeypatch, _FakeSession({(Scan, scan_id): _Scan()}))
     called = {"gv": False}
     monkeypatch.setattr(
-        gv, "run_govulncheck", lambda **_k: called.__setitem__("gv", True)
+        sr, "analyse_go_module", lambda **_k: called.__setitem__("gv", True)
     )
     sr._run(scan_uuid=scan_id, workspace=tmp_path / "ws")
     assert called["gv"] is False
@@ -234,7 +235,7 @@ def test_run_skips_when_no_preserved_source(
     )
     called = {"gv": False}
     monkeypatch.setattr(
-        gv, "run_govulncheck", lambda **_k: called.__setitem__("gv", True)
+        sr, "analyse_go_module", lambda **_k: called.__setitem__("gv", True)
     )
 
     sr._run(scan_uuid=scan_id, workspace=tmp_path / "ws")
@@ -304,8 +305,7 @@ def test_run_full_path_invokes_govulncheck_and_apply(
 
     # govulncheck returns one reachable verdict.
     monkeypatch.setattr(
-        gv,
-        "run_govulncheck",
+        sr, "analyse_go_module",
         lambda **_k: gv.ReachabilityResult(
             verdicts={"CVE-2023-1234": True}, analysed=True
         ),
@@ -356,12 +356,29 @@ def _patch_full_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> uuid.UU
         "tasks.scan_reachability.scan_source_tarball_path", lambda pid, sid: tarball
     )
     monkeypatch.setattr(
-        gv,
-        "run_govulncheck",
+        sr, "analyse_go_module",
         lambda **_k: gv.ReachabilityResult(verdicts={"CVE-2023-1234": True}, analysed=True),
     )
     monkeypatch.setattr("tasks.scan_reachability._apply_verdicts", lambda **_kw: (1, 1))
     return scan_id
+
+
+def test_a_missing_build_worker_is_shown_on_the_scan(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Nothing is written on the findings, and the scan says the step was left out."""
+    scan_id = _patch_full_path(monkeypatch, tmp_path)
+    monkeypatch.setenv("WORKER_BUILD_URL", "")
+    monkeypatch.setattr(sr, "analyse_go_module", client.analyse_go_module)
+    applied: list[object] = []
+    monkeypatch.setattr("tasks.scan_reachability._apply_verdicts", lambda **kw: applied.append(kw))
+    outcomes: list[tuple[object, ...]] = []
+    monkeypatch.setattr(sr, "record_stage_outcome", lambda *args: outcomes.append(args))
+
+    sr._run(scan_uuid=scan_id, workspace=tmp_path / "ws")
+
+    assert outcomes == [(scan_id, "reachability", "unavailable")]
+    assert applied == []
 
 
 def test_run_requests_no_priority_while_the_setting_is_off(
@@ -434,8 +451,7 @@ def test_run_skips_apply_when_not_analysed(
         "tasks.scan_reachability.scan_source_tarball_path", lambda pid, sid: tarball
     )
     monkeypatch.setattr(
-        gv,
-        "run_govulncheck",
+        sr, "analyse_go_module",
         lambda **_k: gv.ReachabilityResult(verdicts={}, analysed=False),
     )
     applied = {"called": False}
@@ -478,7 +494,7 @@ def test_run_skips_apply_when_no_go_module(
     )
     gv_called = {"v": False}
     monkeypatch.setattr(
-        gv, "run_govulncheck", lambda **_k: gv_called.__setitem__("v", True)
+        sr, "analyse_go_module", lambda **_k: gv_called.__setitem__("v", True)
     )
 
     sr._run(scan_uuid=scan_id, workspace=tmp_path / "ws")

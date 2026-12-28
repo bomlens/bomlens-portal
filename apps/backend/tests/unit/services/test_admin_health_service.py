@@ -300,11 +300,11 @@ async def test_probe_last_24h_errors_counts_recent_failures(db_session: AsyncSes
 # ---------------------------------------------------------------------------
 
 
-async def test_get_system_health_returns_seven_components_in_order(
+async def test_get_system_health_returns_its_components_in_order(
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The aggregated payload always carries the seven-component slice in fixed order."""
+    """The aggregated payload always carries the same components in fixed order."""
 
     # Force the Redis + Celery + DT probes to deterministic 'ok' so the test
     # does not depend on the surrounding stack state.
@@ -341,6 +341,7 @@ async def test_get_system_health_returns_seven_components_in_order(
         "postgres",
         "redis",
         "celery",
+        "worker_build",
         "disk",
         "active_scans",
         "last_24h_errors",

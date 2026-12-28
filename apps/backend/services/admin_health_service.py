@@ -8,6 +8,7 @@ Aggregates the per-component probes the ops dashboard polls every 30s:
   - postgres        — ``SELECT 1``.
   - redis           — ``PING``.
   - celery          — ``celery_app.control.ping(timeout=2)``; worker count ≥ 1.
+  - worker_build    - what the scan workers last saw of ``worker-build``.
   - disk            — derived from :func:`services.admin_disk_service.get_disk_telemetry`.
   - active_scans    — count of ``status IN ('queued', 'running')``.
   - last_24h_errors — count of ``status='failed' AND finished_at > now()-24h``.
@@ -35,7 +36,7 @@ import structlog
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.config import gate_verdicts_enabled, redis_url
+from core.config import gate_verdicts_enabled, redis_url, scan_engine
 from core.plural import count_noun, noun
 from models import Scan
 from schemas.admin_ops import (
@@ -320,6 +321,56 @@ def _probe_gate_verdict_repost() -> HealthComponent:
     )
 
 
+def _probe_worker_build() -> HealthComponent:
+    """Whether the scan workers reach ``worker-build``, which runs the build
+    tools of in-process source scans and the reachability analysis. The API
+    cannot ask it: only the scan workers share a network with it, so they
+    report what they see (``tasks.build_worker_report``)."""
+    from services.build_worker_status import last_report
+
+    try:
+        report = last_report()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("admin.health.worker_build_failed", error=str(exc))
+        return HealthComponent(
+            name="worker_build",
+            status="down",
+            detail=_strip_credentials(f"{type(exc).__name__}: {exc}"),
+            value=None,
+        )
+    if report is None:
+        return HealthComponent(
+            name="worker_build",
+            status="degraded",
+            detail="no scan worker has reported on worker-build in the last minutes",
+            detail_code="worker_build.no_report",
+            value=None,
+        )
+    if report.answering == 0:
+        # Without it every in-process source scan fails; under the BomLens
+        # engine only the reachability analysis is missing.
+        needed = scan_engine() == "inprocess"
+        return HealthComponent(
+            name="worker_build",
+            status="down" if needed else "degraded",
+            detail=(
+                "worker-build does not answer: in-process source scans fail"
+                if needed
+                else "worker-build does not answer: Go reachability is not analysed"
+            ),
+            detail_code="worker_build.missing_scans" if needed else "worker_build.missing",
+            value=0,
+        )
+    return HealthComponent(
+        name="worker_build",
+        status="ok",
+        detail=f"{count_noun(report.answering, 'build worker')} answered",
+        detail_code="worker_build.answering",
+        detail_params={"count": report.answering},
+        value=report.answering,
+    )
+
+
 async def _probe_vulnerability_rematch(session: AsyncSession) -> HealthComponent:
     """Current results the vulnerability rematch is behind on. Their findings
     miss the CVEs published since, and nothing else says so."""
@@ -404,6 +455,7 @@ async def get_system_health(session: AsyncSession) -> SystemHealthOut:
         await _probe_postgres(session),
         await asyncio.to_thread(_probe_redis),
         await asyncio.to_thread(_probe_celery),
+        await asyncio.to_thread(_probe_worker_build),
         await _probe_disk(session),
         await _probe_active_scans(session),
         await _probe_last_24h_errors(session),

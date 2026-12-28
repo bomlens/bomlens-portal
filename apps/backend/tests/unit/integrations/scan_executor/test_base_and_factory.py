@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from integrations.build_worker.client import BuildWorkerExecutor
 from integrations.scan_executor import (
     SbomGenRequest,
     SbomGenResult,
@@ -56,32 +57,51 @@ def test_request_and_result_are_frozen() -> None:
         req.spec_version = "1.6"  # type: ignore[misc]
 
 
-def test_factory_default_is_inprocess(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def _real_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TRUSTEDOSS_SCAN_BACKEND", "real")
+
+
+def test_the_default_is_worker_build(
+    _real_backend: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.delenv("SCAN_EXECUTOR", raising=False)
-    assert isinstance(get_executor(), InProcessExecutor)
+    assert isinstance(get_executor(), BuildWorkerExecutor)
 
 
-def test_factory_explicit_inprocess(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_inprocess_means_worker_build(
+    _real_backend: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("SCAN_EXECUTOR", "inprocess")
+    assert isinstance(get_executor(), BuildWorkerExecutor)
+
+
+@pytest.mark.parametrize("mode", ["inprocess", "local_docker", "bogus"])
+def test_the_mock_backend_starts_no_tool_and_stays_here(
+    scan_backend_mock: None, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    monkeypatch.setenv("SCAN_EXECUTOR", mode)
     assert isinstance(get_executor(), InProcessExecutor)
 
 
 @pytest.mark.parametrize("mode", ["local_docker", "LOCAL_DOCKER"])
-def test_factory_local_docker(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+def test_factory_local_docker(
+    _real_backend: None, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
     monkeypatch.setenv("SCAN_EXECUTOR", mode)
     assert isinstance(get_executor(), LocalDockerExecutor)
 
 
 @pytest.mark.parametrize("mode", ["k8s_job", "bogus", "K8S_JOB"])
-def test_factory_unimplemented_modes_fall_back_to_inprocess(
-    monkeypatch: pytest.MonkeyPatch, mode: str
+def test_factory_unimplemented_modes_use_the_default(
+    _real_backend: None, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
-    """Until later increments wire them, non-inprocess modes degrade safely."""
     monkeypatch.setenv("SCAN_EXECUTOR", mode)
-    assert isinstance(get_executor(), InProcessExecutor)
+    assert isinstance(get_executor(), BuildWorkerExecutor)
 
 
 def test_factory_mode_argument_overrides_env(
+    _real_backend: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("SCAN_EXECUTOR", "inprocess")

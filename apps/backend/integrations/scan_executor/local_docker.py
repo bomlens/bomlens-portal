@@ -6,18 +6,19 @@ For an Android source tree the worker has no Android SDK, so the Android Gradle
 Plugin cannot resolve the dependency graph and cdxgen yields 0 components. This
 executor routes ``detected_env == "android"`` to a one-shot
 ``sbom-scanner-android-sdk<API>`` sidecar (started via the host Docker socket)
-that runs ``gradle :app:dependencies`` + cdxgen and writes the SBOM into the
-shared workspace volume, which the worker then continues to process exactly as
-before (sign / scancode / trivy / persist).
+that runs ``gradle :app:dependencies`` + cdxgen on a copy of the source. The
+worker reads the SBOM and the lockfiles from that copy and continues with its
+own (sign / scancode / trivy / persist).
 
-Every other environment degrades to the in-process executor — increment 5 widens
-the routed set. The whole path is gated behind ``SCAN_EXECUTOR=local_docker``
+Every other environment goes to ``worker-build``; increment 5 widens the routed
+set. The whole path is gated behind ``SCAN_EXECUTOR=local_docker``
 (default ``inprocess``); it is on-prem only (the Docker socket is a host-escape
 surface — increment 6 hardens it behind a socket proxy + egress allow-list).
 
 Constraints handled here:
-- The workspace is a *named volume*, so the sidecar reaches ``source_dir`` via
-  ``--volumes-from`` (path-identical) — see :mod:`._docker_volume`.
+- The workspace is a *named volume*; the sidecar is given the folder with the
+  copy and nothing else, at the scan's own path, see :mod:`._docker_volume`.
+- The sidecar runs only on the network ``SCAN_SIDECAR_NETWORK`` names.
 - The build-prep script is passed *inline* (``sh -c <script>``) because a script
   on the worker's filesystem cannot be bind-mounted into the sidecar (same
   named-volume constraint).
@@ -28,13 +29,11 @@ Constraints handled here:
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any
 
 import structlog
 
@@ -42,11 +41,14 @@ from core.config import scan_backend_mode
 from integrations import cdxgen as cdxgen_adapter
 from integrations._line_streamer import LineCallback, run_with_line_streaming
 from integrations._secret_scrub import scrubbed_head
+from integrations.build_prep import new_repository
+from integrations.build_worker import archive, protocol
 from integrations.scan_executor import source_detect
-from integrations.scan_executor._docker_volume import DockerVolumeError, volume_run_args
+from integrations.scan_executor._docker_volume import DockerVolumeError, folder_run_args
 from integrations.scan_executor.base import (
     CancelCheck,
     PrepHook,
+    PrepOutcomeHook,
     SbomGenRequest,
     SbomGenResult,
     ScanExecutor,
@@ -227,14 +229,17 @@ class LocalDockerExecutor(ScanExecutor):
         stage: StageHook | None = None,
         line_callback: LineCallback | None = None,
         cancel_check: CancelCheck | None = None,
+        on_prep_outcome: PrepOutcomeHook | None = None,
     ) -> SbomGenResult:
         # Mock backend (tests / smoke) is an in-process concern — never spawn a
         # real sidecar for it.
         if scan_backend_mode() == "mock":
-            return self._fallback(request, prep, stage, line_callback, cancel_check)
+            return InProcessExecutor().generate_sbom(
+                request, stage=stage, line_callback=line_callback, cancel_check=cancel_check
+            )
 
         # Route only the configured environments to a sidecar; everything else
-        # runs in-process. DEFAULT = "android" — Colima verification (2026-06-14)
+        # runs in worker-build. DEFAULT = "android": Colima verification (2026-06-14)
         # showed our all-in-one worker resolves transitive deps for
         # node/go/rust/ruby/java/python/php/dotnet IDENTICALLY to the dedicated
         # cdxgen images (e.g. node 68==68, rust 15==15), so routing those buys no
@@ -244,19 +249,19 @@ class LocalDockerExecutor(ScanExecutor):
         # the set via SCAN_LOCAL_DOCKER_ENVS, up to and including "all" (see docs).
         if not _is_routed(request.detected_env):
             log.info(
-                "local_docker_fallback_inprocess",
+                "local_docker_uses_worker_build",
                 scan_id=str(request.scan_uuid),
                 detected_env=request.detected_env,
                 reason="env_not_routed",
             )
-            return self._fallback(request, prep, stage, line_callback, cancel_check)
+            return self._fallback(request, stage, line_callback, cancel_check, on_prep_outcome)
 
         if shutil.which("docker") is None:
             log.warning(
-                "local_docker_no_docker_cli_fallback_inprocess",
+                "local_docker_no_docker_cli_uses_worker_build",
                 scan_id=str(request.scan_uuid),
             )
-            return self._fallback(request, prep, stage, line_callback, cancel_check)
+            return self._fallback(request, stage, line_callback, cancel_check, on_prep_outcome)
 
         # Sidecar owns prep internally; advance stages to preserve the progress
         # contract, then run the container.
@@ -268,31 +273,35 @@ class LocalDockerExecutor(ScanExecutor):
             return self._run_sidecar(request, line_callback=line_callback)
         except (DockerVolumeError, _UnpinnedImageError):
             # Misconfiguration (no workspace volume named / unpinned image / unsafe
-            # env value) must not fail the scan — degrade to in-process and warn.
+            # env value) must not fail the scan; use worker-build and warn.
             log.warning(
-                "local_docker_config_unsafe_fallback_inprocess",
+                "local_docker_config_unsafe_uses_worker_build",
                 scan_id=str(request.scan_uuid),
                 exc_info=True,
             )
             # Stages already advanced; fallback re-advances harmlessly (idempotent).
-            return self._fallback(request, prep, stage, line_callback, cancel_check)
+            return self._fallback(request, stage, line_callback, cancel_check, on_prep_outcome)
 
     # ----------------------------------------------------------------- helpers
 
     def _fallback(
         self,
         request: SbomGenRequest,
-        prep: PrepHook | None,
         stage: StageHook | None,
         line_callback: LineCallback | None,
         cancel_check: CancelCheck | None,
+        on_prep_outcome: PrepOutcomeHook | None,
     ) -> SbomGenResult:
-        return InProcessExecutor().generate_sbom(
+        # Imported here: the client imports this package's base classes.
+        from integrations.build_worker.client import BuildWorkerExecutor
+
+        # What no sidecar takes goes to worker-build, never to this worker.
+        return BuildWorkerExecutor().generate_sbom(
             request,
-            prep=prep,
             stage=stage,
             line_callback=line_callback,
             cancel_check=cancel_check,
+            on_prep_outcome=on_prep_outcome,
         )
 
     def _resolve_image(self, request: SbomGenRequest) -> str:
@@ -323,12 +332,13 @@ class LocalDockerExecutor(ScanExecutor):
     ) -> SbomGenResult:
         image = self._resolve_image(request)
         request.output_dir.mkdir(parents=True, exist_ok=True)
-        sbom_path = request.output_dir / "cdxgen.cdx.json"
+        sbom_path = request.output_dir / protocol.SBOM_NAME
+        copy = self._copy_source(request)
         container = f"bomlens-portal-scan-{request.scan_uuid.hex}"
         timeout = request.timeout_seconds or _DEFAULT_SIDECAR_TIMEOUT
 
         cmd = self._docker_cmd(
-            request, image=image, sbom_path=sbom_path, container=container
+            request, image=image, sbom_path=sbom_path, container=container, copy=copy
         )
         log.info(
             "local_docker_sidecar_start",
@@ -371,12 +381,12 @@ class LocalDockerExecutor(ScanExecutor):
             raise cdxgen_adapter.CdxgenFailed(
                 f"{request.detected_env} sidecar exited {completed.returncode}: {stderr}",
             )
-        if not sbom_path.exists():
-            raise cdxgen_adapter.CdxgenFailed(
-                f"{request.detected_env} sidecar produced no SBOM at {sbom_path}",
-            )
+        # Imported here: the client imports this package's base classes.
+        from integrations.build_worker.client import load_sbom
 
-        sbom = _load_sbom(sbom_path)
+        self._take_results(request, copy, sbom_path)
+        sbom = load_sbom(sbom_path)
+        shutil.rmtree(copy, ignore_errors=True)
         log.info(
             "local_docker_sidecar_succeeded",
             scan_id=str(request.scan_uuid),
@@ -392,6 +402,48 @@ class LocalDockerExecutor(ScanExecutor):
             detected_env=request.detected_env,
         )
 
+    def _copy_source(self, request: SbomGenRequest) -> Path:
+        """A copy of the source for the sidecar, laid out as the scan's folder.
+        Without version control folders, whose settings can hold a login."""
+        scan_dir = request.source_dir.parent
+        copy = scan_dir / "sidecar"
+        shutil.rmtree(copy, ignore_errors=True)
+        source = copy / request.source_dir.name
+        source.mkdir(parents=True)
+        packed = scan_dir / "sidecar.tar"
+        try:
+            archive.pack_source(request.source_dir, packed)
+            with packed.open("rb") as body:
+                archive.unpack_source(body, source)
+        except archive.ArchiveRefused as exc:
+            raise cdxgen_adapter.CdxgenFailed(f"the source could not be copied: {exc}") from exc
+        finally:
+            packed.unlink(missing_ok=True)
+        if (request.effective_root / ".git").exists():
+            new_repository(copy / request.effective_root.relative_to(scan_dir))
+        return copy
+
+    def _take_results(self, request: SbomGenRequest, copy: Path, sbom_path: Path) -> None:
+        """Take the SBOM and the lockfiles out of the copy: regular files below
+        it only, through no link, within the size limits."""
+        scan_dir = request.source_dir.parent
+        root = request.effective_root
+        wanted = [(sbom_path, protocol.SBOM_NAME)]
+        wanted += [(root / name, name) for name in protocol.LOCKFILE_NAMES]
+        for target, name in wanted:
+            data = archive.read_beneath(
+                copy, copy / target.relative_to(scan_dir), protocol.max_file_bytes(name)
+            )
+            if data is None:
+                if name == protocol.SBOM_NAME:
+                    raise cdxgen_adapter.CdxgenFailed(
+                        f"{request.detected_env} sidecar produced no usable SBOM",
+                    )
+                continue
+            taken = request.output_dir / f".taken-{name}"
+            taken.write_bytes(data)
+            archive.put_file(taken, target)
+
     def _docker_cmd(
         self,
         request: SbomGenRequest,
@@ -399,6 +451,7 @@ class LocalDockerExecutor(ScanExecutor):
         image: str,
         sbom_path: Path,
         container: str,
+        copy: Path,
     ) -> list[str]:
         build_prep = _BUILD_PREP_SOURCE.read_text(encoding="utf-8")
         cmd = ["docker", "run", "--rm", "--name", container]
@@ -416,24 +469,16 @@ class LocalDockerExecutor(ScanExecutor):
         )
         cmd += ["--cpus", cpus]
 
-        # Egress: the build needs package registries (gradle → google/maven), so we
-        # cannot block all egress. An unrestricted default bridge also reaches the
-        # internal network (postgres/redis) + the internet (exfil/SSRF). Recommend
-        # an isolated, allow-listed network via SCAN_SIDECAR_NETWORK; warn when unset.
-        network = os.getenv("SCAN_SIDECAR_NETWORK", "").strip()
-        if network:
-            cmd += ["--network", _safe_token("SCAN_SIDECAR_NETWORK", network)]
-        else:
-            log.warning(
-                "scan_sidecar_unrestricted_egress",
-                scan_id=str(request.scan_uuid),
-                detail=(
-                    "sidecar runs on the default bridge with unrestricted egress; "
-                    "set SCAN_SIDECAR_NETWORK to an isolated, allow-listed network"
-                ),
+        # The build needs package registries, so it gets a network, but only one
+        # chosen for it: the default bridge and the host's reach other services.
+        network = _safe_token("SCAN_SIDECAR_NETWORK", os.getenv("SCAN_SIDECAR_NETWORK", ""))
+        if network in ("host", "bridge", "default") or network.startswith("container:"):
+            raise DockerVolumeError(
+                f"SCAN_SIDECAR_NETWORK={network!r} is not a network of its own",
             )
+        cmd += ["--network", network]
 
-        cmd += volume_run_args()
+        cmd += folder_run_args(copy, request.source_dir.parent)
         # Sidecar env is a CURATED ALLOW-LIST — never the worker's environment.
         # Worker secrets (SECRET_KEY / DATABASE_URL / *_WEBHOOK_URL / API keys)
         # MUST NOT reach an untrusted-build sidecar; only these three benign,
@@ -474,12 +519,6 @@ class LocalDockerExecutor(ScanExecutor):
             )
         except Exception:  # noqa: BLE001 — cleanup is strictly best-effort
             log.warning("local_docker_force_remove_failed", container=container)
-
-
-def _load_sbom(path: Path) -> dict[str, Any]:
-    with path.open("r", encoding="utf-8") as fh:
-        data: dict[str, Any] = json.load(fh)
-    return data
 
 
 __all__ = ["LocalDockerExecutor"]

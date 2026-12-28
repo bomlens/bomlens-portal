@@ -18,16 +18,34 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
 from integrations import cdxgen as cdxgen_adapter
+from integrations.build_worker import client
+from integrations.scan_executor import _docker_volume, local_docker
 from integrations.scan_executor._docker_volume import DockerVolumeError
-from integrations.scan_executor.base import SbomGenRequest
+from integrations.scan_executor.base import SbomGenRequest, SbomGenResult
 from integrations.scan_executor.local_docker import LocalDockerExecutor
 
 _MOD = "integrations.scan_executor.local_docker"
 
 
+@pytest.fixture(autouse=True)
+def _worker_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    """worker-build, which takes what no sidecar does, as a stub."""
+
+    def generate(self: Any, request: SbomGenRequest, **_k: Any) -> SbomGenResult:
+        return SbomGenResult(
+            sbom_path=request.output_dir / "cdxgen.cdx.json",
+            sbom={},
+            executor=self.name,
+            image=None,
+            detected_env=request.detected_env,
+        )
+
+    monkeypatch.setattr(client.BuildWorkerExecutor, "generate_sbom", generate)
+
+
 def _request(tmp_path: Path, *, detected_env: str, **overrides: Any) -> SbomGenRequest:
-    src = tmp_path / "source"
-    src.mkdir(exist_ok=True)
+    src = tmp_path / "scan" / "source"
+    src.mkdir(parents=True, exist_ok=True)
     # A gradle file so android_compile_sdk resolves a real API for android cases.
     (src / "build.gradle").write_text(
         "android { compileSdk 33 }", encoding="utf-8"
@@ -35,7 +53,7 @@ def _request(tmp_path: Path, *, detected_env: str, **overrides: Any) -> SbomGenR
     kwargs: dict[str, Any] = {
         "scan_uuid": uuid.uuid4(),
         "source_dir": src,
-        "output_dir": tmp_path / "cdxgen",
+        "output_dir": tmp_path / "scan" / "cdxgen",
         "detected_env": detected_env,
     }
     kwargs.update(overrides)
@@ -43,17 +61,23 @@ def _request(tmp_path: Path, *, detected_env: str, **overrides: Any) -> SbomGenR
 
 
 @pytest.fixture
-def _docker_present(monkeypatch: pytest.MonkeyPatch) -> None:
+def _docker_present(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # A minimal *hardened* working config: docker available, named volume set
     # (secure default), and unpinned :latest allowed (dev-style).
     monkeypatch.setattr(f"{_MOD}.shutil.which", lambda _n: "/usr/bin/docker")
     monkeypatch.delenv("SCAN_DOCKER_VOLUME_STRATEGY", raising=False)  # default named
     monkeypatch.setenv("SCAN_WORKSPACE_VOLUME", "scan-workspace")
-    monkeypatch.setenv("SCAN_WORKSPACE_MOUNT", "/tmp/trustedoss")
+    monkeypatch.setenv("SCAN_WORKSPACE_MOUNT", str(tmp_path))
     monkeypatch.setenv("SCAN_ALLOW_UNPINNED_IMAGE", "1")
     monkeypatch.delenv("SCAN_SIDECAR_MEMORY", raising=False)
     monkeypatch.delenv("SCAN_SIDECAR_CPUS", raising=False)
-    monkeypatch.delenv("SCAN_SIDECAR_NETWORK", raising=False)
+    monkeypatch.setenv("SCAN_SIDECAR_NETWORK", "scan-sidecars")
+    monkeypatch.setattr(_docker_volume, "_require_subpath", lambda: None)
+
+
+def _in_the_copy(path: Path) -> Path:
+    scan = next(parent for parent in path.parents if parent.name == "scan")
+    return scan / "sidecar" / path.relative_to(scan)
 
 
 def _stub_sidecar(
@@ -66,7 +90,8 @@ def _stub_sidecar(
         captured["cmd"] = cmd
         if write_sbom:
             # The SBOM path is the last-but-three argv element (… out spec).
-            out = Path(cmd[-2])
+            # What the container calls the scan's folder is the copy here.
+            out = _in_the_copy(Path(cmd[-2]))
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(
                 '{"bomFormat":"CycloneDX","components":[{"name":"androidx.appcompat"}]}',
@@ -88,11 +113,12 @@ def _stub_sidecar(
 # --------------------------------------------------------------------------- #
 
 
-def test_non_android_falls_back_to_inprocess(
-    scan_backend_mock: None, tmp_path: Path
+def test_non_android_goes_to_worker_build(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.setattr(f"{_MOD}.scan_backend_mode", lambda: "real")
     res = LocalDockerExecutor().generate_sbom(_request(tmp_path, detected_env="python"))
-    assert res.executor == "inprocess"
+    assert res.executor == "worker_build"
 
 
 def test_mock_backend_falls_back_even_for_android(
@@ -105,13 +131,13 @@ def test_mock_backend_falls_back_even_for_android(
 def test_android_without_docker_cli_falls_back(
     scan_backend_mock: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # mock backend short-circuits to the in-process fallback before the docker
+    # mock backend short-circuits to the worker-build before the docker
     # check; force real mode so we exercise the missing-docker-CLI branch, while
     # the cdxgen adapter still resolves the mock fixture SBOM.
     monkeypatch.setattr(f"{_MOD}.scan_backend_mode", lambda: "real")
     monkeypatch.setattr(f"{_MOD}.shutil.which", lambda _n: None)
     res = LocalDockerExecutor().generate_sbom(_request(tmp_path, detected_env="android"))
-    assert res.executor == "inprocess"
+    assert res.executor == "worker_build"
 
 
 # --------------------------------------------------------------------------- #
@@ -143,7 +169,12 @@ def test_android_docker_command_shape(
     assert cmd[:3] == ["docker", "run", "--rm"]
     # Secure default: named workspace mount only, NOT --volumes-from.
     assert "--volumes-from" not in cmd
-    assert "-v" in cmd and "scan-workspace:/tmp/trustedoss" in cmd
+    assert "-v" not in cmd and cmd.count("--mount") == 1
+    scan = req.source_dir.parent
+    assert cmd[cmd.index("--mount") + 1] == (
+        f"type=volume,source=scan-workspace,target={scan},volume-subpath=scan/sidecar"
+    )
+    assert cmd[cmd.index("--network") + 1] == "scan-sidecars"
     assert "--security-opt" in cmd and "no-new-privileges" in cmd
     assert f"bomlens-portal-scan-{req.scan_uuid.hex}" in cmd
     assert "ghcr.io/sktelecom/sbom-scanner-android-sdk33:latest" in cmd
@@ -279,25 +310,25 @@ def test_sidecar_timeout_raises_and_cleans_up(
 def test_volume_unresolved_falls_back(
     monkeypatch: pytest.MonkeyPatch, _docker_present: None, tmp_path: Path
 ) -> None:
-    """A volume-resolution error degrades to in-process rather than failing."""
+    """A volume-resolution error goes to worker-build rather than failing."""
     # LocalDocker proceeds to the android path (sees "real"), while the cdxgen
-    # adapter used by the in-process fallback resolves the mock fixture SBOM.
+    # adapter used by the worker-build resolves the mock fixture SBOM.
     monkeypatch.setattr(f"{_MOD}.scan_backend_mode", lambda: "real")
     monkeypatch.setenv("TRUSTEDOSS_SCAN_BACKEND", "mock")
 
-    def _boom() -> list[str]:
+    def _boom(*_a: Any) -> list[str]:
         raise DockerVolumeError("no volume")
 
-    monkeypatch.setattr(f"{_MOD}.volume_run_args", _boom)
+    monkeypatch.setattr(f"{_MOD}.folder_run_args", _boom)
 
     res = LocalDockerExecutor().generate_sbom(_request(tmp_path, detected_env="android"))
-    assert res.executor == "inprocess"
+    assert res.executor == "worker_build"
 
 
-def test_unpinned_image_falls_back_to_inprocess(
+def test_unpinned_image_goes_to_worker_build(
     scan_backend_mock: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """An unpinned :latest image is refused (rule #9) → in-process fallback."""
+    """An unpinned :latest image is refused (rule #9) → worker-build."""
     monkeypatch.setattr(f"{_MOD}.scan_backend_mode", lambda: "real")
     monkeypatch.setattr(f"{_MOD}.shutil.which", lambda _n: "/usr/bin/docker")
     monkeypatch.setenv("SCAN_WORKSPACE_VOLUME", "scan-workspace")
@@ -305,7 +336,7 @@ def test_unpinned_image_falls_back_to_inprocess(
     monkeypatch.setenv("SCAN_ANDROID_IMAGE_TAG", "latest")
 
     res = LocalDockerExecutor().generate_sbom(_request(tmp_path, detected_env="android"))
-    assert res.executor == "inprocess"
+    assert res.executor == "worker_build"
 
 
 def test_pinned_image_tag_routes_to_sidecar(
@@ -332,7 +363,7 @@ def test_unsafe_env_value_falls_back(
     monkeypatch.setenv("SCAN_SIDECAR_MEMORY", bad)
 
     res = LocalDockerExecutor().generate_sbom(_request(tmp_path, detected_env="android"))
-    assert res.executor == "inprocess"
+    assert res.executor == "worker_build"
 
 
 def test_command_never_emits_dangerous_flags(
@@ -353,6 +384,66 @@ def test_command_never_emits_dangerous_flags(
     assert "unconfined" not in joined  # no seccomp/apparmor=unconfined
     # No host root bind mount.
     assert not any(t.startswith("/:") or ":/host" in t for t in tokens)
+
+
+@pytest.mark.parametrize("network", ["", "host", "bridge", "container:postgres", "a b"])
+def test_without_a_network_of_its_own_no_sidecar_starts(
+    monkeypatch: pytest.MonkeyPatch, _docker_present: None, tmp_path: Path, network: str
+) -> None:
+    captured = _stub_sidecar(monkeypatch)
+    monkeypatch.setenv("SCAN_SIDECAR_NETWORK", network)
+    res = LocalDockerExecutor().generate_sbom(_request(tmp_path, detected_env="android"))
+    assert res.executor == "worker_build"
+    assert "cmd" not in captured
+
+
+def test_the_sidecar_works_on_a_copy(
+    monkeypatch: pytest.MonkeyPatch, _docker_present: None, tmp_path: Path
+) -> None:
+    """What the build changes stays in its copy, apart from the SBOM and the
+    lockfiles, and a link among those is not followed."""
+    request = _request(tmp_path, detected_env="android")
+    (tmp_path / "outside").write_text("outside")
+    (request.source_dir / "go.mod").write_text("before")
+    (request.source_dir / ".git").mkdir()
+    (request.source_dir / ".git" / "config").write_text("url = https://u:hunter2@h.example")
+    _stub_sidecar(monkeypatch)
+    stubbed = vars(local_docker)["run_with_line_streaming"]
+
+    def build(cmd: list[str], **kwargs: Any) -> Any:
+        copy = request.source_dir.parent / "sidecar" / "source"
+        # An empty repository of its own at most (git is a stub here).
+        assert not (copy / ".git" / "config").exists()
+        (copy / "go.mod").write_text("after")
+        (copy / "build.gradle").write_text("changed")
+        (copy / "go.sum").symlink_to(tmp_path / "outside")
+        return stubbed(cmd, **kwargs)
+
+    monkeypatch.setattr(f"{_MOD}.run_with_line_streaming", build)
+    LocalDockerExecutor().generate_sbom(request)
+
+    assert (request.source_dir / "go.mod").read_text() == "after"
+    assert "compileSdk" in (request.source_dir / "build.gradle").read_text()
+    assert not (request.source_dir / "go.sum").exists()
+    assert not (request.source_dir.parent / "sidecar").exists()
+
+
+def test_a_linked_sbom_is_not_taken(
+    monkeypatch: pytest.MonkeyPatch, _docker_present: None, tmp_path: Path
+) -> None:
+    request = _request(tmp_path, detected_env="android")
+    (tmp_path / "other.json").write_text('{"components": []}')
+
+    def build(cmd: list[str], **_k: Any) -> subprocess.CompletedProcess[bytes]:
+        out = _in_the_copy(Path(cmd[-2]))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.symlink_to(tmp_path / "other.json")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    _stub_sidecar(monkeypatch)
+    monkeypatch.setattr(f"{_MOD}.run_with_line_streaming", build)
+    with pytest.raises(cdxgen_adapter.CdxgenFailed, match="no usable SBOM"):
+        LocalDockerExecutor().generate_sbom(request)
 
 
 def test_resource_bounds_default_on(
@@ -389,7 +480,7 @@ def test_default_routes_android_only(
     monkeypatch.setattr(f"{_MOD}.shutil.which", lambda _n: "/usr/bin/docker")
     monkeypatch.delenv("SCAN_LOCAL_DOCKER_ENVS", raising=False)  # default "android"
     res = LocalDockerExecutor().generate_sbom(_request(tmp_path, detected_env="node"))
-    assert res.executor == "inprocess"
+    assert res.executor == "worker_build"
 
 
 def test_widened_set_routes_node_to_cdxgen_image(
@@ -475,7 +566,7 @@ def test_blank_value_falls_back_to_default_instead_of_routing_nothing(
     # node still falls back to inprocess (blank resolved to the "android"-only
     # default, not to routing everything).
     res = LocalDockerExecutor().generate_sbom(_request(tmp_path, detected_env="node"))
-    assert res.executor == "inprocess"
+    assert res.executor == "worker_build"
 
 
 def test_whitespace_only_value_falls_back_to_default(
@@ -519,13 +610,10 @@ def test_all_sentinel_routes_the_allinone_fallback_environments(
 
 
 def test_language_image_is_pinned_without_allow_flag(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, _docker_present: None, tmp_path: Path
 ) -> None:
     """A cdxgen language image (:v12) is pinned, so it routes even with the dev
     override OFF (only android's :latest needs the override)."""
-    monkeypatch.setattr(f"{_MOD}.scan_backend_mode", lambda: "real")
-    monkeypatch.setattr(f"{_MOD}.shutil.which", lambda _n: "/usr/bin/docker")
-    monkeypatch.setenv("SCAN_WORKSPACE_VOLUME", "scan-workspace")
     monkeypatch.setenv("SCAN_LOCAL_DOCKER_ENVS", "go")
     monkeypatch.delenv("SCAN_ALLOW_UNPINNED_IMAGE", raising=False)  # OFF
     monkeypatch.delenv("CDXGEN_IMAGE_TAG", raising=False)
@@ -548,8 +636,8 @@ def test_git_scan_targets_resolved_project_root_not_outer_source_dir(
     root, and (b) pass the inner root as the scan target — never the outer dir.
     """
     captured = _stub_sidecar(monkeypatch)
-    outer = tmp_path / "source"
-    outer.mkdir()
+    outer = tmp_path / "scan" / "source"
+    outer.mkdir(parents=True)
     inner = outer / "repo"
     inner.mkdir()
     # gradle only in the inner clone root, with a DIFFERENT api than the helper's.
@@ -560,7 +648,7 @@ def test_git_scan_targets_resolved_project_root_not_outer_source_dir(
     req = SbomGenRequest(
         scan_uuid=uuid.uuid4(),
         source_dir=outer,
-        output_dir=tmp_path / "cdxgen",
+        output_dir=tmp_path / "scan" / "cdxgen",
         detected_env="android",
         project_root=inner,
     )

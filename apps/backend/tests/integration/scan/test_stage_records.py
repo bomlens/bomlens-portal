@@ -173,8 +173,10 @@ def test_prep_failures_are_recorded_by_kind(
     sync_session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import subprocess
+    from functools import partial
 
-    import tasks.scan_source as mod
+    from integrations import build_prep
+    from tasks._scan_pipeline import record_stage_outcome
 
     cases: list[tuple[Any, str]] = [
         (subprocess.CompletedProcess(["x"], 1, "", "err"), "failed"),
@@ -191,7 +193,14 @@ def test_prep_failures_are_recorded_by_kind(
             return _o
 
         monkeypatch.setattr(subprocess, "run", fake_run)
-        mod._run_prep("bundle lock", ["bundle", "lock"], tmp_path, 5, scan_id)
+        build_prep._run_prep(
+            "bundle lock",
+            ["bundle", "lock"],
+            tmp_path,
+            5,
+            scan_id,
+            partial(record_stage_outcome, scan_id, "prep"),
+        )
         assert _outcomes(sync_session, scan_id) == {"prep": expected}, outcome
 
 
@@ -199,14 +208,23 @@ def test_a_prep_step_that_succeeds_records_nothing(
     sync_session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import subprocess
+    from functools import partial
 
-    import tasks.scan_source as mod
+    from integrations import build_prep
+    from tasks._scan_pipeline import record_stage_outcome
 
     scan_id = _seed_queued_container_scan()
     monkeypatch.setattr(
         subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(["x"], 0, "", "")
     )
-    mod._run_prep("bundle lock", ["bundle", "lock"], tmp_path, 5, scan_id)
+    build_prep._run_prep(
+        "bundle lock",
+        ["bundle", "lock"],
+        tmp_path,
+        5,
+        scan_id,
+        partial(record_stage_outcome, scan_id, "prep"),
+    )
     assert so.STAGE_OUTCOMES_KEY not in _metadata(sync_session, scan_id)
 
 

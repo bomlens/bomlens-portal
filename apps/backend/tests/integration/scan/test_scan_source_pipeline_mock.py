@@ -411,6 +411,40 @@ def test_scan_source_cdxgen_failure_marks_scan_failed(
     assert log_lines[-1].endswith(f"[cdxgen/stderr] {scan.error_message}")
 
 
+def test_a_missing_build_worker_fails_the_scan_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    sync_session: Session,
+) -> None:
+    """The scan ends and says what is missing; the tools do not run here instead."""
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+    monkeypatch.setenv("WORKER_BUILD_URL", "http://127.0.0.1:1")
+    monkeypatch.setattr("integrations.build_worker.client._MISSING_SECONDS", 0)
+
+    def _fetched(*, workspace: Path, **_kwargs: object) -> Path:
+        source = workspace / "source"
+        source.mkdir(parents=True)
+        (source / "package.json").write_text('{"name": "t"}')
+        return source
+
+    monkeypatch.setattr("tasks.scan_source._fetch_source", _fetched)
+    ran: list[str] = []
+    monkeypatch.setattr(
+        "integrations.cdxgen.run_cdxgen", lambda **_kwargs: ran.append("cdxgen")
+    )
+    scan_id, _ = _seed_queued_scan(sync_session)
+
+    from tasks.scan_source import scan_source_task
+
+    scan_source_task.apply(args=[str(scan_id)])
+
+    sync_session.expire_all()
+    scan = sync_session.execute(select(Scan).where(Scan.id == scan_id)).scalar_one()
+    assert scan.status == "failed"
+    assert (scan.error_message or "").startswith("build worker: worker-build does not answer")
+    assert ran == []
+
+
 # ---------------------------------------------------------------------------
 # BUG-010 — conditional-license component auto-enrols into the approval queue
 # ---------------------------------------------------------------------------

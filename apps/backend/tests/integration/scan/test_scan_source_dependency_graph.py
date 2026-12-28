@@ -147,6 +147,8 @@ def _patch_pipeline(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sbom: dict[str, object]
 ) -> None:
     monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+    # The mock backend runs the generator here instead of in worker-build.
+    monkeypatch.setenv("TRUSTEDOSS_SCAN_BACKEND", "mock")
     _stub_trivy_empty(monkeypatch)
 
     def _fake_run_cdxgen(

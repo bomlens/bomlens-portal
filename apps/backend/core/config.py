@@ -1606,8 +1606,8 @@ def scan_scope_filter_non_deployable_enabled() -> bool:
 def scan_executor_mode() -> str:
     """How the SBOM-generation stage (build-prep + cdxgen) is executed.
 
-    - ``inprocess`` (default): run prep + cdxgen as worker-local subprocesses,
-      exactly as the worker has always done. Fully backward compatible.
+    - ``inprocess`` (default): prep + cdxgen run in ``worker-build``
+      (:func:`worker_build_url`).
     - ``local_docker``: spin a per-environment cdxgen sidecar container via the
       host Docker socket (on-prem single-tenant — trust boundary internal).
     - ``k8s_job``: run the sidecar as a sandboxed Kubernetes Job (multi-tenant
@@ -1618,6 +1618,12 @@ def scan_executor_mode() -> str:
     at the factory.
     """
     return os.getenv("SCAN_EXECUTOR", "inprocess").lower()
+
+
+def worker_build_url() -> str:
+    """Where the scan worker reaches ``worker-build``, the container that runs
+    build preparation, cdxgen and govulncheck. Empty when nothing names it."""
+    return os.getenv("WORKER_BUILD_URL", "").strip()
 
 
 #: Values ``SCAN_ENGINE`` accepts. ``inprocess`` is the pipeline BomLens Portal runs

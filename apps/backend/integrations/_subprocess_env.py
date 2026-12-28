@@ -59,6 +59,7 @@ _BASE_ALLOWLIST: frozenset[str] = frozenset(
     {
         "PATH",
         "HOME",
+        "TMPDIR",
         "LANG",
         "LC_ALL",
         "TZ",
@@ -310,6 +311,17 @@ def _build_env(
 # ---------------------------------------------------------------------------
 # Public helpers
 # ---------------------------------------------------------------------------
+
+
+def scrubbed_env_for_git() -> dict[str, str]:
+    """Env dict for the worker's own git: the shared names, and what an operator
+    sets for git and ssh themselves."""
+    return _build_env(
+        explicit=_BASE_ALLOWLIST
+        | {name for name in os.environ if name.startswith("GIT_")}
+        | {"SSH_AUTH_SOCK"},
+        defaults=_GENERIC_DEFAULTS,
+    )
 
 
 def scrubbed_env_for_prep() -> dict[str, str]:

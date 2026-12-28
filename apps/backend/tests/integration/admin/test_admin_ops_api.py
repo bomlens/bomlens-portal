@@ -426,6 +426,7 @@ async def test_admin_health_super_admin_returns_components(client: AsyncClient) 
         "postgres",
         "redis",
         "celery",
+        "worker_build",
         "disk",
         "active_scans",
         "last_24h_errors",
