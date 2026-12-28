@@ -101,6 +101,31 @@ function scan(status: ScanPublic["status"]): ScanPublic {
   } as unknown as ScanPublic;
 }
 
+describe("ScanDetailPage branch", () => {
+  beforeEach(() => mockedGetScan.mockReset());
+
+  it.each([
+    [{ ref: "pr-7", fetched_branch: null }, "Branch: pr-7"],
+    [
+      { ref: null, fetched_branch: "main" },
+      "Branch: main (repository default)",
+    ],
+  ])("says what was scanned: %o", async (fields, text) => {
+    mockedGetScan.mockResolvedValue({ ...scan("succeeded"), ...fields });
+    renderPage();
+    expect(
+      await screen.findByTestId("scan-detail-page-branch"),
+    ).toHaveTextContent(text);
+  });
+
+  it("shows nothing when neither is known", async () => {
+    mockedGetScan.mockResolvedValue(scan("succeeded"));
+    renderPage();
+    await screen.findByTestId("scan-detail-page-progress");
+    expect(screen.queryByTestId("scan-detail-page-branch")).toBeNull();
+  });
+});
+
 describe("ScanDetailPage registry login notice", () => {
   beforeEach(() => mockedGetScan.mockReset());
 

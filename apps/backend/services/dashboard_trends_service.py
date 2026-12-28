@@ -97,7 +97,12 @@ from schemas.dashboard_trends import (
 from services.dashboard_service import _accessible_project_ids
 from services.project_diff_service import _CLOSED_FINDING_STATUSES
 from services.sca_verdict import verdict_select
-from services.scan_resolution import on_main_line
+from services.scan_resolution import (
+    names_main_line,
+    on_main_line,
+    received_main_line,
+    source_scan_named_main_line,
+)
 
 logger = structlog.get_logger("dashboard_trends.service")
 
@@ -347,12 +352,19 @@ async def _window_scan_rows(
     project_ids: list[uuid.UUID],
     start_ts: datetime,
     end_ts: datetime,
-) -> list[tuple[uuid.UUID, uuid.UUID, datetime, bool]]:
-    """``(scan_id, project_id, created_at, on the default branch)`` for the
-    succeeded scans in the window, oldest first with ``current_scans``'s
-    tie-breaks."""
+) -> list[tuple[uuid.UUID, uuid.UUID, datetime, bool, bool, bool]]:
+    """``(scan_id, project_id, created_at, named the default branch, received
+    it, is a source scan)`` for the succeeded scans in the window, oldest first
+    with ``current_scans``'s tie-breaks."""
     stmt = (
-        select(Scan.id, Scan.project_id, Scan.created_at, on_main_line())
+        select(
+            Scan.id,
+            Scan.project_id,
+            Scan.created_at,
+            names_main_line(),
+            received_main_line(),
+            Scan.kind == "source",
+        )
         .join(Project, Project.id == Scan.project_id)
         .where(Scan.project_id.in_(project_ids))
         .where(cast(Scan.status, String) == "succeeded")
@@ -361,7 +373,10 @@ async def _window_scan_rows(
         .where(Scan.created_at < end_ts)
         .order_by(Scan.created_at, Scan.completed_at, Scan.id)
     )
-    return [(row[0], row[1], row[2], row[3]) for row in (await session.execute(stmt)).all()]
+    return [
+        (row[0], row[1], row[2], row[3], row[4], row[5])
+        for row in (await session.execute(stmt)).all()
+    ]
 
 
 def _anchor_scan_stmt(
@@ -377,10 +392,11 @@ def _anchor_scan_stmt(
 
     Ordered exactly as ``scan_resolution.current_scans`` orders, tie-break
     included, so the two endpoints never disagree about which scan a project's
-    current numbers come from.
+    current numbers come from. It reads only what existed by then.
     """
+    on_main = on_main_line(before=start_ts)
     return (
-        select(Scan.id, Scan.project_id, on_main_line().label("on_main_line"))
+        select(Scan.id, Scan.project_id, on_main.label("on_main_line"))
         .join(Project, Project.id == Scan.project_id)
         .distinct(Scan.project_id)
         .where(Scan.project_id.in_(project_ids))
@@ -389,7 +405,7 @@ def _anchor_scan_stmt(
         .where(Scan.created_at < start_ts)
         .order_by(
             Scan.project_id,
-            on_main_line().desc(),
+            on_main.desc(),
             Scan.created_at.desc(),
             Scan.completed_at.desc(),
             Scan.id.desc(),
@@ -402,10 +418,17 @@ async def _anchor_scan_rows(
     *,
     project_ids: list[uuid.UUID],
     start_ts: datetime,
-) -> list[tuple[uuid.UUID, uuid.UUID, bool]]:
-    """``(scan_id, project_id, on the default branch)`` per pre-window anchor."""
-    stmt = _anchor_scan_stmt(project_ids=project_ids, start_ts=start_ts)
-    return [(row[0], row[1], row[2]) for row in (await session.execute(stmt)).all()]
+) -> list[tuple[uuid.UUID, uuid.UUID, bool, bool]]:
+    """``(scan_id, project_id, on the default branch, a source scan had named
+    that branch)`` per pre-window anchor."""
+    anchors = _anchor_scan_stmt(project_ids=project_ids, start_ts=start_ts).subquery()
+    stmt = select(
+        anchors.c.id,
+        anchors.c.project_id,
+        anchors.c.on_main_line,
+        source_scan_named_main_line(before=start_ts),
+    ).join(Project, Project.id == anchors.c.project_id)
+    return [(row[0], row[1], row[2], row[3]) for row in (await session.execute(stmt)).all()]
 
 
 def _empty_series(*, days: int, end: date) -> DashboardTrends:
@@ -476,19 +499,24 @@ async def get_dashboard_trends(
 
     # Levels start at whatever each project was carrying when the window
     # opened, then move when a scan lands that becomes its current one. Once
-    # the default branch has a scan, only a scan of that branch does.
+    # the default branch has a scan, only a scan of that branch does. This walk
+    # repeats ``on_main_line`` as it stood at each moment: a scan that only
+    # received the branch is one of it from the first source scan that named it.
     current: dict[uuid.UUID, tuple[int, int]] = {
         project_id: levels_by_scan.get(scan_id, (0, 0))
-        for scan_id, project_id, _ in anchor_rows
+        for scan_id, project_id, _, _ in anchor_rows
     }
-    main_line_scanned = {project_id for _, project_id, on_main in anchor_rows if on_main}
+    main_line_scanned = {project_id for _, project_id, on_main, _ in anchor_rows if on_main}
+    source_named = {project_id for _, project_id, _, by_source in anchor_rows if by_source}
     running_critical = sum(level[0] for level in current.values())
     running_kev = sum(level[1] for level in current.values())
 
-    scans_by_day: dict[date, list[tuple[uuid.UUID, uuid.UUID, bool]]] = {}
-    for scan_id, project_id, created_at, on_main in window_rows:
+    scans_by_day: dict[date, list[tuple[uuid.UUID, uuid.UUID, bool, bool, bool]]] = {}
+    for scan_id, project_id, created_at, named, received, source in window_rows:
         day = created_at.astimezone(UTC).date()
-        scans_by_day.setdefault(day, []).append((scan_id, project_id, on_main))
+        scans_by_day.setdefault(day, []).append(
+            (scan_id, project_id, named, received, named and source)
+        )
 
     points: list[TrendPoint] = []
     total_new = 0
@@ -498,10 +526,12 @@ async def get_dashboard_trends(
         day_scans = scans_by_day.get(day, [])
         day_new = 0
         day_resolved = 0
-        for scan_id, project_id, on_main in day_scans:
+        for scan_id, project_id, named, received, named_by_source in day_scans:
             day_new += new_by_scan.get(scan_id, 0)
             day_resolved += resolved_by_scan.get(scan_id, 0)
-            if on_main:
+            if named_by_source:
+                source_named.add(project_id)
+            if named or (received and project_id in source_named):
                 main_line_scanned.add(project_id)
             elif project_id in main_line_scanned:
                 continue

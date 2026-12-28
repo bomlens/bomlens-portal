@@ -262,6 +262,10 @@ function ReleaseRow({ release, locale, onView }: ReleaseRowProps) {
           <span className="font-mono text-xs text-muted-foreground">
             {release.ref}
           </span>
+        ) : release.fetched_branch ? (
+          <span className="text-xs text-muted-foreground">
+            {t("releases.branch_fetched", { branch: release.fetched_branch })}
+          </span>
         ) : (
           // An ad-hoc scan carried no ref. Say so rather than leaving the cell
           // blank, which reads as missing data.

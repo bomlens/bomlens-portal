@@ -21,7 +21,7 @@ Engineers and team leads who scan their own services. Requires sign-in. The role
 | **Slug** | URL-safe identifier: 1 to 64 lowercase letters, digits and `-`, not starting or ending with `-`; `organization` is reserved. Unique within a team - a duplicate slug is rejected with `409`. The registration screen derives it from the name; over the API you send it. |
 | **Description** | Optional free-text summary surfaced on the project list and Overview tab. |
 | **Git URL** | Optional. Git URL the scan pipeline clones from; without one, upload a `.zip` or a folder when you scan. Use HTTPS (see [Troubleshooting](#troubleshooting)). A private repository needs a stored credential. See [Private repositories](#private-repositories). |
-| **Default branch** | The project's main line (defaults to `main`). The portal compares each scan's ref with it to tell default branch scans from scans of other refs. It does not choose the branch the **Scan** button clones; see [Branch selection for source scans](./scans.md#from-the-ui). Editable from **Project Settings** after creation. |
+| **Default branch** | The project's main line (defaults to `main`). The portal compares it with each scan's ref, or with the branch the scan received when it named no ref, to tell default branch scans from others. It does not choose the branch the **Scan** button clones; see [Branch selection for source scans](./scans.md#from-the-ui). Editable from **Project Settings** after creation. |
 | **Visibility** | `team` (the only value accepted in this release — visible to members of the owning team). Set automatically on creation; mutable only via PATCH. |
 | **Outbound license** | Optional. The license this project is distributed under, as an SPDX id or expression (`Apache-2.0`, `MIT OR Apache-2.0`). It is `declared_license` over the API. Set it on the project's **Settings** tab; the registration form does not have it. The **Compliance** tab judges every dependency against it ([Outbound license conflicts](./components-and-licenses.md#outbound-license-conflicts)); empty means no judgement. |
 | **Owning team** | The team the project belongs to. Defaults to the team selected in the global bar; if you belong to several, the creation form lets you override it. |
@@ -304,7 +304,7 @@ Releases, the release comparison and the PDF and Excel reports stay on v1 and sa
 
 ## Build gate verdict (Overview tab)
 
-The **Overview** tab shows a **Build gate** card next to the risk gauge. It surfaces the same build-blocking verdict the CI integration computes — so you can read the gate result in the portal without opening a CI log. The card evaluates the project's **main line** — the newest successful scan whose branch matches the project's default branch (falling back to `main`, and to the newest successful scan of any branch if neither matched). A project scanned on several branches therefore shows a stable verdict instead of one that flips to whichever branch finished last.
+The **Overview** tab shows a **Build gate** card next to the risk gauge. It surfaces the same build-blocking verdict the CI integration computes, so you can read the gate result in the portal without opening a CI log. The card evaluates the project's **main line**: the newest successful scan whose branch matches the project's default branch (falling back to `main`, and to the newest successful scan of any branch if neither matched). In a project where a successful source scan named that branch, a scan without a ref that received it counts too. The card links to the scan it judged, whose page shows the branch. If that is not the branch you want, change **Default branch** in **Project Settings**. A project scanned on several branches therefore shows a stable verdict instead of one that flips to whichever branch finished last.
 
 Over the API, a CI job should name its own branch: `GET /v1/projects/{id}/gate-result?ref=<branch>` evaluates that branch alone, so a release branch's critical CVE cannot block `main`'s pipeline. Fully-qualified refs (`refs/heads/main`, `$GITHUB_REF`) are normalized the same way scan triggers normalize them. A branch with no successful scan returns the no-signal pass rather than borrowing another branch's findings.
 
@@ -355,7 +355,7 @@ Every time a scan reaches a terminal `succeeded` status the portal records a **r
 | Column | What it shows |
 |---|---|
 | **Version** | The release label, if the scan carried one. |
-| **Branch** | The normalized git ref the scan ran against (`main`, `pr-12`), or `ad-hoc` when the trigger carried no ref. |
+| **Branch** | The normalized git ref the scan ran against (`main`, `pr-12`), or, when the trigger carried no ref, the branch the scan received, marked `repository default`. `ad-hoc` when that is not known, as for an upload. |
 | **Date** | When the scan completed. |
 | **Risk** | The risk score at snapshot time. |
 | **Severity** | Critical / High / Medium / Low counts at snapshot time. |

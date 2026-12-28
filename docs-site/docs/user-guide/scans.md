@@ -72,7 +72,7 @@ Wait for the conflicting scan to reach a terminal state, or **Cancel** it, befor
 ![Scan progress drawer showing the pipeline stages live](/img/screenshots/user-scans-progress-drawer.png)
 
 :::note Branch selection for source scans
-The **Scan** button scans the default branch of the remote repository, the branch a plain `git clone` checks out. The project's `default_branch` setting does not change which branch is scanned. To scan another branch or a tag, start the scan over the API and name it in `metadata.ref`:
+The **Scan** button scans the default branch of the remote repository, the branch a plain `git clone` checks out. The project's `default_branch` setting does not change which branch is scanned. The portal records the name of the branch it received (`fetched_branch`). When it is the same as `default_branch`, and a successful source scan has named that branch, the scan can become the project's [current scan](./projects.md#build-gate-verdict-overview-tab). When you rename the repository's default branch, change `default_branch` too, then scan the new branch once with its name in `metadata.ref`. To scan another branch or a tag, start the scan over the API and name it in `metadata.ref`:
 
 ```json
 {"kind": "source", "metadata": {"ref": "refs/heads/release/4.0"}}

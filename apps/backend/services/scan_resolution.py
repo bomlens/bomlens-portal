@@ -38,10 +38,12 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection
+from datetime import datetime
 
-from sqlalchemy import ARRAY, String, cast, func, literal, select
+from sqlalchemy import ARRAY, String, and_, cast, exists, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql import Select
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -62,16 +64,61 @@ def _project_main_line_ref() -> ColumnElement[str]:
     return func.coalesce(func.nullif(func.btrim(Project.default_branch), ""), "main")
 
 
-def on_main_line() -> ColumnElement[bool]:
-    """SQL predicate: this scan targeted the project's main line. The statement
-    has to join ``Project``.
+def names_main_line() -> ColumnElement[bool]:
+    """SQL predicate: the scan's request named the project's main line. The
+    statement has to join ``Project``.
 
     ``IS NOT DISTINCT FROM`` rather than ``=`` because ``Scan.ref`` is NULL for
-    ad-hoc scans, and ``NULL = 'main'`` is NULL — which sorts FIRST under
+    ad-hoc scans, and ``NULL = 'main'`` is NULL, which sorts FIRST under
     ``ORDER BY ... DESC`` in Postgres and would make ref-less scans outrank the
     main line exactly when we are trying to prefer it.
     """
     return Scan.ref.is_not_distinct_from(_project_main_line_ref())
+
+
+def received_main_line() -> ColumnElement[bool]:
+    """SQL predicate: the request named no ref, and the branch git gave it is
+    the project's main line (``Scan.fetched_branch``: the Scan button, scheduled
+    scans, API calls without a ref). Never NULL; joins ``Project`` too."""
+    return and_(
+        Scan.ref.is_(None),
+        Scan.fetched_branch.is_not_distinct_from(_project_main_line_ref()),
+    )
+
+
+def source_scan_named_main_line(*, before: datetime | None = None) -> ColumnElement[bool]:
+    """SQL predicate: the project has a result of a source scan that named its
+    main line (created before *before*, when given). Joins ``Project`` too."""
+    named = aliased(Scan)
+    return (
+        exists()
+        .where(
+            named.project_id == Project.id,
+            named.ref == _project_main_line_ref(),
+            named.kind == "source",
+            named.status == "succeeded",
+            current_result_candidate(named),
+            *([named.created_at < before] if before is not None else []),
+        )
+        .correlate(Project)
+    )
+
+
+def on_main_line(*, before: datetime | None = None) -> ColumnElement[bool]:
+    """SQL predicate: this scan is one of the project's main line. The statement
+    has to join ``Project``. Never NULL.
+
+    A scan that named the main line always is. One that only received it is
+    when a source scan has named it too (:func:`source_scan_named_main_line`).
+    Without one, nothing says that the project follows the source of a branch:
+    a single Scan button run must not take the place of the uploads and
+    container scans it is judged on, nor hide the scans of other branches that
+    come after it.
+    """
+    return or_(
+        names_main_line(),
+        and_(received_main_line(), source_scan_named_main_line(before=before)),
+    )
 
 
 class SnapshotScanNotFound(Exception):
@@ -363,6 +410,9 @@ __all__ = [
     "current_scan_with_artifact_stmt",
     "gate_fallback_scan_id",
     "latest_succeeded_scan_id",
+    "names_main_line",
     "on_main_line",
+    "received_main_line",
+    "source_scan_named_main_line",
     "resolve_snapshot_scan_id",
 ]

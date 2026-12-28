@@ -246,6 +246,13 @@ export interface ScanPublic {
    */
   project_name?: string | null;
   project_slug?: string | null;
+  /** Normalized git ref the request named, or `null` when it named none. */
+  ref?: string | null;
+  /**
+   * The branch the scan actually read when its request named no ref (the
+   * repository's default branch then). `null` otherwise, absent before 0.32.0.
+   */
+  fetched_branch?: string | null;
   created_at: string;
   updated_at: string;
 }

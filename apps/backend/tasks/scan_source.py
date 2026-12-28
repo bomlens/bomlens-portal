@@ -1503,6 +1503,7 @@ def run_git_fetch_commands(
         pinned_sha=None,
         sha_source="default_branch" if ref is None else "ref_head",
         fetched_ref="HEAD" if ref is None else read_fetched_ref(target),
+        fetched_branch=read_checked_out_branch(target) if ref is None else None,
     )
     return source_dir
 
@@ -2186,6 +2187,30 @@ def read_checked_out_sha(target: Path) -> str | None:
     return _rev_parse(target, "HEAD^{commit}")
 
 
+def read_checked_out_branch(target: Path) -> str | None:
+    """The branch a plain clone left checked out in *target*, or None.
+
+    A clone follows the remote's HEAD, so this is the remote's default branch.
+    None when HEAD is detached or git cannot say. When the remote's own HEAD
+    is detached, git picks a branch at that commit, if there is one: the code
+    scanned is then that branch's tip all the same. The name comes from the
+    remote: it is kept only when it is a plain branch name by the rule for a
+    scan's ref (:func:`services.scan_service.normalize_ref`) and that rule
+    would not turn it into another one.
+    """
+    from services.scan_service import normalize_ref
+
+    completed = run_git(
+        ["git", "-C", str(target), "symbolic-ref", "--quiet", "HEAD"],
+        timeout=60,
+    )
+    full = completed.stdout.strip()
+    if completed.returncode != 0 or not full.startswith("refs/heads/"):
+        return None
+    name = full.removeprefix("refs/heads/")
+    return name if normalize_ref(name) == name else None
+
+
 def _rev_parse(target: Path, revision: str) -> str | None:
     """One commit id for *revision* in *target*, or None."""
     completed = run_git(
@@ -2208,6 +2233,7 @@ def confirm_checkout(
     ref_tip_sha: str | None = None,
     merged_result_of: str | None = None,
     fetched_ref: str | None = None,
+    fetched_branch: str | None = None,
 ) -> str | None:
     """Read the checked-out commit, enforce the pin, and record it on the scan.
 
@@ -2234,6 +2260,7 @@ def confirm_checkout(
         ref_tip_sha=ref_tip_sha,
         merged_result_of=merged_result_of,
         fetched_ref=fetched_ref,
+        fetched_branch=fetched_branch,
     )
     return head
 
@@ -2247,6 +2274,7 @@ def _record_scanned_sha(
     ref_tip_sha: str | None = None,
     merged_result_of: str | None = None,
     fetched_ref: str | None = None,
+    fetched_branch: str | None = None,
 ) -> None:
     """Write ``scanned_sha``, ``sha_source`` and ``ref_tip_sha`` on the scan row,
     and ``metadata.merged_result_of`` when the commit is on no branch but is
@@ -2255,6 +2283,10 @@ def _record_scanned_sha(
     With them, in the metadata, the ref git said it fetched
     (:mod:`services.engine_login`). In the same write, so it never describes
     another checkout than the commit beside it.
+
+    ``fetched_branch`` is written only when the request has no ``ref`` at all.
+    A request whose ref the worker refused, or a webhook delivery that carried
+    none, also got the default branch, but did not ask for it.
 
     *required* (a pinned scan): a write that fails aborts the scan, because a
     pinned scan without its confirmed commit cannot back a verdict for it.
@@ -2269,6 +2301,8 @@ def _record_scanned_sha(
             scan.sha_source = sha_source
             scan.ref_tip_sha = ref_tip_sha
             metadata = dict(scan.scan_metadata or {})
+            asked_for_none = scan.ref is None and "ref" not in metadata
+            scan.fetched_branch = fetched_branch if asked_for_none else None
             metadata.pop(MERGED_RESULT_KEY, None)
             if merged_result_of is not None:
                 metadata[MERGED_RESULT_KEY] = merged_result_of
@@ -2511,6 +2545,7 @@ def _reset_scan_for_rerun(session: Session, scan: Scan) -> None:
     scan.scanned_sha = None
     scan.sha_source = None
     scan.ref_tip_sha = None
+    scan.fetched_branch = None
     metadata = dict(scan.scan_metadata or {})
     metadata.pop(FETCHED_REF_KEY, None)
     metadata.pop(MERGED_RESULT_KEY, None)

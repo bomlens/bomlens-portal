@@ -309,14 +309,46 @@ without a new scan, for a project that:
 - was once scanned on its default branch and since then only by scans without a
   branch. Its current scan is the older one of the default branch.
 
-Only a scan that names the default branch replaces it: a CI job or an API call
-that sends the branch in `metadata.ref`. The **Scan** button, scheduled scans,
-and uploads and container scans sent without a ref do not, even when they read
-the default branch.
+In that second case the next scan started with the **Scan** button or by a
+schedule can bring the project up to date; see
+[the next section](#fetched-branch). Uploads and container scans sent without a
+ref never replace a scan of the default branch.
 
 A project scanned on one branch only keeps its numbers. Alerts about findings
 past their deadline still read the latest succeeded scan of any branch, so an
 alert and the dashboard can describe different scans.
+
+## Upgrading to 0.32.0: a scan without a ref can become the current scan {#fetched-branch}
+
+The **Scan** button, scheduled scans and API calls without `metadata.ref` scan
+the repository's default branch. The portal now records the name of the branch
+it received (`fetched_branch`). In a project that also has a successful source
+scan which named its **Default branch** (`main` when the field is empty), a scan
+that received the same branch counts as one of that branch, so the newest of them is
+the project's current scan. The build gate without `?ref=`, the Overview and the
+dashboard read it.
+
+One kind of project changes: CI has sent source scans of the default branch, and
+somebody scanned it with the **Scan** button or a schedule after the last of
+them. Until now the CI scan stayed current. The build gate of such a project can
+change in either direction, not during the upgrade but when the next scan of
+this kind finishes. Scans from before the upgrade have no recorded branch and
+keep counting as before.
+
+Everything else stays as it was. A project without a successful source scan that
+named its default branch is judged as before, so one whose CI sends only SBOMs or
+container scans stays on those. Scans that name a
+branch, a tag or a pull request, webhook scans, uploads, `gate-result?ref=` and
+which scans retention removes do not change either. An API call that sends
+`metadata.ref` as `null` or an empty string records no branch; leave the key out.
+
+To check a project, open its **Overview**. The **Build gate** card links to the
+scan it judged, and the page of that scan shows its branch. Over the API, read
+`fetched_branch` from `GET /v1/scans/{id}`. When you rename the repository's
+default branch, change **Default branch** in **Project Settings** too, then scan
+the new branch once with its name in `metadata.ref`. Until that source scan has
+succeeded, scans that only receive the new name do not count as scans of the
+default branch.
 
 ## Upgrading to 0.31.1 {#upgrade-0-31-1}
 

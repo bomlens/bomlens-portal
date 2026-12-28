@@ -70,7 +70,7 @@ ref 없이 트리거한 스캔은 — **스캔** 버튼과 `metadata.ref`를 생
 :::
 
 :::note 소스 스캔의 브랜치 선택
-**스캔** 버튼은 원격 저장소의 기본 브랜치, 즉 단순 `git clone`이 체크아웃하는 브랜치를 스캔합니다. 프로젝트의 `default_branch` 설정을 바꿔도 스캔하는 브랜치는 바뀌지 않습니다. 다른 브랜치나 태그를 스캔하려면 API로 스캔을 시작하고 `metadata.ref`에 지정합니다.
+**스캔** 버튼은 원격 저장소의 기본 브랜치, 즉 단순 `git clone`이 체크아웃하는 브랜치를 스캔합니다. 프로젝트의 `default_branch` 설정을 바꿔도 스캔하는 브랜치는 바뀌지 않습니다. 포털은 받은 브랜치의 이름을 기록합니다(`fetched_branch`). 그 이름이 `default_branch`와 같고 그 브랜치를 지정해 성공한 소스 스캔이 있으면, 이 스캔이 프로젝트의 [현재 스캔](./projects.md#build-gate-verdict-overview-tab)이 될 수 있습니다. 저장소의 기본 브랜치 이름을 바꾸면 `default_branch`도 바꾸고, `metadata.ref`에 새 브랜치 이름을 적어 한 번 스캔하세요. 다른 브랜치나 태그를 스캔하려면 API로 스캔을 시작하고 `metadata.ref`에 지정합니다.
 
 ```json
 {"kind": "source", "metadata": {"ref": "refs/heads/release/4.0"}}

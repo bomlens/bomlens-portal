@@ -67,6 +67,8 @@
     "percent_label": "{{value}}%"
   },
   "detail": {
+    "branch": "브랜치: {{branch}}",
+    "branch_fetched": "브랜치: {{branch}} (저장소 기본 브랜치)",
     "title": "스캔 {{shortId}}",
     "download": "로그 다운로드",
     "download_unavailable": "스캔 로그가 아직 없습니다",
