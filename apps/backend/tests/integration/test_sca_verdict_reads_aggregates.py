@@ -37,6 +37,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
+from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
@@ -247,7 +248,7 @@ _OPEN_LINE = re.compile(r'^bomlens_portal_vulnerability_findings_open\{severity=
 
 
 async def _open_metric(session: AsyncSession) -> int:
-    body = await metrics_service.render_metrics(session)
+    body = await metrics_service.render_metrics()
     return sum(int(m.group(2)) for line in body.splitlines() if (m := _OPEN_LINE.match(line)))
 
 
@@ -269,13 +270,14 @@ async def test_metrics_do_not_count_an_automatically_resolved_finding(
 async def test_metrics_open_count_is_one_statement_however_many_rows(
     world: World, session: AsyncSession, counter: tuple[StatementCounter, Any]
 ) -> None:
-    count, engine = counter
-    with count.watching(engine):
+    count, _ = counter
+    # The scrape reads over a connection of its own, so watch every engine.
+    with count.watching(Engine):
         await _open_metric(session)
     baseline = count.count
     after_cutover(world)
     after_cutover(World(world.s))
-    with count.watching(engine):
+    with count.watching(Engine):
         await _open_metric(session)
     assert count.count == baseline
     reads = [s for s in count.statements if "open_finding_verdicts" in s]

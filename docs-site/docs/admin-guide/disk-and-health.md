@@ -418,6 +418,31 @@ What it publishes is a fixed list of aggregate counts:
 | `bomlens_portal_sca_verdict_consistency_defects` | `check_type`, `kind` | What the daily consistency check of the vulnerability verdicts found, summed over projects. All zero on a healthy installation: `unlinked_rows` (scan rows of a moved pair that belong to no finding), `identity_verdict_not_cut_over` (a pair not moved, or moved back, whose findings still hold a person's verdict), `open_conflicts` (findings the identity backfill could not merge), `old_kind_pending_approvals` (requests still waiting on a scan row of a moved pair), `unjudged_scans` (default branch scans of a moved pair that were never judged), `untargeted_rows` (findings a unit's current scan shows that its judgment did not record). No samples until the check has run; the admin status (`GET /v1/admin/sca-verdict-cutover`, `consistency`) lists the pairs |
 | `bomlens_portal_sca_verdict_consistency_checked_timestamp_seconds` | none | When that check last ran. No sample until it has run, or once its result is more than three days old |
 | `bomlens_portal_sca_verdict_time_budget_pairs` | `repeated` | Left over from the cutover beat of 0.30.x, which counted the projects and package gates it rolled back for running past their time budget. Since 0.31.0 no beat runs the cutover, so nothing updates this series and its value does not change. Moving the remaining pairs is done with the cutover script ([Moving the vulnerability verdicts](../installation/upgrade.md#sca-verdict-cutover-removal)) |
+| `bomlens_portal_beat_last_published_timestamp_seconds` | | Unix time beat last put a scheduled task on a queue |
+| `bomlens_portal_beat_started_timestamp_seconds` | | Unix time the running beat started |
+| `bomlens_portal_installed_timestamp_seconds` | | Unix time this installation was set up |
+| `bomlens_portal_backup_auto_last_completed_timestamp_seconds` | | Unix time the last automatic backup finished. Manual backups do not count |
+| `bomlens_portal_backup_last_restored_timestamp_seconds` | | Unix time a backup was last restored, in the portal or by `scripts/restore.sh` |
+| `bomlens_portal_audit_export_last_run_timestamp_seconds` | | Unix time of the last [audit export](./audit-log.md) run that completed, `0` when none has. Only with `AUDIT_EXPORT_URL` |
+| `bomlens_portal_audit_export_last_advanced_timestamp_seconds` | | Unix time the export position last moved |
+| `bomlens_portal_audit_export_oldest_pending_timestamp_seconds` | | Unix time of the oldest audit row not yet exported. No sample when none waits |
+| `bomlens_portal_audit_export_pending_rows` | | Audit rows not yet exported, counted up to 10001 |
+| `bomlens_portal_audit_export_lag_seconds` | | `AUDIT_EXPORT_LAG_SECONDS`. Only with `AUDIT_EXPORT_URL` |
+| `bomlens_portal_schema_at_head` | | `1` when the database is at the revision this release expects, `0` when not |
+| `bomlens_portal_rematch_uploads_without_original` | | Newest SBOM uploads whose stored original is gone |
+| `bomlens_portal_gate_verdict_repost_last_run_timestamp_seconds` | | Unix time the gate verdict repost last finished a run, `0` when none did in the last day. Only while `GATE_VERDICTS_ENABLED` |
+| `bomlens_portal_engine_scans_queued` | | Scans queued for the BomLens engine, counted in the database (the engine queue also holds housekeeping messages). Only where the engine runs scans |
+| `bomlens_portal_engine_queue_non_scan_messages` | | Engine queue messages beyond the queued scans (the clean-up sent every five minutes) |
+| `bomlens_portal_engine_scan_started_within_limit` | | `1` when an engine scan started within the longest a scan may run |
+| `bomlens_portal_engine_scan_time_limit_seconds` | | The longest a scan may run |
+| `bomlens_portal_metrics_source_up` | `source` | `1` when `database`, `redis` or `disk` answered and every value the alert rules use was read from it, `0` when not |
+| `bomlens_portal_metrics_optional_read_up` | `read` | The same for each other database count, so that a slow one is not read as the database being down |
+
+A series that cannot be read has no sample, never a zero.
+`bomlens_portal_metrics_source_up` names the source and
+`bomlens_portal_metrics_optional_read_up` the count. While the database does
+not answer at all, `bomlens_portal_build_info` has no sample either. A scrape
+reads over database connections of its own and gives up after eight seconds.
 
 No project, package, repository or person's name appears anywhere in the
 output, and the list is held to a fixture in the repository, so a series

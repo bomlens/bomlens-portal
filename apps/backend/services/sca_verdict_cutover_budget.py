@@ -101,17 +101,13 @@ def record_pass(outcomes: Iterable[Any]) -> dict[PairKey, int]:
     return {pair: int(count) for pair, count in zip(ran_out, counts, strict=True)}
 
 
-def load_streaks() -> dict[PairKey, int] | None:
-    """Every pair with a streak, None when Redis cannot be read (logged)."""
+def read_streaks() -> dict[PairKey, int]:
+    """Every pair with a streak. Raises when Redis cannot be read."""
+    client = _client()
     try:
-        client = _client()
-        try:
-            raw = client.hgetall(REDIS_KEY)
-        finally:
-            client.close()
-    except Exception as exc:  # noqa: BLE001 - the readers show "unknown"
-        log.warning("sca_verdict_cutover_budget.unavailable", error=str(exc)[:200])
-        return None
+        raw = client.hgetall(REDIS_KEY)
+    finally:
+        client.close()
     streaks: dict[PairKey, int] = {}
     for field, value in (raw or {}).items():
         pair = _pair(str(field))
@@ -128,6 +124,6 @@ __all__ = [
     "REDIS_KEY",
     "REDIS_TTL_SECONDS",
     "STREAK_LIMIT",
-    "load_streaks",
+    "read_streaks",
     "record_pass",
 ]

@@ -67,7 +67,7 @@ def _value(samples: dict[Any, float], name: str, **labels: str) -> float:
 async def _render(session: AsyncSession) -> dict[Any, float]:
     from services.metrics_service import render_metrics
 
-    return _samples(await render_metrics(session))
+    return _samples(await render_metrics())
 
 
 async def _seed(

@@ -1336,11 +1336,9 @@ def test_the_severity_labels_a_metric_can_carry_are_the_finding_severities() -> 
     import inspect
 
     from models.scan import VULN_SEVERITY_VALUES
-    from services.metrics_service import render_metrics  # noqa: F401  (import guard)
+    from services.metrics_service import _open_findings_by_severity
 
-    source = inspect.getsource(
-        __import__("services.metrics_service", fromlist=["render_metrics"]).render_metrics
-    )
+    source = inspect.getsource(_open_findings_by_severity)
     assert "VULN_SEVERITY_VALUES" in source, (
         "the open-findings buckets must be seeded from the severity enum, not "
         "from a literal list that will fall behind it"
@@ -1389,7 +1387,7 @@ def test_the_queue_backlog_series_declare_the_toggle_that_actually_gates_them() 
     # series added to the code without a matching contract entry, or a
     # contract entry the code never emits, both fail here).
     render_source = inspect.getsource(
-        __import__("services.metrics_service", fromlist=["render_metrics"]).render_metrics
+        __import__("services.metrics_service", fromlist=["_document"])._document
     )
     gated_block = render_source.split("if queue_backlog_metrics_enabled():", 1)[1]
     for name in queue_backlog_series:

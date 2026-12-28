@@ -71,25 +71,20 @@ def _outcomes_named_in(text: str) -> set[str]:
 def test_every_outcome_the_rules_and_runbooks_match_on_exists() -> None:
     # The backup rule matched outcome="success", which is never written, so it
     # could not fire however long backups had been failing.
-    named = _outcomes_named_in(" ".join(rule["expr"] for rule in _rules()))
-    assert named and named <= _OUTCOMES
+    assert _outcomes_named_in('x{outcome="success"}') == {"success"}
+    assert _outcomes_named_in(" ".join(rule["expr"] for rule in _rules())) <= _OUTCOMES
 
     for runbook in RUNBOOKS:
-        named = _outcomes_named_in(runbook.read_text(encoding="utf-8"))
-        assert named and named <= _OUTCOMES, runbook
+        assert _outcomes_named_in(runbook.read_text(encoding="utf-8")) <= _OUTCOMES, runbook
 
 
-def test_the_backup_rule_looks_for_a_missing_success_not_a_zero() -> None:
-    # Outcomes come from a GROUP BY: a pair with no runs has no sample, so a
-    # comparison with 0 is never true (test_task_run_metrics.py holds that).
-    # The look-back keeps one missed scrape from restarting `for: 3d`.
+def test_the_backup_rule_judges_the_completion_time() -> None:
+    # A task outcome would count a manual backup, and a pair with no runs has
+    # no sample at all; test_metrics_alert_scenarios.py walks the expression.
     rule = next(r for r in _rules() if r["alert"] == "TrustedOSSAutoBackupNotSucceeding")
 
-    assert re.fullmatch(
-        r'absent\(bomlens_portal_task_runs_24h\{task="trustedoss\.backup\.run", '
-        r'outcome="succeeded"\}\)\s+and on\(\) last_over_time\(bomlens_portal_build_info\[1h\]\)',
-        rule["expr"].strip(),
-    )
+    assert "bomlens_portal_backup_auto_last_completed_timestamp_seconds" in rule["expr"]
+    assert "task_runs" not in rule["expr"]
 
 
 def test_a_rule_fires_when_the_series_are_gone() -> None:

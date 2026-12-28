@@ -395,7 +395,7 @@ The portal does not validate ID token signatures, by design. The authorization c
 |---|---|---|---|
 | `METRICS_ENABLED` | `false` | `config.py` | Whether this deployment publishes an operational metrics endpoint at `/metrics`. Off answers 404 rather than 403, so a deployment without a scrape target looks like one without the feature. What it publishes is a fixed list of aggregate counts held to `tests/contracts/metrics-series.json`; no project, package or person's name appears in the output. |
 | `METRICS_TOKEN` | (empty) | `config.py` | A bearer token a scraper must present. Empty means open to anyone who can reach the endpoint, which is the usual arrangement when `/metrics` is off the public ingress. Set it when the endpoint is reachable from somewhere you do not control. A wrong token answers 404, the same as switched off, and the comparison is constant-time. |
-| `QUEUE_BACKLOG_METRICS_ENABLED` | `false` | `config.py` | Whether `/metrics` also publishes the broker-backlog series (`bomlens_portal_broker_queue_backlog`, `bomlens_portal_scan_queue_wait_seconds`). Off by default and independent of `METRICS_ENABLED`: the other series in that document only read Postgres, and this one opens a second connection to the Celery broker, so turning the endpoint on does not by itself turn this series on too. |
+| `QUEUE_BACKLOG_METRICS_ENABLED` | `false` | `config.py` | Whether `/metrics` also publishes the broker-backlog series (`bomlens_portal_broker_queue_backlog`, `bomlens_portal_scan_queue_wait_seconds`). Off by default and independent of `METRICS_ENABLED`: this one asks the Celery broker for every queue's length on each scrape, so turning the endpoint on does not by itself turn this series on too. |
 
 ## Queue backlog alert {#queue-backlog-alert}
 

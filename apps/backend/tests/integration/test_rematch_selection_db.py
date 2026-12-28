@@ -598,7 +598,7 @@ def test_the_health_row_and_the_metric_report_the_scans_behind(tmp_path: Path) -
         "failing": counts["failing"],
         "no_sbom": counts["no_sbom"],
     }
-    document = _seed(render_metrics)
+    document = _seed(lambda _session: render_metrics())
     for state, count in counts.items():
         assert f'bomlens_portal_rematch_scans{{state="{state}"}} {count}' in document
 

@@ -31,9 +31,8 @@ def world(sync_session: Session) -> Any:
     sync_session.rollback()
 
 
-async def _open_by_severity(db_factory: Any) -> dict[str, int]:
-    async with db_factory() as session:
-        text = await render_metrics(session)
+async def _open_by_severity() -> dict[str, int]:
+    text = await render_metrics()
     found = re.findall(
         r'^bomlens_portal_vulnerability_findings_open\{severity="([^"]+)"\} (\d+)', text, re.M
     )
@@ -44,14 +43,14 @@ async def _open_by_severity(db_factory: Any) -> dict[str, int]:
 async def test_a_failed_rerun_s_leftover_findings_are_not_counted(
     world: World, db_factory: Any
 ) -> None:
-    before = await _open_by_severity(db_factory)
+    before = await _open_by_severity()
     project = world.project()
     scan_id = world.scan(project, load(NPM), "source")
 
-    counted = await _open_by_severity(db_factory)
+    counted = await _open_by_severity()
     assert sum(counted.values()) > sum(before.values())  # a succeeded scan counts
 
     world.s.execute(sa.update(Scan).where(Scan.id == scan_id).values(status="failed"))
     world.s.commit()
 
-    assert await _open_by_severity(db_factory) == before
+    assert await _open_by_severity() == before
