@@ -186,7 +186,7 @@ def test_with_states_off_the_task_does_nothing(project, mine) -> None:
 
     result: dict[str, Any] = security_finding_initial_calc_task.apply(throw=True).get()
 
-    assert result == {"enabled": False}
+    assert result == {"enabled": False, "skipped_reason": "disabled"}
     assert judgment_state(project.id, "iac") is None
     assert set(statuses(project.id).values()) == {None}
     assert audits(project.id, "security_findings") == []

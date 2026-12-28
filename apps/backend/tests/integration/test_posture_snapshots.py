@@ -808,7 +808,7 @@ async def test_off_the_sweep_reads_and_writes_nothing(
 
     monkeypatch.setattr(snapshots, "_due_projects", must_not_run)
     summary = await run_snapshot_sweep(engine_of(db_factory))
-    assert summary.as_dict() == {"enabled": False}
+    assert summary.as_dict() == {"enabled": False, "skipped_reason": "disabled"}
     assert rows_of(scene_.project_id) == []
 
 
@@ -826,7 +826,10 @@ async def test_off_the_task_returns_before_it_builds_an_engine(
     monkeypatch.setattr(task_module, "build_engine", no_engine)
     with sync_session_scope() as s:
         before = s.scalar(sa.select(sa.func.count()).select_from(S))
-    assert await asyncio.to_thread(task_module.posture_snapshot_task.run) == {"enabled": False}
+    assert await asyncio.to_thread(task_module.posture_snapshot_task.run) == {
+        "enabled": False,
+        "skipped_reason": "disabled",
+    }
     with sync_session_scope() as s:
         assert s.scalar(sa.select(sa.func.count()).select_from(S)) == before
     assert rows_of(scene_.project_id) == []

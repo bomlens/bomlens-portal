@@ -972,9 +972,10 @@ async def test_nothing_runs_while_the_setting_is_off(
     world.s.commit()
     from tasks.gate_verdict_repost import gate_verdict_reevaluate_task, gate_verdict_repost_task
 
-    assert gate_verdict_repost_task.run() == {"enabled": False}
+    assert gate_verdict_repost_task.run() == {"enabled": False, "skipped_reason": "disabled"}
     assert gate_verdict_reevaluate_task.run(project_ids=[str(world.project.id)]) == {
-        "enabled": False
+        "enabled": False,
+        "skipped_reason": "disabled",
     }
     assert sent == []
     assert isinstance(world.s.get(Project, world.project.id), Project)

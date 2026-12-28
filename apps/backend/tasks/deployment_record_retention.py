@@ -25,6 +25,7 @@ import structlog
 
 from core.config import audit_log_retention_days
 from core.db import sync_session_scope
+from models.sync_state import SYNC_SKIPPED_DISABLED
 from services.deployment_record_retention import prune_old_records
 from tasks.celery_app import celery_app
 
@@ -39,7 +40,12 @@ def deployment_record_retention_task() -> dict[str, Any]:
     try:
         if days == 0:
             log.info("deployment_record_retention_skipped", reason="retention_days_zero")
-            return {"status": "skipped", "deleted": 0, "retention_days": 0}
+            return {
+                "status": "skipped",
+                "skipped_reason": SYNC_SKIPPED_DISABLED,
+                "deleted": 0,
+                "retention_days": 0,
+            }
         with sync_session_scope() as session:
             deleted = prune_old_records(session, retention_days=days)
     finally:

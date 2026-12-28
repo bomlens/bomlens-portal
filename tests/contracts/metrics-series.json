@@ -86,7 +86,7 @@
         "task",
         "outcome"
       ],
-      "help": "Background task runs in the last 24h by task and outcome. outcome=running counts runs that started and never reported an end."
+      "help": "Background task runs in the last 24h by task and outcome. outcome=running counts runs that started and never reported an end; retrying counts attempts that failed and are run again, failed the ones that are not, interrupted the ones whose worker was stopped."
     },
     {
       "name": "bomlens_portal_task_run_duration_seconds_p50_24h",

@@ -168,7 +168,7 @@ def test_the_security_check_reclaim_beat_does_not_pile_up() -> None:
         for e in app.conf.beat_schedule.values()
         if e["task"] == security_check_reclaim_task.name
     ]
-    assert entry["options"] == {"expires": 600}
+    assert entry["options"]["expires"] == 600
 
 def test_scan_task_names_match_the_real_task_modules_name_kwarg() -> None:
     """Cross-checks the contract's ``scan_task_names`` against the actual

@@ -364,7 +364,7 @@ async def test_toggle_disabled_mid_flight_stops_without_touching_the_delivery(
             attempt=0,
         )
 
-    assert result == {"outcome": "disabled"}
+    assert result == {"outcome": "disabled", "skipped_reason": "disabled"}
     refreshed = await _read_outcome(db_session, delivery_id)
     assert refreshed.outcome == "skipped_team_at_capacity"
 

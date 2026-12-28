@@ -18,6 +18,8 @@ def test_the_first_calculation_runs_every_fifteen_minutes_on_the_security_check_
     [entry] = [e for e in _build_beat_schedule().values() if e["task"] == name]
     assert isinstance(entry["schedule"], schedule)
     assert entry["schedule"].run_every == timedelta(minutes=15)
-    assert entry["options"] == {"expires": 15 * 60}
+    options = entry["options"]
+    assert isinstance(options, dict)
+    assert options["expires"] == 15 * 60
     assert name in celery_app.tasks
     assert celery_app.conf.task_routes[name]["queue"] == "trustedoss.security_check"

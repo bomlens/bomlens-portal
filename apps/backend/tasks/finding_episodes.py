@@ -38,6 +38,7 @@ import structlog
 
 from core.config import finding_history_enabled, finding_history_retention_days
 from core.db import sync_session_scope
+from models.sync_state import SYNC_SKIPPED_DISABLED
 from services.finding_episodes import prune_episodes, seed_open_findings
 from tasks.celery_app import celery_app
 
@@ -54,7 +55,11 @@ def finding_episode_seed_task() -> dict[str, Any]:
     try:
         if not finding_history_enabled():
             log.info("finding_episode_seed_skipped", reason="finding_history_disabled")
-            return {"status": "skipped", "seeded": 0}
+            return {
+                "status": "skipped",
+                "skipped_reason": SYNC_SKIPPED_DISABLED,
+                "seeded": 0,
+            }
         with sync_session_scope() as session:
             summary = seed_open_findings(session)
     finally:

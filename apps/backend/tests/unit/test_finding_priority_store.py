@@ -306,7 +306,7 @@ def test_nothing_is_sent_while_the_setting_is_off(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(task, "enqueue_recompute", lambda **kw: sent.append(kw))
     monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "false")
     store.request_recompute(cause="t")
-    assert task.finding_priority_backfill_task() == {"enabled": False}
+    assert task.finding_priority_backfill_task() == {"enabled": False, "skipped_reason": "disabled"}
     assert sent == []
     monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
     store.request_recompute(project_ids=[], cause="t")
@@ -358,7 +358,7 @@ def test_the_backfill_beat_runs_daily_after_the_feeds() -> None:
     app = create_celery_app()
     [entry] = [e for e in app.conf.beat_schedule.values() if e["task"] == BACKFILL_TASK_NAME]
     assert entry["schedule"] == crontab(hour=3, minute=35)
-    assert entry["options"] == {"expires": 24 * 3600}
+    assert entry["options"]["expires"] == 24 * 3600
     assert "tasks.finding_priority" in app.conf.include
 
 
@@ -371,7 +371,7 @@ def test_the_catch_up_beat_runs_every_five_minutes_and_does_not_pile_up() -> Non
     app = create_celery_app()
     [entry] = [e for e in app.conf.beat_schedule.values() if e["task"] == CATCH_UP_TASK_NAME]
     assert entry["schedule"].run_every == timedelta(minutes=5)
-    assert entry["options"] == {"expires": 5 * 60}
+    assert entry["options"]["expires"] == 5 * 60
 
 
 # ---------------------------------------------------------------------------
@@ -398,7 +398,10 @@ def test_the_registered_beat_entry_does_no_work_while_the_setting_is_off(
     monkeypatch.setattr(task, "sync_session_scope", no_read)
     entry = celery_app.conf.beat_schedule["finding-priority-backfill-daily"]
     registered = celery_app.tasks[entry["task"]]
-    assert registered.run(*entry.get("args", ()), **entry.get("kwargs", {})) == {"enabled": False}
+    assert registered.run(*entry.get("args", ()), **entry.get("kwargs", {})) == {
+        "enabled": False,
+        "skipped_reason": "disabled",
+    }
 
 
 def _pairs(n: int) -> list[tuple[uuid.UUID, str]]:

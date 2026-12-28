@@ -105,6 +105,11 @@ TASK_SKIPPED_TRIVY_TIMEOUT = "trivy_timeout"
 #: cutover on this installation yet (stage 2b-12b).
 TASK_SKIPPED_NOT_ARMED = "not_armed"
 
+#: The task has nowhere to send its work: no destination is set.
+TASK_SKIPPED_NOT_CONFIGURED = "not_configured"
+#: The task raised Celery's ``Ignore``: it asked for its result to be dropped.
+TASK_SKIPPED_IGNORED = "ignored"
+
 #: Everything a ``task_runs`` row may hold. Built from the sync-state tuple
 #: rather than repeating it, so ``SYNC_SKIPPED_REASON_VALUES`` is a subset by
 #: construction and no value is written twice. Adding a member to either list
@@ -119,6 +124,8 @@ SKIPPED_REASON_VALUES: tuple[str, ...] = SYNC_SKIPPED_REASON_VALUES + (
     TASK_SKIPPED_TRIVY_NOT_INSTALLED,
     TASK_SKIPPED_TRIVY_TIMEOUT,
     TASK_SKIPPED_NOT_ARMED,
+    TASK_SKIPPED_NOT_CONFIGURED,
+    TASK_SKIPPED_IGNORED,
 )
 
 #: Prefix for the open-ended reason. Never write this literal at a call site;

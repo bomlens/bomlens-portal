@@ -35,6 +35,7 @@ from core.config import (
     commit_status_pending_enabled,
 )
 from core.db import build_engine
+from models.sync_state import SYNC_SKIPPED_DISABLED
 from services.commit_status_guard import GuardSummary, PendingResult, post_pending, run_guard
 from services.gate_verdict_posting import VerdictBusy
 from tasks.celery_app import celery_app
@@ -62,7 +63,7 @@ async def _guard() -> GuardSummary:
 def commit_status_pending_task(pending_id: str) -> dict[str, Any]:
     """Post one owed pending; a busy head leaves it for the beat."""
     if not commit_status_pending_enabled():
-        return {"enabled": False}
+        return {"enabled": False, "skipped_reason": SYNC_SKIPPED_DISABLED}
     try:
         result = asyncio.run(_post(uuid.UUID(pending_id)))
     except VerdictBusy:
@@ -74,7 +75,7 @@ def commit_status_pending_task(pending_id: str) -> dict[str, Any]:
 def commit_status_guard_task() -> dict[str, Any]:
     """Owed pendings, then authorship."""
     if not commit_status_pending_enabled() and not commit_status_forgery_check_enabled():
-        return {"enabled": False}
+        return {"enabled": False, "skipped_reason": SYNC_SKIPPED_DISABLED}
     summary = asyncio.run(_guard())
     result: dict[str, Any] = {"enabled": True, **summary.as_dict()}
     log.info("commit_status_guard.run_done", **result)
