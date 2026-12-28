@@ -3,12 +3,16 @@
  * sees, and the not-found answer of a hidden service.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DeploymentRecord } from "@/features/services/api";
+import {
+  useServiceDeployments,
+  useServiceHistory,
+  type DeploymentRecord,
+} from "@/features/services/api";
 import { ServiceDetailPage } from "@/features/services/ServiceDetailPage";
 import { ServicesGate } from "@/features/services/ServicesGate";
 import { api } from "@/lib/api";
@@ -359,5 +363,25 @@ describe("Services screens", () => {
     signIn("viewer");
     renderAt();
     expect(await screen.findByTestId("service-deployments-empty")).toBeInTheDocument();
+  });
+});
+
+describe("the paged lists of a service", () => {
+  it.each([
+    ["history", (id: string) => useServiceHistory(id, 1)],
+    ["deployments", (id: string) => useServiceDeployments(id, 1, true)],
+  ])("never show the %s of another service while it loads", async (_name, useList) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result, rerender } = renderHook(({ id }) => useList(id), {
+      initialProps: { id: "s1" },
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    vi.spyOn(api, "get").mockReturnValue(new Promise(() => {}) as never);
+    rerender({ id: "s2" });
+    expect(result.current.isPending).toBe(true);
+    expect(result.current.data).toBeUndefined();
   });
 });

@@ -10,6 +10,7 @@
  * re-fetches after a transition or delete.
  */
 import {
+  hashKey,
   useMutation,
   useQuery,
   useQueryClient,
@@ -57,13 +58,26 @@ export function approvalDetailQueryKey(id: string) {
 // List query
 // ---------------------------------------------------------------------------
 
+/** Whether two list keys differ in nothing but the page. */
+function sameQueue(
+  a: ReturnType<typeof approvalsQueryKey>,
+  b: ReturnType<typeof approvalsQueryKey>,
+): boolean {
+  return hashKey([{ ...a[1], page: 0 }]) === hashKey([{ ...b[1], page: 0 }]);
+}
+
 export function useApprovals(
   params: ListApprovalsParams,
 ): UseQueryResult<ApprovalListPage, Error> {
+  const queryKey = approvalsQueryKey(params);
   return useQuery({
-    queryKey: approvalsQueryKey(params),
+    queryKey,
     queryFn: () => listApprovals(params),
     staleTime: 30_000,
+    // The rows stay while another page of the same queue loads, and with them
+    // the pager under the table and its focus. Another filter starts over.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery && sameQueue(previousQuery.queryKey, queryKey) ? previous : undefined,
   });
 }
 

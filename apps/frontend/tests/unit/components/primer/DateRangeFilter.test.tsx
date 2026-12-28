@@ -100,7 +100,7 @@ describe("ListPagination", () => {
     expect(screen.getByRole("navigation", { name: "Pagination" })).toHaveTextContent(
       "Page 1 of 3",
     );
-    expect(screen.getByTestId("p-prev")).toBeDisabled();
+    expect(screen.getByTestId("p-prev")).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(screen.getByTestId("p-next"));
     expect(onNext).toHaveBeenCalledOnce();
     expect(onPrevious).not.toHaveBeenCalled();
