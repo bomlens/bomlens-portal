@@ -27,11 +27,16 @@
  * Usage:
  *   node tools/postman/dump_postman_collection.mjs           # write the collection
  *   node tools/postman/dump_postman_collection.mjs --check   # exit 1 if stale
+ *
+ * `--spec <file>` and `--output <file>` replace the two committed paths
+ * (selftest.mjs uses them).
  */
 import crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { assignIds } from "./ids.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -47,7 +52,9 @@ const OUTPUT_PATH = path.join(
 // The converter fills ids and sample values with random data. Everything it
 // draws comes from Math.random, crypto and the clock, so these are fixed
 // before it is loaded: the same spec then gives the same file, which --check
-// compares.
+// compares. Sample values come from Math.random, which answers one constant so
+// that an operation's samples do not depend on the operations before it. Ids
+// are replaced afterwards (ids.mjs).
 function fixRandomAndClock(seed, now) {
   let state = seed;
   const next = () => {
@@ -60,7 +67,7 @@ function fixRandomAndClock(seed, now) {
     for (let i = 0; i < buffer.length; i += 1) buffer[i] = Math.floor(next() * 256);
     return buffer;
   };
-  Math.random = next;
+  Math.random = () => 0.5;
   crypto.randomFillSync = fill;
   crypto.randomBytes = (size) => fill(Buffer.alloc(size));
   crypto.randomUUID = () => {
@@ -285,8 +292,25 @@ function postProcess(collection) {
   return collection;
 }
 
-function buildCollection() {
-  const spec = fs.readFileSync(SPEC_PATH, "utf8");
+function argumentAfter(flag, fallback) {
+  const at = process.argv.indexOf(flag);
+  return at === -1 ? fallback : process.argv[at + 1];
+}
+
+// An operation that names a tag twice (the admin routes do) would be listed
+// twice in that folder, as two entries nothing tells apart.
+function readSpec(specPath) {
+  const spec = JSON.parse(fs.readFileSync(specPath, "utf8"));
+  for (const operations of Object.values(spec.paths)) {
+    for (const operation of Object.values(operations)) {
+      if (operation.tags) operation.tags = [...new Set(operation.tags)];
+    }
+  }
+  return JSON.stringify(spec);
+}
+
+function buildCollection(specPath) {
+  const spec = readSpec(specPath);
   return new Promise((resolve, reject) => {
     convert(
       { type: "string", data: spec },
@@ -294,6 +318,10 @@ function buildCollection() {
         folderStrategy: "Tags",
         requestParametersResolution: "Example",
         includeAuthInfoInExample: false,
+        // By default the converter cuts how deep every sample goes once the
+        // document passes a size, so an addition in one place rewrote samples
+        // everywhere else.
+        optimizeConversion: false,
       },
       (err, result) => {
         if (err) return reject(err);
@@ -310,18 +338,20 @@ function serialize(collection) {
 
 async function main() {
   const check = process.argv.includes("--check");
-  const collection = postProcess(await buildCollection());
+  const specPath = argumentAfter("--spec", SPEC_PATH);
+  const outputPath = argumentAfter("--output", OUTPUT_PATH);
+  const collection = assignIds(postProcess(await buildCollection(specPath)));
   const text = serialize(collection);
 
   if (check) {
-    if (!fs.existsSync(OUTPUT_PATH)) {
+    if (!fs.existsSync(outputPath)) {
       console.error(
-        `Postman collection missing: ${OUTPUT_PATH}\n` +
+        `Postman collection missing: ${outputPath}\n` +
           "Generate it with: node tools/postman/dump_postman_collection.mjs",
       );
       process.exit(1);
     }
-    const committed = fs.readFileSync(OUTPUT_PATH, "utf8");
+    const committed = fs.readFileSync(outputPath, "utf8");
     if (committed !== text) {
       console.error(
         "Postman collection drift: the committed " +
@@ -331,13 +361,13 @@ async function main() {
       );
       process.exit(1);
     }
-    console.log(`Postman collection is up to date: ${OUTPUT_PATH}`);
+    console.log(`Postman collection is up to date: ${outputPath}`);
     return;
   }
 
-  fs.mkdirSync(path.dirname(OUTPUT_PATH), { recursive: true });
-  fs.writeFileSync(OUTPUT_PATH, text);
-  console.log(`Wrote ${OUTPUT_PATH} (${text.length} bytes)`);
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  fs.writeFileSync(outputPath, text);
+  console.log(`Wrote ${outputPath} (${text.length} bytes)`);
 }
 
 main().catch((err) => {
