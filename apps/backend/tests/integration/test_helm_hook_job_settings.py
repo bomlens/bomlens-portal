@@ -14,6 +14,9 @@ leaves the settings out fails here.
 
 from __future__ import annotations
 
+import copy
+import importlib.util
+import json
 from pathlib import Path
 from typing import Any
 
@@ -135,3 +138,38 @@ def test_the_hook_jobs_are_sealed_by_default(tmp_path: Path) -> None:
         assert pods[job]["securityContext"]["runAsNonRoot"] is True, job
         for container in pods[job].get("initContainers", []) + pods[job]["containers"]:
             assert container["securityContext"]["readOnlyRootFilesystem"] is True, job
+
+
+def _kind_check() -> Any:
+    """The script chart-hooks-kind.yml reads its watch with."""
+    path = Path(__file__).resolve().parents[4] / "tests" / "e2e" / "chart-hooks" / "check_hooks.py"
+    spec = importlib.util.spec_from_file_location("check_hooks", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_kind_check_tells_a_good_release_from_a_bad_one(tmp_path: Path) -> None:
+    check = _kind_check()
+    jobs = [doc for doc in _render(tmp_path, _INPROCESS) if doc["kind"] == "Job"]
+    # As a watch prints them: each Job before and after it succeeded.
+    stream = "".join(
+        json.dumps(job | {"status": status}, indent=4) + "\n"
+        for job in jobs
+        for status in ({"active": 1}, {"succeeded": 1})
+    )
+    seen = check.objects(stream + '{"kind": "Job", "metad')
+
+    def problems(watched: list[dict[str, Any]], uid: int = 1000) -> list[str]:
+        return check.problems(watched, "t-trustedoss-", uid, _HOOK_JOBS)
+
+    assert problems(seen) == []
+    assert problems(seen, uid=1000790000)
+    assert problems([j for j in seen if not j["metadata"]["name"].endswith("-migrate")])
+    assert problems([j for j in seen if j["status"].get("active")])
+    writable = copy.deepcopy(seen)
+    for job in writable:
+        for container in job["spec"]["template"]["spec"].get("initContainers", []):
+            container["securityContext"]["readOnlyRootFilesystem"] = False
+    assert problems(writable)
