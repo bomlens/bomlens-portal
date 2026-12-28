@@ -594,6 +594,10 @@ class CurrentUser:
     # inherits it here. False for every JWT principal: a person's session is
     # not narrowed by this.
     api_key_read_only: bool = False
+    # True for every principal made from an API key, whatever its scope. The
+    # gate result shows an older scan to a person (``view=snapshot``) and
+    # refuses it to a key, so a build cannot be judged on one.
+    via_api_key: bool = False
     # When this user's password last changed, carried so the permission cache
     # can be judged without re-reading the row. The cache is keyed by user id,
     # not by token, so a cached principal warmed by ANY token would otherwise

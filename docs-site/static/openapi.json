@@ -6405,7 +6405,7 @@
         "type": "object"
       },
       "DiffGateDelta": {
-        "description": "The build-gate verdict compared across the two snapshots.",
+        "description": "The build-gate verdict compared across the two snapshots.\n\nBoth sides are computed when the comparison is read, with the policies,\ntriage and exceptions of now.",
         "properties": {
           "base": {
             "anyOf": [
@@ -8387,7 +8387,7 @@
         "description": "A project whose latest succeeded scan trips the build gate.",
         "properties": {
           "critical_cve_count": {
-            "description": "Open critical findings. Zero when only licences block.",
+            "description": "Open critical findings, without those an approved exception released while ``GATE_FIELD_REFLECTS_EXCEPTIONS`` is on. Zero when something else blocks.",
             "minimum": 0.0,
             "title": "Critical Cve Count",
             "type": "integer"
@@ -17827,7 +17827,7 @@
                 "type": "null"
               }
             ],
-            "description": "The build-gate verdict for THIS snapshot (same evaluation the gate-result endpoint runs, pinned to this scan): 'pass' / 'fail', or null if not evaluable.",
+            "description": "The build-gate verdict for THIS snapshot (same evaluation the gate-result endpoint runs, pinned to this scan): 'pass' / 'fail', or null if not evaluable. Computed when it is read, with the policies, triage and exceptions of now; it is not a record of the verdict at release time.",
             "title": "Gate Status"
           },
           "ref": {

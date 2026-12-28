@@ -283,6 +283,7 @@ async def synthesize_api_key_principal(
         # has to be spelled out, and anything unrecognised fails closed, which
         # is how the method check beside it already behaves.
         api_key_read_only=(api_key.permission_breadth != "read_write"),
+        via_api_key=True,
     )
     return principal
 

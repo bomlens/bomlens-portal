@@ -241,6 +241,16 @@ class GateResultResponse(BaseModel):
         "for passing builds, except when scope-excluded components were left "
         "out (see ``excluded_component_count``).",
     )
+    released_by_exception: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Critical findings ``gate`` and ``critical_cve_count`` leave out "
+            "because an approved exception released them. Present only while "
+            "``GATE_FIELD_REFLECTS_EXCEPTIONS`` is on."
+        ),
+    )
     excluded_component_count: int | None = Field(
         default=None,
         ge=0,
@@ -507,6 +517,23 @@ class GateResultResponse(BaseModel):
         default=None,
         ge=0,
         description="Findings an exception released, summed over `checks`.",
+    )
+    view: Literal["snapshot"] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "`snapshot` when the request asked to look at a scan with "
+            "`view=snapshot`. Such an answer is for reading, not for a build. "
+            "Absent otherwise."
+        ),
+    )
+    current: bool | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "With `view`: whether the scan is the current result of the "
+            "project, or of the `ref` in the request. Absent otherwise."
+        ),
     )
 
 

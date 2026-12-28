@@ -11,6 +11,7 @@ connection for that token's host.
 
 from __future__ import annotations
 
+import copy
 import re
 from collections.abc import MutableMapping
 from pathlib import Path
@@ -94,14 +95,26 @@ def test_the_template_and_every_reference_document_it_off() -> None:
         assert f"{NAME}=true" in page.read_text(), page
 
 
-def test_the_document_is_the_same_either_way(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_document_differs_by_the_released_numbers_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from main import app
 
     monkeypatch.setenv(NAME, "false")
-    off = app.openapi()
+    off = copy.deepcopy(app.openapi())
     monkeypatch.setenv(NAME, "true")
-    app.openapi_schema = None
-    assert app.openapi() == off
+    on = copy.deepcopy(app.openapi())
+    schemas = on["components"]["schemas"]
+    for model, field in (
+        ("GateResultResponse", "released_by_exception"),
+        ("GovernanceGate", "released_by_exception"),
+        ("ReleaseSnapshot", "gate_released_by_exception"),
+        ("DiffGateDelta", "base_released_by_exception"),
+        ("DiffGateDelta", "target_released_by_exception"),
+    ):
+        assert field not in schemas[model].get("required", [])
+        del schemas[model]["properties"][field]
+    assert on == off
 
 
 # ---------------------------------------------------------------------------

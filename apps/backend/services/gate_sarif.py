@@ -101,6 +101,10 @@ class SarifVerdict:
     #: Critical findings the gate does not count because of an exception, a
     #: suppressed one, which this document never lists, included.
     released_count: int
+    #: The scan the document describes (None when the project has none), and
+    #: whether it is the current result of the project or of the ref asked for.
+    scan_id: str | None = None
+    current: bool = False
 
 
 def severity_to_level(severity: str | None) -> str:
@@ -243,6 +247,8 @@ def build_sarif(
         properties["properties"] = {
             "gate": verdict.gate,
             "releasedByException": verdict.released_count,
+            **({} if verdict.scan_id is None else {"scanId": verdict.scan_id}),
+            "currentResult": verdict.current,
         }
     return {
         "$schema": SARIF_SCHEMA,

@@ -85,7 +85,6 @@ from models import (
     VulnerabilityFinding,
 )
 from models.security_finding_vocab import VERDICT_READ_SCAN_PINNED
-from services.policy_gate import evaluate_gate
 from services.project_service import ProjectForbidden, ProjectNotFound
 from services.release_snapshot_service import (
     _component_count_by_scan,
@@ -95,6 +94,7 @@ from services.release_snapshot_service import (
     _severity_distribution_by_scan,
 )
 from services.sca_verdict import verdict_view
+from services.stated_gate import stated_verdict, verdict_snapshot
 
 log = structlog.get_logger("project_diff.service")
 
@@ -464,15 +464,17 @@ async def _gate_status(
     *,
     project_id: uuid.UUID,
     scan_id: uuid.UUID,
-) -> str | None:
-    """Build-gate verdict pinned to one snapshot, or None if not evaluable.
+) -> tuple[str | None, int | None]:
+    """Build-gate verdict pinned to one snapshot (None if not evaluable), and
+    how many critical findings an exception released from it.
 
-    Mirrors ``release_snapshot_service``: ``evaluate_gate`` with an explicit
+    Mirrors ``release_snapshot_service``: the gate with an explicit
     succeeded ``scan_id`` always returns a real 'pass'/'fail' verdict; we map the
     (impossible-here) no-verdict shape to None to keep the contract honest.
     """
-    gate_result = await evaluate_gate(session, project_id, scan_id=scan_id)
-    return gate_result.gate if gate_result.scan_id is not None else None
+    verdict = await stated_verdict(session, project_id, scan_id=scan_id)
+    status = verdict.result.gate if verdict.result.scan_id is not None else None
+    return status, verdict.released_by_exception
 
 
 async def diff_release_snapshots(
@@ -516,6 +518,23 @@ async def diff_release_snapshots(
         ),
     )
 
+    async with verdict_snapshot(session):
+        return await _build_diff(
+            session,
+            project_id=project_id,
+            base_scan_id=base_scan_id,
+            target_scan_id=target_scan_id,
+        )
+
+
+async def _build_diff(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    base_scan_id: uuid.UUID,
+    target_scan_id: uuid.UUID,
+) -> dict[str, Any]:
+    """The comparison, once the caller may read the project."""
     # Load the two scan rows so we can surface the release label + created_at for
     # each anchor (both are known-succeeded by the router's resolver).
     scan_rows = (
@@ -543,9 +562,11 @@ async def diff_release_snapshots(
     base_risk = _compute_risk_score(base_sev, base_lic)
     target_risk = _compute_risk_score(target_sev, target_lic)
 
-    base_gate = await _gate_status(session, project_id=project_id, scan_id=base_scan_id)
-    target_gate = (
-        base_gate
+    base_gate, base_released = await _gate_status(
+        session, project_id=project_id, scan_id=base_scan_id
+    )
+    target_gate, target_released = (
+        (base_gate, base_released)
         if same_scan
         else await _gate_status(session, project_id=project_id, scan_id=target_scan_id)
     )
@@ -553,7 +574,12 @@ async def diff_release_snapshots(
     summary = {
         "risk_score": {"base": base_risk, "target": target_risk},
         "severity": _severity_summary_pair(base_sev, target_sev),
-        "gate": {"base": base_gate, "target": target_gate},
+        "gate": {
+            "base": base_gate,
+            "target": target_gate,
+            "base_released_by_exception": base_released,
+            "target_released_by_exception": target_released,
+        },
         "component_count": {
             "base": component_count_by_scan.get(base_scan_id, 0),
             "target": component_count_by_scan.get(target_scan_id, 0),

@@ -31,6 +31,16 @@ class GovernanceGate(BaseModel):
         ),
     )
     critical_cve_count: int = Field(ge=0)
+    released_by_exception: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Critical findings the verdict leaves out because an approved exception "
+            "released them. Present only while ``GATE_FIELD_REFLECTS_EXCEPTIONS`` "
+            "is on."
+        ),
+    )
     forbidden_license_count: int = Field(
         ge=0,
         description=(

@@ -31,9 +31,10 @@ Succeeded scans per project are few, but we still avoid per-row queries:
      distribution (needed for the risk score's license weights);
   4. ONE grouped component-count aggregation over the same set.
 
-The build-gate verdict is evaluated per scan via ``services.policy_gate``'s
-``evaluate_gate(..., scan_id=...)`` (it has its own per-scan reachability /
-license-policy logic that is not trivially batchable, and the page is small —
+The build-gate verdict is computed per scan when the list is read, with the
+policies, triage and exceptions of now (``services.stated_gate``; it has its
+own per-scan reachability / license-policy logic that is not trivially
+batchable, and the page is small:
 typically a handful of releases). Each call is a constant number of indexed
 reads on exactly that one scan, so the whole endpoint is O(page_size) round
 trips on the gate path and O(1) on the aggregation path.
@@ -57,6 +58,7 @@ from sqlalchemy import String, and_, case, cast, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.authz import assert_team_access
+from core.config import gate_field_reflects_exceptions_enabled
 from core.security import CurrentUser
 from models import (
     License as LicenseModel,
@@ -69,8 +71,10 @@ from models import (
     VulnerabilityFinding,
 )
 from services import risk_score
-from services.policy_gate import evaluate_gate
+from services.gate_checks import CurrentScan
 from services.project_service import ProjectForbidden, ProjectNotFound
+from services.scan_resolution import latest_succeeded_scan_id
+from services.stated_gate import stated_verdict, verdict_snapshot
 
 log = structlog.get_logger("release_snapshot.service")
 
@@ -390,6 +394,22 @@ async def list_release_snapshots(
         ),
     )
 
+    async with verdict_snapshot(session):
+        return await _build_release_rows(
+            session, project_id=project_id, page=page, size=size, release=release, ref=ref
+        )
+
+
+async def _build_release_rows(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    page: int,
+    size: int,
+    release: str | None,
+    ref: str | None,
+) -> tuple[list[dict[str, Any]], int]:
+    """The page of rows, once the caller may read the project."""
     scans, total = await _paged_succeeded_scans(
         session, project_id=project_id, page=page, size=size, release=release, ref=ref
     )
@@ -402,18 +422,26 @@ async def list_release_snapshots(
     license_by_scan = await _license_distribution_by_scan(session, scan_ids=scan_ids)
     component_count_by_scan = await _component_count_by_scan(session, scan_ids=scan_ids)
 
+    # One lookup for the page: which scan is the project's current one decides
+    # where a path exception releases, and only while exceptions are read.
+    current = (
+        CurrentScan(await latest_succeeded_scan_id(session, project_id))
+        if gate_field_reflects_exceptions_enabled()
+        else None
+    )
     items: list[dict[str, Any]] = []
     for scan in scans:
         sev_dist = severity_by_scan.get(scan.id, {})
         lic_dist = license_by_scan.get(scan.id, {})
         risk_score = _compute_risk_score(sev_dist, lic_dist)
 
-        # Per-scan build-gate verdict, pinned to THIS snapshot. evaluate_gate
+        # Per-scan build-gate verdict, pinned to THIS snapshot. The gate
         # returns gate='pass' with scan_id=None only when it resolved no
         # succeeded scan — impossible here since we pass a known succeeded id, so
         # gate_status is always 'pass' / 'fail' for a real snapshot. We still map
         # the no-verdict shape to None to keep the contract honest.
-        gate_result = await evaluate_gate(session, project_id, scan_id=scan.id)
+        verdict = await stated_verdict(session, project_id, scan_id=scan.id, current=current)
+        gate_result = verdict.result
         gate_status: str | None = gate_result.gate if gate_result.scan_id is not None else None
 
         items.append(
@@ -427,6 +455,7 @@ async def list_release_snapshots(
                     bucket: sev_dist.get(bucket, 0) for bucket in _SUMMARY_BUCKETS
                 },
                 "gate_status": gate_status,
+                "gate_released_by_exception": verdict.released_by_exception,
                 "component_count": component_count_by_scan.get(scan.id, 0),
             }
         )

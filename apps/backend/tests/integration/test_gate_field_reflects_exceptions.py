@@ -137,6 +137,9 @@ async def test_the_golden_difference_is_the_excepted_count(
         for field in ("checks", "overall", "excepted_count"):
             after.pop(field, None)
         after["evaluated_at"] = old["evaluated_at"]
+        # The one field the switch adds: what left the count.
+        released = after.pop("released_by_exception")
+        assert released == old["critical_cve_count"] - after["critical_cve_count"], name
         differing = {k for k in old if old[k] != after.get(k)} | (after.keys() - old.keys())
         assert differing <= CHANGED, (name, differing)
         delta = old["critical_cve_count"] - after["critical_cve_count"]
@@ -187,6 +190,7 @@ async def test_without_an_exception_nothing_moves(world, db_factory, client, mon
     golden = json.loads(json.loads(GOLDEN.read_text())["member"]["body"])
     body = json.loads(_normalised(s, (await client.get(s.url, headers=s.member())).text))
     body["evaluated_at"] = golden["evaluated_at"]
+    assert body.pop("released_by_exception") == 0
     assert body == golden
 
 

@@ -51,9 +51,9 @@ def test_the_guides_quote_the_still_blocked_reason(language: str) -> None:
 def test_the_guide_quotes_the_run_properties(language: str) -> None:
     section = _section(GUIDES[language] / "github-actions.md", "sarif-exceptions")
     (quoted,) = re.findall(r"```json\n(.*?)\n```", section, re.S)
-    run = build_sarif(
-        findings=[], project_name="p", tool_version="1", verdict=SarifVerdict("pass", 1)
-    )["runs"][0]
+    scan_id = json.loads(f"{{{quoted}}}")["properties"]["scanId"]
+    verdict = SarifVerdict("pass", 1, scan_id=scan_id, current=True)
+    run = build_sarif(findings=[], project_name="p", tool_version="1", verdict=verdict)["runs"][0]
     assert json.loads(f"{{{quoted}}}") == {"properties": run["properties"]}
 
 
