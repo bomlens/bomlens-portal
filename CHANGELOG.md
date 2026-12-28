@@ -14,6 +14,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   their outcome, project and scan, what each outcome means and whether
   redelivering runs it again. A delivery refused before it is recorded (for
   example a wrong signature) is not listed.
+- Admin usage screen (`/admin/usage`, `GET /v1/admin/usage`, super admin
+  only): scans per month with failure rate and waiting and running time, stage
+  durations, and the projects with the largest scan artifacts. The audit event
+  of a deleted scan now keeps its status, kind and times so deleted scans are
+  still counted; scans deleted earlier are shown as unverifiable where their
+  outcome is unknown. Scan durations of an hour or more now read in hours and
+  minutes, in the recent scans table too.
 
 ### Fixed
 
@@ -23,6 +30,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   `request_id` and `target_id` filters (the latter with `target_table`), with
   links between related rows in the audit drawer. The audit page reports an
   unknown `target_table` in its URL instead of showing every row.
+- Two deletes of one scan at the same time (two requests, or a request and the
+  retention sweep) wrote two `delete` audit events. The one that removes
+  nothing now answers 404 and records nothing.
 
 ## [0.31.1] - 2026-12-28
 
@@ -278,21 +288,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - `restore.sh` with separate database roles gives the runtime role only what the
   backup names.
 
-### Added
-
-- Admin usage screen (`/admin/usage`, `GET /v1/admin/usage`, super admin
-  only): scans per month with failure rate and waiting and running time, stage
-  durations, and the projects with the largest scan artifacts. The audit event
-  of a deleted scan now keeps its status, kind and times so deleted scans are
-  still counted; scans deleted earlier are shown as unverifiable where their
-  outcome is unknown. Scan durations of an hour or more now read in hours and
-  minutes, in the recent scans table too.
-
 ### Fixed
 
-- Two deletes of one scan at the same time (two requests, or a request and the
-  retention sweep) wrote two `delete` audit events. The one that removes
-  nothing now answers 404 and records nothing.
 - The last line of `scripts/install.sh` printed `\033[1m` around the portal address.
 - The development compose stack shows the scan workspace on the admin disk page
   instead of `Unavailable`.
