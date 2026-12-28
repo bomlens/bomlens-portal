@@ -28,7 +28,7 @@ from sqlalchemy.engine import make_url
 
 from models import Base
 from models.security_check_vocab import CHECK_POLICY_BLOCK_PRIORITY_VALUES
-from tests._db_required import migrate_to_head
+from tests._db_required import migrate_to_head, no_app_role
 
 pytestmark = pytest.mark.integration
 
@@ -238,7 +238,7 @@ def test_the_app_role_needs_no_new_grant(
             sa.text("SELECT 1 FROM pg_roles WHERE rolname = 'trustedoss_app'")
         ).scalar_one_or_none()
         if role is None:
-            pytest.skip("no trustedoss_app role in this cluster")
+            no_app_role("no trustedoss_app role in this cluster")
         allowed = conn.execute(
             sa.text(
                 "SELECT has_column_privilege('trustedoss_app', 'security_check_policies', "
