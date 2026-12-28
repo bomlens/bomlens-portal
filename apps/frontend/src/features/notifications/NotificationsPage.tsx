@@ -51,9 +51,11 @@ import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
+import { ListPagination } from "@/components/primer/ListPagination";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { Switch } from "@/components/primer/switch";
 import { useToast } from "@/components/primer/toast";
+import { usePagesWhileLoading } from "@/hooks/usePagesWhileLoading";
 import { useClampPage, usePageParam, useUrlFlag } from "@/hooks/useUrlState";
 import type {
   NotificationItem,
@@ -375,6 +377,7 @@ export function NotificationsPage() {
   // The page is now something a link or a bookmark can carry, and it can
   // name a page this list no longer has.
   useClampPage(page, totalPages, setPage, listQuery.isSuccess);
+  const pagerPages = usePagesWhileLoading(listQuery, totalPages, String(unreadOnly));
 
   const prefsQuery = useNotificationPrefs();
   const markRead = useMarkRead();
@@ -515,35 +518,21 @@ export function NotificationsPage() {
             )}
           </div>
 
-          {totalPages > 1 ? (
-            <div
-              className="flex items-center justify-between text-xs"
+          {pagerPages > 1 ? (
+            <ListPagination
+              className="py-0"
+              page={page}
+              totalPages={pagerPages}
+              busy={listQuery.isLoading}
+              summary={t("inbox.page_label", { page, total: pagerPages })}
+              onPrevious={() => setPage((p) => Math.max(1, p - 1))}
+              onNext={() => setPage((p) => Math.min(pagerPages, p + 1))}
+              previousLabel={t("inbox.previous")}
+              nextLabel={t("inbox.next")}
               data-testid="notifications-pagination"
-            >
-              <span className="text-muted-foreground">
-                {t("inbox.page_label", { page, total: totalPages })}
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  data-testid="notifications-page-prev"
-                >
-                  {t("inbox.previous")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  data-testid="notifications-page-next"
-                >
-                  {t("inbox.next")}
-                </Button>
-              </div>
-            </div>
+              previousTestId="notifications-page-prev"
+              nextTestId="notifications-page-next"
+            />
           ) : null}
         </section>
 

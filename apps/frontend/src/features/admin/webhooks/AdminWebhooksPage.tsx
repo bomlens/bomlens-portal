@@ -22,6 +22,7 @@ import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
 import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
+import { ListPagination } from "@/components/primer/ListPagination";
 import { Skeleton } from "@/components/primer/Skeleton";
 import RelativeTime from "@/components/RelativeTime";
 import { adminErrorMessageKey } from "@/features/admin/lib/adminErrorMessage";
@@ -483,65 +484,47 @@ export function AdminWebhooksPage() {
         )}
       </div>
 
-      <footer
-        className="flex shrink-0 items-center justify-between border-t bg-card px-6 py-2 text-xs"
+      <ListPagination
+        className="shrink-0 border-t bg-card px-6 py-2"
+        page={page}
+        totalPages={totalPages}
+        summary={t("admin.users.pagination.page_label", { page, total: totalPages })}
+        onPrevious={() => updateParam("page", page <= 2 ? null : String(page - 1))}
+        onNext={() => updateParam("page", String(page + 1))}
+        previousLabel={t("admin.users.pagination.previous")}
+        nextLabel={t("admin.users.pagination.next")}
         data-testid="admin-webhooks-pagination"
-      >
-        <div className="flex items-center gap-2">
-          <label
-            htmlFor="admin-webhooks-page-size"
-            className="text-muted-foreground"
-          >
-            {t("admin.users.pagination.page_size_label")}
-          </label>
-          <Select
-            id="admin-webhooks-page-size"
-            data-testid="admin-webhooks-page-size"
-            value={pageSize}
-            onChange={(e) => {
-              const next = Number(e.target.value);
-              updateParam(
-                "page_size",
-                next === DEFAULT_PAGE_SIZE ? null : String(next),
-              );
-            }}
-          >
-            {PAGE_SIZE_OPTIONS.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-muted-foreground">
-            {t("admin.users.pagination.page_label", {
-              page,
-              total: totalPages,
-            })}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={page <= 1}
-            onClick={() =>
-              updateParam("page", page <= 2 ? null : String(page - 1))
-            }
-            data-testid="admin-webhooks-page-prev"
-          >
-            {t("admin.users.pagination.previous")}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={page >= totalPages}
-            onClick={() => updateParam("page", String(page + 1))}
-            data-testid="admin-webhooks-page-next"
-          >
-            {t("admin.users.pagination.next")}
-          </Button>
-        </div>
-      </footer>
+        previousTestId="admin-webhooks-page-prev"
+        nextTestId="admin-webhooks-page-next"
+        start={
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="admin-webhooks-page-size"
+              className="text-muted-foreground"
+            >
+              {t("admin.users.pagination.page_size_label")}
+            </label>
+            <Select
+              id="admin-webhooks-page-size"
+              data-testid="admin-webhooks-page-size"
+              value={pageSize}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                updateParam(
+                  "page_size",
+                  next === DEFAULT_PAGE_SIZE ? null : String(next),
+                );
+              }}
+            >
+              {PAGE_SIZE_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </Select>
+          </div>
+        }
+      />
 
       <AdminWebhookDrawer
         entry={openEntry}

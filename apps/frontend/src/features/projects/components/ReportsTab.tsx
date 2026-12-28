@@ -45,6 +45,7 @@ import { EmptyState as SharedEmptyState } from "@/components/EmptyState";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
+import { ListPagination } from "@/components/primer/ListPagination";
 import {
   Card,
   CardContent,
@@ -418,37 +419,19 @@ export function ReportsTab({
         )}
 
         {!query.isLoading && !errorMessage && total > 0 ? (
-          <div
-            className="flex items-center justify-between text-xs"
+          <ListPagination
+            className="py-0"
+            page={page}
+            totalPages={totalPages}
+            summary={t("reports.history.pagination.page_of", { page, total: totalPages })}
+            onPrevious={() => setPage(Math.max(1, page - 1))}
+            onNext={() => setPage(Math.min(totalPages, page + 1))}
+            previousLabel={t("reports.history.pagination.prev")}
+            nextLabel={t("reports.history.pagination.next")}
             data-testid="reports-history-pagination"
-          >
-            <span className="text-muted-foreground">
-              {t("reports.history.pagination.page_of", {
-                page,
-                total: totalPages,
-              })}
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={page <= 1}
-                onClick={() => setPage(Math.max(1, page - 1))}
-                data-testid="reports-history-prev"
-              >
-                {t("reports.history.pagination.prev")}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={page >= totalPages}
-                onClick={() => setPage(Math.min(totalPages, page + 1))}
-                data-testid="reports-history-next"
-              >
-                {t("reports.history.pagination.next")}
-              </Button>
-            </div>
-          </div>
+            previousTestId="reports-history-prev"
+            nextTestId="reports-history-next"
+          />
         ) : null}
       </section>
       </div>

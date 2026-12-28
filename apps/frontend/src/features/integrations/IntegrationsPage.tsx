@@ -31,6 +31,7 @@ import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
 import { FilterField } from "@/components/primer/FilterField";
+import { ListPagination } from "@/components/primer/ListPagination";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { useToast } from "@/components/primer/toast";
 import { KeyUploadInfo } from "@/features/integrations/KeyUploadInfo";
@@ -40,6 +41,7 @@ import { RevokeApiKeyDialog } from "@/features/integrations/RevokeApiKeyDialog";
 import { useApiKeys } from "@/features/integrations/useApiKeys";
 import { useApiKeyScopes } from "@/features/integrations/useApiKeyScopes";
 import { usePermissions } from "@/hooks/usePermissions";
+import { usePagesWhileLoading } from "@/hooks/usePagesWhileLoading";
 import { useClampPage, usePageParam } from "@/hooks/useUrlState";
 import { createApiKey, narrowApiKey, revokeApiKey } from "@/lib/apiKeysApi";
 import { SectionHead } from "@/features/integrations/SectionHead";
@@ -241,6 +243,7 @@ export function IntegrationsPage() {
   // The page is now something a link or a bookmark can carry, and it can
   // name a page this list no longer has.
   useClampPage(page, totalPages, setPage, keysQuery.isSuccess);
+  const pagerPages = usePagesWhileLoading(keysQuery, totalPages, String(unusedDays));
   const isEmpty =
     !keysQuery.isLoading && !keysQuery.isError && items.length === 0;
 
@@ -597,38 +600,21 @@ export function IntegrationsPage() {
             )}
           </div>
 
-          {totalPages > 1 ? (
-            <div
-              className="flex items-center justify-between text-xs"
+          {pagerPages > 1 ? (
+            <ListPagination
+              className="py-0"
+              page={page}
+              totalPages={pagerPages}
+              busy={keysQuery.isLoading}
+              summary={t("api_keys.pagination.summary", { page, total: pagerPages })}
+              onPrevious={() => setPage((p) => Math.max(1, p - 1))}
+              onNext={() => setPage((p) => Math.min(pagerPages, p + 1))}
+              previousLabel={t("api_keys.pagination.previous")}
+              nextLabel={t("api_keys.pagination.next")}
               data-testid="integrations-pagination"
-            >
-              <span className="text-muted-foreground">
-                {t("api_keys.pagination.summary", {
-                  page,
-                  total: totalPages,
-                })}
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  data-testid="integrations-page-prev"
-                >
-                  {t("api_keys.pagination.previous")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  data-testid="integrations-page-next"
-                >
-                  {t("api_keys.pagination.next")}
-                </Button>
-              </div>
-            </div>
+              previousTestId="integrations-page-prev"
+              nextTestId="integrations-page-next"
+            />
           ) : null}
         </section>
 

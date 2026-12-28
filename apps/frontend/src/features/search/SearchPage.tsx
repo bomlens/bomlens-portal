@@ -11,8 +11,8 @@ import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
-import { Button } from "@/components/primer/Button";
 import { Input } from "@/components/primer/Input";
+import { ListPagination } from "@/components/primer/ListPagination";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/primer/tabs";
 import {
@@ -376,34 +376,19 @@ export function SearchPage() {
       </main>
 
       {total > SEARCH_PAGE_SIZE ? (
-        <footer
-          className="flex shrink-0 items-center justify-between border-t bg-card px-6 py-2 text-xs"
+        <ListPagination
+          className="shrink-0 border-t bg-card px-6 py-2"
+          page={page}
+          totalPages={totalPages}
+          summary={t("pagination.summary", { page, total: totalPages })}
+          onPrevious={() => setParam("page", String(page - 1))}
+          onNext={() => setParam("page", String(page + 1))}
+          previousLabel={t("pagination.previous")}
+          nextLabel={t("pagination.next")}
           data-testid="search-pagination"
-        >
-          <span className="text-muted-foreground">
-            {t("pagination.summary", { page, total: totalPages })}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={page <= 1}
-              onClick={() => setParam("page", String(page - 1))}
-              data-testid="search-page-prev"
-            >
-              {t("pagination.previous")}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={page >= totalPages}
-              onClick={() => setParam("page", String(page + 1))}
-              data-testid="search-page-next"
-            >
-              {t("pagination.next")}
-            </Button>
-          </div>
-        </footer>
+          previousTestId="search-page-prev"
+          nextTestId="search-page-next"
+        />
       ) : null}
     </div>
   );
