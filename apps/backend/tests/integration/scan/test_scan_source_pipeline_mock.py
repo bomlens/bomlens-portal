@@ -441,7 +441,8 @@ def test_a_missing_build_worker_fails_the_scan_by_name(
     sync_session.expire_all()
     scan = sync_session.execute(select(Scan).where(Scan.id == scan_id)).scalar_one()
     assert scan.status == "failed"
-    assert (scan.error_message or "").startswith("build worker: worker-build does not answer")
+    message = scan.error_message or ""
+    assert message.startswith("build worker: the worker-build service does not answer")
     assert ran == []
 
 
