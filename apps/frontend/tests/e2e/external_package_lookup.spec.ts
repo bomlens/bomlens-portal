@@ -11,7 +11,7 @@
  * integration tests and a manual live spot-check, not by e2e.
  *
  * INTAKE_REQUESTS_ENABLED is off everywhere by default; this suite only
- * runs where the compose stack turned it on (ci.yml's e2e job sets it via
+ * runs where the compose stack turned it on (e2e.yml's e2e job sets it via
  * docker-compose.dev.yml -- see that file's `x-backend-env` anchor). Any
  * other run target (`npm run dev`, ui-gates.yml) leaves it off, so this
  * spec fails there.
