@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import errno
 import http.client
 import io
 import json
@@ -551,7 +552,7 @@ def test_too_many_components_are_refused(
         + protocol.frame(b"D", body)
         + protocol.frame(b"Z")
     ]
-    with pytest.raises(cdxgen.CdxgenFailed, match="more than 1 components"):
+    with pytest.raises(cdxgen.CdxgenFailed, match="2 components and the limit is 1: register"):
         client.BuildWorkerExecutor().generate_sbom(request_)
 
 
@@ -568,11 +569,11 @@ def test_an_sbom_is_measured_before_it_is_read(
 
     monkeypatch.setattr("json.load", never)
     monkeypatch.setattr(protocol, "MAX_SBOM_MARKS", 401)
-    with pytest.raises(cdxgen.CdxgenFailed, match="too many values"):
+    with pytest.raises(cdxgen.CdxgenFailed, match="402 JSON separators and the limit is 401:"):
         client.load_sbom(sent)
     monkeypatch.setattr(protocol, "MAX_SBOM_MARKS", 402)
     monkeypatch.setattr(protocol, "MAX_SBOM_BYTES", sent.stat().st_size - 1)
-    with pytest.raises(cdxgen.CdxgenFailed, match="bytes"):
+    with pytest.raises(cdxgen.CdxgenFailed, match="bytes and the limit is .*: register"):
         client.load_sbom(sent)
 
 
@@ -641,7 +642,7 @@ def test_a_busy_worker_is_waited_for_and_named(fake: _Fake, tmp_path: Path) -> N
 def test_a_worker_with_another_key_is_not_used(fake: _Fake, request_: SbomGenRequest) -> None:
     assert fake.worker.take_key(protocol.public_key_text(_OTHER))
     assert client.usable_workers() == 0
-    with pytest.raises(client.BuildWorkerUnavailable, match="restart worker-build"):
+    with pytest.raises(client.BuildWorkerUnavailable, match="rm -sf worker-build, then"):
         client.BuildWorkerExecutor().generate_sbom(request_)
     assert fake.jobs == []
 
@@ -667,7 +668,10 @@ def test_one_of_several_workers_is_used_only_when_it_was_started_with_the_key(
         assert fake.worker.key is None
         with pytest.raises(client.BuildWorkerUnavailable, match="WORKER_BUILD_PUBLIC_KEY"):
             client._give_key(client.statuses()[0], alone=False)
-        fake.worker.key = ours
+        # Given while it ran alone, not by its settings.
+        assert fake.worker.take_key(ours)
+        assert client.usable_workers() == 1
+        fake.worker.preset = True
         assert client.usable_workers() == 2
     finally:
         second.shutdown()
@@ -775,6 +779,45 @@ def test_one_address_leaves_connections_for_the_others(monkeypatch: pytest.Monke
 def test_every_address_of_the_container_counts_as_one(address: Any, peer: str) -> None:
     assert server._peer(address) == peer
     assert server._MAX_FROM_HERE < server._MAX_FROM_ONE < server._MAX_CONNECTIONS
+
+
+def test_an_address_that_cannot_be_tried_counts_as_the_containers_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def full(*_a: Any, **_k: Any) -> Any:
+        raise OSError(errno.EMFILE, "too many open files")
+
+    monkeypatch.setattr("integrations.build_worker.server.socket.socket", full)
+    assert server._peer(("192.0.2.7", 5)) == server._HERE
+
+
+def test_a_connection_is_counted_for_one_peer_until_it_closes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    names = iter(["first", "second", "third"])
+    monkeypatch.setattr(server, "_peer", lambda _address: next(names))
+    started = server.Server(0, server.Worker(job_seconds=60))
+    threading.Thread(target=started.serve_forever, daemon=True).start()
+    try:
+        assert _answers(started.server_port, "127.0.0.1")
+        end = time.monotonic() + 5
+        while started._open and time.monotonic() < end:
+            time.sleep(0.01)
+        assert started._open == {} and started._counted == {}
+        assert next(names) == "second"
+    finally:
+        started.shutdown()
+        started.server_close()
+
+
+def test_the_worker_names_the_size_of_an_sbom_it_does_not_send(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "sbom.json").write_bytes(b"{}" * 10)
+    monkeypatch.setattr(protocol, "MAX_SBOM_BYTES", 19)
+    worker = server.Worker(job_seconds=60)
+    with pytest.raises(protocol.ProtocolError, match="20 bytes and the limit is 19: register"):
+        worker._send_sbom(SimpleNamespace(), tmp_path, tmp_path / "sbom.json")  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("reason", [["failed"], {"failed": 1}, 1, None])

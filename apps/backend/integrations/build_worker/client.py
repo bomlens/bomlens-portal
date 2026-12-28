@@ -83,8 +83,10 @@ class Status:
     port: int
     instance: str
     busy: bool
-    #: The fingerprint of the key it was given, or None before its first job.
+    #: The fingerprint of the key it has, or None before its first job.
     key: str | None
+    #: Whether it was started with that key.
+    preset: bool
 
 
 @dataclass
@@ -142,6 +144,7 @@ def _status(address: str, port: int) -> Status | None:
             instance,
             busy=body.get("busy") is not False,
             key=key if isinstance(key, str) else None,
+            preset=body.get("preset") is True,
         )
     except (OSError, http.client.HTTPException, protocol.ProtocolError):
         return None
@@ -158,15 +161,15 @@ def statuses() -> list[Status]:
 def _give_key(status: Status, *, alone: bool) -> None:
     """Give a worker that has none the public half of the signing key. Only when
     it is ``alone``: with others beside it, a build in one of them could give it
-    a key first, so several have to be started with the key."""
-    text = protocol.public_key_text(protocol.signing_key(secret_key()))
-    if status.key == protocol.fingerprint(text):
-        return
-    if status.key is None and not alone:
+    a key first, so of several only those started with the key are used."""
+    if not alone and not status.preset:
         raise BuildWorkerUnavailable(
             "more than one worker-build runs, and one of them was started without "
             "WORKER_BUILD_PUBLIC_KEY: set it, or run a single worker-build"
         )
+    text = protocol.public_key_text(protocol.signing_key(secret_key()))
+    if status.key == protocol.fingerprint(text):
+        return
     if status.key is None:
         connection = http.client.HTTPConnection(
             status.address, status.port, timeout=_CONNECT_SECONDS
@@ -182,8 +185,10 @@ def _give_key(status: Status, *, alone: bool) -> None:
         finally:
             connection.close()
     raise BuildWorkerUnavailable(
-        "worker-build has the request key of another SECRET_KEY: restart worker-build, "
-        "with the WORKER_BUILD_PUBLIC_KEY of this SECRET_KEY if you set that one"
+        "worker-build has the request key of another SECRET_KEY. Set WORKER_BUILD_PUBLIC_KEY "
+        "for this SECRET_KEY if you use it, then replace the container, because a restart "
+        "keeps its settings: docker-compose rm -sf worker-build, then docker-compose up -d "
+        "worker-build (on Helm, delete the worker-build pod)"
     )
 
 
@@ -453,16 +458,16 @@ def _refuse_an_oversized_sbom(path: Path) -> None:
     """Before it is parsed: a small file can hold enough empty values to fill
     this worker's memory. Every value but the first follows one of these marks;
     the ones inside a text count as well."""
-    if path.stat().st_size > protocol.MAX_SBOM_BYTES:
-        raise cdxgen.CdxgenFailed(
-            f"cdxgen wrote an SBOM of more than {protocol.MAX_SBOM_BYTES} bytes"
-        )
+    size = path.stat().st_size
+    if size > protocol.MAX_SBOM_BYTES:
+        raise cdxgen.CdxgenFailed(protocol.sbom_too_large(size, "bytes", protocol.MAX_SBOM_BYTES))
     marks = 0
     with path.open("rb") as source:
         while part := source.read(1024 * 1024):
             marks += sum(part.count(mark) for mark in (b"{", b"[", b",", b":"))
-            if marks > protocol.MAX_SBOM_MARKS:
-                raise cdxgen.CdxgenFailed("cdxgen wrote an SBOM with too many values to read")
+    if marks > protocol.MAX_SBOM_MARKS:
+        what = "JSON separators"
+        raise cdxgen.CdxgenFailed(protocol.sbom_too_large(marks, what, protocol.MAX_SBOM_MARKS))
 
 
 def load_sbom(path: Path) -> dict[str, Any]:
@@ -477,7 +482,7 @@ def load_sbom(path: Path) -> dict[str, Any]:
     components = sbom.get("components")
     if isinstance(components, list) and len(components) > protocol.MAX_COMPONENTS:
         raise cdxgen.CdxgenFailed(
-            f"cdxgen wrote an SBOM with more than {protocol.MAX_COMPONENTS} components"
+            protocol.sbom_too_large(len(components), "components", protocol.MAX_COMPONENTS)
         )
     return sbom
 

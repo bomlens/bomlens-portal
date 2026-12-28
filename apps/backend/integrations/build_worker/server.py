@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -401,6 +402,7 @@ class Worker:
         self.instance = secrets.token_hex(16)
         self.job_seconds = job_seconds
         self.key = key
+        self.preset = key is not None
         self._key_lock = threading.Lock()
         self.busy = threading.Lock()
         self._nonces: dict[str, float] = {}
@@ -543,7 +545,9 @@ class Worker:
         with os.fdopen(found, "rb") as source:
             size = os.fstat(source.fileno()).st_size
             if size > protocol.MAX_SBOM_BYTES:
-                raise protocol.ProtocolError("the SBOM is too large")
+                raise protocol.ProtocolError(
+                    protocol.sbom_too_large(size, "bytes", protocol.MAX_SBOM_BYTES)
+                )
             chunks = iter(lambda: source.read(protocol.MAX_FRAME_BYTES), b"")
             handler.send_file(protocol.SBOM_NAME, size, chunks)
 
@@ -657,6 +661,7 @@ class Handler(BaseHTTPRequestHandler):
                 "instance": worker.instance,
                 "busy": worker.busy.locked(),
                 "key": None if worker.key is None else protocol.fingerprint(worker.key),
+                "preset": worker.preset,
             },
         )
 
@@ -747,6 +752,8 @@ class Server(ThreadingHTTPServer):
     def __init__(self, port: int, worker: Worker) -> None:
         self.worker = worker
         self._open: dict[str, int] = {}
+        #: Whom each open connection counts for, found out once.
+        self._counted: dict[Any, str] = {}
         self._open_lock = threading.Lock()
         # One socket for IPv4 and IPv6, so neither half of the port is free.
         self.address_family = socket.AF_INET6 if _has_ipv6() else socket.AF_INET
@@ -769,17 +776,19 @@ class Server(ThreadingHTTPServer):
             taken = here < limit and sum(self._open.values()) < _MAX_CONNECTIONS
             if taken:
                 self._open[peer] = here + 1
+                self._counted[request] = peer
         if not taken:
             self.shutdown_request(request)
             return
         try:
             super().process_request(request, client_address)
         except BaseException:
-            self._closed(peer)
+            self._closed(request)
             raise
 
-    def _closed(self, peer: str) -> None:
+    def _closed(self, request: Any) -> None:
         with self._open_lock:
+            peer = self._counted.pop(request)
             self._open[peer] -= 1
             if not self._open[peer]:
                 del self._open[peer]
@@ -788,7 +797,7 @@ class Server(ThreadingHTTPServer):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._closed(_peer(client_address))
+            self._closed(request)
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         log.warning("build_worker_connection_failed", exc_info=True)
@@ -799,15 +808,17 @@ _HERE: Final = "here"
 
 def _peer(client_address: Any) -> str:
     """Who a connection counts for. One name for every address of this
-    container: a process in it can use any of them."""
+    container: a process in it can use any of them. An address that could not
+    be tried counts as its own."""
     address = str(client_address[0]).removeprefix("::ffff:")
     family = socket.AF_INET6 if ":" in address else socket.AF_INET
     try:
         with socket.socket(family, socket.SOCK_STREAM) as probe:
             # Only an address of this container can be bound.
             probe.bind((address, 0, *client_address[2:]) if ":" in address else (address, 0))
-    except OSError:
-        return address
+    except OSError as exc:
+        if exc.errno == errno.EADDRNOTAVAIL:
+            return address
     return _HERE
 
 

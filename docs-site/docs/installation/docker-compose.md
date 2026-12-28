@@ -305,7 +305,7 @@ docker-compose up -d
 
 With `SCAN_ENGINE=inprocess`, set `WORKER_REPLICAS=4` for `worker-scan` in `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](#apply-env-changes)). <span id="build-worker-capacity"></span>In-process source scans share `worker-build`, which builds one project at a time, and one container is the default. A scan waits for it for up to half of `SCAN_SOFT_TIME_LIMIT_SECONDS` and then fails.
 
-To run more than one `worker-build`, give them the public key first. While several answer without it, in-process scans fail and name the setting. Print the key:
+To run more than one `worker-build`, give them the public key first. Of several, only those started with the key are used, so without it in-process scans fail and name the setting. Print the key:
 
 <!-- docs-uat: id=docker-compose-build-worker-public-key kind=shell ctx=host tier=manual waiver=scaling-step-on-a-running-stack -->
 ```bash

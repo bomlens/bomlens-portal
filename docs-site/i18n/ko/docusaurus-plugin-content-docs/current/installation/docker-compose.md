@@ -293,7 +293,7 @@ docker-compose up -d
 
 `SCAN_ENGINE=inprocess`에서는 `.env`에 `WORKER_REPLICAS=4`를 적어 `worker-scan`을 늘리고 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](#apply-env-changes) 참고). <span id="build-worker-capacity"></span>기존 방식 소스 스캔은 한 번에 프로젝트 하나만 빌드하는 `worker-build`를 함께 쓰며, 이 컨테이너는 기본으로 하나입니다. 스캔은 차례를 `SCAN_SOFT_TIME_LIMIT_SECONDS`의 절반까지 기다린 뒤 실패합니다.
 
-`worker-build`를 둘 이상 실행하려면 먼저 공개키를 넘겨야 합니다. 공개키 없이 여러 컨테이너가 응답하면 기존 방식 스캔은 이 설정의 이름을 적은 오류와 함께 실패합니다. 공개키는 다음 명령으로 출력합니다.
+`worker-build`를 둘 이상 실행하려면 먼저 공개키를 넘겨야 합니다. 컨테이너가 여럿이면 공개키를 받아 시작한 것만 쓰므로, 공개키가 없으면 기존 방식 스캔은 이 설정의 이름을 적은 오류와 함께 실패합니다. 공개키는 다음 명령으로 출력합니다.
 
 <!-- docs-uat: id=docker-compose-build-worker-public-key kind=shell ctx=host tier=manual waiver=scaling-step-on-a-running-stack -->
 ```bash

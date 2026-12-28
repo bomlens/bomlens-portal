@@ -77,10 +77,11 @@ FRAME_DONE: Final = b"Z"
 HEARTBEAT_SECONDS: Final = 10
 MAX_FRAME_BYTES: Final = 1024 * 1024
 #: What the scan worker reads into memory. cdxgen writes about 1 KB and 70
-#: marks for a component, so both leave room for more than 50,000 of them, the
-#: number an uploaded SBOM may have.
-MAX_SBOM_BYTES: Final = 64 * 1024 * 1024
-MAX_SBOM_MARKS: Final = 6_000_000
+#: marks for an npm component, and up to about 3.5 KB and 200 marks for a Maven
+#: one with all its details. A kept SBOM of more than 128 MiB could not be
+#: matched again later either (services/source_preservation_service.py).
+MAX_SBOM_BYTES: Final = 128 * 1024 * 1024
+MAX_SBOM_MARKS: Final = 12_000_000
 MAX_COMPONENTS: Final = 250_000
 MAX_LOCKFILE_BYTES: Final = 64 * 1024 * 1024
 #: Everything that is not a file: log lines, stages, heartbeats.
@@ -102,6 +103,13 @@ class ProtocolError(Exception):
 
 class AnswerEnded(ProtocolError):
     """The connection closed before the answer was complete."""
+
+
+def sbom_too_large(found: int, what: str, limit: int) -> str:
+    return (
+        f"the SBOM has {found:,} {what} and the limit is {limit:,}: "
+        "register parts of the repository as projects of their own"
+    )
 
 
 def max_file_bytes(name: str) -> int:
