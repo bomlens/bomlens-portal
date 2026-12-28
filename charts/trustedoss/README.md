@@ -13,7 +13,8 @@ evidence in one place.
 | Workload | Kind | Notes |
 |---|---|---|
 | backend | Deployment | FastAPI API. `AUTO_MIGRATE=false` — migrations are run by the Job. |
-| worker-scan | Deployment (+ optional HPA/KEDA) | Celery worker, scan pipeline only (cdxgen / scancode / Trivy). |
+| worker-scan | Deployment (+ optional HPA/KEDA) | Celery worker, scan pipeline only (scancode / Trivy). |
+| worker-build | Deployment (one pod), Service, NetworkPolicy | Runs the build tools of scanned projects (build preparation, cdxgen, govulncheck) for worker-scan (`worker.build`). Needs `networkPolicy`. |
 | worker-engine | Deployment, Role, ServiceAccount, NetworkPolicies | The BomLens engine worker, **on by default** (`worker.engine.enabled`). Consumes only the engine queue and creates one Job per engine container. Needs `networkPolicy` and shared storage; see Quick start. |
 | worker-default | Deployment (+ optional HPA) | Celery worker, everything else (notifications, audit export, catalog refreshes). |
 | worker-security-check | Deployment | Processes uploaded SARIF documents and runs backup and restore, one task at a time (`worker.securityCheck`). |
@@ -28,7 +29,8 @@ The chart runs the BomLens engine by default (`env.scan.engine` and
 `env.scan.containerEngine` are `bomlens`, `worker.engine.enabled` is `true`) and
 refuses to render until it can run safely. The refusal lists everything missing at
 once. To run the in-process engine instead, set `env.scan.engine=inprocess`,
-`env.scan.containerEngine=inprocess` and `worker.engine.enabled=false`.
+`env.scan.containerEngine=inprocess`, `worker.engine.enabled=false` and
+`networkPolicy.enabled=true`.
 
 Vulnerability matching runs from the worker via `trivy sbom` against the
 locally-cached Trivy DB — no external engine. Air-gapped sites override the
@@ -111,7 +113,7 @@ Also required by the default engine:
   private destinations such as an SMTP relay, webhook hosts, internal Git and an
   internal mirror until you list them in `networkPolicy.workerScan.extraEgress`.
 - Air-gapped installs keep the in-process engine (engine images come from ghcr.io):
-  set the three fallback values above.
+  set the four fallback values above.
 
 The engine worker's Role cannot be narrowed by resource name and cannot limit a
 created Pod's ServiceAccount or volumes, so a compromised worker could read the
@@ -120,7 +122,7 @@ ValidatingAdmissionPolicy; see the administrator guide section `engine-helm`.
 
 **Upgrading an existing release.** Give every upgrade the same `-f` files and
 `--set` values you installed with. `helm upgrade` (also with `--reuse-values`)
-fails until the values above or the three fallback values are supplied. To go back
+fails until the values above or the four fallback values are supplied. To go back
 to the in-process engine, change the engine values and upgrade; do not use
 `helm rollback`, which removes the engine worker and leaves queued engine scans with
 no consumer.
@@ -356,7 +358,12 @@ until it binds.
 | `worker.scan.autoscaling.enabled` | `false` | Optional autoscaler (off by default). |
 | `worker.scan.autoscaling.mode` | `cpu` | `cpu` (HorizontalPodAutoscaler) or `queue` (KEDA ScaledObject on the scan queue's depth). See "Queue-depth autoscaling (KEDA)" below. Scan-worker-only - the default worker has no `mode` key. |
 | `worker.scan.terminationGracePeriodSeconds` | `4200` (70 min) | Must clear the backend's scan hard time limit (`scan_hard_time_limit_seconds()`, default 3900s) with margin, so a scaled-down or evicted pod finishes an in-flight scan instead of losing it to a redelivery-from-zero. |
-| `worker.scan.extraEnv` / `extraVolumes` / `extraVolumeMounts` | `{}` / `[]` / `[]` | Issue #400: private package-registry auth for source-scan dependency resolution (Maven/npm/pip). Scoped to worker-scan alone, unlike the chart-wide `env.extraEnv`/`extraVolumes` above. See the worked example in `values.yaml`. |
+| `worker.scan.extraEnv` / `extraVolumes` / `extraVolumeMounts` | `{}` / `[]` / `[]` | Settings for worker-scan alone, such as a `.netrc` for git clones. Package registry files go under `worker.build`. |
+| `worker.build.enabled` | `true` | The pod that runs the build tools of in-process source scans and Go reachability analysis. It can be `false` only while `env.scan.engine` is `bomlens`; Go reachability is not analysed then. |
+| `worker.build.replicaCount` | `1` | Fixed at 1; the render fails with another number. |
+| `worker.build.jobSeconds` | `5400` | The longest one build may run. |
+| `worker.build.resources` | 250m / 512Mi requests, 4 / 4Gi limits | A build that needs more memory than the limit ends, and its scan fails. |
+| `worker.build.extraEnv` / `extraVolumes` / `extraVolumeMounts` | `{}` / `[]` / `[]` | Private package registries, proxy and certificate for the build tools. The pod gets none of the `env.*` values. See the worked example in `values.yaml`. |
 | `worker.default.replicaCount` | `1` | Notifications / audit export / catalog refreshes / the scan-schedule poll. |
 | `worker.default.concurrency` | `4` | Higher than the scan worker's default - none of these tasks fork a full pipeline. |
 | `worker.default.autoscaling.enabled` | `false` | CPU-based only (no `mode` key; the reason is in `values.yaml`). |
@@ -502,15 +509,18 @@ what you want.
 
 ### NetworkPolicy (`networkPolicy.*`)
 
-Off by default. `networkPolicy.enabled: true` renders one NetworkPolicy for
-worker-scan, the pod that runs scanned projects' build tooling. It denies all
+Off by default, and required by the BomLens engine and by `worker.build`, so an
+install has to turn it on. `networkPolicy.enabled: true` renders one NetworkPolicy
+for worker-build, which runs scanned projects' build tooling: ingress from
+worker-scan only, egress to cluster DNS and the public internet, and none to the
+datastores or another workload. The one for worker-scan denies all
 ingress and allows egress only to cluster DNS, the bundled Postgres and Redis
 pods, the public internet on ports 443, 80, 22 and 9418 (minus private,
 carrier-grade NAT, link-local and loopback ranges, which is where pod, Service
 and node addresses and the cloud metadata endpoint usually are), and the rules
 you add. A public address, such as a managed cluster's public API endpoint on
-443, stays reachable; the chart's ServiceAccounts mount no token. Other
-workloads are not covered. It needs a CNI that enforces NetworkPolicy.
+443, stays reachable; the chart's ServiceAccounts mount no token. Workloads
+other than these two and the engine are not covered. It needs a CNI that enforces NetworkPolicy.
 
 The policy applies to every task worker-scan runs. While
 `worker.subscriptions.scan` keeps the default queue (the default), that
@@ -529,7 +539,9 @@ address on port 53 to `extraEgress`.
 | `networkPolicy.workerScan.internet.enabled` | `true` | `false` on an air-gapped cluster; list mirrors in `extraEgress`. |
 | `networkPolicy.workerScan.internet.ports` | 443, 80, 22, 9418 (TCP) | |
 | `networkPolicy.workerScan.internet.ipBlocks` | `0.0.0.0/0` and `::/0` with private ranges excepted | Add to `except` if your cluster uses public address space internally. |
-| `networkPolicy.workerScan.extraEgress` | `[]` | Raw egress rules appended as-is: an internal package mirror, a source-code host, a proxy. |
+| `networkPolicy.workerScan.extraEgress` | `[]` | Raw egress rules appended as-is: a source-code host, a proxy. |
+| `networkPolicy.workerBuild.dns` / `internet` | as for `workerScan` | The same rules for worker-build. |
+| `networkPolicy.workerBuild.extraEgress` | `[]` | Raw egress rules for worker-build: an internal package mirror, a proxy. |
 
 ### Scheduling
 

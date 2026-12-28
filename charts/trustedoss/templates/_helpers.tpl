@@ -439,7 +439,25 @@ without the isolation it relies on, at render time and with the reason.
 {{- end -}}
 {{- end -}}
 {{- if $missing -}}
-{{- fail (printf "the BomLens scan engine cannot run with this values file. Fix: %s. Or keep the in-process engine: set env.scan.engine=inprocess, env.scan.containerEngine=inprocess and worker.engine.enabled=false (see the administrator guide, section engine-helm)." (join "; " $missing)) -}}
+{{- fail (printf "the BomLens scan engine cannot run with this values file. Fix: %s. Or keep the in-process engine: set env.scan.engine=inprocess, env.scan.containerEngine=inprocess, worker.engine.enabled=false and networkPolicy.enabled=true (see the administrator guide, section engine-helm)." (join "; " $missing)) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The build worker (worker.build). Refuses a values file that would run scanned
+projects' builds without the network policy they rely on, or leave in-process
+source scans with nowhere to build.
+*/}}
+{{- define "trustedoss.build.validate" -}}
+{{- if .Values.worker.build.enabled -}}
+{{- if not .Values.networkPolicy.enabled -}}
+{{- fail "worker.build.enabled needs networkPolicy.enabled=true, on a CNI that enforces it: worker-build runs the build tools of scanned projects, and the policy is what keeps them from the database, Redis and other workloads. Set networkPolicy.enabled=true and list internal package registries in networkPolicy.workerBuild.extraEgress. An installation whose env.scan.engine is bomlens can set worker.build.enabled=false in its place." -}}
+{{- end -}}
+{{- if ne (int .Values.worker.build.replicaCount) 1 -}}
+{{- fail "worker.build.replicaCount must be 1: worker-scan needs every request to reach the same worker-build pod" -}}
+{{- end -}}
+{{- else if ne .Values.env.scan.engine "bomlens" -}}
+{{- fail "env.scan.engine=inprocess needs worker.build.enabled=true: source scans run their build tools in worker-build" -}}
 {{- end -}}
 {{- end -}}
 

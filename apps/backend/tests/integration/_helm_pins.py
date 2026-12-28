@@ -15,4 +15,7 @@ INPROCESS_ENGINE_SET = [
     "env.scan.containerEngine=inprocess",
     "--set",
     "worker.engine.enabled=false",
+    # worker-build renders only with it.
+    "--set",
+    "networkPolicy.enabled=true",
 ]

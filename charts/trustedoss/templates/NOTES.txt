@@ -192,6 +192,23 @@ networkPolicy.workerScan.extraEgress. See docs-site/docs/installation/helm.md
 {{- end }}
 
 {{- /*
+Settings that used to reach the build tools through worker-scan.
+*/}}
+{{- $moved := list }}
+{{- range $name := list "MVN_ARGS" "NPM_CONFIG_USERCONFIG" "PIP_CONFIG_FILE" }}
+{{- if hasKey ($.Values.worker.scan.extraEnv | default dict) $name }}{{- $moved = append $moved (printf "worker.scan.extraEnv.%s" $name) }}{{- end }}
+{{- end }}
+{{- if and .Values.networkPolicy.workerScan.extraEgress (not .Values.networkPolicy.workerBuild.extraEgress) }}{{- $moved = append $moved "networkPolicy.workerScan.extraEgress" }}{{- end }}
+{{- if and .Values.worker.build.enabled $moved }}
+
+WARNING: the build tools of source scans run in worker-build, which does not
+get {{ join ", " $moved }}.
+Set worker.build.extraEnv, extraVolumes and extraVolumeMounts for a private
+package registry, and networkPolicy.workerBuild.extraEgress to reach it.
+See docs-site/docs/installation/helm.md "Build worker".
+{{- end }}
+
+{{- /*
 The engine's isolation rests on NetworkPolicy enforcement, which the chart
 cannot detect: a CNI that does not enforce it (the default flannel, for
 example) leaves the engine's network-less Jobs with a network.

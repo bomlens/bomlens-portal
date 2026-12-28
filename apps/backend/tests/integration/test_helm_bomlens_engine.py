@@ -105,6 +105,7 @@ _PREREQUISITES = {
 _INPROCESS = {
     "worker": {"engine": {"enabled": False}},
     "env": {"scan": {"engine": "inprocess", "containerEngine": "inprocess"}},
+    "networkPolicy": {"enabled": True},
 }
 
 
@@ -344,11 +345,12 @@ def test_a_values_file_the_engine_cannot_work_with_is_refused_with_the_reason(
 ) -> None:
     with pytest.raises(RuntimeError, match=reason) as refused:
         _render(tmp_path, _ENGINE, override)
-    # The way back is in every refusal: all three values, not a hint to look it up.
+    # The way back is in every refusal: every value, not a hint to look it up.
     for fallback in (
         "env.scan.engine=inprocess",
         "env.scan.containerEngine=inprocess",
         "worker.engine.enabled=false",
+        "networkPolicy.enabled=true",
     ):
         assert fallback in str(refused.value)
 

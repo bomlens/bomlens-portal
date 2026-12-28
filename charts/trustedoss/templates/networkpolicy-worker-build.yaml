@@ -1,0 +1,66 @@
+{{- /*
+SPDX-License-Identifier: Apache-2.0
+Copyright 2026 BomLens Portal contributors
+*/ -}}
+{{- /*
+NetworkPolicy for worker-build, which runs the build tools of scanned projects.
+Ingress: worker-scan, on the one port it listens on. Egress: DNS, the public
+internet on a short port list, and operator extras. No rule reaches the
+datastores or another workload.
+*/ -}}
+{{- if .Values.worker.build.enabled -}}
+{{- $np := .Values.networkPolicy.workerBuild -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "trustedoss.fullname" . }}-worker-build
+  labels:
+    {{- include "trustedoss.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker-build
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "trustedoss.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: worker-build
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "trustedoss.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: worker-scan
+      ports:
+        - port: 8090
+          protocol: TCP
+  egress:
+    {{- with $np.dns }}
+    {{- $peer := dict }}
+    {{- with .namespaceSelector }}{{- $_ := set $peer "namespaceSelector" . }}{{- end }}
+    {{- with .podSelector }}{{- $_ := set $peer "podSelector" . }}{{- end }}
+    {{- if not $peer }}
+    {{- fail "networkPolicy.workerBuild.dns needs a namespaceSelector or a podSelector; set dns: null to drop the DNS rule entirely" }}
+    {{- end }}
+    - to:
+        - {{ toYaml $peer | indent 10 | trim }}
+      ports:
+        {{- toYaml .ports | nindent 8 }}
+    {{- end }}
+    {{- if $np.internet.enabled }}
+    - to:
+        {{- range $np.internet.ipBlocks }}
+        - ipBlock:
+            cidr: {{ .cidr }}
+            {{- with .except }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+        {{- end }}
+      ports:
+        {{- toYaml $np.internet.ports | nindent 8 }}
+    {{- end }}
+    {{- with $np.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
