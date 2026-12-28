@@ -135,7 +135,7 @@ The schema has to be emptied first. A dump restored over a newer schema cannot d
 
 `scripts/restore.sh` will:
 
-1. Check the backup's files against the checksums in `manifest.json`, before anything is stopped.
+1. Check the backup's files against the checksums in `manifest.json`, and [refuse a schema newer than the release in `IMAGE_TAG`](../admin-guide/backup-and-restore.md#backup-from-a-newer-release), before anything is stopped.
 2. Confirm the destructive action interactively (type **y**).
 3. Stop and remove the application containers. PostgreSQL and Redis stay up so the dump can stream straight in.
 4. Restore the PostgreSQL dump (`postgres.sql.gz`) in one transaction. If a statement fails, nothing is kept and the script exits non-zero.

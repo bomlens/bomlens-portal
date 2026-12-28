@@ -38,6 +38,7 @@ from typing import Literal
 
 import structlog
 
+from core.readiness import known_revisions
 from schemas.backup import BackupInfo
 
 log = structlog.get_logger("admin.backup.service")
@@ -157,6 +158,30 @@ def _parse_manifest(path: Path) -> dict[str, object]:
         log.warning("admin.backup.manifest_unreadable", path=str(path), error=str(exc))
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def recorded_versions(backup_path: Path) -> tuple[str | None, str | None]:
+    """``(schema, release)`` the manifest records; ``None`` for what it does not."""
+    manifest = _parse_manifest(backup_path)
+    schema, release = (
+        value if isinstance(value, str) and value not in ("", "unknown") else None
+        for value in (manifest.get("alembic_head"), manifest.get("portal_version"))
+    )
+    return schema, release
+
+
+def newer_schema_of(backup_path: Path) -> tuple[str, str] | None:
+    """``(schema, release)`` of a backup newer than this portal, else ``None``.
+
+    Newer means a schema revision this code's migrations do not contain.
+    Restoring such a dump would leave this release running on tables it does
+    not know. A manifest without a revision is not judged; ``release`` is
+    ``unknown`` for backups that do not record it.
+    """
+    schema, release = recorded_versions(backup_path)
+    if schema is None or schema in known_revisions():
+        return None
+    return schema, release or "unknown"
 
 
 def _dir_size_bytes(path: Path) -> int:
@@ -307,5 +332,7 @@ __all__ = [
     "delete_backup",
     "get_backup_path",
     "list_backups",
+    "newer_schema_of",
     "prune_auto_backups",
+    "recorded_versions",
 ]

@@ -58,6 +58,10 @@ export interface BackupTriggerResponse {
 export interface BackupRestoreResponse {
   task_id: string;
   message: string;
+  /** Null when the backup records no schema version. */
+  backup_schema?: string | null;
+  /** Null when the backup does not record the release that made it. */
+  backup_release?: string | null;
 }
 
 // ---------------------------------------------------------------------------

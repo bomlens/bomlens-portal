@@ -36,13 +36,13 @@ backups/2026-05-09-030000/
 ├── postgres.sql.gz     # pg_dump --clean --if-exists | gzip
 ├── workspace.tar.gz    # the scan workspace (/workspace in the containers)
 ├── security-checks.tar.gz  # cleaned copies of uploaded security checks
-└── manifest.json       # timestamp, alembic head, db size, workspace path
+└── manifest.json       # timestamp, release, alembic head, db size, workspace path
 ```
 
 - **`postgres.sql.gz`** — full logical dump with `--clean --if-exists`. Re-applying it drops + recreates objects, then re-inserts data.
 - **`workspace.tar.gz`**: the scan workspace, which compose mounts at `/workspace`. That is the `workspace` named volume, which an override file can [point at a host directory](./disk-and-health.md#workspace-host-directory). `.git` directories are left out: a scan that is still running keeps its clone token in `.git/config`. The copies of the engine's Maven and Gradle settings files that a running scan keeps are left out too. `backup.sh` reads it through the backend container, so it needs the backend running; without it the backup is DB-only and the manifest says `has_workspace: false`. The archive holds one top-level directory, `workspace/`. Contains the per-scan source clones (`<scan_id>/source/`), the scancode license-detection output (`<scan_id>/scancode/scancode.json`), the cdxgen SBOM cache (`<scan_id>/cdxgen/`), and the signed SBOM and signature of each project's latest signed scan (`sbom-signatures/`).
 - **`security-checks.tar.gz`**: the cleaned copies of [security check uploads](./security-check-uploads.md). The `incoming/` directory (uploads not processed yet, which can contain secrets) is never included. Backups started from the UI or the daily job run on `worker-security-check`.
-- **`manifest.json`**: `timestamp`, `alembic_head`, `db_size`, `workspace_path`, `has_workspace`, `has_security_checks`, and a SHA-256 checksum for each file. The restore script checks the files against the checksums before it changes anything, and compares `alembic_head` with the live state afterwards.
+- **`manifest.json`**: `timestamp`, `portal_version` (the release that made the backup, recorded from 0.32.0), `alembic_head` (the database schema), `db_size`, `workspace_path`, `has_workspace`, `has_security_checks`, and a SHA-256 checksum for each file. The restore script checks the files against the checksums before it changes anything, [refuses a schema newer than its own](#backup-from-a-newer-release), and compares `alembic_head` with the live state afterwards.
 
 `backup.sh` writes its files readable by the owner only (mode `0600`, directories `0700`), since the dump holds every credential the portal stores.
 
@@ -136,6 +136,8 @@ Once the typing-gate matches, the destructive **Restore** button enables. The sc
 The frontend submits the form with an explicit `X-Confirm-Restore: yes` header alongside the typed confirmation; the backend validates **both** the header and the `super_admin` role before queuing the restore task. Missing or mismatched headers return **HTTP 412 (Precondition Failed)** with a problem document carrying `type=urn:trustedoss:problem:restore_confirmation_required` and `title="Restore confirmation header missing"`. The 412 status matches RFC 9110 §15.5.13 — the request shape is well-formed; what is missing is the destructive-restore precondition. The double-gate is deliberate — restore is destructive and irreversible.
 
 The database is restored in one transaction that stops at the first error, and the workspace is replaced only after it succeeds. A damaged dump, a dump that was cut short, or an SQL error ends the restore as failed, and the database and the workspace stay as they were. The reason is in the audit log (`backup.restore_failed`).
+
+A backup [from a newer release](#backup-from-a-newer-release) is refused on upload, and nothing is restored. For a backup that does not record its release, the queued message says so.
 
 An installation with [separate database roles](./hardening.md) cannot restore from this screen. The portal runs as a role that does not own the tables, so the restore is refused before anything changes, and the reason names the script to use. Restore with [`scripts/restore.sh`](#restore-from-a-backup), which connects as the owner. A file that this screen or the daily job made holds no privileges, so the script gives the runtime role back the ones the database had before the restore. It does so in the restore's own transaction, so an interrupted restore can be run again. On a database without those privileges there are none to give back, and the script stops before it changes anything. In that case set `IMAGE_TAG` to the release the backup was made on, empty the schema as under [Rollback](../installation/upgrade.md#rollback), run `scripts/upgrade.sh`, then restore.
 
@@ -291,6 +293,7 @@ The script:
 1. Checks every file against the checksums in `manifest.json` and checks that each archive reads to the end. A mismatch, a file the manifest does not list, a file the manifest records that is missing, or a damaged archive stops the restore here, before anything is stopped. So does a workspace archive with an entry that would land outside the workspace: an absolute or `..` path, a hard link, a symlink pointing outside it, or more than one top-level directory. So does a database dump that does not end with the line pg_dump writes when it finishes (`-- PostgreSQL database dump complete`), checksums or not, since a dump cut short would otherwise restore as a partial database. A backup whose manifest has no checksums (taken by an older release) is still restored, and the script says the checksum check was skipped.
 
    The checksums detect damage, not tampering: anyone who can write to the backup directory can rewrite `manifest.json` as well. Write access to the backup directory is the trust boundary, so keep it to the people who may restore. The same goes for an archive you upload on `/admin/backup`: a restore runs its dump with `psql`, so upload only backups you trust.
+   It then compares `alembic_head` with the schema versions the backend image of `IMAGE_TAG` knows, and stops here for a [newer one](#backup-from-a-newer-release). A backup that records no schema version is restored without this comparison, and the script says so. It also says when a backup does not record its release.
 2. Stops `backend`, `frontend`, `worker-scan`, `worker-default`, `worker-security-check`, `beat` (and `worker-engine`). Postgres + Redis stay up. If they cannot be stopped, the restore ends here and the database is left as it was.
 3. Restores `postgres.sql.gz` into the live database in one transaction that stops at the first error (`pg_dump --clean` drops objects first). From 0.31.1 it commits only after the whole dump has been applied, so a restore that is stopped before that is rolled back too. If any statement fails, the whole restore is rolled back: the database stays as it was, the script exits non-zero, and the application containers stay stopped until you run `docker-compose up -d`.
 4. Restores `workspace.tar.gz` into the workspace volume through a one-off backend container. It is extracted into a staging directory in the same volume first, set-user-ID and set-group-ID bits are cleared, and only then are the old files replaced. If the extraction fails, the workspace stays as it was and the script says the database is restored but the workspace is not; run the restore again. It also restores `security-checks.tar.gz` into the security check volume. Backups taken by older releases, whose top-level directory is named after their `WORKSPACE_HOST_PATH`, restore the same way. Uploads that were still waiting when the backup was taken have no original, so those runs end as failed and their CI jobs have to upload again. A backup without this file leaves the volume as it is.
@@ -316,12 +319,22 @@ Restore complete
 Files in the workspace belong to rows in the database. If you start the portal with an existing workspace and an empty or older database, the cleanup that runs every 6 hours treats uploaded SBOMs (`sbom-ingest/`) whose scan is not in the database as leftovers and deletes those more than 24 hours old, usually on its first run. Preserved scan sources of projects that are not in the database are deleted too. Restore the database first, or copy the workspace before you start the workers.
 :::
 
+### Backup from a newer release
+
+A backup whose database schema the running release does not know was made by a newer release. Restoring it would put tables under code that cannot use or migrate them, so `restore.sh` and `/admin/backup` stop before anything changes and name the schema and release of the backup:
+
+```text
+✗ this backup has database schema 0150 (release 0.34.0), which this portal does not know: its newest is 0145. Nothing was restored. Set IMAGE_TAG in .env to the release that made the backup, or a newer one, and run the restore again.
+```
+
+A newer release that did not change the schema is not refused.
+
 ## Disaster-recovery runbook
 
 If the host is lost entirely:
 
 1. **Provision a replacement host** with the same OS / kernel / Docker version.
-2. **Install the portal** from a clone, at the release that took the backup, not a newer one. The backup does not record the release, so keep the `IMAGE_TAG` of the lost host with your other secrets. A newer release creates its newer schema first, and the dump cannot drop tables that the newer tables depend on, so the restore fails and rolls back. Upgrade after the restore (step 6). Use the same public URL where possible (your DNS will repoint).
+2. **Install the portal** from a clone, at the release that took the backup, not a newer one. A backup made from 0.32.0 records it as `portal_version` in `manifest.json`. For an older backup, keep the `IMAGE_TAG` of the lost host with your other secrets. A newer release creates its newer schema first, and the dump cannot drop tables that the newer tables depend on, so the restore fails and rolls back. Upgrade after the restore (step 6). Use the same public URL where possible (your DNS will repoint).
 
    ```bash
    git clone https://github.com/bomlens/bomlens-portal.git
@@ -329,7 +342,8 @@ If the host is lost entirely:
    git checkout "v<release>" && bash scripts/install.sh
    ```
 
-   If you do not know which release the lost host ran, read `alembic_head` in the
+   If you do not know which release the lost host ran and `manifest.json` has no
+   `portal_version`, read `alembic_head` in the
    backup's `manifest.json` and run this in the clone, before the `git checkout`.
    It prints the releases with that schema; take the newest of them. In a clone that
    is older than the backup, run `git fetch --tags` first.

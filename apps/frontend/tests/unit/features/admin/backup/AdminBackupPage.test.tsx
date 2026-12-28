@@ -243,6 +243,29 @@ describe("AdminBackupPage", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it.each([
+    [{ backup_schema: null, backup_release: null }, "schema version"],
+    [{ backup_schema: "0145", backup_release: null }, "release that made it"],
+    [{ backup_schema: "0145", backup_release: "1.2.3" }, null],
+  ])("says what the uploaded backup %o does not record", async (recorded, text) => {
+    mockedList.mockResolvedValue(listResponse([]));
+    mockedUpload.mockResolvedValue({ task_id: "t", message: "m", ...recorded });
+    renderPage();
+    await userEvent.upload(
+      screen.getByTestId("admin-backup-file-input") as HTMLInputElement,
+      new File(["payload"], "snap.tar.gz", { type: "application/gzip" }),
+    );
+    await userEvent.type(
+      await screen.findByTestId("admin-backup-restore-confirm"),
+      "restore",
+    );
+    await userEvent.click(screen.getByTestId("admin-backup-restore-submit"));
+    await screen.findByTestId("admin-backup-restore-queued");
+    const note = screen.queryByTestId("admin-backup-restore-unrecorded");
+    if (text) expect(note).toHaveTextContent(text);
+    else expect(note).toBeNull();
+  });
+
   it("Cancel closes the restore dialog without uploading, and the same file can be picked again", async () => {
     mockedList.mockResolvedValue(listResponse([]));
     renderPage();

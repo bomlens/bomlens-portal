@@ -163,6 +163,14 @@ def compute_expected_heads(*, config_path: Path | None = None) -> tuple[str, ...
     return tuple(sorted(script.get_heads()))
 
 
+def known_revisions() -> frozenset[str]:
+    """Every revision this code's ``alembic/versions`` tree knows."""
+    cfg = Config(str(_ALEMBIC_INI))
+    cfg.set_main_option("script_location", str(_BACKEND_ROOT / "alembic"))
+    script = ScriptDirectory.from_config(cfg)
+    return frozenset(revision.revision for revision in script.walk_revisions())
+
+
 async def fetch_db_revisions(session: AsyncSession) -> tuple[str, ...]:
     """Return the revision(s) recorded in the DB ``alembic_version`` table, sorted.
 

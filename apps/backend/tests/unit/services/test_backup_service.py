@@ -294,3 +294,22 @@ def test_prune_auto_backups_with_custom_window(temp_backups_root: Path) -> None:
     # 1-day window catches the 2-day-old entry.
     pruned = prune_auto_backups(now=now, days=1)
     assert pruned == ["auto-20260507T000000Z"]
+
+
+@pytest.mark.parametrize(
+    ("manifest", "expected"),
+    [
+        ({"alembic_head": "0001", "portal_version": "0.1.0"}, None),
+        ({"alembic_head": "unknown"}, None),
+        ({}, None),
+        ({"alembic_head": "9999", "portal_version": "99.0.0"}, ("9999", "99.0.0")),
+        ({"alembic_head": "9999"}, ("9999", "unknown")),
+    ],
+)
+def test_newer_schema_of(
+    tmp_path: Path, manifest: dict[str, str], expected: tuple[str, str] | None
+) -> None:
+    from services.backup_service import newer_schema_of
+
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    assert newer_schema_of(tmp_path) == expected

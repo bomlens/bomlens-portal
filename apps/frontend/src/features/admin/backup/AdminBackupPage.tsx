@@ -67,6 +67,7 @@ import {
 import type {
   BackupInfo,
   BackupKind,
+  BackupRestoreResponse,
 } from "@/features/admin/api/adminBackupsApi";
 import RelativeTime from "@/components/RelativeTime";
 import { cn } from "@/lib/utils";
@@ -117,7 +118,8 @@ export function AdminBackupPage() {
 
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [restoreConfirmInput, setRestoreConfirmInput] = useState("");
-  const [restoreQueued, setRestoreQueued] = useState(false);
+  const [restoreQueued, setRestoreQueued] =
+    useState<BackupRestoreResponse | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // When the page is reopened (e.g. tab regains focus after a restore),
@@ -170,7 +172,7 @@ export function AdminBackupPage() {
     const file = e.target.files?.[0] ?? null;
     setRestoreFile(file);
     setRestoreConfirmInput("");
-    setRestoreQueued(false);
+    setRestoreQueued(null);
   }
 
   function clearRestoreSelection() {
@@ -185,8 +187,7 @@ export function AdminBackupPage() {
     if (!restoreFile) return;
     if (restoreConfirmInput !== RESTORE_CONFIRM_TOKEN) return;
     try {
-      await uploadMut.mutateAsync(restoreFile);
-      setRestoreQueued(true);
+      setRestoreQueued(await uploadMut.mutateAsync(restoreFile));
       clearRestoreSelection();
       notify(
         t("admin.backup.toast.restore_queued"),
@@ -274,6 +275,15 @@ export function AdminBackupPage() {
             <AlertIcon size={16} />
             <AlertDescription>
               {t("admin.backup.restore.queued_banner")}
+              {!restoreQueued.backup_schema ? (
+                <p data-testid="admin-backup-restore-unrecorded">
+                  {t("admin.backup.restore.schema_not_recorded")}
+                </p>
+              ) : !restoreQueued.backup_release ? (
+                <p data-testid="admin-backup-restore-unrecorded">
+                  {t("admin.backup.restore.release_not_recorded")}
+                </p>
+              ) : null}
             </AlertDescription>
           </Alert>
         </div>

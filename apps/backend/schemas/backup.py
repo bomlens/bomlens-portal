@@ -88,6 +88,19 @@ class BackupRestoreResponse(BaseModel):
 
     task_id: str
     message: str
+    backup_schema: str | None = Field(
+        default=None,
+        description=(
+            "Database schema revision the uploaded backup records. Null when it "
+            "records none, so it was not compared with this portal's."
+        ),
+    )
+    backup_release: str | None = Field(
+        default=None,
+        description=(
+            "Portal release that made the backup. Null for a backup that does not record it."
+        ),
+    )
 
 
 __all__ = [

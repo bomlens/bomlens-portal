@@ -98,7 +98,7 @@ sha256_of() {
 recorded_checksums=""
 if [[ -f "$BACKUP_DIR/manifest.json" ]]; then
   recorded_checksums=$(python3 - "$BACKUP_DIR/manifest.json" <<'PYTHON'
-import json, sys
+import json, re, sys
 try:
     with open(sys.argv[1], encoding="utf-8") as fh:
         manifest = json.load(fh)
@@ -118,6 +118,14 @@ if manifest.get("has_security_checks") is True:
     recorded.add("security-checks.tar.gz")
 for name in sorted(recorded):
     print(f"recorded {name}")
+# Schema and release of the backup, for the comparison below.
+for key, kind in (("alembic_head", "schema"), ("portal_version", "release")):
+    value = manifest.get(key)
+    if value in (None, "", "unknown"):
+        continue
+    if not (isinstance(value, str) and re.fullmatch(r"[0-9A-Za-z_.+-]{1,64}", value)):
+        sys.exit(f"manifest.json holds an invalid {key}")
+    print(f"{kind} {value}")
 PYTHON
   ) || fail "$BACKUP_DIR/manifest.json is damaged"
 fi
@@ -126,6 +134,8 @@ while read -r kind artifact _; do
   [[ -f "$BACKUP_DIR/$artifact" ]] \
     || fail "manifest.json records $artifact but it is not in $BACKUP_DIR: the backup is incomplete"
 done <<<"$recorded_checksums"
+backup_schema=$(awk '$1 == "schema" {print $2}' <<<"$recorded_checksums")
+backup_release=$(awk '$1 == "release" {print $2}' <<<"$recorded_checksums")
 recorded_checksums=$(awk '$1 == "checksum" {print $2, $3}' <<<"$recorded_checksums")
 for artifact in postgres.sql.gz workspace.tar.gz security-checks.tar.gz; do
   [[ -f "$BACKUP_DIR/$artifact" ]] || continue
@@ -256,6 +266,25 @@ for candidate in worker-security-check celery-worker; do
 done
 [[ -n "$PSQL_SERVICE" ]] \
   || fail "${COMPOSE_ARGS[*]} has neither worker-security-check nor celery-worker, so there is no psql to restore with. A release before 0.25.0 is restored with the restore.sh of that release."
+
+# A backup with a schema this release does not know was made by a newer one.
+# Its tables would be replayed under code that cannot use or migrate them, so it
+# is refused before anything stops. Asked of the backend image that would start.
+if [[ -z "$backup_schema" ]]; then
+  warn "this backup does not record its database schema version, so it was not compared with this portal's"
+else
+  known_schemas="$(dc run --rm --no-deps -T --entrypoint python backend -c '
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+for revision in ScriptDirectory.from_config(Config("alembic.ini")).walk_revisions():
+    print(revision.revision)' | tr -d '\r')" \
+    && [[ -n "$known_schemas" ]] \
+    || fail "the schema versions this release knows could not be read (see above), so the backup was not compared with them. Nothing was restored."
+  grep -qxF "$backup_schema" <<<"$known_schemas" \
+    || fail "this backup has database schema ${backup_schema} (release ${backup_release:-not recorded}), which this portal does not know: its newest is $(sort <<<"$known_schemas" | tail -n 1). Nothing was restored. Set IMAGE_TAG in .env to the release that made the backup, or a newer one, and run the restore again."
+  ok "the backup's schema ${backup_schema} is known to this release"
+  [[ -n "$backup_release" ]] || echo "  It does not record the release that made it (an older backup)."
+fi
 
 # A backup made on the admin screen or by the daily job holds no privileges.
 # With separate database roles, replaying one recreates the tables without the
@@ -509,8 +538,8 @@ ok "application restarted"
 # 5. Manifest validation
 # ---------------------------------------------------------------------------
 if [[ -f "$BACKUP_DIR/manifest.json" ]]; then
-  expected=$(grep -oE '"alembic_head"[[:space:]]*:[[:space:]]*"[^"]+"' "$BACKUP_DIR/manifest.json" \
-    | sed -E 's/.*"([^"]+)"$/\1/')
+  # Empty for a manifest without the key: nothing to compare with.
+  expected=$backup_schema
   # Wait for backend to be up before asking it.
   for _ in $(seq 1 30); do
     if dc exec -T backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
@@ -520,7 +549,9 @@ if [[ -f "$BACKUP_DIR/manifest.json" ]]; then
   done
   current=$(dc exec -T backend alembic current 2>/dev/null \
     | tail -1 | awk '{print $1}' || echo "unknown")
-  if [[ "$expected" == "$current" ]]; then
+  if [[ -z "$expected" ]]; then
+    :
+  elif [[ "$expected" == "$current" ]]; then
     ok "alembic head matches manifest ($current)"
   else
     warn "alembic head mismatch. expected=$expected current=$current"

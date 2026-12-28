@@ -82,7 +82,11 @@ import structlog
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import func, select
 
-from core.config import backup_subprocess_timeout_seconds, database_url
+from core.config import (
+    backup_subprocess_timeout_seconds,
+    database_url,
+    slsa_builder_version,
+)
 from core.database_url import DatabaseUrlError, connect_arguments
 from core.db import sync_session_scope
 from integrations.bomlens import registry_files
@@ -92,6 +96,7 @@ from services.backup_service import (
     BackupNotFoundError,
     backups_root,
     get_backup_path,
+    newer_schema_of,
     prune_auto_backups,
 )
 from services.security_check_files import (
@@ -1175,6 +1180,7 @@ def _write_manifest(
         "name": name,
         "timestamp": _utc_stamp(),
         "alembic_head": _alembic_head() or "unknown",
+        "portal_version": slsa_builder_version(),
         "workspace_path": str(_workspace_host_path()),
         "has_workspace": bool(has_workspace),
         "has_security_checks": security_checks_sha256 is not None,
@@ -1404,6 +1410,20 @@ def _run_restore(
         name=name,
         actor_uuid=actor_uuid,
     )
+
+    newer = newer_schema_of(backup_path)
+    if newer is not None:
+        schema, release = newer
+        log.error("admin.backup.schema_newer", name=name, backup_schema=schema)
+        _emit_restore_failed(
+            actor_user_id=actor_uuid,
+            name=name,
+            diff={"error": "schema_newer", "backup_schema": schema, "backup_release": release},
+        )
+        raise RestoreTaskError(
+            f"the backup has database schema {schema} (release {release}), "
+            "which this portal does not know: restore it on that release or a newer one"
+        )
 
     # Judged before anything is replaced: a refusal after the database restore
     # would leave new rows beside old files.

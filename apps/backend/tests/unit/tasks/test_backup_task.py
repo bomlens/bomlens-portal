@@ -93,7 +93,7 @@ def _seed_manifest(
     root: Path,
     name: str,
     *,
-    alembic_head: str = "abc123",
+    alembic_head: str = "0001",
     checksums: dict[str, str] | None = None,
     has_workspace: bool = False,
 ) -> None:
@@ -572,7 +572,7 @@ def test_restore_backup_emits_restored_audit_on_success(
     from tasks import backup as task_module
 
     name = "manual-20260509T120000Z"
-    _seed_manifest(temp_backups, name, alembic_head="rev99")
+    _seed_manifest(temp_backups, name, alembic_head="0002")
 
     accumulator = _SessionAccumulator()
     monkeypatch.setattr(task_module, "sync_session_scope", _scope_factory(accumulator))
@@ -582,8 +582,8 @@ def test_restore_backup_emits_restored_audit_on_success(
     actor = uuid.uuid4()
     result = task_module.restore_backup_task.run(name=name, actor_user_id=str(actor))
 
-    assert result["revision_before"] == "rev99"
-    assert result["revision_after"] == "rev99"
+    assert result["revision_before"] == "0002"
+    assert result["revision_after"] == "0002"
     assert result["mismatch"] is False
 
     actions = [getattr(obj, "action", "") for obj in accumulator.all_added]
@@ -599,7 +599,7 @@ def test_restore_backup_raises_when_artifact_missing(
     target = temp_backups / name
     target.mkdir()
     # Only the manifest is present — postgres.sql.gz missing.
-    (target / "manifest.json").write_text(json.dumps({"alembic_head": "rev1"}))
+    (target / "manifest.json").write_text(json.dumps({"alembic_head": "0001"}))
 
     accumulator = _SessionAccumulator()
     monkeypatch.setattr(task_module, "sync_session_scope", _scope_factory(accumulator))
@@ -640,7 +640,7 @@ def test_restore_backup_logs_warning_on_revision_mismatch(
     from tasks import backup as task_module
 
     name = "manual-20260509T120000Z"
-    _seed_manifest(temp_backups, name, alembic_head="rev_before")
+    _seed_manifest(temp_backups, name, alembic_head="0002")
 
     accumulator = _SessionAccumulator()
     monkeypatch.setattr(task_module, "sync_session_scope", _scope_factory(accumulator))
@@ -649,7 +649,7 @@ def test_restore_backup_logs_warning_on_revision_mismatch(
         # Simulate the manifest being rewritten mid-restore.
         backup_path = temp_backups / name
         (backup_path / "manifest.json").write_text(
-            json.dumps({"alembic_head": "rev_after"})
+            json.dumps({"alembic_head": "0003"})
         )
 
     monkeypatch.setattr(task_module, "_run_psql_restore", _stub_restore)
@@ -661,8 +661,8 @@ def test_restore_backup_logs_warning_on_revision_mismatch(
     restored = accumulator.all_added[0]
     assert restored.action == "backup.restored"
     assert restored.diff["mismatch"] is True
-    assert restored.diff["revision_before"] == "rev_before"
-    assert restored.diff["revision_after"] == "rev_after"
+    assert restored.diff["revision_before"] == "0002"
+    assert restored.diff["revision_after"] == "0003"
 
 
 def test_restore_backup_psql_error_emits_failed_audit(

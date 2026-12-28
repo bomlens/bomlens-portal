@@ -11,7 +11,7 @@
 #                            directory an override file mounts there)
 #   - security-checks.tar.gz (cleaned copies of uploaded security check
 #                            documents; incoming/ is never included)
-#   - manifest.json         (timestamp, alembic head, db size, workspace path,
+#   - manifest.json         (timestamp, release, alembic head, db size, workspace path,
 #                            has_workspace: false when the backend was not
 #                            running and only the DB was captured)
 #
@@ -165,8 +165,16 @@ esac
 # ---------------------------------------------------------------------------
 # 3. Manifest
 # ---------------------------------------------------------------------------
-alembic_head=$(dc exec -T backend alembic current 2>/dev/null \
-  | tail -1 | awk '{print $1}' || echo "unknown")
+# Read from postgres, which is up whenever there is a dump: asked through the
+# backend, a DB-only backup would record no schema version.
+alembic_head=$(dc exec -T postgres \
+  psql -U trustedoss -d trustedoss -tAc 'SELECT version_num FROM alembic_version' 2>/dev/null \
+  | tr -cd '0-9A-Za-z_') || alembic_head=""
+alembic_head=${alembic_head:-unknown}
+# The release the backend image was built as.
+portal_version=$(dc exec -T backend sh -c 'printf %s "${TRUSTEDOSS_VERSION:-}"' 2>/dev/null \
+  | tr -cd '0-9A-Za-z_.+-') || portal_version=""
+portal_version=${portal_version:-unknown}
 db_size=$(dc exec -T postgres \
   psql -U trustedoss -d trustedoss -tAc \
   "SELECT pg_size_pretty(pg_database_size('trustedoss'));" 2>/dev/null \
@@ -191,6 +199,7 @@ cat > "$out_dir/manifest.json" <<JSON
 {
   "timestamp": "$stamp",
   "alembic_head": "$alembic_head",
+  "portal_version": "$portal_version",
   "db_size": "$db_size",
   "workspace_path": "${workspace_path:-/workspace}",
   "has_workspace": $has_workspace,

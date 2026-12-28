@@ -78,6 +78,8 @@ from services.backup_service import (
     delete_backup,
     get_backup_path,
     list_backups,
+    newer_schema_of,
+    recorded_versions,
 )
 from tasks.backup import restore_backup_task, run_backup_task
 
@@ -109,6 +111,7 @@ _TYPE_CONFIRM_REQUIRED = "urn:trustedoss:problem:restore_confirmation_required"
 _TYPE_UPLOAD_TOO_LARGE = "https://docs.trustedoss.io/errors/backup-upload-too-large"
 _TYPE_INVALID_ARCHIVE = "https://docs.trustedoss.io/errors/backup-invalid-archive"
 _TYPE_DECOMPRESSION_BOMB = "https://docs.trustedoss.io/errors/backup-decompression-bomb"
+_TYPE_SCHEMA_NEWER = "urn:trustedoss:problem:backup_schema_newer"
 
 
 # ---------------------------------------------------------------------------
@@ -522,6 +525,28 @@ async def restore_backup_endpoint(
             type_=_TYPE_INVALID_ARCHIVE,
         )
 
+    # Said here, while the administrator is still looking; the task checks too.
+    newer = await run_in_threadpool(newer_schema_of, inner)
+    if newer is not None:
+        shutil.rmtree(upload_dir, ignore_errors=True)
+        schema, release = newer
+        return problem_response(
+            status_code=status.HTTP_409_CONFLICT,
+            title="Backup Is From A Newer Release",
+            detail=(
+                f"The backup has database schema {schema} (release {release}), "
+                "which this portal does not know. Nothing was restored. Upgrade "
+                "the portal to that release or a newer one, then restore."
+            ),
+            instance=request.url.path,
+            type_=_TYPE_SCHEMA_NEWER,
+            backup_schema_newer=True,
+            backup_schema=schema,
+            backup_release=release,
+        )
+
+    backup_schema, backup_release = recorded_versions(inner)
+
     # Move the inner directory to a name the restore task accepts (must
     # match the regex). The operator-facing name reuses our ``uploaded-``
     # prefix is NOT acceptable — the regex requires {auto,manual}-...; we
@@ -565,6 +590,8 @@ async def restore_backup_endpoint(
 
     body = BackupRestoreResponse(
         task_id=str(async_result.id),
+        backup_schema=backup_schema,
+        backup_release=backup_release,
         message=(
             f"Restore enqueued from uploaded archive (saved as {target_name}). "
             "The application is not restarted; the audit log records "

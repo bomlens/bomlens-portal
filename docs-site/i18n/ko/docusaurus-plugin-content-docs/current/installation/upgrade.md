@@ -135,7 +135,7 @@ docker-compose up -d
 
 `scripts/restore.sh` 동작:
 
-1. 아무것도 멈추기 전에 백업 파일을 `manifest.json`의 체크섬과 대조합니다.
+1. 아무것도 멈추기 전에 백업 파일을 `manifest.json`의 체크섬과 대조하고, [`IMAGE_TAG`의 릴리스보다 새 스키마이면 거절](../admin-guide/backup-and-restore.md#더-새-릴리스에서-만든-백업)합니다.
 2. 파괴적 작업을 대화형으로 확인합니다(**y** 입력).
 3. 애플리케이션 컨테이너를 중지하고 삭제합니다. 덤프를 바로 넣을 수 있도록 PostgreSQL과 Redis는 유지합니다.
 4. PostgreSQL 덤프(`postgres.sql.gz`)를 하나의 트랜잭션으로 복원합니다. 문장 하나라도 실패하면 아무것도 남기지 않고 0이 아닌 값으로 끝납니다.

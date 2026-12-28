@@ -110,6 +110,12 @@ if service != "postgres" and command[:1] == ["psql"]:
     env.update(value.split("=", 1) for value in passed_env if "=" in value)
     if os.environ.get("FAKE_SERVER_PGPASSWORD"):
         env["PGPASSWORD"] = os.environ["FAKE_SERVER_PGPASSWORD"]
+if command[:2] == ["python", "-c"] and "walk_revisions" in command[2]:
+    # The list of revisions the release knows: run for real on this checkout.
+    if os.environ.get("FAKE_REVISIONS_FAIL"):
+        sys.exit("fake docker-compose: the backend container did not start")
+    os.chdir(os.environ["FAKE_BACKEND_DIR"])
+    os.execv(sys.executable, [sys.executable, *command[1:]])
 if command[:2] == ["python", "-c"]:
     # The check of the owner role's sign-in and ownership, before anything stops.
     sys.exit(os.environ.get("FAKE_OWNER_CHECK") or 0)
@@ -276,6 +282,7 @@ class Install:
             "PATH": f"{bin_dir}:{server_env['PATH']}",
             "PGDATABASE": database,
             "FAKE_COMPOSE_LOG": str(self.log),
+            "FAKE_BACKEND_DIR": str(REPO_ROOT / "apps" / "backend"),
             "FAKE_LEFT_PSQL": "",
             "FAKE_RUNNING_PSQL": "",
             "FAKE_SERVICES": " ".join(_services("docker-compose.yml")),
@@ -1268,3 +1275,91 @@ def test_a_failed_workspace_extraction_leaves_the_workspace_and_says_so(
     assert (target.workspace / "kept-scan").is_dir(), "the old workspace was removed"
     assert not (target.workspace / ".restore-staging").exists()
     assert target.sql("SELECT note FROM restore_probe") == "from-backup"
+
+
+def _head_revision() -> str:
+    from core.readiness import known_revisions
+
+    return max(known_revisions())
+
+
+def _edit_manifest(backup: Path, **changes: str | None) -> None:
+    manifest = json.loads((backup / "manifest.json").read_text())
+    for key, value in changes.items():
+        if value is None:
+            manifest.pop(key, None)
+        else:
+            manifest[key] = value
+    (backup / "manifest.json").write_text(json.dumps(manifest))
+
+
+def test_a_backup_names_its_release_and_schema_and_a_newer_one_is_refused(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    """In the order an operator meets them: make a backup, restore one made
+    before the manifest named a release, restore a new one, and be refused one
+    from a newer release with nothing stopped or changed."""
+    source, target = installs
+    head = _head_revision()
+    _seed(source)
+    source.sql("CREATE TABLE alembic_version (version_num text)")
+    source.sql(f"INSERT INTO alembic_version VALUES ('{head}')")
+    made = source.run(
+        "backup.sh",
+        "--no-prune",
+        BACKUP_DIR=str(tmp_path / "backups" / "new"),
+        TRUSTEDOSS_VERSION="1.2.3",
+    )
+    assert made.returncode == 0, made.stdout + made.stderr
+    backup = tmp_path / "backups" / "new"
+    manifest = json.loads((backup / "manifest.json").read_text())
+    assert (manifest["alembic_head"], manifest["portal_version"]) == (head, "1.2.3")
+
+    old = tmp_path / "backups" / "old"
+    shutil.copytree(backup, old)
+    _edit_manifest(old, alembic_head=None, portal_version=None)
+    result = target.run("restore.sh", "--confirm", str(old))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "does not record its database schema version" in result.stdout
+    assert target.sql("SELECT note FROM restore_probe") == "from-backup"
+
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"schema {head} is known to this release" in result.stdout
+    assert "does not record the release" not in result.stdout
+
+    # A backup from before the release was recorded, and one from a run that
+    # could not read the schema: both restore, and each says what is missing.
+    _edit_manifest(old, alembic_head=head)
+    result = target.run("restore.sh", "--confirm", str(old))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "does not record the release" in result.stdout
+    _edit_manifest(old, alembic_head="")
+    result = target.run("restore.sh", "--confirm", str(old))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "does not record its database schema version" in result.stdout
+
+    target.sql("UPDATE restore_probe SET note = 'since-then'")
+    _edit_manifest(backup, alembic_head="9999", portal_version="99.0.0")
+    before = len(target.calls())
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0
+    assert "schema 9999 (release 99.0.0)" in result.stderr
+    assert f"its newest is {head}" in result.stderr
+    assert not [c for c in target.calls()[before:] if c["argv"][0] in ("stop", "rm", "up")]
+    assert target.sql("SELECT note FROM restore_probe") == "since-then"
+
+
+def test_a_schema_list_that_cannot_be_read_stops_before_anything(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "one")
+    _edit_manifest(backup, alembic_head="0001")
+
+    result = target.run("restore.sh", "--confirm", str(backup), FAKE_REVISIONS_FAIL="1")
+
+    assert result.returncode != 0
+    assert "could not be read" in result.stderr
+    assert not [c for c in target.calls() if c["argv"][0] in ("stop", "rm", "up")]

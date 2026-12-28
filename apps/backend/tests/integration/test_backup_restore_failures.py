@@ -67,7 +67,7 @@ class _Install:
     def write_manifest(self, *, checksums: bool = True) -> None:
         from tasks.backup import _sha256_file
 
-        manifest: dict[str, Any] = {"alembic_head": "rev1", "has_workspace": True}
+        manifest: dict[str, Any] = {"alembic_head": "0001", "has_workspace": True}
         if checksums:
             manifest["checksums"] = {
                 name: _sha256_file(self.backup / name)
@@ -129,6 +129,22 @@ def install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[_Instal
         with admin.connect() as conn:
             conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
         admin.dispose()
+
+
+def test_a_backup_from_a_newer_schema_is_refused(install: _Install) -> None:
+    from tasks.backup import RestoreTaskError
+
+    manifest = json.loads((install.backup / "manifest.json").read_text())
+    manifest |= {"alembic_head": "9999", "portal_version": "99.0.0"}
+    (install.backup / "manifest.json").write_text(json.dumps(manifest))
+
+    with pytest.raises(RestoreTaskError, match=r"schema 9999 \(release 99\.0\.0\)"):
+        install.restore()
+    (entry,) = install.audit.all_added
+    assert entry.action == "backup.restore_failed"
+    assert entry.diff["error"] == "schema_newer"
+    assert install.notes() == ["after-backup", "from-backup"]
+    assert (install.workspace / "marker").read_text() == "after-backup"
 
 
 def test_a_whole_dump_restores_the_database_and_the_workspace(install: _Install) -> None:
