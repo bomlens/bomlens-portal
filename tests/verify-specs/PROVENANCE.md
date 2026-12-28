@@ -62,5 +62,8 @@ cp ~/projects/bug-hunter/scripts/testrun-helpers.mjs tests/verify-specs/
   (fx-appr, webhook slots, cancelled/superseded scans, GPL copyleft
   obligation, GitHub App credential fixtures 99000201/99000202/99000206,
   audit baseline rows). The 5 spec accounts equal the 5 seed accounts.
+- `WORKSPACE_HOST_PATH` is not set in the containers, so the disk row reports a
+  missing workspace (`disk-and-health`). The dev compose file sets it; the
+  nightly drops that line from its own checkout before starting the stack.
 - `RATELIMIT_DISABLED=1` on the backend (the runner caches tokens, but a full
   multi-module run can still cross 5 logins/min/IP).
