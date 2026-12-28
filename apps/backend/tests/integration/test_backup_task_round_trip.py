@@ -13,8 +13,10 @@ worker images (postgresql-client-17, installed by D2). The test:
      sentinel row to be back.
 
 Hermeticity:
-  - Uses a sentinel table prefix unique to this test so concurrent
-    integration runs don't collide.
+  - Runs in a database of its own, migrated to head and dropped at the end.
+    A restore creates every table again from a dump without privileges, so in
+    the suite's database it would take the application role's grants away from
+    the tests that follow.
   - Backups land in ``tmp_path / backups`` (BACKUPS_ROOT override).
   - Audit emission is captured via the same fake-session pattern the
     unit tests use, so the integration test does NOT pollute audit_logs.
@@ -29,17 +31,21 @@ nothing else.
 
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy import text
 
 from core.config import database_url
-from tests._db_required import require_database_url
+from tests._db_required import BACKEND_ROOT, require_database_url
 
 pytestmark = pytest.mark.integration
 
@@ -111,19 +117,51 @@ def temp_backups(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return tmp_path / "backups"
 
 
+@pytest.fixture
+def own_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Point ``DATABASE_URL`` at a new database at head, dropped afterwards."""
+    require_database_url()
+    _require_pg_client()
+    base = sa.engine.make_url(database_url())
+    name = f"backup_round_trip_{uuid.uuid4().hex[:8]}"
+    admin = sa.create_engine(
+        base.set(drivername="postgresql+psycopg2"), isolation_level="AUTOCOMMIT"
+    )
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f'CREATE DATABASE "{name}"'))
+        # Else the migration would follow these to the suite's database.
+        monkeypatch.delenv("DATABASE_URL_OWNER", raising=False)
+        monkeypatch.delenv("DATABASE_URL_APP", raising=False)
+        monkeypatch.setenv(
+            "DATABASE_URL", base.set(database=name).render_as_string(hide_password=False)
+        )
+        migrated = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=BACKEND_ROOT,
+            env=dict(os.environ),
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        assert migrated.returncode == 0, migrated.stderr
+        yield
+    finally:
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        admin.dispose()
+
+
 async def test_backup_round_trip_preserves_sentinel_row(
-    monkeypatch: pytest.MonkeyPatch, temp_backups: Path
+    monkeypatch: pytest.MonkeyPatch, temp_backups: Path, own_database: None
 ) -> None:
     """Insert sentinel → backup → drop → restore → sentinel row is back.
 
     Uses ``async`` so we can drive psycopg / asyncpg via the live engine.
     The ORM ``sync_session_scope`` is patched to a fake so audit rows
-    don't pollute audit_logs (the test cleans up only the sentinel
-    table, not the audit log).
+    don't pollute audit_logs.
     """
-    require_database_url()
-    _require_pg_client()
-
     from sqlalchemy.ext.asyncio import create_async_engine
 
     from tasks import backup as task_module
