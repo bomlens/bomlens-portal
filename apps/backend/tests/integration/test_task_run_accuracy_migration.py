@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Migration 0147 on a throwaway database migrated to 0145 and holding the
+"""Migration 0147 on a throwaway database migrated to 0146 and holding the
 runs that release recorded: the rows stay as they were, and both releases'
 workers can write afterwards."""
 
@@ -79,7 +79,7 @@ def upgraded() -> Iterator[tuple[sa.Engine, list[dict[str, object]]]]:
 
     engine = sa.create_engine(target)
     try:
-        upgrade("0145")
+        upgrade("0146")
         with engine.begin() as conn:
             conn.execute(sa.text(_SEED))
             before = [dict(row) for row in conn.execute(sa.text(_ROWS)).mappings()]

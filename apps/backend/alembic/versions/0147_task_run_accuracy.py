@@ -3,7 +3,7 @@
 """task_runs: two more outcomes and the schedule entry that sent the run
 
 Revision ID: 0147
-Revises: 0145
+Revises: 0146
 Create Date: 2026-12-26
 
 Kind: schema (one nullable column, one wider check, one partial index)
@@ -42,7 +42,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0147"
-down_revision: str | None = "0145"
+down_revision: str | None = "0146"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
