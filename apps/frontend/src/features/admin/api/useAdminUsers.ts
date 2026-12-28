@@ -24,6 +24,8 @@ export function adminUsersQueryKey(params: AdminUserListParams) {
       role: params.role ?? null,
       active: params.active ?? null,
       search: (params.search ?? "").trim(),
+      activity: params.activity ?? null,
+      unused_days: params.unused_days ?? null,
     },
   ] as const;
 }

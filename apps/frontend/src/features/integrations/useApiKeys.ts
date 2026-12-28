@@ -24,6 +24,7 @@ export function apiKeysQueryKey(params: ListAPIKeysParams) {
       team_id: params.team_id ?? null,
       project_id: params.project_id ?? null,
       include_revoked: params.include_revoked ?? false,
+      unused_days: params.unused_days ?? null,
       page: params.page ?? 1,
       page_size: params.page_size ?? 20,
     },

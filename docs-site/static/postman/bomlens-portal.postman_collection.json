@@ -13247,6 +13247,18 @@
                   "disabled": false,
                   "key": "search",
                   "value": "string"
+                },
+                {
+                  "disabled": false,
+                  "key": "activity",
+                  "value": "never",
+                  "description": "`unused`: the latest recorded activity is older than `unused_days`, oldest first. `never`: no activity on record."
+                },
+                {
+                  "disabled": false,
+                  "key": "unused_days",
+                  "value": "1825",
+                  "description": "Only with `activity=unused`. Defaults to 90."
                 }
               ],
               "variable": []
@@ -13302,6 +13314,14 @@
                     {
                       "key": "search",
                       "value": "string"
+                    },
+                    {
+                      "key": "activity",
+                      "value": "never"
+                    },
+                    {
+                      "key": "unused_days",
+                      "value": "1825"
                     }
                   ],
                   "variable": []
@@ -13323,7 +13343,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"items\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"email\": \"string\",\n      \"is_active\": false,\n      \"is_superuser\": false,\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"full_name\": \"string\",\n      \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n      \"role\": \"developer\",\n      \"team_count\": 0\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"email\": \"string\",\n      \"is_active\": false,\n      \"is_superuser\": false,\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"full_name\": \"string\",\n      \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n      \"role\": \"developer\",\n      \"team_count\": 0\n    }\n  ],\n  \"total\": 5000,\n  \"page\": 5000,\n  \"page_size\": 5000\n}",
+              "body": "{\n  \"items\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"email\": \"string\",\n      \"is_active\": false,\n      \"is_superuser\": false,\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"full_name\": \"string\",\n      \"last_activity_at\": \"1986-01-01T00:00:00.500Z\",\n      \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n      \"role\": \"developer\",\n      \"team_count\": 0\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"email\": \"string\",\n      \"is_active\": false,\n      \"is_superuser\": false,\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"full_name\": \"string\",\n      \"last_activity_at\": \"1986-01-01T00:00:00.500Z\",\n      \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n      \"role\": \"developer\",\n      \"team_count\": 0\n    }\n  ],\n  \"total\": 5000,\n  \"page\": 5000,\n  \"page_size\": 5000\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
@@ -13360,6 +13380,14 @@
                     {
                       "key": "search",
                       "value": "string"
+                    },
+                    {
+                      "key": "activity",
+                      "value": "never"
+                    },
+                    {
+                      "key": "unused_days",
+                      "value": "1825"
                     }
                   ],
                   "variable": []
@@ -13418,6 +13446,14 @@
                     {
                       "key": "search",
                       "value": "string"
+                    },
+                    {
+                      "key": "activity",
+                      "value": "never"
+                    },
+                    {
+                      "key": "unused_days",
+                      "value": "1825"
                     }
                   ],
                   "variable": []
@@ -13476,6 +13512,14 @@
                     {
                       "key": "search",
                       "value": "string"
+                    },
+                    {
+                      "key": "activity",
+                      "value": "never"
+                    },
+                    {
+                      "key": "unused_days",
+                      "value": "1825"
                     }
                   ],
                   "variable": []
@@ -13534,6 +13578,14 @@
                     {
                       "key": "search",
                       "value": "string"
+                    },
+                    {
+                      "key": "activity",
+                      "value": "never"
+                    },
+                    {
+                      "key": "unused_days",
+                      "value": "1825"
                     }
                   ],
                   "variable": []
@@ -13655,7 +13707,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"email\": \"string\",\n  \"is_active\": false,\n  \"is_superuser\": false,\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"full_name\": \"string\",\n  \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n  \"memberships\": [\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    },\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    }\n  ],\n  \"mfa_enabled\": false,\n  \"scan_count\": 0\n}",
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"email\": \"string\",\n  \"is_active\": false,\n  \"is_superuser\": false,\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"full_name\": \"string\",\n  \"last_activity_at\": \"1986-01-01T00:00:00.500Z\",\n  \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n  \"memberships\": [\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    },\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    }\n  ],\n  \"mfa_enabled\": false,\n  \"scan_count\": 0\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
@@ -14782,7 +14834,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"email\": \"string\",\n  \"is_active\": false,\n  \"is_superuser\": false,\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"full_name\": \"string\",\n  \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n  \"memberships\": [\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    },\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    }\n  ],\n  \"mfa_enabled\": false,\n  \"scan_count\": 0\n}",
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"email\": \"string\",\n  \"is_active\": false,\n  \"is_superuser\": false,\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"full_name\": \"string\",\n  \"last_activity_at\": \"1986-01-01T00:00:00.500Z\",\n  \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n  \"memberships\": [\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    },\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    }\n  ],\n  \"mfa_enabled\": false,\n  \"scan_count\": 0\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
@@ -15065,7 +15117,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"email\": \"string\",\n  \"is_active\": false,\n  \"is_superuser\": false,\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"full_name\": \"string\",\n  \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n  \"memberships\": [\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    },\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    }\n  ],\n  \"mfa_enabled\": false,\n  \"scan_count\": 0\n}",
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"email\": \"string\",\n  \"is_active\": false,\n  \"is_superuser\": false,\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"full_name\": \"string\",\n  \"last_activity_at\": \"1986-01-01T00:00:00.500Z\",\n  \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n  \"memberships\": [\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    },\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    }\n  ],\n  \"mfa_enabled\": false,\n  \"scan_count\": 0\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
@@ -15636,7 +15688,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"email\": \"string\",\n  \"is_active\": false,\n  \"is_superuser\": false,\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"full_name\": \"string\",\n  \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n  \"memberships\": [\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    },\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    }\n  ],\n  \"mfa_enabled\": false,\n  \"scan_count\": 0\n}",
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"email\": \"string\",\n  \"is_active\": false,\n  \"is_superuser\": false,\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"full_name\": \"string\",\n  \"last_activity_at\": \"1986-01-01T00:00:00.500Z\",\n  \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n  \"memberships\": [\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    },\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    }\n  ],\n  \"mfa_enabled\": false,\n  \"scan_count\": 0\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
@@ -16369,7 +16421,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"email\": \"string\",\n  \"is_active\": false,\n  \"is_superuser\": false,\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"full_name\": \"string\",\n  \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n  \"memberships\": [\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    },\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    }\n  ],\n  \"mfa_enabled\": false,\n  \"scan_count\": 0\n}",
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"email\": \"string\",\n  \"is_active\": false,\n  \"is_superuser\": false,\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"full_name\": \"string\",\n  \"last_activity_at\": \"1986-01-01T00:00:00.500Z\",\n  \"last_login_at\": \"1986-01-01T00:00:00.500Z\",\n  \"memberships\": [\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    },\n    {\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_name\": \"string\",\n      \"role\": \"string\"\n    }\n  ],\n  \"mfa_enabled\": false,\n  \"scan_count\": 0\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
@@ -17392,6 +17444,12 @@
                 },
                 {
                   "disabled": false,
+                  "key": "unused_days",
+                  "value": "1825",
+                  "description": "Only keys that are neither revoked nor expired and were last used (or, if never used, issued) longer ago than this many days. Revoked and expired keys are left out even with `include_revoked=true`. A key whose issuer is deactivated no longer works but is listed."
+                },
+                {
+                  "disabled": false,
                   "key": "page",
                   "value": "1"
                 },
@@ -17449,6 +17507,10 @@
                     {
                       "key": "include_revoked",
                       "value": "false"
+                    },
+                    {
+                      "key": "unused_days",
+                      "value": "1825"
                     },
                     {
                       "key": "page",
@@ -17512,6 +17574,10 @@
                       "value": "false"
                     },
                     {
+                      "key": "unused_days",
+                      "value": "1825"
+                    },
+                    {
                       "key": "page",
                       "value": "1"
                     },
@@ -17573,6 +17639,10 @@
                       "value": "false"
                     },
                     {
+                      "key": "unused_days",
+                      "value": "1825"
+                    },
+                    {
                       "key": "page",
                       "value": "1"
                     },
@@ -17632,6 +17702,10 @@
                     {
                       "key": "include_revoked",
                       "value": "false"
+                    },
+                    {
+                      "key": "unused_days",
+                      "value": "1825"
                     },
                     {
                       "key": "page",

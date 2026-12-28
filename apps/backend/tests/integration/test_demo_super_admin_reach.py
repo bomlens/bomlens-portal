@@ -30,12 +30,13 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from core.security import CurrentUser, create_access_token
 from tests._db_required import migrate_to_head
 from tests._helpers import (
+    make_membership,
     make_organization,
     make_project,
     make_team,
@@ -562,3 +563,62 @@ async def test_scan_schedule_write_outside_demo(
             session, world.admin, project_id=world.other_project_id, payload=payload
         )
         assert row.project_id == world.other_project_id
+
+
+@pytest.mark.parametrize("demo", DEMO_STATES)
+async def test_unused_api_keys(
+    world: _World,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    demo: bool,
+) -> None:
+    from services.api_key_service import list_api_keys
+
+    await session.execute(
+        text("UPDATE api_keys SET created_at = now() - interval '200 days' WHERE id = ANY(:ids)"),
+        {"ids": [world.other_team_key_id, world.demo_team_key_id]},
+    )
+    await session.commit()
+    _set_demo(monkeypatch, demo)
+
+    async def stale(team_id: uuid.UUID) -> tuple[set[uuid.UUID], int]:
+        rows, total = await list_api_keys(
+            session, world.admin, unused_days=90, team_id=team_id
+        )
+        return {row.id for row in rows}, total
+
+    assert await stale(world.demo_team_id) == ({world.demo_team_key_id}, 1)
+    assert await stale(world.other_team_id) == (
+        (set(), 0) if demo else ({world.other_team_key_id}, 1)
+    )
+
+
+@pytest.mark.parametrize("demo", DEMO_STATES)
+async def test_unused_accounts(
+    world: _World,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    demo: bool,
+) -> None:
+    from models import Team
+    from services.admin_user_service import list_users
+
+    tag = f"idle-{unique_suffix()}"
+    people: dict[str, uuid.UUID] = {}
+    for label, team_id in (("inside", world.demo_team_id), ("outside", world.other_team_id)):
+        team = await session.get(Team, team_id)
+        user = await make_user(session, email=f"{tag}-{label}@example.com")
+        await make_membership(session, user=user, team=team, role="developer")
+        people[label] = user.id
+    await session.execute(
+        text("UPDATE users SET last_login_at = now() - interval '200 days' WHERE id = ANY(:ids)"),
+        {"ids": list(people.values())},
+    )
+    await session.commit()
+    _set_demo(monkeypatch, demo)
+
+    page = await list_users(session, actor=world.admin, search=tag, activity="unused")
+
+    expected = {people["inside"]} if demo else set(people.values())
+    assert {item.id for item in page.items} == expected
+    assert page.total == len(expected)

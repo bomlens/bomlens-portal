@@ -58,8 +58,12 @@ export async function loadCaptured(
       }
     }
   }
+  const manifest = JSON.parse(
+    readFileSync(join(bundle, "manifest.json"), "utf8"),
+  ) as { captured_at?: string };
   return {
     records,
+    capturedAt: manifest.captured_at,
     full: (role, path) => fulls.get(`${role} ${path}`) ?? null,
     userId: (role) => users.get(role) ?? null,
   };

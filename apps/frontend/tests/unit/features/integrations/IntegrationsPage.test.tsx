@@ -14,7 +14,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToastProvider } from "@/components/primer/toast";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IntegrationsPage } from "@/features/integrations/IntegrationsPage";
@@ -155,6 +155,10 @@ function page(items: APIKeyListItem[]): APIKeyListPage {
   return { items, total: items.length, page: 1, page_size: 20 };
 }
 
+function LocationProbe() {
+  return <output data-testid="location">{useLocation().search}</output>;
+}
+
 function renderPage(initialEntry = "/integrations") {
   // Fresh QueryClient per test so cached invalidations don't bleed.
   const client = new QueryClient({
@@ -164,6 +168,7 @@ function renderPage(initialEntry = "/integrations") {
     <QueryClientProvider client={client}>
       <ToastProvider>
         <MemoryRouter initialEntries={[initialEntry]}>
+          <LocationProbe />
           <IntegrationsPage />
         </MemoryRouter>
       </ToastProvider>
@@ -1050,4 +1055,133 @@ describe("IntegrationsPage", () => {
     );
   });
 
+});
+
+describe("IntegrationsPage unused-key filter", () => {
+  beforeEach(() => {
+    mockedList.mockReset();
+    mockedListServiceAccounts.mockResolvedValue([] as never);
+    loginAs(authUser());
+  });
+
+  const lastParams = () => mockedList.mock.calls.at(-1)?.[0];
+
+  it("sends unused_days once picked and drops it again", async () => {
+    mockedList.mockResolvedValue(page([key("ci")]));
+    renderPage();
+    const select = await screen.findByTestId("integrations-unused-filter");
+    expect(lastParams()?.unused_days).toBeUndefined();
+    expect(screen.queryByTestId("integrations-unused-note")).toBeNull();
+    await userEvent.selectOptions(select, "180");
+    await waitFor(() => expect(lastParams()?.unused_days).toBe(180));
+    expect(screen.getByTestId("integrations-unused-note")).toBeInTheDocument();
+    // Back to the unfiltered list, which is answered from the cache.
+    await userEvent.selectOptions(select, "all");
+    await waitFor(() =>
+      expect(screen.queryByTestId("integrations-unused-note")).toBeNull(),
+    );
+    expect(select).toHaveValue("all");
+  });
+
+  it("goes back to page 1 when the period changes", async () => {
+    mockedList.mockResolvedValue({ ...page([key("ci")]), total: 100 });
+    renderPage("/integrations?page=3");
+    const select = await screen.findByTestId("integrations-unused-filter");
+    await userEvent.selectOptions(select, "30");
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ page: 1, unused_days: 30 }),
+    );
+  });
+
+  it("says what an empty filtered list means, not that there are no keys", async () => {
+    mockedList.mockResolvedValue(page([]));
+    renderPage("/integrations?unused_days=90");
+    const empty = await screen.findByTestId("integrations-keys-empty");
+    expect(empty).toHaveTextContent(
+      "No key has been unused for 90 days or more.",
+    );
+    expect(empty).not.toHaveTextContent("No API keys yet");
+    expect(screen.getByTestId("integrations-unused-filter")).toHaveValue("90");
+  });
+
+  it("offers no filter while there is nothing to narrow", async () => {
+    mockedList.mockResolvedValue(page([]));
+    renderPage();
+    await screen.findByTestId("integrations-keys-empty");
+    expect(screen.queryByTestId("integrations-unused-filter")).toBeNull();
+  });
+});
+
+describe("IntegrationsPage unused-key filter while loading", () => {
+  beforeEach(() => {
+    mockedList.mockReset();
+    mockedListServiceAccounts.mockResolvedValue([] as never);
+    loginAs(authUser());
+  });
+
+  it("stays, with focus, while the narrowed list loads and when it fails", async () => {
+    let fail: (reason: Error) => void = () => {};
+    mockedList
+      .mockResolvedValueOnce(page([key("ci")]))
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+    renderPage();
+    const select = await screen.findByTestId("integrations-unused-filter");
+    await screen.findByText("ci");
+    await userEvent.selectOptions(select, "30");
+    expect(select).toBeInTheDocument();
+    expect(select).toHaveFocus();
+    fail(new Error("boom"));
+    await screen.findByTestId("integrations-keys-error");
+    expect(select).toBeInTheDocument();
+    expect(select).toHaveFocus();
+  });
+
+  it("keeps the focus going back to all keys while they load", async () => {
+    mockedList
+      .mockResolvedValueOnce(page([key("ci")]))
+      .mockImplementationOnce(() => new Promise(() => {}));
+    renderPage("/integrations?unused_days=30");
+    const select = await screen.findByTestId("integrations-unused-filter");
+    await screen.findByText("ci");
+    select.focus();
+    await userEvent.selectOptions(select, "all");
+    expect(screen.queryByTestId("integrations-unused-note")).toBeNull();
+    expect(select).toBeInTheDocument();
+    expect(select).toHaveFocus();
+  });
+
+  it("is there when the first load fails", async () => {
+    mockedList.mockRejectedValue(new Error("boom"));
+    renderPage();
+    await screen.findByTestId("integrations-keys-error");
+    expect(
+      screen.getByTestId("integrations-unused-filter"),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["/integrations?unused_days=45", "90"],
+    ["/integrations?unused_days=abc", "90"],
+    ["/integrations?unused_days=30", "30"],
+  ])("reads %s as a period the menu offers", async (entry, shown) => {
+    mockedList.mockResolvedValue(page([key("ci")]));
+    renderPage(entry);
+    const select = await screen.findByTestId("integrations-unused-filter");
+    expect(select).toHaveValue(shown);
+    await waitFor(() =>
+      expect(mockedList.mock.calls.at(-1)?.[0]?.unused_days).toBe(
+        Number(shown),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        `?unused_days=${shown}`,
+      ),
+    );
+  });
 });

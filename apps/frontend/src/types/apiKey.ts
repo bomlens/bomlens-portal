@@ -109,6 +109,8 @@ export interface ListAPIKeysParams {
   team_id?: string;
   project_id?: string;
   include_revoked?: boolean;
+  /** Only keys that still work and were not used for this many days. */
+  unused_days?: number;
   page?: number;
   page_size?: number;
 }

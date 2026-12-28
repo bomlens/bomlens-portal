@@ -114,6 +114,17 @@ export function AdminUserDrawer({
     );
   }, [detail.data?.last_login_at, i18n.resolvedLanguage, t]);
 
+  const lastActivityRel = useMemo(() => {
+    return detail.data?.last_activity_at ? (
+      <RelativeTime
+        value={detail.data.last_activity_at}
+        locale={i18n.resolvedLanguage}
+      />
+    ) : (
+      t("admin.users.activity.no_record")
+    );
+  }, [detail.data?.last_activity_at, i18n.resolvedLanguage, t]);
+
   const createdRel = useMemo(() => {
     return detail.data?.created_at ? (
       <RelativeTime
@@ -274,6 +285,14 @@ export function AdminUserDrawer({
                 value={lastLoginRel}
               />
               <Meta
+                label={t("admin.users.drawer.last_activity_at")}
+                value={
+                  <span data-testid="admin-user-last-activity">
+                    {lastActivityRel}
+                  </span>
+                }
+              />
+              <Meta
                 label={t("admin.users.drawer.scan_count")}
                 value={String(detail.data.scan_count)}
               />
@@ -288,6 +307,10 @@ export function AdminUserDrawer({
                 }
               />
             </section>
+
+            <p className="text-xs text-muted-foreground">
+              {t("admin.users.activity.hint")}
+            </p>
 
             <section className="space-y-2" data-testid="admin-user-memberships">
               <h3 className="text-sm font-semibold">
