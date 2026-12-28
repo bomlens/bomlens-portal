@@ -41,6 +41,7 @@ import { Textarea } from "@/components/primer/Textarea";
 import { useToast } from "@/components/primer/toast";
 import {
   useDecideTransition,
+  useDecidingTransition,
   usePendingTransitions,
 } from "@/features/approvals/useTransitionApprovals";
 import { exceptionSubject } from "@/features/projects/devsecops/exceptionLabels";
@@ -55,6 +56,8 @@ import type { TransitionApprovalOut } from "@/lib/transitionApprovalsApi";
 
 import { refusalMessage } from "./approvalRefusalMessage";
 import { approvalCheckType, queueKind, subjectLink } from "./approvalSubject";
+import { QueuePager } from "./QueuePager";
+import { useLastPageAtMost, useQueuePage } from "./useQueuePage";
 
 const SEVERITIES: readonly SeverityKey[] = [
   "critical",
@@ -86,7 +89,10 @@ export function TransitionApprovalsPanel({
   currentUserId,
 }: TransitionApprovalsPanelProps) {
   const { t } = useTranslation("approvals");
-  const query = usePendingTransitions();
+  const { page, setPage } = useQueuePage("requests_page");
+  const query = usePendingTransitions(page);
+  const deciding = useDecidingTransition();
+  useLastPageAtMost(page, setPage, query);
 
   if (query.isLoading) {
     return <Skeleton className="h-24 w-full" data-testid="transition-approvals-loading" />;
@@ -105,7 +111,9 @@ export function TransitionApprovalsPanel({
     );
   }
   const items = query.data?.items ?? [];
-  if (items.length === 0) return null;
+  const total = query.data?.total ?? 0;
+  // A page past the end has no rows either, but the queue is not empty.
+  if (total === 0) return null;
 
   return (
     <section className="space-y-3" data-testid="transition-approvals-panel">
@@ -113,7 +121,7 @@ export function TransitionApprovalsPanel({
         <h2 className="text-sm font-semibold tracking-tight">
           {t("transitions.title")}{" "}
           <span className="font-normal tabular-nums text-muted-foreground">
-            {t("transitions.count", { count: items.length })}
+            {t("transitions.count", { count: total })}
           </span>
         </h2>
         <p className="text-xs text-muted-foreground">
@@ -121,11 +129,24 @@ export function TransitionApprovalsPanel({
         </p>
       </div>
 
-      <ul className="divide-y rounded-md border">
+      <ul className="divide-y rounded-md border" aria-busy={query.isPlaceholderData}>
         {items.map((item) => (
-          <ApprovalRow key={item.id} item={item} currentUserId={currentUserId} />
+          <ApprovalRow
+            key={item.id}
+            item={item}
+            currentUserId={currentUserId}
+            leaving={query.isPlaceholderData}
+          />
         ))}
       </ul>
+      <QueuePager
+        page={page}
+        total={total}
+        onPage={setPage}
+        busy={deciding || (query.isFetching && !query.isPlaceholderData)}
+        label={t("transitions.pagination_label")}
+        testId="transition-approvals-pagination"
+      />
     </section>
   );
 }
@@ -156,9 +177,12 @@ function TargetBadge({ item }: { item: TransitionApprovalOut }) {
 function ApprovalRow({
   item,
   currentUserId,
+  leaving,
 }: {
   item: TransitionApprovalOut;
   currentUserId: string | null;
+  /** The row is of the page before, shown while the asked one loads. */
+  leaving: boolean;
 }) {
   const { t } = useTranslation("approvals");
   const decide = useDecideTransition();
@@ -313,7 +337,7 @@ function ApprovalRow({
               <Button
                 type="button"
                 size="sm"
-                disabled={decide.isPending}
+                disabled={leaving || decide.isPending}
                 onClick={() => onDecide(true)}
                 data-testid={`transition-approve-${item.id}`}
               >
@@ -323,7 +347,7 @@ function ApprovalRow({
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={decide.isPending || rejectNeedsNote}
+                disabled={leaving || decide.isPending || rejectNeedsNote}
                 onClick={() => onDecide(false)}
                 data-testid={`transition-reject-${item.id}`}
               >

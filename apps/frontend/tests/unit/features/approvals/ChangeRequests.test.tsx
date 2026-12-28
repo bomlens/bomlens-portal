@@ -44,6 +44,9 @@ function request(
     closed_at: null,
     expires_at: "2027-01-01T00:00:00Z",
     created_at: "2026-12-19T00:00:00Z",
+    target_name: "Platform",
+    target_project_name: null,
+    requested_by_name: "Kim Admin",
     ...extra,
   };
 }
@@ -233,7 +236,6 @@ beforeEach(() => {
     if (url === "/v1/check-policies/organizations/o1") {
       return { data: { policy_revision: revision, settings: {}, rows: [], floors: [] } };
     }
-    if (url === "/v1/groups/g1") return { data: { name: "Platform" } };
     if (url === "/v1/groups/g1/members") return { data: members };
     if (url === "/v1/transition-approvals") return { data: { items: [], total: 0 } };
     return { data: { items: [], total: 0 } };
@@ -292,6 +294,36 @@ describe("Change requests on /approvals", () => {
     await waitFor(() => expect(row).toHaveTextContent("Kim Admin"));
     await waitFor(() => expect(row).toHaveTextContent("Unchanged"));
     expect(screen.getByTestId("change-requests-count")).toHaveTextContent("1");
+  });
+
+  it("reads no name of its own for a row", async () => {
+    signIn("u2");
+    renderAt("/approvals?tab=changes");
+    const row = await screen.findByTestId("change-request-row");
+    await waitFor(() => expect(row).toHaveTextContent("Unchanged"));
+    const asked = vi.mocked(api.get).mock.calls.map(([url]) => url);
+    expect(asked.filter((url) => /\/v1\/(groups|projects|services)\//.test(url))).toEqual([]);
+  });
+
+  it("falls back to a short id for a name the reader may not see", async () => {
+    pending = [
+      request(
+        "service_link",
+        { project_id: "bbbbbbbb-2222", previous: [], next: [] },
+        {
+          target_id: "aaaaaaaa-1111",
+          target_name: "Checkout",
+          target_project_name: null,
+          requested_by_name: null,
+          requested_by_user_id: "cccccccc-3333",
+        },
+      ),
+    ];
+    signIn("u2");
+    renderAt("/approvals?tab=changes");
+    const row = await screen.findByTestId("change-request-row");
+    expect(row).toHaveTextContent("Checkout / bbbbbbbb");
+    expect(row).toHaveTextContent("cccccccc");
   });
 
   it("says on the page which field loosens", async () => {

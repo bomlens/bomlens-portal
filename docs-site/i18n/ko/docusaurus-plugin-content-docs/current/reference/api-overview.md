@@ -237,7 +237,7 @@ Authorization: Bearer tos_<prefix>_<secret>
 | 형태 | 쿼리 파라미터 | 응답 필드 | 엔드포인트 수 |
 |---|---|---| --- |
 | 오프셋 | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 8 |
-| 번호 (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 19 |
+| 번호 (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 21 |
 | 번호 (`size`) | `page`, `size` | `items`, `total`, `page`, `size` | 6 |
 | 커서 | `limit`, `cursor` | `items`, `next_cursor` | 6 |
 | 한도만 | `limit` | `items` | 3 |

@@ -36,16 +36,26 @@ export interface ChangeRequest {
   closed_at: string | null;
   expires_at: string;
   created_at: string;
+  /** The names behind the ids; null where the reader may not see them. */
+  target_name: string | null;
+  target_project_name: string | null;
+  requested_by_name: string | null;
 }
 
 export interface ChangeRequestList {
   items: ChangeRequest[];
+  /** Every request that matches, whatever the page. */
   total: number;
+  page: number;
+  page_size: number;
 }
 
-export async function listPendingChangeRequests(): Promise<ChangeRequestList> {
+export async function listPendingChangeRequests(params: {
+  page: number;
+  page_size: number;
+}): Promise<ChangeRequestList> {
   const { data } = await api.get<ChangeRequestList>("/v1/change-requests", {
-    params: { state: "pending" },
+    params: { state: "pending", ...params },
   });
   return data;
 }

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field, model_validator
 
+from core.pagination import Page
 from models.transition_approval import (
     TRANSITION_APPROVAL_SUBJECT_COLUMNS,
     TRANSITION_APPROVAL_TARGET_STATUSES,
@@ -221,16 +222,24 @@ class TransitionApprovalOut(BaseModel):
         )
 
 
-class TransitionApprovalListOut(BaseModel):
-    """The queue. Oldest first, so the longest wait is answered first."""
+class TransitionApprovalListOut(Page[TransitionApprovalOut]):
+    """One page of the queue. Oldest first, so the longest wait is answered first."""
 
-    items: list[TransitionApprovalOut]
-    total: int
     change_requests: list[ChangeRequestOut] | None = Field(
         default=None,
         description=(
-            "Pending policy change requests the caller can see, oldest first "
-            "(stage 4). Present only while change requests are switched on "
-            "(``CHANGE_REQUESTS_ENABLED``); ``total`` counts ``items`` only."
+            "The oldest 50 pending policy change requests the caller can see "
+            "(stage 4); ``page`` does not move them, ``GET /v1/change-requests`` "
+            "pages through all of them. Present only while change requests are "
+            "switched on (``CHANGE_REQUESTS_ENABLED``); ``total`` counts ``items`` "
+            "only."
+        ),
+    )
+    change_requests_total: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "How many pending change requests the caller can see in all. Present "
+            "on the same terms as ``change_requests``."
         ),
     )

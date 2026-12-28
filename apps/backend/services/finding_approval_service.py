@@ -1288,8 +1288,11 @@ async def decide_approval(
     return ApprovalView(locked, kind, scope.group_id, scope.project_id)
 
 
-async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[ApprovalView]:
-    """The queue of every kind, oldest first, scoped by each subject's group.
+async def list_pending(
+    session: AsyncSession, actor: CurrentUser, *, limit: int, offset: int = 0
+) -> tuple[list[ApprovalView], int]:
+    """One page of the queue of every kind, oldest first, scoped by each
+    subject's group, and how many requests the whole queue has.
 
     The group of each row is derived in the query from its subject, so the
     scope follows a project that moved. A super admin sees what their reach
@@ -1298,7 +1301,7 @@ async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[Approv
     """
     team_ids = list(actor.team_ids)
     if not team_ids and not actor.is_superuser:
-        return []
+        return [], 0
 
     finding_project = aliased(Project)
     hold_project = aliased(Project)
@@ -1352,6 +1355,7 @@ async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[Approv
                 func.coalesce(SecurityFinding.severity, excepted_finding.severity), Text
             ),
         )
+        .select_from(TransitionApproval)
         .outerjoin(SecurityFinding, SecurityFinding.id == TransitionApproval.security_finding_id)
         .outerjoin(finding_project, finding_project.id == SecurityFinding.project_id)
         .outerjoin(SecurityFindingHold, SecurityFindingHold.id == TransitionApproval.hold_id)
@@ -1374,7 +1378,15 @@ async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[Approv
         reach = super_admin_group_filter(actor, group_expr)
         if reach is not None:
             visible = or_(visible, reach)
-    stmt = stmt.where(visible).order_by(TransitionApproval.created_at.asc())
+    stmt = stmt.where(visible)
+    # The same joins and conditions, so the count is of exactly these rows. The
+    # joins are all to one row at most.
+    total = await session.scalar(stmt.with_only_columns(func.count()))
+    stmt = (
+        stmt.order_by(TransitionApproval.created_at.asc(), TransitionApproval.id.asc())
+        .limit(limit)
+        .offset(offset)
+    )
 
     views: list[ApprovalView] = []
     for (
@@ -1397,7 +1409,7 @@ async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[Approv
             severity=severity,
         )
         views.append(ApprovalView(row, subject_kind_of(row), group_id, project_id, details))
-    return views
+    return views, total or 0
 
 
 async def security_findings_with_open_approval(

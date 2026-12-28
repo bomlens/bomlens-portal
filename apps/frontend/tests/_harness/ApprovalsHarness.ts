@@ -55,9 +55,13 @@ export interface TransitionQueueStub {
  * list) finds the page closed; that is not a failure of the scenario, so it
  * is dropped here instead of failing the test from inside the handler.
  */
-async function patchJson<T>(route: Route, edit: (body: T) => unknown): Promise<void> {
+async function patchJson<T>(
+  route: Route,
+  edit: (body: T) => unknown,
+  url?: string,
+): Promise<void> {
   try {
-    const response = await route.fetch();
+    const response = await route.fetch({ url });
     const body = (await response.json()) as T;
     await route.fulfill({ response, json: edit(body) });
   } catch (error) {
@@ -415,10 +419,27 @@ export class ApprovalsHarness {
       (url) => url.pathname.endsWith("/v1/transition-approvals"),
       async (route) => {
         if (route.request().method() !== "GET") return route.continue();
-        return patchJson<{ items: unknown[]; total: number }>(route, (body) => {
-          const items = [...body.items, ...stub.items];
-          return { items, total: items.length };
-        });
+        // One page of the server's rows and the stubbed ones together, cut the
+        // way the API cuts them.
+        const url = new URL(route.request().url());
+        const page = Number(url.searchParams.get("page") ?? 1);
+        const size = Number(url.searchParams.get("page_size") ?? 50);
+        url.searchParams.set("page", "1");
+        url.searchParams.set("page_size", "200");
+        return patchJson<{ items: unknown[] }>(
+          route,
+          (body) => {
+            const all = [...body.items, ...stub.items];
+            return {
+              ...body,
+              items: all.slice((page - 1) * size, page * size),
+              total: all.length,
+              page,
+              page_size: size,
+            };
+          },
+          url.toString(),
+        );
       },
     );
     await this.page.route(
@@ -569,6 +590,28 @@ export class ApprovalsHarness {
 
   async expectTransitionGone(approvalId: string): Promise<void> {
     await expect(this.transitionRow(approvalId)).toHaveCount(0, { timeout: DEFAULT_TIMEOUT_MS });
+  }
+
+  /** The heading counts the whole queue; `label` is the position in words. */
+  async expectTransitionPage(total: number, label: RegExp): Promise<void> {
+    await expect(this.page.getByTestId("transition-approvals-panel")).toContainText(
+      `${total} waiting`,
+      { timeout: DEFAULT_TIMEOUT_MS },
+    );
+    await expect(this.page.getByTestId("transition-approvals-pagination-label")).toHaveText(
+      label,
+      { timeout: DEFAULT_TIMEOUT_MS },
+    );
+  }
+
+  async nextTransitionPage(): Promise<void> {
+    await this.page.getByTestId("transition-approvals-pagination-next").click();
+  }
+
+  async expectNoTransitionPaging(): Promise<void> {
+    await expect(this.page.getByTestId("transition-approvals-pagination")).toHaveCount(0, {
+      timeout: DEFAULT_TIMEOUT_MS,
+    });
   }
 
   /** The refusal reads in the row, named by its token. */

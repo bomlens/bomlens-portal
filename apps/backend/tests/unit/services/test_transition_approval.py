@@ -377,8 +377,11 @@ async def test_the_queue_is_scoped_to_the_teams_asked_for(db_session: AsyncSessi
     )
 
     reader = await make_user(db_session)
-    queue = await list_pending(db_session, principal_for(reader, team_ids=[team_a.id]))
+    queue, total = await list_pending(
+        db_session, principal_for(reader, team_ids=[team_a.id]), limit=50
+    )
 
     assert [view.row.security_finding_id for view in queue] == [finding_a]
+    assert total == 1
 
 

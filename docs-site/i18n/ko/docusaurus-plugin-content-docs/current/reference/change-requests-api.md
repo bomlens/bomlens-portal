@@ -11,7 +11,7 @@ sidebar_label: 변경 요청 API
 변경 요청은 0.32.0부터 기본으로 켜져 있습니다. `CHANGE_REQUESTS_ENABLED=false`(Helm은
 `env.changeRequests=false`)로 끕니다. 꺼져 있는 동안 아래 경로는 모두 없는 경로와
 똑같이 404로 응답하고, 승인 대기열(`GET /v1/transition-approvals`)에는
-`change_requests` 필드가 없습니다. OpenAPI 문서(`/openapi.json`)에도 이 경로와
+`change_requests`와 `change_requests_total` 필드가 없습니다. OpenAPI 문서(`/openapi.json`)에도 이 경로와
 필드가 나오지 않습니다.
 :::
 
@@ -33,9 +33,12 @@ POST  /v1/change-requests/{change_request_id}/cancel
 (`application/problem+json`) 형식이며 `reason` 값을 함께 보냅니다.
 
 `GET /v1/change-requests`는 `state`를 필터로 받으며, 이 파라미터는 반복할 수
-있습니다(`?state=pending&state=applied`). 응답은 `{"items": [...], "total": N}`이고
-볼 수 있는 요청을 한 번에 모두 돌려줍니다. 목록은 페이지로 나뉘지 않으며 `total`은
-돌려준 항목 수입니다.
+있습니다(`?state=pending&state=applied`). 응답은 오래된 순서로 한 페이지이며
+`{"items": [...], "total": N, "page": 1, "page_size": 50}` 형태입니다. `total`은 조건에
+맞고 볼 수 있는 요청 전체의 수이므로, `page * page_size`가 `total`보다 작으면 읽을 것이
+더 있습니다. `page`는 1부터 시작하고 `page_size`는 지정하지 않으면 50, 최대 200입니다.
+범위를 벗어난 값에는 422로 응답합니다. 결정한 요청은 `state=pending`에서 빠지고 뒤의
+요청이 앞으로 당겨지므로, 결정한 뒤에는 다음 페이지가 아니라 같은 페이지를 다시 읽으세요.
 
 ## 승인을 기다리는 변경과 기다리지 않는 변경 {#what-waits}
 
@@ -76,6 +79,8 @@ POST  /v1/change-requests/{change_request_id}/cancel
 | `state` | `pending`, `applied`, `rejected`, `cancelled`, `expired` 중 하나입니다. |
 | `justification` | 요청자가 적은 사유입니다. 없으면 null입니다. |
 | `requested_by_user_id` | 요청을 연 사용자입니다. 그 계정이 삭제되었으면 null입니다. |
+| `target_name`, `target_project_name` | 대상의 이름과, `service_link`일 때 프로젝트의 이름입니다. 그 그룹이나 프로젝트, 서비스를 직접 읽을 수 없으면 null이고, 조직 전체에 걸친 요청도 null입니다. 결정과 철회의 응답에서는 비어 있습니다. |
+| `requested_by_name` | 요청자의 이름이며, 이름이 없으면 이메일 주소입니다. `group_id`의 구성원 목록을 읽을 수 없거나 요청자가 그 목록에 없으면 null입니다. |
 | `decided_by_user_id`, `decision_note` | 결정한 사용자와 그가 남긴 메모입니다. 대기 중에는 null입니다. |
 | `created_at`, `closed_at` | 요청을 연 시각과 `pending`을 벗어난 시각입니다(대기 중에는 `closed_at`이 null). |
 | `expires_at` | 요청 후 14일입니다. 이 시각이 지난 대기 요청은 한 시간 안에 `expired`로 닫히고 결정할 수 없습니다. |
@@ -169,5 +174,7 @@ Content-Type: application/json
 ## 승인 대기열에서 {#queue}
 
 변경 요청이 켜져 있으면 `GET /v1/transition-approvals`가 볼 수 있는 대기 중
-변경 요청을 `change_requests` 목록에 오래된 순서로 함께 돌려줍니다. `total`은
-여전히 `items`의 상태 변경 요청만 셉니다.
+변경 요청 가운데 가장 오래된 50건을 `change_requests` 목록에, 전체 수를
+`change_requests_total`에 함께 돌려줍니다. `page`와 `page_size`는 `items`에만
+적용되고 `total`은 여전히 상태 변경 요청만 셉니다. 변경 요청을 모두 읽으려면
+`GET /v1/change-requests?state=pending`을 페이지별로 읽으세요.

@@ -237,7 +237,7 @@ The last column counts the endpoints with each shape in the published
 | Shape | Query params | Response fields | Endpoints |
 |---|---|---|---|
 | Offset | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 8 |
-| Numbered (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 19 |
+| Numbered (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 21 |
 | Numbered (`size`) | `page`, `size` | `items`, `total`, `page`, `size` | 6 |
 | Cursor | `limit`, `cursor` | `items`, `next_cursor` | 6 |
 | Limit only | `limit` | `items` | 3 |

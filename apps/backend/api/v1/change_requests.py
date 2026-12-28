@@ -36,6 +36,7 @@ from starlette.types import Scope
 from core.config import change_requests_enabled
 from core.db import get_db
 from core.errors import problem_response
+from core.pagination import PageParams
 from core.ratelimit import security_finding_mutation_limit
 from core.security import CurrentUser, require_role
 from schemas.change_request import (
@@ -44,6 +45,7 @@ from schemas.change_request import (
     ChangeRequestOut,
     ChangeRequestState,
 )
+from services.change_request_names import change_requests_out
 from services.change_request_service import (
     ChangeRequestBusy,
     ChangeRequestError,
@@ -132,17 +134,23 @@ async def list_change_requests_endpoint(
     state: list[ChangeRequestState] | None = Query(
         default=None, description="Only requests in these states (repeat the parameter)."
     ),
+    page: PageParams = Depends(),
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response:
+    """Oldest first. ``total`` counts every request that matches, whatever the page."""
     try:
-        rows = await list_requests(
-            session, actor, states=tuple(state) if state is not None else None
+        rows, total = await list_requests(
+            session,
+            actor,
+            states=tuple(state) if state is not None else None,
+            limit=page.limit,
+            offset=page.offset,
         )
     except ChangeRequestError as exc:
         return _problem(request, exc)
-    items = [ChangeRequestOut.model_validate(row) for row in rows]
-    return _json(ChangeRequestListOut(items=items, total=len(items)))
+    items = await change_requests_out(session, actor, rows)
+    return _json(ChangeRequestListOut.of(items, total=total, params=page))
 
 
 @router.get(
@@ -161,7 +169,7 @@ async def get_change_request_endpoint(
         row = await get_request(session, actor, change_request_id)
     except ChangeRequestError as exc:
         return _problem(request, exc)
-    return _json(ChangeRequestOut.model_validate(row))
+    return _json((await change_requests_out(session, actor, [row]))[0])
 
 
 @router.post(

@@ -62,7 +62,10 @@ export interface TransitionApprovalOut {
 
 export interface TransitionApprovalListOut {
   items: TransitionApprovalOut[];
+  /** The whole queue, whatever the page. */
   total: number;
+  page: number;
+  page_size: number;
 }
 
 export interface RequestTransitionBody {
@@ -93,13 +96,14 @@ export async function decideTransition(
   return data;
 }
 
-/** Requests waiting on a decision, scoped by the server to the caller's teams. */
+/** One page of the requests waiting on a decision, scoped by the server to the caller's teams. */
 export async function listPendingTransitions(
+  params: { page: number; page_size: number },
   config?: AxiosRequestConfig,
 ): Promise<TransitionApprovalListOut> {
   const { data } = await api.get<TransitionApprovalListOut>(
     "/v1/transition-approvals",
-    config,
+    { ...config, params },
   );
   return data;
 }

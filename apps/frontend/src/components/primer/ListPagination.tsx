@@ -27,6 +27,13 @@ export interface ListPaginationProps {
   nextLabel: string;
   /** Optional control on the left, before the position (a page size). */
   start?: ReactNode;
+  /**
+   * Hold the reader on this page for a moment. The buttons keep the focus and
+   * do nothing, unlike `disabled`, which would drop a keyboard reader's place.
+   */
+  busy?: boolean;
+  /** The region's name, for a page with more than one paged list. */
+  label?: string;
   className?: string;
   "data-testid"?: string;
   summaryTestId?: string;
@@ -43,6 +50,8 @@ export function ListPagination({
   previousLabel,
   nextLabel,
   start,
+  busy = false,
+  label,
   className,
   "data-testid": testId,
   summaryTestId,
@@ -52,7 +61,7 @@ export function ListPagination({
   const { t } = useTranslation("common");
   return (
     <nav
-      aria-label={t("pagination.label")}
+      aria-label={label ?? t("pagination.label")}
       className={cn(
         "flex flex-wrap items-center justify-between gap-3 py-3 text-xs",
         className,
@@ -73,7 +82,8 @@ export function ListPagination({
           size="sm"
           variant="outline"
           disabled={page <= 1}
-          onClick={onPrevious}
+          aria-disabled={busy || undefined}
+          onClick={busy ? undefined : onPrevious}
           data-testid={previousTestId}
         >
           {previousLabel}
@@ -82,7 +92,8 @@ export function ListPagination({
           size="sm"
           variant="outline"
           disabled={page >= totalPages}
-          onClick={onNext}
+          aria-disabled={busy || undefined}
+          onClick={busy ? undefined : onNext}
           data-testid={nextTestId}
         >
           {nextLabel}

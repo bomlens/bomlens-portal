@@ -39,7 +39,7 @@ describe("TransitionApprovalsPanel", () => {
   });
 
   it("renders nothing when the queue is empty", async () => {
-    listPending.mockResolvedValue({ items: [], total: 0 });
+    listPending.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 25 });
 
     const { container } = renderPanel();
 
@@ -100,6 +100,8 @@ describe("TransitionApprovalsPanel", () => {
     listPending.mockResolvedValue({
       items: [pendingItem("a", "not_affected"), pendingItem("b", "suppressed")],
       total: 2,
+      page: 1,
+      page_size: 25,
     });
 
     renderPanel();
@@ -116,6 +118,8 @@ describe("TransitionApprovalsPanel", () => {
     listPending.mockResolvedValue({
       items: [pendingItem("c", "accepted_risk")],
       total: 1,
+      page: 1,
+      page_size: 25,
     });
 
     renderPanel();
@@ -132,6 +136,8 @@ describe("TransitionApprovalsPanel", () => {
         pendingItem("s", "false_positive", "security_finding"),
       ],
       total: 2,
+      page: 1,
+      page_size: 25,
     });
 
     renderPanel();
@@ -147,6 +153,8 @@ describe("TransitionApprovalsPanel", () => {
     listPending.mockResolvedValue({
       items: [pendingItem("h", "fixed", "hold"), pendingItem("a", "suppressed")],
       total: 2,
+      page: 1,
+      page_size: 25,
     });
 
     renderPanel();

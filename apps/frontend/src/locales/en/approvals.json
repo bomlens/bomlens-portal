@@ -80,6 +80,7 @@
     "components_title": "Component requests"
   },
   "transitions": {
+    "pagination_label": "Pages of status changes",
     "title": "Status changes waiting on you",
     "description": "Your organization asked for a second person on these. The person who requested one cannot be the person who approves it.",
     "approve": "Approve",
@@ -162,6 +163,7 @@
     "exception_sla_runs": "The SLA keeps running."
   },
   "changes": {
+    "pagination_label": "Pages of change requests",
     "tabs": {
       "label": "Approval views",
       "queue": "Approvals",

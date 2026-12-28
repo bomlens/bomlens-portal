@@ -230,6 +230,26 @@ test.describe("@transition-approvals requests of the findings workflow", () => {
     );
   });
 
+  test("a queue longer than a page is counted whole and steps back when a page empties", async ({
+    page,
+  }) => {
+    const seed = acquireSeed();
+    const admin = groupAdmin(seed);
+    const approvals = await signIn(page, admin.email, seed.password);
+    const items = Array.from({ length: 26 }, (_, n) => row(`p${n + 1}`, "security_finding", seed));
+    await approvals.stubTransitionQueue({ items, decisions: [] });
+    await approvals.gotoApprovals();
+    await approvals.expectTransitionPage(26, /^Page 1 of 2$/);
+    await approvals.expectTransitionGone("p26");
+
+    await approvals.nextTransitionPage();
+    await approvals.expectTransitionApproval("p26");
+    await approvals.expectTransitionPage(26, /^Page 2 of 2$/);
+    await approvals.decideTransition("p26", true);
+    await approvals.expectTransitionApproval("p1");
+    await approvals.expectNoTransitionPaging();
+  });
+
   for (const theme of THEMES) {
     test(`the queue of findings requests passes the accessibility scan (${theme})`, async ({
       page,

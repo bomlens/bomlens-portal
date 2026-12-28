@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
 /**
- * Queries and mutations for change requests, and the names behind their ids.
+ * Queries and mutations for change requests.
  */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { useAbout } from "@/features/about/api/useAbout";
-import { getGroup, getGroupMembers } from "@/features/groups/api/groupsApi";
+import { QUEUE_PAGE_SIZE } from "@/features/approvals/useQueuePage";
 import { api } from "@/lib/api";
 import {
   cancelChangeRequest,
@@ -16,21 +22,27 @@ import {
   type ChangeRequest,
 } from "@/lib/changeRequestsApi";
 import { getOrganizationCheckPolicies } from "@/lib/checkPoliciesApi";
-import { useAuthStore } from "@/stores/authStore";
 
 const KEY = ["change-requests"] as const;
+const DECIDE_KEY = [...KEY, "decide"] as const;
 
 /** Whether this deployment serves change requests (false until known). */
 export function useChangeRequestsEnabled(): boolean {
   return useAbout().data?.features?.change_requests === true;
 }
 
-export function usePendingChangeRequests(enabled: boolean) {
+export function usePendingChangeRequests(enabled: boolean, page: number) {
   return useQuery({
-    queryKey: [...KEY, "pending"],
+    queryKey: [...KEY, "pending", page],
     enabled,
-    queryFn: () => listPendingChangeRequests(),
+    queryFn: () => listPendingChangeRequests({ page, page_size: QUEUE_PAGE_SIZE }),
+    placeholderData: keepPreviousData,
   });
+}
+
+/** Whether a decision or a withdrawal is on its way. */
+export function useDecidingChangeRequest(): boolean {
+  return useIsMutating({ mutationKey: DECIDE_KEY }) > 0;
 }
 
 /** One request, for the drawer: a closed one opened from a link still reads. */
@@ -58,6 +70,7 @@ function useRefresh() {
 export function useDecideChangeRequest(id: string) {
   const refresh = useRefresh();
   return useMutation({
+    mutationKey: DECIDE_KEY,
     mutationFn: (body: { approve: boolean; note: string | null }) =>
       decideChangeRequest(id, body),
     // Refetch after a refusal too: the request or the revision may have moved.
@@ -68,6 +81,7 @@ export function useDecideChangeRequest(id: string) {
 export function useCancelChangeRequest(id: string) {
   const refresh = useRefresh();
   return useMutation({
+    mutationKey: DECIDE_KEY,
     mutationFn: () => cancelChangeRequest(id),
     onSettled: refresh,
   });
@@ -76,43 +90,6 @@ export function useCancelChangeRequest(id: string) {
 /** `id` cut to what a reader can compare when no name is available. */
 export function shortId(id: string): string {
   return id.slice(0, 8);
-}
-
-/**
- * What the request is about, by name: the group, project or service it
- * targets. Null while loading; a short id when the name cannot be read.
- */
-export function useTargetName(request: ChangeRequest): string | null {
-  const { target_kind: kind, target_id: id, payload } = request;
-  const source =
-    kind === "service_attribute" || kind === "service_link"
-      ? "service"
-      : kind === "not_applicable" || kind === "baseline_key"
-        ? "project"
-        : kind === "org_setting" || request.group_id === null
-          ? "organization"
-          : "group";
-  const projectId = kind === "service_link" ? String(payload.project_id ?? "") : "";
-  const query = useQuery({
-    queryKey: [...KEY, "name", source, id, projectId],
-    enabled: source !== "organization",
-    retry: false,
-    staleTime: 60_000,
-    queryFn: async (): Promise<string> => {
-      if (source === "group") return (await getGroup(id)).name;
-      if (source === "project") {
-        return (await api.get<{ name: string }>(`/v1/projects/${id}`)).data.name;
-      }
-      const service = (await api.get<{ name: string }>(`/v1/services/${id}`)).data.name;
-      if (!projectId) return service;
-      const project = (await api.get<{ name: string }>(`/v1/projects/${projectId}`)).data
-        .name;
-      return `${service} / ${project}`;
-    },
-  });
-  if (source === "organization") return "";
-  if (query.isError) return shortId(id);
-  return query.data ?? null;
 }
 
 /** A project's name; its short id while loading or when it cannot be read. */
@@ -125,30 +102,6 @@ export function useProjectName(id: string): string {
       (await api.get<{ name: string }>(`/v1/projects/${id}`)).data.name,
   });
   return query.data ?? shortId(id);
-}
-
-/**
- * The person who asked. The API names them by id only, so the name comes from
- * the deciding group's member list; "you" for the reader, else a short id.
- */
-export function useRequesterName(
-  request: ChangeRequest,
-): { kind: "you" } | { kind: "name"; name: string } | { kind: "unknown"; id: string | null } {
-  const me = useAuthStore((s) => s.user?.id ?? null);
-  const userId = request.requested_by_user_id;
-  const groupId = request.group_id;
-  const members = useQuery({
-    queryKey: ["group-members", groupId],
-    enabled: groupId !== null && userId !== null && userId !== me,
-    retry: false,
-    staleTime: 60_000,
-    queryFn: () => getGroupMembers(groupId as string),
-  });
-  if (userId !== null && userId === me) return { kind: "you" };
-  const all = [...(members.data?.direct ?? []), ...(members.data?.inherited ?? [])];
-  const found = all.find((member) => member.user_id === userId);
-  if (found) return { kind: "name", name: found.full_name || found.email };
-  return { kind: "unknown", id: userId };
 }
 
 export type BaseRevisionState = "current" | "outdated" | "unknown";

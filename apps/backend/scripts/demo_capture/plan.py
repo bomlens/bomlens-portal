@@ -335,7 +335,7 @@ CAPTURES: tuple[Capture, ...] = (
     Capture("/v1/users/me/notification-prefs", both()),
     Capture("/v1/users/me/oauth-identities", both()),
     Capture("/v1/saved-searches", both()),
-    Capture("/v1/transition-approvals", both()),
+    Capture("/v1/transition-approvals", both(), queries=("page=1&page_size=25",)),
     # Dashboard.
     Capture("/v1/dashboard/summary", both()),
     Capture("/v1/dashboard/action-queue", both()),

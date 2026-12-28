@@ -223,6 +223,24 @@ approval are then refused (409 `change_requests_disabled`).
 A new installation has one super admin, who cannot approve their own request.
 See [a deployment with one administrator](../reference/change-requests-api.md#one-administrator).
 
+## Upgrading to 0.32.0: the approvals queue answers in pages {#approval-queue-pages}
+
+`GET /v1/transition-approvals` used to return every waiting request in one
+answer. It now returns the oldest 50, with `page` and `page_size` beside `items`,
+and `total` counts the whole queue instead of the rows returned.
+
+- A script that calls it without parameters and expects every row must read the
+  next pages while `page * page_size` is below `total`, or ask for up to 200
+  rows with `page_size`.
+- A script that decides requests while it reads must read the same page again
+  after deciding. A decided request leaves the queue and the ones behind it move
+  up, so going on to the next page skips some.
+- With fewer than 51 requests waiting, the rows are the ones you got before.
+- It is the only call whose answer without parameters changes. `GET
+  /v1/change-requests` answers in pages too, but it is first on by default in
+  0.32.0. If you had turned it on before, the same applies to it, and to the
+  `change_requests` list in the approvals queue, which holds the oldest 50.
+
 ## Upgrading to 0.32.0: one gate verdict on every screen {#one-gate-verdict}
 
 With `GATE_FIELD_REFLECTS_EXCEPTIONS` on, the project header, the Releases tab
