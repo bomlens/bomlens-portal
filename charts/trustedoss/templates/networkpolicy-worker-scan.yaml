@@ -66,7 +66,7 @@ spec:
         - port: {{ .Values.redis.service.port }}
           protocol: TCP
     {{- end }}
-    {{- if .Values.worker.build.enabled }}
+    {{- if include "trustedoss.build.enabled" . }}
     - to:
         - podSelector:
             matchLabels:

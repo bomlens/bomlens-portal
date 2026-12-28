@@ -2,7 +2,7 @@
 SPDX-License-Identifier: Apache-2.0
 Copyright 2026 BomLens Portal contributors
 */ -}}
-{{- if .Values.worker.build.enabled -}}
+{{- if include "trustedoss.build.enabled" . -}}
 apiVersion: v1
 kind: Service
 metadata:

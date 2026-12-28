@@ -8,7 +8,7 @@ Ingress: worker-scan, on the one port it listens on. Egress: DNS, the public
 internet on a short port list, and operator extras. No rule reaches the
 datastores or another workload.
 */ -}}
-{{- if .Values.worker.build.enabled -}}
+{{- if include "trustedoss.build.enabled" . -}}
 {{- $np := .Values.networkPolicy.workerBuild -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

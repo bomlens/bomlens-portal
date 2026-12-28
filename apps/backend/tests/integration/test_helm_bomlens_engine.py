@@ -67,7 +67,9 @@ def _merge(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _render(tmp_path: Path, *overrides: dict[str, Any]) -> list[dict[str, Any]]:
+def _render(
+    tmp_path: Path, *overrides: dict[str, Any], chart: Path = CHART_DIR
+) -> list[dict[str, Any]]:
     values: dict[str, Any] = _REQUIRED
     for override in overrides:
         values = _merge(values, override)
@@ -75,7 +77,7 @@ def _render(tmp_path: Path, *overrides: dict[str, Any]) -> list[dict[str, Any]]:
     path.write_text(yaml.safe_dump(values))
     assert HELM is not None
     done = subprocess.run(  # noqa: S603 - fixed argv, test only
-        [HELM, "template", "t", str(CHART_DIR), "-f", str(path)],
+        [HELM, "template", "t", str(chart), "-f", str(path)],
         capture_output=True,
         text=True,
         check=False,

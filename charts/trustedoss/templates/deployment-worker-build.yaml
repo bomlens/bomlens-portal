@@ -9,7 +9,7 @@ chart-wide env.extraEnv / env.extraVolumes, no shared volume, no ServiceAccount
 token. The server refuses to start when the container is not as below
 (integrations/build_worker/server.py).
 */ -}}
-{{- if .Values.worker.build.enabled -}}
+{{- if include "trustedoss.build.enabled" . -}}
 {{- $w := .Values.worker.build -}}
 apiVersion: apps/v1
 kind: Deployment

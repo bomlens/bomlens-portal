@@ -192,20 +192,21 @@ networkPolicy.workerScan.extraEgress. See docs-site/docs/installation/helm.md
 {{- end }}
 
 {{- /*
-Settings that used to reach the build tools through worker-scan.
+Settings the build tools may need and worker-build does not have.
 */}}
-{{- $moved := list }}
-{{- range $name := list "MVN_ARGS" "NPM_CONFIG_USERCONFIG" "PIP_CONFIG_FILE" }}
-{{- if hasKey ($.Values.worker.scan.extraEnv | default dict) $name }}{{- $moved = append $moved (printf "worker.scan.extraEnv.%s" $name) }}{{- end }}
-{{- end }}
-{{- if and .Values.networkPolicy.workerScan.extraEgress (not .Values.networkPolicy.workerBuild.extraEgress) }}{{- $moved = append $moved "networkPolicy.workerScan.extraEgress" }}{{- end }}
-{{- if and .Values.worker.build.enabled $moved }}
+{{- if include "trustedoss.build.enabled" . }}
+{{- with include "trustedoss.build.notGiven" . }}
 
-WARNING: the build tools of source scans run in worker-build, which does not
-get {{ join ", " $moved }}.
-Set worker.build.extraEnv, extraVolumes and extraVolumeMounts for a private
-package registry, and networkPolicy.workerBuild.extraEgress to reach it.
+WARNING: the build tools of source scans run in worker-build, which is given
+only what worker.build sets. These are set elsewhere:
+  {{ . }}
+If builds need them, repeat them under worker.build: extraEnv for a proxy, a
+certificate, GOPROXY or a package registry, extraVolumes and extraVolumeMounts
+for the files they name (.netrc, settings.xml, a certificate), and
+networkPolicy.workerBuild.extraEgress for an address inside your network. Do not
+copy a credential of the portal: a scanned project's build can read them.
 See docs-site/docs/installation/helm.md "Build worker".
+{{- end }}
 {{- end }}
 
 {{- /*

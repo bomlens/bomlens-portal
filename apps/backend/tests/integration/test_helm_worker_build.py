@@ -5,6 +5,7 @@ scanned projects' builds is given, and what it can reach."""
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from integrations.build_worker import protocol, server
 from tests.integration.test_helm_bomlens_engine import (
     _ENGINE,
     _INPROCESS,
+    CHART_DIR,
     HELM,
     _env,
     _named,
@@ -153,6 +155,68 @@ def test_values_that_cannot_work_are_refused_with_the_reason(
 ) -> None:
     with pytest.raises(RuntimeError, match=said):
         _render(tmp_path, _INPROCESS, values)
+
+
+def test_values_kept_from_a_chart_without_it_are_refused_with_the_way_on(
+    tmp_path: Path,
+) -> None:
+    """What ``helm upgrade --reuse-values`` hands this chart from an older one."""
+    kept = {
+        "worker": {"build": None},
+        "networkPolicy": {"enabled": True, "workerBuild": None},
+    }
+    for engine in (_INPROCESS, _ENGINE):
+        with pytest.raises(RuntimeError, match="--reset-then-reuse-values"):
+            _render(tmp_path, engine, kept)
+
+
+def _not_given(tmp_path: Path, *values: dict[str, Any]) -> str:
+    """The list NOTES.txt prints, which ``helm template`` leaves out."""
+    chart = tmp_path / "chart"
+    shutil.copytree(CHART_DIR, chart, dirs_exist_ok=True)
+    (chart / "templates" / "asked.yaml").write_text(
+        "kind: Asked\nmetadata: {name: asked}\n"
+        'list: {{ include "trustedoss.build.notGiven" . | quote }}\n'
+    )
+    docs = _render(tmp_path, _INPROCESS, _POLICY, *values, chart=chart)
+    return str(_named(docs, "Asked", "asked")["list"])
+
+
+def test_the_notes_name_what_builds_do_not_get_and_no_value(tmp_path: Path) -> None:
+    given = {
+        "env": {
+            "extraEnv": {
+                "HTTPS_PROXY": "http://user:hunter2@proxy.example.com",
+                "SSL_CERT_FILE": "/etc/ssl/corp-ca.pem",
+                "DISK_HARD_LIMIT_PCT": "98",
+            },
+            "extraEnvFrom": [{"secretRef": {"name": "operator-secret"}}],
+            "extraVolumes": [{"name": "corp-ca", "secret": {"secretName": "hunter2"}}],
+        },
+        "worker": {
+            "scan": {
+                "extraEnv": {"GOPROXY": "https://hunter2.example.com"},
+                "extraVolumes": [{"name": "netrc", "secret": {"secretName": "hunter2"}}],
+            }
+        },
+        "networkPolicy": {"workerScan": {"extraEgress": [{"to": []}]}},
+    }
+    assert _not_given(tmp_path, given).split(", ") == [
+        "env.extraEnv.HTTPS_PROXY",
+        "env.extraEnv.SSL_CERT_FILE",
+        "worker.scan.extraEnv.GOPROXY",
+        "env.extraEnvFrom",
+        "env.extraVolumes (corp-ca)",
+        "worker.scan.extraVolumes (netrc)",
+        "networkPolicy.workerScan.extraEgress",
+    ]
+    repeated = {
+        "env": {"extraEnv": {"HTTPS_PROXY": "x"}, "extraVolumes": [{"name": "ca"}]},
+        "worker": {"build": {"extraEnv": {"HTTPS_PROXY": "y"}, "extraVolumes": [{"name": "ca"}]}},
+    }
+    assert _not_given(tmp_path, repeated) == ""
+    notes = (CHART_DIR / "templates" / "NOTES.txt").read_text(encoding="utf-8")
+    assert notes.count('include "trustedoss.build.notGiven" .') == 1
 
 
 def test_the_engine_can_run_without_it(tmp_path: Path) -> None:
