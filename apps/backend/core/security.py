@@ -594,6 +594,14 @@ class CurrentUser:
     # inherits it here. False for every JWT principal: a person's session is
     # not narrowed by this.
     api_key_read_only: bool = False
+    # Set ONLY on the principal of a team- or project-scoped API key whose
+    # issuer is a super admin: the role the key holds, by group. Such a key
+    # acts inside its scope and nowhere else, so the principal is not a super
+    # admin, and the issuer's membership rows do not say what it may do: a role
+    # lookup that reads the database takes this mapping instead of them
+    # (``services.security_check_access.effective_project_role``). ``None``
+    # everywhere else, where the membership rows are the answer.
+    api_key_roles: dict[uuid.UUID, str] | None = None
     # When this user's password last changed, carried so the permission cache
     # can be judged without re-reading the row. The cache is keyed by user id,
     # not by token, so a cached principal warmed by ANY token would otherwise
@@ -710,7 +718,11 @@ def _remember_principal(principal: CurrentUser, ttl: int) -> None:
     # their session a read-only flag. Only the JWT path reaches this function
     # today; the refusal is here so that stays true without depending on who
     # calls it.
-    if principal.api_key_project_id is not None or principal.api_key_read_only:
+    if (
+        principal.api_key_project_id is not None
+        or principal.api_key_read_only
+        or principal.api_key_roles is not None
+    ):
         return
     if (
         principal.id not in _principal_cache

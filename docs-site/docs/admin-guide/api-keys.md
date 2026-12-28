@@ -51,9 +51,11 @@ A service account is a non-person identity that owns keys, so a pipeline keeps w
 
 Each key carries a single **resource scope** that determines the authorization boundary:
 
-- **`org`** — acts org-wide; can call any endpoint the issuing user could.
-- **`team`**: acts on behalf of a specific team. With the permission cascade on (the default; see [Nested groups](./users-and-teams.md#nested-groups)), this also reaches every subgroup nested under that team, the same reach a direct membership there would have. Calls outside that reach fail with 403.
-- **`project`** — bound to a specific project; calls outside that project fail with 403.
+- **`org`**: acts org-wide, wherever the issuing user may.
+- **`team`**: acts on behalf of a specific team. With the permission cascade on (the default; see [Nested groups](./users-and-teams.md#nested-groups)), this also reaches every subgroup nested under that team, the same reach a direct membership there would have. Calls outside that reach are refused.
+- **`project`**: bound to a specific project. Calls outside that project are refused.
+
+The refusal is `403` when triggering a scan, uploading an SBOM or reading a scan, and `404`, the same answer as for a project that does not exist, on the other [endpoints that accept a key](../reference/api-overview.md#api-key-endpoints).
 
 Who can issue each scope:
 
@@ -63,7 +65,11 @@ Who can issue each scope:
 | `team`   | super-admin, team-admin |
 | `project`| super-admin, team-admin, developer (within their team's projects) |
 
-The key inherits the role of the issuing user at request time, narrowed by its own **permission breadth** (below); there is no finer-grained "effective role" or per-action allow-list in this release. Permission checks fall through to the same RBAC code path as a JWT-authenticated request.
+The key inherits the role of the issuing user at request time, narrowed by its own **permission breadth** (below).
+
+A `team` or `project` key issued by a super-admin does not carry super-admin rights. Inside its scope, the team and its subgroups or the one project, a read-write key acts as a Team Admin and a read-only key as a viewer, whether or not the super-admin is a member of that team. Outside its scope it can do nothing. For a pipeline that works across teams, issue one key per team or project, or an `org` key.
+
+There is no finer-grained "effective role" or per-action allow-list in this release. Permission checks fall through to the same RBAC code path as a JWT-authenticated request.
 
 ### Permission breadth
 
@@ -195,8 +201,9 @@ The two most common causes:
   - **401** = credential problem (no header, malformed Bearer, unknown
     prefix, signature mismatch, revoked, expired), or an endpoint that
     does not accept API keys.
-  - **403** = credential is valid but the key's scope does not cover the
-    resource (e.g. `team`-scope key hitting an `org`-only endpoint).
+  - **403** = credential is valid, but the key is read-only, its scope does
+    not cover the resource, or its issuer's role is too low. Some endpoints
+    answer **404** for a resource outside the scope.
 
 ### "Key prefix exists but secret does not match"
 
@@ -222,7 +229,7 @@ Confirm:
 
 The following capabilities are referenced in early docs but are **not** shipped in this release:
 
-- Per-key role override (`effective_role`) and a granular `allowed_actions` taxonomy (`scan:trigger`, `scan:read`, `report:download`, `webhook:receive`, `*`). Today the key inherits the issuing user's role and the full RBAC surface.
+- Per-key role override (`effective_role`) and a granular `allowed_actions` taxonomy (`scan:trigger`, `scan:read`, `report:download`, `webhook:receive`, `*`). Today the role follows the issuing user, as described under [Scope model](#scope-model).
 - A free-form expiry value in the **Create API key** form. The form offers Never plus the 30 / 90 / 180 / 365-day presets; any other TTL inside the API's 1 to 1825 day range has to be issued through `expires_in_days` directly.
 - Per-request `api_key.use` audit event with `actor_kind = api_key`. Today key lifecycle (the ORM-listener insert and the explicit `api_key.revoked` action) is audited but per-request use is captured only in structured logs.
 - `last_used_ip` column in the listing.

@@ -174,6 +174,27 @@ def has_malformed_scope(api_key: APIKey) -> bool:
     )
 
 
+def _scoped_super_admin_role(api_key: APIKey) -> str:
+    """The role a team- or project-scoped key of a super_admin holds.
+
+    The highest role a group has, for a read-write key: what the issuer may do
+    in the group, without what a super_admin may do outside it. A read-only key
+    reads, so it holds the role that reads.
+    """
+    return "group_admin" if api_key.permission_breadth == "read_write" else "viewer"
+
+
+async def _super_admin_issuer_reaches(
+    session: AsyncSession, user: User, group_id: uuid.UUID
+) -> bool:
+    """Whether the super_admin issuer's own authority covers the group (on the
+    public demo it covers the demo organisation only)."""
+    from core.authz import super_admin_reaches
+
+    issuer = CurrentUser(id=user.id, email=user.email, role="super_admin", is_superuser=True)
+    return await super_admin_reaches(session, issuer, group_id)
+
+
 async def synthesize_api_key_principal(
     session: AsyncSession,
     api_key: APIKey,
@@ -198,7 +219,10 @@ async def synthesize_api_key_principal(
       - inherits the issuer's role and team_roles (the key cannot ESCALATE
         privilege beyond what its issuer holds — if the issuer was demoted
         the key's effective permissions fall with them at the next request),
-      - does NOT have ``is_superuser`` set unless the issuer is a super_admin.
+      - has ``is_superuser`` set only for an ORG-scoped key of a super_admin.
+        A team- or project-scoped key of a super_admin holds a role in its own
+        group instead (:func:`_scoped_super_admin_role`), so every check that
+        asks for a membership answers it, and none of them bypasses for it.
     """
     if api_key.created_by_user_id is None:
         # Issuer was deleted (FK is ON DELETE SET NULL). The key is orphaned;
@@ -239,9 +263,9 @@ async def synthesize_api_key_principal(
     # Narrow the principal to the key's SCOPE so a project/team-scoped key is an
     # authorization boundary, not a cosmetic label (security review, medium severity): a
     # project-scoped key must not reach the issuer's OTHER teams. An org-scoped
-    # key keeps the full membership set. A super_admin issuer bypasses team
-    # checks downstream via is_superuser regardless, so narrowing is a no-op for
-    # them — but we still scope team_roles so the role gate reflects the key.
+    # key keeps the full membership set, and a super_admin issuer's bypass. A
+    # scoped key of a super_admin gets no bypass: it holds a role in the scope's
+    # own group, which the group rules extend to subgroups as for a member.
     if api_key.scope == "project" and api_key.project_id is not None:
         scoped_team = await _team_id_for_project(session, api_key.project_id)
         allowed = {scoped_team} if scoped_team is not None else set()
@@ -255,12 +279,25 @@ async def synthesize_api_key_principal(
         for team_id, role in membership_role_by_team.items()
         if team_id in allowed
     }
+    is_superuser = bool(user.is_superuser)
+    api_key_roles: dict[uuid.UUID, str] | None = None
+    if is_superuser and api_key.scope != "org":
+        is_superuser = False
+        granted = _scoped_super_admin_role(api_key)
+        reached = [
+            group_id
+            for group_id in allowed
+            if await _super_admin_issuer_reaches(session, user, group_id)
+        ]
+        if reached:
+            team_roles = dict.fromkeys(reached, granted)
+            api_key_roles = dict(team_roles)
     team_ids = list(team_roles)
 
     # Role is the issuer's highest role WITHIN the key's scope (not the global
     # max across all their teams), mirroring the per-team philosophy of
-    # _can_admin_team. super_admin issuers stay super_admin.
-    role = highest_role(list(team_roles.values()), is_superuser=bool(user.is_superuser))
+    # _can_admin_team. Only an org-scoped key of a super_admin is super_admin.
+    role = highest_role(list(team_roles.values()), is_superuser=is_superuser)
 
     principal = CurrentUser(
         id=user.id,
@@ -269,7 +306,8 @@ async def synthesize_api_key_principal(
         team_ids=team_ids,
         team_roles=team_roles,
         is_active=bool(user.is_active),
-        is_superuser=bool(user.is_superuser),
+        is_superuser=is_superuser,
+        api_key_roles=api_key_roles,
         # M-2: carry the key's project boundary so project-touching gates can
         # enforce it — narrowing team_ids alone still let a project-scoped key
         # reach every OTHER project of the same team.
