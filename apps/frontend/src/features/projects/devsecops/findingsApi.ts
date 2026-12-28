@@ -386,8 +386,12 @@ function useWriteDone(projectId: string) {
     client,
     invalidateLists: () =>
       client.invalidateQueries({ queryKey: findingsKey(projectId, "list") }),
-    putDetail: (detail: SecurityFindingDetail) =>
-      client.setQueryData(findingsKey(projectId, "detail", detail.id), detail),
+    putDetail: (detail: SecurityFindingDetail) => {
+      const queryKey = findingsKey(projectId, "detail", detail.id);
+      // A read sent before the write must not answer over it.
+      void client.cancelQueries({ queryKey, exact: true });
+      client.setQueryData(queryKey, detail);
+    },
   };
 }
 
@@ -475,8 +479,14 @@ export function useRefreshFindingTicket(projectId: string) {
         )
       ).data,
     onSuccess: (result) => {
+      const queryKey = findingsKey(projectId, "detail", result.finding_id);
+      // A read sent before the check must not answer over its result. With no
+      // detail yet there is nothing to patch, and the first load goes on.
+      if (done.client.getQueryData(queryKey) !== undefined) {
+        void done.client.cancelQueries({ queryKey, exact: true });
+      }
       done.client.setQueryData<SecurityFindingDetail>(
-        findingsKey(projectId, "detail", result.finding_id),
+        queryKey,
         (previous) =>
           previous === undefined
             ? previous

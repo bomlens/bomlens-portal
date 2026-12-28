@@ -23,6 +23,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   `request_id` and `target_id` filters (the latter with `target_table`), with
   links between related rows in the audit drawer. The audit page reports an
   unknown `target_table` in its URL instead of showing every row.
+- A setting saved while its screen was still loading no longer shows the old
+  value afterwards. The saved value was right all along.
 
 ## [0.31.1] - 2026-12-28
 
