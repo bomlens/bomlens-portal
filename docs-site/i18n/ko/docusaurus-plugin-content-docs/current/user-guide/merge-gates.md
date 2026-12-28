@@ -14,8 +14,9 @@ sidebar_label: 병합 게이트와 판정
 [병합 게이트 운영](../admin-guide/merge-gate-operations.md)에 있습니다.
 
 :::note 설정으로 켭니다
-게이트별 정책, 판정, 커밋 상태는 기본적으로 꺼져 있습니다. 화면에서 켜는 것이 아니라
-서버 설정(환경 변수 또는 Helm 값)이며, 서버를 운영하는 사람이 켭니다. 빌드
+게이트별 결과, 판정, 커밋 상태는 기본적으로 꺼져 있습니다. 게이트별 정책과 변경 요청은
+0.32.0부터 기본으로 켜져 있습니다. 모두 화면이 아니라 서버 설정(환경 변수 또는 Helm
+값)이며, 서버를 운영하는 사람이 바꿉니다. 빌드
 게이트가 실패하면 실패하는 CI 잡은 이 기능이 없어도 그대로 동작합니다.
 
 | 기능 | 설정(Helm 값) | 꺼져 있을 때 화면 |
@@ -24,7 +25,7 @@ sidebar_label: 병합 게이트와 판정
 | 게이트별 결과 | `GATE_CHECKS_ENABLED`(`env.gateChecks`) | `gate-result`에 게이트별 `checks`가 없습니다 |
 | 판정 | `GATE_VERDICTS_ENABLED`(`env.gateVerdicts`) | **DevSecOps** 탭에 **판정** 보기가 없습니다 |
 | 커밋 상태 | `VCS_CONNECTIONS_ENABLED`(`env.vcsConnections`)와 판정 설정 | 판정은 저장되지만 커밋에 상태를 게시하지 않습니다 |
-| 변경 요청 | `CHANGE_REQUESTS_ENABLED`(`env.changeRequests`) | **승인** 화면에 **변경 요청** 탭이 없습니다. 조직이 정책 변경에 승인을 요구하면 승인이 필요한 변경은 거절되고, 요구하지 않으면(기본값) 바로 적용됩니다 |
+| 변경 요청 | `CHANGE_REQUESTS_ENABLED`(`env.changeRequests`) | **승인** 화면에 **변경 요청** 탭이 없습니다. 조직이 정책 변경에 승인을 요구하면 승인이 필요한 변경은 거절되고, 요구하지 않으면 바로 적용됩니다 |
 
 켜는 순서는 [병합 게이트 운영](../admin-guide/merge-gate-operations.md)에 있습니다.
 :::
@@ -85,8 +86,9 @@ sidebar_label: 병합 게이트와 판정
 조직이 승인을 요구하면(`policy_change_approval`이 `loosening_only`나 `all`), 더 많이
 통과시키는 변경은 바로 적용되지 않습니다. 변경 요청이 되어 **승인 > 변경 요청**에서
 다른 관리자가 승인해야 합니다.
-[변경 요청](approvals.md#change-requests)을 참고하세요. 이 릴리스의 기본값은
-`off`이며, 이때는 변경이 바로 적용됩니다.
+[변경 요청](approvals.md#change-requests)을 참고하세요. 0.32.0부터 만든 조직은
+`loosening_only`로 시작합니다. 그 전에 만든 조직은 원래 값을 유지하며, 대개 변경이 바로
+적용되는 `off`입니다.
 
 ## 게이트 판정 {#verdicts}
 

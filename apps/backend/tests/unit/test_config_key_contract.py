@@ -808,9 +808,14 @@ def test_a_setting_reaches_the_services_that_read_it() -> None:
 
 
 # Written `${KEY-default}` in docker-compose.yml: an empty value in .env is a
-# choice (no extra path, no state) and reaches the code. Everything else is
-# `${KEY:-default}`, where an empty value means the default.
-EMPTY_IS_A_CHOICE = {"DISK_GUARD_EXTRA_PATHS", "SECURITY_FINDING_STATES_ENABLED"}
+# choice (no extra path, no state, a switch left off) and reaches the code.
+# Everything else is `${KEY:-default}`, where an empty value means the default.
+EMPTY_IS_A_CHOICE = {
+    "CHANGE_REQUESTS_ENABLED",
+    "CHECK_POLICIES_WRITE_ENABLED",
+    "DISK_GUARD_EXTRA_PATHS",
+    "SECURITY_FINDING_STATES_ENABLED",
+}
 
 
 def test_an_empty_value_means_the_default_except_where_it_is_a_choice() -> None:

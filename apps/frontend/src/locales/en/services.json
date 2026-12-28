@@ -47,7 +47,7 @@
   "errors": {
     "already_linked": "This project is already linked.",
     "attribute_change_alone": "This exposure or environment change needs approval. Save it on its own, without changing other fields.",
-    "change_requests_disabled": "This change needs a second person's approval, and change requests are switched off on this deployment.",
+    "change_requests_disabled": "This change needs a second person's approval, and change requests are switched off on this deployment. Nothing changed. Ask the operator to turn on CHANGE_REQUESTS_ENABLED, then try again.",
     "failed": {
       "create": "Could not create the service.",
       "link": "Could not link the project.",

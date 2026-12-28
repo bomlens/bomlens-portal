@@ -9,7 +9,7 @@ sidebar_label: Postman 컬렉션
 
 다운로드: [`bomlens-portal.postman_collection.json`](/postman/bomlens-portal.postman_collection.json)
 
-Swagger UI, Redoc 레퍼런스와 같은 [OpenAPI 스펙](./api-overview.md)에서 생성하므로 기본 설치 스키마의 모든 경로가 여기에 들어 있습니다. 기본값이 꺼진 기능(서비스, 변경 요청, 검사 정책, 게이트 판정, 배포 기록, 코드 호스트 연결 등)의 엔드포인트는 스키마를 그 기능 없이 생성하므로 들어 있지 않습니다. 클라이언트 코드를 작성하기 전에 호출을 한번 시험해 보기 위한 것이지, 스펙 자체를 대신하지는 않습니다.
+Swagger UI, Redoc 레퍼런스와 같은 [OpenAPI 스펙](./api-overview.md)에서 생성하므로 기본 설치 스키마의 모든 경로가 여기에 들어 있습니다. 기본값이 꺼진 기능(서비스, 게이트 판정, 배포 기록, 코드 호스트 연결 등)의 엔드포인트는 스키마를 그 기능 없이 생성하므로 들어 있지 않습니다. 클라이언트 코드를 작성하기 전에 호출을 한번 시험해 보기 위한 것이지, 스펙 자체를 대신하지는 않습니다.
 
 :::note 대상 독자
 API를 손으로 직접 눌러 보며 탐색하는 엔지니어, 또는 실제 통합 코드를 작성하기 전에 Postman이나 Newman 기반 스모크 테스트를 만들려는 엔지니어.

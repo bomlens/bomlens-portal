@@ -161,6 +161,20 @@ export class ServicesHarness extends PortalPage {
     await expect(this.page.getByTestId("service-form-dialog")).toHaveCount(0);
   }
 
+  /** Lower the exposure where the organization asks for approval: the save
+   *  opens a change request and nothing changes. */
+  async editExposureHeld(exposure: "internal"): Promise<void> {
+    await this.page.getByTestId("service-edit").click();
+    await this.page.getByTestId("service-form-exposure").selectOption(exposure);
+    await this.page.getByTestId("service-form-submit").click();
+    await expect(this.page.getByTestId("service-form-requested")).toBeVisible();
+    await this.page.getByTestId("dialog-close").click();
+    await expect(this.page.getByTestId("service-form-dialog")).toHaveCount(0);
+    await expect(
+      this.page.locator('[data-testid="service-history-row"][data-lowered="true"]'),
+    ).toHaveCount(0);
+  }
+
   async expectLoweredHistory(): Promise<void> {
     await expect(
       this.page.locator('[data-testid="service-history-row"][data-lowered="true"]'),

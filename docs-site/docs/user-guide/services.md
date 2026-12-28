@@ -56,7 +56,7 @@ its current values until then. The edit dialog then shows an optional
 save, the dialog stays open with your values and says that a change request
 was opened. Decide the request under **Approvals > Change requests** (see
 [Change requests](approvals.md#change-requests)). Where the deployment has
-change requests turned off (`CHANGE_REQUESTS_ENABLED`, off by default), such a
+change requests turned off (`CHANGE_REQUESTS_ENABLED`, on by default since 0.32.0), such a
 change cannot be saved and the screen says why. Raising exposure or environment applies at once.
 Save a change that needs approval on its own, without renaming or moving the
 service in the same edit. Linking or unlinking a project in a way that lowers

@@ -1,7 +1,7 @@
 {
   "policies": {
-    "title": "License policies",
-    "subtitle": "Override how SPDX licenses map to allowed, conditional, and forbidden for your team or organization.",
+    "title": "Policies",
+    "subtitle": "How licenses are classified and what each gate blocks, for a team or the whole organization.",
     "empty": "No license policies yet",
     "no_name": "Unnamed policy",
     "toolbar": {
@@ -14,7 +14,7 @@
     },
     "builtin": {
       "heading": "Built-in rules in effect",
-      "description": "These apply to every team until a policy overrides them. Examples only; the full catalog is longer. Pick a team below to override them.",
+      "description": "These apply to every team until a policy overrides them. Examples only; the full catalog is longer. Pick a team above to override them.",
       "allowed_effect": "Passes",
       "allowed_examples": "MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Unlicense, CC0-1.0",
       "conditional_effect": "Needs legal review and approval",
@@ -218,7 +218,7 @@
     "view_requests": "View change requests",
     "refusal": {
       "already_open": "A change request on this policy is already waiting. Decide or withdraw it first.",
-      "change_requests_disabled": "This change needs a second person's approval, and change requests are switched off on this deployment.",
+      "change_requests_disabled": "This change needs a second person's approval, and change requests are switched off on this deployment. Nothing changed. Ask the operator to turn on CHANGE_REQUESTS_ENABLED, then try again.",
       "busy": "Another policy change is being saved. Try again in a moment.",
       "not_group_admin": "You do not administer every group this change reaches.",
       "not_super_admin": "Only a super admin changes the organization policy.",
