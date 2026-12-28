@@ -1624,6 +1624,9 @@ jobs:
       - name: Check the Postman collection is up to date
         run: node tools/postman/dump_postman_collection.mjs --check
 
+      - name: Run the Postman collection selftest
+        run: node tools/postman/selftest.mjs
+
       - name: Install docs deps
         working-directory: docs-site
         run: npm ci --no-audit --no-fund
