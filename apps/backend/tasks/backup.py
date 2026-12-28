@@ -82,17 +82,24 @@ import structlog
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import func, select
 
-from core.config import backup_subprocess_timeout_seconds, database_url
+from core.config import (
+    backup_subprocess_timeout_seconds,
+    database_url,
+    slsa_builder_version,
+)
 from core.database_url import DatabaseUrlError, connect_arguments
 from core.db import sync_session_scope
 from integrations.bomlens import registry_files
 from models import AuditLog
 from services.backup_service import (
     _REQUIRED_ARTIFACTS,
+    BackupManifestError,
     BackupNotFoundError,
     backups_root,
     get_backup_path,
+    newer_schema_of,
     prune_auto_backups,
+    release_for_manifest,
 )
 from services.security_check_files import (
     BACKUP_EXCLUDED_DIRECTORIES,
@@ -330,7 +337,7 @@ def _read_manifest(name: str) -> dict[str, Any]:
     try:
         with path.open("r", encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -392,8 +399,9 @@ def _alembic_head() -> str:
         log.warning("admin.backup.alembic_current_failed", error=str(exc))
         return ""
     # ``alembic current`` prints e.g. ``0013 (head)\n`` or empty for a fresh DB.
-    last = (result.stdout or "").strip().splitlines()[-1:] or [""]
-    return last[0].split()[0] if last[0] else ""
+    # More than one revision is not one schema: recorded as unknown, like backup.sh.
+    lines = (result.stdout or "").strip().splitlines()
+    return lines[0].split()[0] if len(lines) == 1 else ""
 
 
 def _pg_connection_env() -> dict[str, str]:
@@ -1175,6 +1183,7 @@ def _write_manifest(
         "name": name,
         "timestamp": _utc_stamp(),
         "alembic_head": _alembic_head() or "unknown",
+        "portal_version": release_for_manifest(slsa_builder_version()),
         "workspace_path": str(_workspace_host_path()),
         "has_workspace": bool(has_workspace),
         "has_security_checks": security_checks_sha256 is not None,
@@ -1395,6 +1404,17 @@ def _run_restore(
 
     _require_backup_artifacts(backup_path=backup_path, name=name, actor_uuid=actor_uuid)
 
+    try:
+        newer = newer_schema_of(backup_path)
+    except BackupManifestError as exc:
+        log.error("admin.backup.manifest_invalid", name=name, error=str(exc))
+        _emit_restore_failed(
+            actor_user_id=actor_uuid,
+            name=name,
+            diff={"error": "manifest_invalid"},
+        )
+        raise RestoreTaskError(str(exc)) from exc
+
     manifest_before = _read_manifest(name)
     revision_before = manifest_before.get("alembic_head")
 
@@ -1404,6 +1424,19 @@ def _run_restore(
         name=name,
         actor_uuid=actor_uuid,
     )
+
+    if newer is not None:
+        schema, release = newer
+        log.error("admin.backup.schema_newer", name=name, backup_schema=schema)
+        _emit_restore_failed(
+            actor_user_id=actor_uuid,
+            name=name,
+            diff={"error": "schema_newer", "backup_schema": schema, "backup_release": release},
+        )
+        raise RestoreTaskError(
+            f"the backup has database schema {schema} (release {release}), "
+            "which this portal does not know: restore it on that release or a newer one"
+        )
 
     # Judged before anything is replaced: a refusal after the database restore
     # would leave new rows beside old files.

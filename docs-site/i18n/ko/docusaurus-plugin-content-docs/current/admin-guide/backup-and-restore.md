@@ -36,13 +36,13 @@ backups/2026-05-09-030000/
 ├── postgres.sql.gz     # pg_dump --clean --if-exists | gzip
 ├── workspace.tar.gz    # 스캔 작업 공간(컨테이너의 /workspace)
 ├── security-checks.tar.gz  # 업로드한 보안 검사 결과의 정리본
-└── manifest.json       # 타임스탬프, alembic head, db 크기, workspace 경로
+└── manifest.json       # 타임스탬프, 릴리스, alembic head, db 크기, workspace 경로
 ```
 
 - **`postgres.sql.gz`** — `--clean --if-exists` 포함 전체 논리적 덤프. 재적용 시 객체를 drop+recreate한 후 데이터 재삽입.
 - **`workspace.tar.gz`** — compose가 `/workspace`에 마운트하는 것. `workspace` 이름 볼륨이며, override 파일로 [호스트 디렉터리를 가리키게](./disk-and-health.md#workspace-host-directory) 할 수 있습니다. `.git` 디렉터리는 넣지 않습니다. 실행 중인 스캔은 클론 토큰을 `.git/config`에 두기 때문입니다. 실행 중인 스캔에 있는 엔진용 Maven·Gradle 설정 파일의 복사본도 넣지 않습니다. `backup.sh`는 이것을 backend 컨테이너를 거쳐 읽으므로 backend가 실행 중이어야 합니다. backend가 멈춰 있으면 데이터베이스만 백업되고 매니페스트에 `has_workspace: false`가 기록됩니다. 아카이브 최상위에는 `workspace/` 디렉터리 하나가 있습니다. 스캔별 소스 클론(`<scan_id>/source/`), scancode 라이선스 탐지 출력(`<scan_id>/scancode/scancode.json`), cdxgen SBOM 캐시(`<scan_id>/cdxgen/`), 프로젝트별 최근 서명 스캔의 서명된 SBOM과 서명(`sbom-signatures/`)을 포함.
 - **`security-checks.tar.gz`**: [보안 검사 결과 업로드](./security-check-uploads.md)의 정리본입니다. 아직 처리하지 않은 업로드가 있는 `incoming/` 디렉터리는 비밀 값이 들어 있을 수 있어 담지 않습니다. UI와 일일 작업에서 시작한 백업은 `worker-security-check`가 실행합니다.
-- **`manifest.json`** — `timestamp`, `alembic_head`, `db_size`, `workspace_path`, `has_workspace`, `has_security_checks`와 파일별 SHA-256 체크섬. 복원 스크립트는 무엇이든 바꾸기 전에 파일을 체크섬과 대조하고, 복원 뒤에 `alembic_head`를 라이브 상태와 비교합니다.
+- **`manifest.json`** — `timestamp`, `portal_version`(백업을 만든 릴리스, 0.32.0부터 기록), `alembic_head`(데이터베이스 스키마), `db_size`, `workspace_path`, `has_workspace`, `has_security_checks`와 파일별 SHA-256 체크섬. 복원 스크립트는 무엇이든 바꾸기 전에 파일을 체크섬과 대조하며, [자기보다 새 스키마는 거절](#더-새-릴리스에서-만든-백업)하고, 복원 뒤에 `alembic_head`를 라이브 상태와 비교합니다.
 
 `backup.sh`는 덤프에 포털이 저장한 모든 자격 증명이 들어 있으므로 파일을 소유자만 읽을 수 있게 씁니다(파일 `0600`, 디렉터리 `0700`).
 
@@ -136,6 +136,8 @@ Backup complete
 프론트엔드는 입력된 확인과 함께 명시적으로 `X-Confirm-Restore: yes` 헤더를 폼에 실어 제출하며, 백엔드는 복원 태스크를 큐에 넣기 전에 **헤더와 `super_admin` 역할 모두**를 검증합니다. 누락 또는 불일치 헤더는 <strong>HTTP 412 (Precondition Failed)</strong>와 `type=urn:trustedoss:problem:restore_confirmation_required`, `title="Restore confirmation header missing"`를 가진 problem document로 응답합니다. 412는 RFC 9110 §15.5.13에 부합 — 요청 자체는 well-formed 이며 누락된 것은 파괴적 복원의 사전조건(precondition)입니다. 이중 게이트는 의도된 설계입니다 — 복원은 파괴적이고 되돌릴 수 없습니다.
 
 데이터베이스는 첫 오류에서 멈추는 한 트랜잭션으로 복원하고, 워크스페이스는 그것이 성공한 뒤에만 바꿉니다. 덤프가 손상됐거나 중간에 잘렸거나 SQL 오류가 나면 복원은 실패로 끝나고, 데이터베이스와 워크스페이스는 그대로 남습니다. 이유는 감사 로그(`backup.restore_failed`)에 있습니다.
+
+[더 새 릴리스에서 만든 백업](#더-새-릴리스에서-만든-백업)은 업로드할 때 거절하며 아무것도 복원하지 않습니다. 릴리스가 기록되지 않은 백업이면 대기 안내에 그 사실을 함께 알립니다.
 
 [데이터베이스 역할을 나눈](./hardening.md) 설치는 이 화면에서 복원할 수 없습니다. 포털이 테이블을 소유하지 않은 역할로 실행되므로, 아무것도 바꾸기 전에 복원을 거절하고 써야 할 스크립트를 알려 줍니다. 소유자로 접속하는 [`scripts/restore.sh`](#백업에서-복원)로 복원하십시오. 이 화면이나 매일 도는 작업이 만든 파일에는 권한 부여가 없으므로, 스크립트가 복원 전에 데이터베이스에 있던 실행 역할의 권한을 복원 뒤에 다시 줍니다. 복원과 같은 트랜잭션에서 하므로 중간에 끊겨도 다시 실행할 수 있습니다. 그런 권한이 없는 데이터베이스에는 다시 줄 것이 없어서 스크립트가 아무것도 바꾸지 않고 멈춥니다. 이때는 `IMAGE_TAG`를 백업을 만든 릴리스로 바꾸고, [롤백](../installation/upgrade.md#롤백)처럼 스키마를 비운 뒤 `scripts/upgrade.sh`를 실행하고 나서 복원하십시오.
 
@@ -287,6 +289,8 @@ Continue? [y/N]
 1. 모든 파일을 `manifest.json`의 체크섬과 대조하고, 각 아카이브를 끝까지 읽을 수 있는지 확인합니다. 체크섬이 다르거나, 매니페스트에 없는 파일이 있거나, 매니페스트가 기록한 파일이 없거나, 아카이브가 손상됐으면 아무것도 멈추기 전에 여기서 복원을 멈춥니다. 작업 공간 아카이브에 작업 공간 밖으로 풀리는 항목이 있어도 멈춥니다. 절대 경로나 `..` 경로, 하드 링크, 작업 공간 밖을 가리키는 심볼릭 링크, 둘 이상의 최상위 디렉터리가 여기에 해당합니다. 데이터베이스 덤프가 pg_dump가 덤프를 마칠 때 쓰는 줄(`-- PostgreSQL database dump complete`)로 끝나지 않으면, 도중에 끊긴 덤프가 일부만 복원되지 않도록 체크섬 유무와 관계없이 멈춥니다. 매니페스트에 체크섬이 없는 백업(이전 릴리스가 만든 백업)도 복원하며, 체크섬 확인을 건너뛰었다고 알립니다.
 
    체크섬은 손상을 찾을 뿐 변조를 막지 못합니다. 백업 디렉터리에 쓸 수 있는 사람은 `manifest.json`도 고쳐 쓸 수 있습니다. 백업 디렉터리의 쓰기 권한이 신뢰 경계이므로, 복원해도 되는 사람에게만 주십시오. `/admin/backup`에 올리는 아카이브도 같습니다. 복원은 그 안의 덤프를 `psql`로 실행하므로, 믿을 수 있는 백업만 올리십시오.
+
+   그다음 `alembic_head`를 `IMAGE_TAG`의 backend 이미지가 아는 스키마 버전과 비교하고, [더 새 것](#더-새-릴리스에서-만든-백업)이면 여기서 멈춥니다. 스키마 버전이 기록되지 않은 백업은 비교 없이 복원하며 그 사실을 알립니다. 릴리스가 기록되지 않은 백업도 알려 줍니다.
 2. `backend`, `frontend`, `worker-scan`, `worker-default`, `worker-security-check`, `beat`(와 `worker-engine`) 중지. Postgres + Redis 유지. 멈추지 못하면 복원을 여기서 끝내고 데이터베이스는 그대로 둡니다.
 3. `postgres.sql.gz`를 라이브 데이터베이스로 복원합니다. 복원은 하나의 트랜잭션으로 실행되고 첫 오류에서 멈춥니다(`pg_dump --clean`이 객체 drop 선행). 0.31.1부터는 덤프를 모두 적용한 뒤에만 커밋하므로, 그 전에 중단된 복원도 롤백됩니다. 문장 하나라도 실패하면 복원 전체가 롤백됩니다. 데이터베이스는 그대로 남고, 스크립트는 0이 아닌 값으로 끝나며, 애플리케이션 컨테이너는 `docker-compose up -d`를 실행할 때까지 멈춰 있습니다.
 4. `workspace.tar.gz`를 일회용 backend 컨테이너로 작업 공간 볼륨에 복원합니다. 먼저 같은 볼륨의 임시 디렉터리에 풀고 setuid·setgid 비트를 지운 뒤에 기존 파일을 바꿉니다. 풀기에 실패하면 작업 공간은 그대로 남고, 스크립트는 데이터베이스는 복원됐지만 작업 공간은 복원되지 않았다고 알립니다. 이때는 복원을 다시 실행하세요. 이어서 `security-checks.tar.gz`를 보안 검사 볼륨으로 복원합니다. 최상위 디렉터리 이름이 그 설치의 `WORKSPACE_HOST_PATH`를 따르는 이전 릴리스의 백업도 같은 방식으로 복원됩니다. 백업 시점에 처리를 기다리던 업로드는 원본이 없으므로 해당 실행은 실패로 끝나고 CI 작업이 다시 업로드해야 합니다. 이 파일이 없는 백업을 복원하면 볼륨은 그대로 둡니다.
@@ -312,12 +316,22 @@ Restore complete
 작업 공간의 파일은 데이터베이스의 행에 딸려 있습니다. 기존 작업 공간을 비어 있거나 더 오래된 데이터베이스에 연결해 포털을 시작하면, 6시간마다 도는 정리 작업이 데이터베이스에 스캔이 없는 업로드 SBOM(`sbom-ingest/`)을 남은 파일로 보고 24시간이 지난 것을 지웁니다. 대개 첫 실행에서 지워집니다. 데이터베이스에 없는 프로젝트의 보존된 스캔 소스도 지워집니다. 데이터베이스를 먼저 복원하거나, 워커를 시작하기 전에 작업 공간을 복사해 두십시오.
 :::
 
+### 더 새 릴리스에서 만든 백업
+
+실행 중인 릴리스가 모르는 데이터베이스 스키마를 가진 백업은 더 새 릴리스에서 만든 것입니다. 그대로 복원하면 그 테이블을 쓰지도 마이그레이션하지도 못하는 코드 아래에 놓이므로, `restore.sh`와 `/admin/backup`은 아무것도 바꾸기 전에 멈추고 백업의 스키마와 릴리스를 알려 줍니다.
+
+```text
+✗ this backup has database schema 0150 (release 0.34.0), which this portal does not know: its newest is 0145. Nothing was restored. Set IMAGE_TAG in .env to the release that made the backup, or a newer one, and run the restore again.
+```
+
+릴리스가 더 새것이어도 스키마가 바뀌지 않았으면 거절하지 않습니다.
+
 ## 재해 복구 런북
 
 호스트 전체가 손실되면:
 
 1. **동일 OS·커널·Docker 버전의 대체 호스트 프로비저닝**.
-2. 백업을 만든 릴리스로 **포털 설치**(더 새 릴리스는 안 됩니다). 백업에는 릴리스가 기록되지 않으므로 잃어버린 호스트의 `IMAGE_TAG`를 다른 비밀 값과 함께 보관해 두십시오. 새 릴리스는 새 스키마를 먼저 만들고, 덤프는 새 표가 참조하는 표를 지우지 못하므로 복원이 실패해 되돌려집니다. 업그레이드는 복원한 뒤에 합니다(6단계). 가능하면 동일 공개 URL을 쓰십시오(DNS를 다시 가리키게 합니다).
+2. 백업을 만든 릴리스로 **포털 설치**(더 새 릴리스는 안 됩니다). 0.32.0부터 만든 백업은 `manifest.json`의 `portal_version`에 릴리스를 기록합니다. 그보다 오래된 백업이라면 잃어버린 호스트의 `IMAGE_TAG`를 다른 비밀 값과 함께 보관해 두십시오. 새 릴리스는 새 스키마를 먼저 만들고, 덤프는 새 표가 참조하는 표를 지우지 못하므로 복원이 실패해 되돌려집니다. 업그레이드는 복원한 뒤에 합니다(6단계). 가능하면 동일 공개 URL을 쓰십시오(DNS를 다시 가리키게 합니다).
 
    ```bash
    git clone https://github.com/bomlens/bomlens-portal.git
@@ -325,7 +339,7 @@ Restore complete
    git checkout "v<release>" && bash scripts/install.sh
    ```
 
-   잃어버린 호스트의 릴리스를 모르면 백업의 `manifest.json`에서 `alembic_head`를 확인하고,
+   잃어버린 호스트의 릴리스를 모르고 `manifest.json`에 `portal_version`도 없으면, 백업의 `manifest.json`에서 `alembic_head`를 확인하고,
    클론에서 `git checkout` 전에 다음을 실행하십시오. 그 스키마를 쓰는 릴리스가 출력되며, 그중
    가장 새것을 씁니다. 백업보다 오래된 클론이라면 먼저 `git fetch --tags`를 실행하십시오.
 

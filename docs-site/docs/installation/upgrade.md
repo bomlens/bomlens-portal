@@ -109,6 +109,8 @@ Set `IMAGE_TAG` back before `restore.sh` runs, as below. `restore.sh` starts the
 
 Run the restore with the `restore.sh` of the release you are leaving, before `git checkout v<previous-version>`. A `restore.sh` from before this change puts the workspace archive on the host's `WORKSPACE_HOST_PATH`, not in the workspace volume the containers use, and it does not check the backup before replacing the database. The checkout comes after, and the stack is created again from the previous release's compose files.
 
+Before you empty the schema, check `alembic_head` in the `manifest.json` of the backup you chose. Do not use a backup made after the upgrade: it has the newer schema, and `restore.sh` refuses it with the previous release's images when the database is already empty.
+
 <!-- docs-uat: id=upgrade-rollback-restore kind=shell ctx=host tier=manual waiver=destructive-restore-on-a-production-stack -->
 ```bash
 # The newest backup. If a scheduled backup ran after the upgrade, set the path
@@ -135,7 +137,7 @@ The schema has to be emptied first. A dump restored over a newer schema cannot d
 
 `scripts/restore.sh` will:
 
-1. Check the backup's files against the checksums in `manifest.json`, before anything is stopped.
+1. Check the backup's files against the checksums in `manifest.json`, and [refuse a schema newer than the release in `IMAGE_TAG`](../admin-guide/backup-and-restore.md#backup-from-a-newer-release), before anything is stopped.
 2. Confirm the destructive action interactively (type **y**).
 3. Stop and remove the application containers. PostgreSQL and Redis stay up so the dump can stream straight in.
 4. Restore the PostgreSQL dump (`postgres.sql.gz`) in one transaction. If a statement fails, nothing is kept and the script exits non-zero.

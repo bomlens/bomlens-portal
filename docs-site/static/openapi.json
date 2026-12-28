@@ -2708,6 +2708,30 @@
       "BackupRestoreResponse": {
         "description": "Response of ``POST /v1/admin/backup/restore`` — Celery enqueue receipt.",
         "properties": {
+          "backup_release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Portal release that made the backup. Null for a backup that does not record it.",
+            "title": "Backup Release"
+          },
+          "backup_schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Database schema revision the uploaded backup records. Null when it records none, so it was not compared with this portal's.",
+            "title": "Backup Schema"
+          },
           "message": {
             "title": "Message",
             "type": "string"

@@ -109,6 +109,8 @@ backend가 healthy 상태가 되지 않아도 끝내기 전에 같은 절차를 
 
 복원은 `git checkout v<previous-version>`보다 먼저, 지금 떠나는 릴리스의 `restore.sh`로 실행합니다. 이 변경 이전의 `restore.sh`는 작업 공간 아카이브를 컨테이너가 쓰는 작업 공간 볼륨이 아니라 호스트의 `WORKSPACE_HOST_PATH`에 풀고, 데이터베이스를 바꾸기 전에 백업을 확인하지도 않습니다. 체크아웃은 그다음에 하고, 이전 릴리스의 compose 파일로 스택을 다시 만듭니다.
 
+스키마를 비우기 전에, 고른 백업의 `manifest.json`에서 `alembic_head`를 확인하십시오. 업그레이드한 뒤에 만든 백업은 쓰면 안 됩니다. 새 스키마가 들어 있어 이전 릴리스 이미지로는 `restore.sh`가 거절하며, 그때는 이미 데이터베이스를 비운 뒤입니다.
+
 <!-- docs-uat: id=upgrade-rollback-restore kind=shell ctx=host tier=manual waiver=destructive-restore-on-a-production-stack -->
 ```bash
 # 가장 최근 백업. 업그레이드 뒤에 예약 백업이 돌았다면
@@ -135,7 +137,7 @@ docker-compose up -d
 
 `scripts/restore.sh` 동작:
 
-1. 아무것도 멈추기 전에 백업 파일을 `manifest.json`의 체크섬과 대조합니다.
+1. 아무것도 멈추기 전에 백업 파일을 `manifest.json`의 체크섬과 대조하고, [`IMAGE_TAG`의 릴리스보다 새 스키마이면 거절](../admin-guide/backup-and-restore.md#더-새-릴리스에서-만든-백업)합니다.
 2. 파괴적 작업을 대화형으로 확인합니다(**y** 입력).
 3. 애플리케이션 컨테이너를 중지하고 삭제합니다. 덤프를 바로 넣을 수 있도록 PostgreSQL과 Redis는 유지합니다.
 4. PostgreSQL 덤프(`postgres.sql.gz`)를 하나의 트랜잭션으로 복원합니다. 문장 하나라도 실패하면 아무것도 남기지 않고 0이 아닌 값으로 끝납니다.

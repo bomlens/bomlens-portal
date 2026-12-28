@@ -294,3 +294,71 @@ def test_prune_auto_backups_with_custom_window(temp_backups_root: Path) -> None:
     # 1-day window catches the 2-day-old entry.
     pruned = prune_auto_backups(now=now, days=1)
     assert pruned == ["auto-20260507T000000Z"]
+
+
+@pytest.mark.parametrize(
+    ("manifest", "expected"),
+    [
+        ({"alembic_head": "0001", "portal_version": "0.1.0"}, None),
+        ({"alembic_head": "unknown"}, None),
+        ({}, None),
+        ({"alembic_head": "9999", "portal_version": "99.0.0"}, ("9999", "99.0.0")),
+        ({"alembic_head": "9999"}, ("9999", "unknown")),
+    ],
+)
+def test_newer_schema_of(
+    tmp_path: Path, manifest: dict[str, str], expected: tuple[str, str] | None
+) -> None:
+    from services.backup_service import newer_schema_of
+
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    assert newer_schema_of(tmp_path) == expected
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (b'{"alembic_head": "0001", "portal_version": "0.31.1 (custom)"}', ("0001", None)),
+        (b'{"alembic_head": "0001", "portal_version": "release/0.31"}', ("0001", None)),
+        (json.dumps({"portal_version": "9" * 70}).encode(), (None, None)),
+        (b'{"portal_version": 1}', (None, None)),
+        (b'{"portal_version": "1.2.3+a_b-c"}', (None, "1.2.3+a_b-c")),
+    ],
+)
+def test_recorded_versions_reads_a_bad_release_as_not_recorded(
+    tmp_path: Path, content: bytes, expected: tuple[str | None, str | None]
+) -> None:
+    from services.backup_service import recorded_versions
+
+    (tmp_path / "manifest.json").write_bytes(content)
+    assert recorded_versions(tmp_path) == expected
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"{",
+        b"[]",
+        b'{"alembic_head": "0145", "x": "\xff"}',
+        b'{"alembic_head": 9999}',
+        b'{"alembic_head": "01 45"}',
+        b'{"alembic_head": "0145\\n"}',
+        json.dumps({"alembic_head": "9" * 70}).encode(),
+        b"[" * 100_000,
+    ],
+)
+def test_recorded_versions_refuses_a_manifest_it_cannot_trust(
+    tmp_path: Path, content: bytes
+) -> None:
+    from services.backup_service import BackupManifestError, recorded_versions
+
+    (tmp_path / "manifest.json").write_bytes(content)
+    with pytest.raises(BackupManifestError):
+        recorded_versions(tmp_path)
+
+
+def test_a_writer_records_only_the_characters_of_a_release() -> None:
+    from services.backup_service import release_for_manifest
+
+    assert release_for_manifest("0.31.1 (custom)") == "0.31.1custom"
+    assert release_for_manifest(" /()") == "unknown"

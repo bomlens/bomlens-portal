@@ -31,7 +31,14 @@ SHELL_BACKUP = REPO_ROOT / "scripts" / "backup.sh"
 #: Each producer may add its own extras (the task records ``name``, the script
 #: records ``db_size``); neither may drop one of these.
 REQUIRED_KEYS = frozenset(
-    {"timestamp", "alembic_head", "workspace_path", "has_workspace", "checksums"}
+    {
+        "timestamp",
+        "alembic_head",
+        "portal_version",
+        "workspace_path",
+        "has_workspace",
+        "checksums",
+    }
 )
 
 
@@ -63,6 +70,7 @@ def _shell_manifest(*, has_workspace: bool, has_security_checks: bool) -> dict[s
         'stamp="20260904T000000Z"\n'
         'alembic_head="abc1234"\n'
         'db_size="1 MB"\n'
+        'portal_version="1.2.3"\n'
         'WORKSPACE_HOST_PATH="/opt/trustedoss/workspace"\n'
         f'has_workspace={"true" if has_workspace else "false"}\n'
         f'has_security_checks={"true" if has_security_checks else "false"}\n'

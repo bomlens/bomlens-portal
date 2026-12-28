@@ -33,6 +33,7 @@ const EXTENSION_KEY_MAP: Array<[string, string]> = [
   // read as a slug collision to the admin.
   ["cycle_detected", "admin.errors.cycle_detected"],
   ["cross_organization_move", "admin.errors.cross_organization_move"],
+  ["backup_schema_newer", "admin.errors.backup_schema_newer"],
 ];
 
 /** ``reason`` tokens, checked before the 409 fallback like the flags above. */

@@ -4255,7 +4255,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"task_id\": \"string\",\n  \"message\": \"string\"\n}",
+              "body": "{\n  \"task_id\": \"string\",\n  \"message\": \"string\",\n  \"backup_release\": \"string\",\n  \"backup_schema\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
