@@ -102,8 +102,10 @@ export function MaliciousPanel() {
     ? "disabled"
     : data.snapshot_stale
       ? "stale"
-      : data.last_result === "skipped" &&
-          data.skipped_reason !== "refresh_disabled"
+      : // A run can fetch the snapshot and fail afterwards, so the reason
+        // decides, not the fetch outcome alone.
+        data.skipped_reason !== "refresh_disabled" &&
+          (data.last_result === "skipped" || data.skipped_reason !== null)
         ? "skipped"
         : "ok";
 

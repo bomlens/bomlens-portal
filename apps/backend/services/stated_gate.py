@@ -5,8 +5,9 @@
 ``services.policy_gate.evaluate_gate`` counts an open critical finding
 whether or not an approved exception released it. With
 ``GATE_FIELD_REFLECTS_EXCEPTIONS`` on, the gate result, its SARIF document,
-the PR comment, the project header, the release list and the release
-comparison all leave those findings out, and with it off none of them does.
+the PR comment, the project header, the release list, the release comparison
+and the list of blocked builds all leave those findings out, and with it off
+none of them does.
 They read the verdict here so that no two of them can answer differently;
 ``tests/unit/test_stated_gate_callers.py`` holds that nothing else calls
 ``evaluate_gate``.
@@ -16,14 +17,14 @@ today's policies, triage and exceptions, so it goes back to ``fail`` once the
 exception that released it ends.
 
 The dashboard's blocked list and the project list's ``gate=blocked`` filter
-judge many projects in one grouped statement instead
-(``services.action_queue_service``); its parity test holds it to this one.
+ask for a whole portfolio at once (:func:`stated_current_verdicts`), which the
+same code decides.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -35,9 +36,11 @@ from services.gate_checks import (
     CurrentScan,
     checks_snapshot,
     reflect_exceptions,
+    reflect_exceptions_on_current_scans,
     released_finding_ids,
 )
-from services.policy_gate import GateResult, evaluate_gate
+from services.policy_gate import GateResult, evaluate_gate, evaluate_gates
+from services.scan_resolution import current_scans
 
 
 @dataclass(frozen=True)
@@ -96,4 +99,28 @@ async def stated_verdict(
     return StatedVerdict(reflected, released, left_out)
 
 
-__all__ = ["StatedVerdict", "stated_verdict", "verdict_snapshot"]
+async def stated_current_verdicts(
+    session: AsyncSession, project_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, StatedVerdict]:
+    """:func:`stated_verdict` of each project on its current scan, in a number
+    of statements that does not grow with the projects. One without a
+    succeeded scan is not in the answer.
+
+    The caller answers for access to every one of ``project_ids``, and calls
+    it inside :func:`verdict_snapshot`, for the reason given there."""
+    results = await evaluate_gates(session, await current_scans(session, project_ids))
+    if not gate_field_reflects_exceptions_enabled():
+        return {project_id: StatedVerdict(result) for project_id, result in results.items()}
+    reflected = await reflect_exceptions_on_current_scans(
+        session, results, today=datetime.now(tz=UTC).date()
+    )
+    return {
+        project_id: StatedVerdict(
+            reflected[project_id],
+            result.critical_cve_count - reflected[project_id].critical_cve_count,
+        )
+        for project_id, result in results.items()
+    }
+
+
+__all__ = ["StatedVerdict", "stated_current_verdicts", "stated_verdict", "verdict_snapshot"]

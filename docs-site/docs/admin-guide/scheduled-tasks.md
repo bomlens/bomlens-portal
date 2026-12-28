@@ -60,8 +60,8 @@ The drawer says which of these applies to a late entry:
   restart beat.
 - **No worker answered.** None may be running, or all of them may be too busy to
   answer.
-- **No worker consumes the queue**, while other workers answered. Start the
-  worker for that queue.
+- **No worker that answered consumes the queue.** Check that the worker for that
+  queue is running. A busy one may not have answered.
 - **Messages are waiting in the queue.** A long task may be holding the worker.
 - **Published, queue empty, no run.** The message may have expired, a busy
   worker may still hold it, or the history could not be saved.

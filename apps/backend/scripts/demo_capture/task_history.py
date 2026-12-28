@@ -2,7 +2,8 @@
 # Copyright 2026 BomLens Portal contributors
 """Run history and scheduler notes for the demo's "Scheduled tasks" screen.
 
-The capture runs no beat, so the screen would show every entry as never run.
+The capture runs no beat, so the screen would show every entry as never run,
+and the system health page would report a missing nightly backup.
 This data step writes one finished run per beat entry, as of its last due
 time, and the notes beat would have left in Redis. Beat is noted as just
 started, so no entry can count as late while the capture runs.
@@ -18,6 +19,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from core.db import sync_session_scope
+from models import AuditLog
 from models.task_run import TaskRun
 from services import beat_schedule, beat_signal, beat_state
 
@@ -56,6 +58,25 @@ def seed_runs(now: datetime) -> int:
     return len(schedule)
 
 
+def seed_backup_record(now: datetime) -> None:
+    """The audit row the last nightly backup would have left, which the health
+    page reads."""
+    entry = beat_schedule.beat_schedule()["daily-auto-backup"]
+    due = beat_schedule.previous_fire(entry["schedule"], now) or now
+    finished = min(due + timedelta(minutes=2), now)
+    with sync_session_scope() as session:
+        session.add(
+            AuditLog(
+                target_table="backups",
+                target_id=f"auto-{due:%Y%m%dT%H%M%SZ}",
+                action="backup.completed",
+                diff={"kind": "auto"},
+                created_at=finished,
+            )
+        )
+        session.commit()
+
+
 def seed_beat_notes() -> None:
     beat_state.record_beat_start()
     for name in beat_schedule.beat_schedule():
@@ -65,6 +86,7 @@ def seed_beat_notes() -> None:
 
 def main() -> int:
     count = seed_runs(datetime.now(UTC))
+    seed_backup_record(datetime.now(UTC))
     seed_beat_notes()
     print(f"task history: {count} runs and the beat notes written")
     return 0

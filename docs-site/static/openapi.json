@@ -547,9 +547,13 @@
             "title": "Gate Blocked",
             "type": "array"
           },
+          "gate_blocked_by": {
+            "$ref": "#/components/schemas/GateBlockedBy",
+            "description": "Of all of those, how many each blocker fails."
+          },
           "gate_blocked_count": {
             "default": 0,
-            "description": "Every project whose latest succeeded scan the build gate blocks. The rows `GET /v1/projects?gate=blocked` returns.",
+            "description": "Every project the build gate blocks on its current scan. The rows `GET /v1/projects?gate=blocked` returns.",
             "minimum": 0.0,
             "title": "Gate Blocked Count",
             "type": "integer"
@@ -8907,18 +8911,91 @@
         "title": "ForgotPasswordRequest",
         "type": "object"
       },
-      "GateBlockedProject": {
-        "description": "A project whose latest succeeded scan trips the build gate.",
+      "GateBlockedBy": {
+        "description": "Blocked projects per blocker. A project two blockers fail is in both.",
         "properties": {
+          "critical": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Critical",
+            "type": "integer"
+          },
+          "eol": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Eol",
+            "type": "integer"
+          },
+          "epss": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Epss",
+            "type": "integer"
+          },
+          "forbidden_license": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Forbidden License",
+            "type": "integer"
+          },
+          "incomplete_scan": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Incomplete Scan",
+            "type": "integer"
+          },
+          "kev": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Kev",
+            "type": "integer"
+          },
+          "malicious": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Malicious",
+            "type": "integer"
+          }
+        },
+        "title": "GateBlockedBy",
+        "type": "object"
+      },
+      "GateBlockedProject": {
+        "description": "A project the build gate blocks on its current scan. The counts and\n``reason`` are those ``GET /v1/projects/{id}/gate-result`` answers.",
+        "properties": {
+          "blocked_by": {
+            "description": "What fails the gate. `epss`, `kev` or `eol` beside a count of 0 means the axis had no data to judge with and is set to block then.",
+            "items": {
+              "enum": [
+                "critical",
+                "forbidden_license",
+                "epss",
+                "kev",
+                "eol",
+                "incomplete_scan",
+                "malicious"
+              ],
+              "type": "string"
+            },
+            "title": "Blocked By",
+            "type": "array"
+          },
           "critical_cve_count": {
             "description": "Open critical findings the gate counts. Zero when something else blocks.",
             "minimum": 0.0,
             "title": "Critical Cve Count",
             "type": "integer"
           },
+          "eol_gate_count": {
+            "default": 0,
+            "description": "Components past end of life. Zero while the axis is off.",
+            "minimum": 0.0,
+            "title": "Eol Gate Count",
+            "type": "integer"
+          },
           "epss_gate_count": {
             "default": 0,
-            "description": "Open findings at or above the EPSS gate threshold. Always zero when GATE_EPSS_THRESHOLD is unset, which disables that condition.",
+            "description": "Open findings at or above the EPSS threshold in force for the project, the gate policy's or GATE_EPSS_THRESHOLD. Zero when neither sets one.",
             "minimum": 0.0,
             "title": "Epss Gate Count",
             "type": "integer"
@@ -8929,9 +9006,16 @@
             "title": "Forbidden License Count",
             "type": "integer"
           },
+          "kev_gate_count": {
+            "default": 0,
+            "description": "Open findings in the CISA KEV catalog. Zero while the axis is off.",
+            "minimum": 0.0,
+            "title": "Kev Gate Count",
+            "type": "integer"
+          },
           "malicious_component_count": {
             "default": 0,
-            "description": "Components the malicious snapshot flags on this scan. An upper bound: team policy waivers are resolved per project by the gate, not here.",
+            "description": "Components the malicious snapshot flags on this scan and no waiver of the team's policy covers. Zero while the axis is off.",
             "minimum": 0.0,
             "title": "Malicious Component Count",
             "type": "integer"
@@ -8945,8 +9029,20 @@
             "title": "Project Name",
             "type": "string"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The gate's `reason`, in English, as `gate-result` gives it.",
+            "title": "Reason"
+          },
           "scan_id": {
-            "description": "The scan the verdict was computed from — the latest succeeded one.",
+            "description": "The scan the gate judged: the project's current one, the latest succeeded scan of the default branch when it has one.",
             "format": "uuid",
             "title": "Scan Id",
             "type": "string"
@@ -10823,7 +10919,7 @@
                 "type": "null"
               }
             ],
-            "description": "Stable identifier for a KNOWN detail, e.g. ``celery.no_workers``. Set only for the states this service produces itself, so a UI can translate them; ``null`` when ``detail`` carries a probe exception, which is a diagnostic and is not translated.",
+            "description": "Stable identifier for a KNOWN detail, e.g. ``celery.no_reply``. Set only for the states this service produces itself, so a UI can translate them; ``null`` when ``detail`` carries a probe exception, which is a diagnostic and is not translated.",
             "title": "Detail Code"
           },
           "detail_params": {
@@ -10860,7 +10956,13 @@
               "active_scans",
               "last_24h_errors",
               "vulnerability_rematch",
-              "gate_verdict_repost"
+              "gate_verdict_repost",
+              "beat",
+              "backup",
+              "audit_export",
+              "migrations",
+              "queues",
+              "engine"
             ],
             "title": "Name",
             "type": "string"
@@ -36730,7 +36832,7 @@
     },
     "/v1/dashboard/action-queue": {
       "get": {
-        "description": "Pending approvals, KEV findings against their CISA deadline, projects the\nbuild gate would block, and projects nothing has scanned recently.\n\nSame scoping contract as ``/summary``: the caller's identity is the scope,\nenforced in the service through the shared accessible-projects helper. The\ngate bucket aggregates the gate's inputs rather than calling\n``evaluate_gate`` per project — see ``services.action_queue_service`` for\nwhy, and for the parity test that keeps the two in agreement.\n\nEach bucket returns its exact count (``gate_blocked_count``,\n``stale_project_count``, ``kev_sla.project_count``) beside a preview, and\nthe count is the ``total`` of ``GET /v1/projects`` with the matching\nfilter. Rate limited per actor. ``BUCKET_LIMIT`` caps the rows returned\nbut not the work done: the aggregates scan every open finding across the caller's\naccessible projects, so cost grows with portfolio size even though query\ncount does not. Without a limit, one token could hold the connection pool\non a large deployment.",
+        "description": "Pending approvals, KEV findings against their CISA deadline, projects the\nbuild gate would block, and projects nothing has scanned recently.\n\nSame scoping contract as ``/summary``: the caller's identity is the scope,\nenforced in the service through the shared accessible-projects helper. The\ngate bucket is the build gate's own verdict on each project's current\nscan, the one ``GET /v1/projects/{id}/gate-result`` answers.\n\nEach bucket returns its exact count (``gate_blocked_count``,\n``stale_project_count``, ``kev_sla.project_count``) beside a preview, and\nthe count is the ``total`` of ``GET /v1/projects`` with the matching\nfilter. Rate limited per actor. ``BUCKET_LIMIT`` caps the rows returned\nbut not the work done: the aggregates scan every open finding across the caller's\naccessible projects, so cost grows with portfolio size even though query\ncount does not. Without a limit, one token could hold the connection pool\non a large deployment.",
         "operationId": "get_action_queue_endpoint_v1_dashboard_action_queue_get",
         "responses": {
           "200": {
@@ -42365,7 +42467,7 @@
             }
           },
           {
-            "description": "'blocked' keeps the projects whose latest succeeded scan the build gate blocks under the owning team's policy: the projects the dashboard action queue counts in `gate_blocked_count`.",
+            "description": "'blocked' keeps the projects the build gate blocks on their current scan, as `gate-result` answers: the projects the dashboard action queue counts in `gate_blocked_count`.",
             "in": "query",
             "name": "gate",
             "required": false,
@@ -42379,7 +42481,7 @@
                   "type": "null"
                 }
               ],
-              "description": "'blocked' keeps the projects whose latest succeeded scan the build gate blocks under the owning team's policy: the projects the dashboard action queue counts in `gate_blocked_count`.",
+              "description": "'blocked' keeps the projects the build gate blocks on their current scan, as `gate-result` answers: the projects the dashboard action queue counts in `gate_blocked_count`.",
               "title": "Gate"
             }
           },

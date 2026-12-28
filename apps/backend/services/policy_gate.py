@@ -64,7 +64,7 @@ deltas for notifications) to reuse it without faking a CurrentUser.
 
 Logging
 -------
-Every evaluation emits a single ``policy_gate.evaluated`` log line carrying
+Every ``evaluate_gate`` call emits one ``policy_gate.evaluated`` log line carrying
 ``project_id``, ``gate``, ``critical_cve_count``, ``forbidden_license_count``,
 and ``scan_id``. No PII or credential material flows through this surface,
 so no masking is required — but we still avoid logging the project name or
@@ -75,13 +75,27 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 import structlog
-from sqlalchemy import String, and_, case, cast, func, or_, select
+from sqlalchemy import (
+    ARRAY,
+    Boolean,
+    Select,
+    String,
+    and_,
+    case,
+    cast,
+    column,
+    func,
+    literal,
+    or_,
+    select,
+)
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Subquery
@@ -105,7 +119,7 @@ from models import (
     Vulnerability as VulnerabilityModel,
 )
 from services import sbom_completeness, scan_outcome
-from services.dependency_scope import excluded_component_version_ids, not_excluded
+from services.dependency_scope import excluded_component_version_ids_by_scan, not_excluded
 from services.epss_gate_outcome import (
     EPSS_MISSING_ALLOW,
     EPSS_NO_DATA,
@@ -122,9 +136,9 @@ from services.gate_axis_outcome import (
     axis_blocks,
     classify_axis_outcome,
 )
-from services.gate_policy_service import resolve_for_project
+from services.gate_policy_service import resolve_for_projects
 from services.license_expression import evaluate_expression
-from services.license_policy_service import effective_category, get_effective_policy
+from services.license_policy_service import effective_category, get_effective_policies
 from services.malicious import malicious_catalog
 from services.sca_verdict import verdict_view
 from services.scan_resolution import gate_fallback_scan_id, latest_succeeded_scan_id
@@ -286,48 +300,60 @@ class GateResult:
 _latest_succeeded_scan_id = latest_succeeded_scan_id
 
 
-async def _resolve_component_outcome(session: AsyncSession, *, scan_id: uuid.UUID) -> str | None:
-    """Read ``scan_metadata['component_outcome']`` off the evaluated scan.
+def _recorded_component_outcome(metadata: dict[str, Any]) -> str | None:
+    """``scan_metadata['component_outcome']`` of an evaluated scan.
 
-    Returns ``None`` for a scan written before the capture existed, which the
+    ``None`` for a scan written before the capture existed, which the
     consumer must render as "unknown" rather than as either answer.
     """
-    row = await session.execute(select(Scan.scan_metadata).where(Scan.id == scan_id))
-    metadata = row.scalar_one_or_none() or {}
     recorded = metadata.get(scan_outcome.METADATA_KEY)
     return str(recorded) if recorded in scan_outcome.COMPONENT_OUTCOME_VALUES else None
 
 
-async def _resolve_incomplete_scan(
-    session: AsyncSession, *, scan_id: uuid.UUID, excluded_count: int = 0
+async def _scan_records(
+    session: AsyncSession, scan_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, tuple[str | None, dict[str, Any]]]:
+    """``(kind, scan_metadata)`` of each scan."""
+    rows = await session.execute(
+        select(Scan.id, Scan.kind, Scan.scan_metadata).where(Scan.id == func.any(_ids(scan_ids)))
+    )
+    return {scan_id: (kind, metadata or {}) for scan_id, kind, metadata in rows}
+
+
+async def _scans_with_a_graph(
+    session: AsyncSession, scan_ids: Collection[uuid.UUID]
+) -> frozenset[uuid.UUID]:
+    """Those of ``scan_ids`` with at least one dependency edge. Completeness
+    asks only whether there is a graph, so nothing is counted: one scan can
+    hold tens of thousands of edges."""
+    asked = func.unnest(_ids(scan_ids)).table_valued(
+        column("scan_id", PG_UUID(as_uuid=True)), name="asked"
+    ).render_derived()
+    rows = await session.execute(
+        select(asked.c.scan_id).where(
+            select(literal(1))
+            .select_from(ComponentDependencyEdge)
+            .where(ComponentDependencyEdge.scan_id == asked.c.scan_id)
+            .exists()
+        )
+    )
+    return frozenset(rows.scalars())
+
+
+def _completeness(
+    kind: str | None, metadata: dict[str, Any], *, components: int, has_graph: bool
 ) -> sbom_completeness.Completeness:
-    """The completeness verdict for the evaluated scan, by the SBOM export's rules.
+    """The completeness verdict for an evaluated scan, by the SBOM export's rules.
 
     The gate adds one thing the export does not state: packages vulnerability
-    matching left out. Only queried when the axis is switched on.
+    matching left out.
     """
-    row = (
-        await session.execute(select(Scan.kind, Scan.scan_metadata).where(Scan.id == scan_id))
-    ).one_or_none()
-    kind, metadata = (row[0], row[1]) if row is not None else (None, None)
-    components = (
-        await session.execute(
-            select(func.count()).select_from(ScanComponent).where(ScanComponent.scan_id == scan_id)
-        )
-    ).scalar_one()
-    edges = (
-        await session.execute(
-            select(func.count())
-            .select_from(ComponentDependencyEdge)
-            .where(ComponentDependencyEdge.scan_id == scan_id)
-        )
-    ).scalar_one()
     verdict = sbom_completeness.assess(
         scan_kind=kind,
         metadata=metadata,
-        component_count=int(components),
-        edge_count=int(edges),
-        excluded_count=excluded_count,
+        component_count=components,
+        # Only whether there are any is read.
+        edge_count=int(has_graph),
     )
     return sbom_completeness.with_matching_gap(verdict, metadata)
 
@@ -403,6 +429,67 @@ class VerdictCounts:
     kev_reconciled: int = 0
 
 
+def _count_columns(epss_threshold: Any, *, epss: bool, kev: bool) -> list[ColumnElement[int]]:
+    """The columns of :class:`VerdictCounts`, in order. ``epss_threshold`` is
+    a value, or a column holding each scan's own (NULL trips nothing)."""
+    vuln = VulnerabilityModel
+    finding = VulnerabilityFinding
+    is_critical = cast(vuln.severity, String) == "critical"
+
+    def count_where(condition: ColumnElement[bool]) -> ColumnElement[int]:
+        return func.count().filter(condition)
+
+    columns: list[ColumnElement[int]] = [
+        count_where(is_critical),
+        count_where(and_(is_critical, finding.reachable.is_(True))),
+        count_where(and_(is_critical, finding.reachable.isnot(None))),
+        count_where(and_(is_critical, finding.reachable.is_(False))),
+    ]
+    if epss:
+        columns += [
+            count_where(vuln.epss_score >= epss_threshold),
+            func.count(),
+            func.count(vuln.epss_score),
+        ]
+    if kev:
+        last_synced_at = select(KevSyncState.last_synced_at).limit(1).scalar_subquery()
+        columns += [
+            count_where(vuln.kev.is_(True)),
+            func.count(),
+            count_where(vuln.created_at <= last_synced_at),
+        ]
+    return columns
+
+
+def _counted_rows(stmt: Select[Any], *, only_critical: bool) -> Select[Any]:
+    """The open findings the gate judges, with their vulnerability."""
+    verdict = _gate_verdict()
+    vuln = VulnerabilityModel
+    finding = VulnerabilityFinding
+    stmt = (
+        stmt.select_from(finding)
+        .join(verdict, verdict.c.vulnerability_finding_id == finding.id)
+        .join(vuln, vuln.id == finding.vulnerability_id)
+        .where(_open(verdict))
+        .where(*not_excluded(finding.scan_id, finding.component_version_id))
+    )
+    if only_critical:
+        stmt = stmt.where(cast(vuln.severity, String) == "critical")
+    return stmt
+
+
+def _to_counts(values: Iterable[Any], *, epss: bool, kev: bool) -> VerdictCounts:
+    row = [int(value) for value in values]
+    counts = VerdictCounts(*row[:4])
+    rest = row[4:]
+    if epss:
+        counts = replace(counts, epss_above=rest[0], epss_open=rest[1], epss_scored=rest[2])
+        rest = rest[3:]
+    if kev:
+        counts = replace(counts, kev_listed=rest[0], kev_open=rest[1], kev_reconciled=rest[2])
+    return counts
+
+
 async def _verdict_counts(
     session: AsyncSession,
     scan_id: uuid.UUID,
@@ -418,53 +505,70 @@ async def _verdict_counts(
     gate did before either axis existed. The KEV sync time is a scalar
     subquery of the same statement, so it belongs to the same snapshot.
     """
-    verdict = _gate_verdict()
-    vuln = VulnerabilityModel
-    finding = VulnerabilityFinding
-    is_critical = cast(vuln.severity, String) == "critical"
+    epss = epss_threshold is not None
+    stmt = _counted_rows(
+        select(*_count_columns(epss_threshold, epss=epss, kev=kev)),
+        only_critical=not epss and not kev,
+    ).where(VulnerabilityFinding.scan_id == scan_id)
+    return _to_counts((await session.execute(stmt)).one(), epss=epss, kev=kev)
 
-    def count_where(condition: ColumnElement[bool]) -> ColumnElement[int]:
-        return func.count().filter(condition)
 
-    columns: list[ColumnElement[int]] = [
-        count_where(is_critical),
-        count_where(and_(is_critical, finding.reachable.is_(True))),
-        count_where(and_(is_critical, finding.reachable.isnot(None))),
-        count_where(and_(is_critical, finding.reachable.is_(False))),
-    ]
-    if epss_threshold is not None:
-        columns += [
-            count_where(vuln.epss_score >= epss_threshold),
-            func.count(),
-            func.count(vuln.epss_score),
-        ]
-    if kev:
-        last_synced_at = select(KevSyncState.last_synced_at).limit(1).scalar_subquery()
-        columns += [
-            count_where(vuln.kev.is_(True)),
-            func.count(),
-            count_where(vuln.created_at <= last_synced_at),
-        ]
+async def _verdict_counts_by_scan(
+    session: AsyncSession, thresholds: Mapping[uuid.UUID, float | None], *, kev: bool
+) -> dict[uuid.UUID, VerdictCounts]:
+    """:func:`_verdict_counts` for several scans, each with its own EPSS
+    threshold, in one statement. It has the same columns over the same rows,
+    grouped by scan; :func:`_verdict_counts` stays apart only so that the
+    common call, one scan, keeps its plain lookup by scan id."""
+    epss = any(threshold is not None for threshold in thresholds.values())
+    judged = judged_scans({scan_id: (value, False) for scan_id, value in thresholds.items()})
     stmt = (
-        select(*columns)
-        .select_from(finding)
-        .join(verdict, verdict.c.vulnerability_finding_id == finding.id)
-        .join(vuln, vuln.id == finding.vulnerability_id)
-        .where(finding.scan_id == scan_id)
-        .where(_open(verdict))
-        .where(*not_excluded(finding.scan_id, finding.component_version_id))
+        _counted_rows(
+            select(
+                VulnerabilityFinding.scan_id,
+                *_count_columns(judged.c.epss_threshold, epss=epss, kev=kev),
+            ),
+            only_critical=not epss and not kev,
+        )
+        .join(judged, judged.c.scan_id == VulnerabilityFinding.scan_id)
+        .group_by(VulnerabilityFinding.scan_id)
     )
-    if epss_threshold is None and not kev:
-        stmt = stmt.where(is_critical)
-    row = [int(value) for value in (await session.execute(stmt)).one()]
-    counts = VerdictCounts(*row[:4])
-    rest = row[4:]
-    if epss_threshold is not None:
-        counts = replace(counts, epss_above=rest[0], epss_open=rest[1], epss_scored=rest[2])
-        rest = rest[3:]
-    if kev:
-        counts = replace(counts, kev_listed=rest[0], kev_open=rest[1], kev_reconciled=rest[2])
+    # A scan with no open finding has no row.
+    counts = dict.fromkeys(thresholds, VerdictCounts(0, 0, 0, 0))
+    for scan_id, *values in (await session.execute(stmt)).all():
+        found = _to_counts(values, epss=epss, kev=kev)
+        if thresholds[scan_id] is None:
+            # Counted because another scan of the call has a threshold.
+            found = replace(found, epss_above=0, epss_open=0, epss_scored=0)
+        counts[scan_id] = found
     return counts
+
+
+def _ids(values: Collection[uuid.UUID]) -> Any:
+    """Ids as one array: a portfolio can hold more of them than a statement
+    may have parameters."""
+    return literal(list(values), ARRAY(PG_UUID(as_uuid=True)))
+
+
+def judged_scans(settings: Mapping[uuid.UUID, tuple[float | None, bool]]) -> Any:
+    """The scans of one call as a table: ``scan_id``, and what each is judged
+    with, ``epss_threshold`` (NULL for none) and ``relax`` (whether the
+    reachable-only relaxation applies to it)."""
+    score = VulnerabilityModel.epss_score.type
+    return (
+        func.unnest(
+            _ids(settings),
+            literal([threshold for threshold, _ in settings.values()], ARRAY(score)),
+            literal([relax for _, relax in settings.values()], ARRAY(Boolean)),
+        )
+        .table_valued(
+            column("scan_id", PG_UUID(as_uuid=True)),
+            column("epss_threshold", score),
+            column("relax", Boolean),
+            name="judged_scans",
+        )
+        .render_derived()
+    )
 
 
 def _resolve_reachable_critical_only() -> bool:
@@ -594,72 +698,80 @@ def _resolve_axis_on_missing_data(env_name: str) -> str:
     return raw
 
 
-async def _count_eol_components(
-    session: AsyncSession,
-    scan_id: uuid.UUID,
-) -> int:
-    """Component versions on ``scan_id`` whose release line is past end of life."""
-    stmt = (
-        select(func.count())
-        .select_from(ScanComponent)
-        .join(
-            ComponentVersion,
-            ComponentVersion.id == ScanComponent.component_version_id,
-        )
-        .where(ScanComponent.scan_id == scan_id)
-        .where(ComponentVersion.eol_state == "eol")
-    )
-    return int((await session.execute(stmt)).scalar_one())
+@dataclass(frozen=True)
+class _ComponentTallies:
+    """What the gate reads off a scan's component rows.
 
+    ``versions`` and ``malicious_assessed`` are distinct component versions.
+    ``malicious_assessed`` exists so the gate can tell "nothing malicious"
+    from "nobody looked". Both produce a count of zero, and only one of them
+    is reassuring. Rows predating the feature, scans persisted with
+    ``MALICIOUS_ENABLED=false`` and scans whose snapshot failed to load all
+    land in the second case.
 
-async def _count_eol_coverage(
-    session: AsyncSession,
-    scan_id: uuid.UUID,
-) -> tuple[int, int]:
-    """``(components on the scan, how many have a real end-of-life answer)``.
-
-    ``eol_state`` is three-valued and only two of them are answers: ``eol`` and
-    ``supported`` come from a catalog match, while ``unknown`` means
-    endoflife.date has no entry for this product. A NULL ``eol_evaluated_at``
-    means the row was never looked at.
-
-    ``partial`` is therefore the ordinary state here, not a fault: the catalog
-    is a curated set of runtimes and frameworks, so most application
-    dependencies will never have an entry. That is exactly why ``block`` fires
-    on ``no_data`` alone (see ``services.gate_axis_outcome``).
+    ``eol`` is the components whose release line is past end of life, and
+    ``eol_known`` those with a real answer. ``eol_state`` is three-valued and
+    only two of them are answers: ``eol`` and ``supported`` come from a
+    catalog match, while ``unknown`` means endoflife.date has no entry for
+    this product. A NULL ``eol_evaluated_at`` means the row was never looked
+    at. ``partial`` is therefore the ordinary state here, not a fault: the
+    catalog is a curated set of runtimes and frameworks, so most application
+    dependencies will never have an entry. That is exactly why ``block``
+    fires on ``no_data`` alone (see ``services.gate_axis_outcome``).
     """
-    stmt = (
+
+    components: int = 0
+    versions: int = 0
+    malicious_assessed: int = 0
+    eol: int = 0
+    eol_known: int = 0
+
+
+async def _component_tallies(
+    session: AsyncSession, scan_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, _ComponentTallies]:
+    """:class:`_ComponentTallies` per scan; a scan without components is not
+    in the answer.
+
+    The malicious columns read the catalog rather than a findings table,
+    because that signal deliberately creates no finding: a malicious package
+    is removed and the build's credentials rotated, not patched, so putting
+    it on the severity axis would prescribe the wrong action. What is flagged
+    comes from :func:`load_flagged_purls_batch` instead of from here: that
+    predicate is the only reason the partial index exists, and hauling every
+    component of a large scan into Python has a cost the axis does not need
+    to pay.
+    """
+    version = ComponentVersion
+    rows = await session.execute(
         select(
+            ScanComponent.scan_id,
             func.count(),
+            func.count(func.distinct(ScanComponent.component_version_id)),
             func.count(
-                case(
-                    (
-                        (ComponentVersion.eol_evaluated_at.isnot(None))
-                        & (ComponentVersion.eol_state.in_(("eol", "supported"))),
-                        1,
-                    ),
-                    else_=None,
+                func.distinct(
+                    case((version.malicious_state.is_not(None), ScanComponent.component_version_id))
                 )
+            ),
+            func.count().filter(version.eol_state == "eol"),
+            func.count().filter(
+                version.eol_evaluated_at.isnot(None), version.eol_state.in_(("eol", "supported"))
             ),
         )
         .select_from(ScanComponent)
-        .join(
-            ComponentVersion,
-            ComponentVersion.id == ScanComponent.component_version_id,
-        )
-        .where(ScanComponent.scan_id == scan_id)
+        .join(version, version.id == ScanComponent.component_version_id)
+        .where(ScanComponent.scan_id == func.any(_ids(scan_ids)))
+        .group_by(ScanComponent.scan_id)
     )
-    row = (await session.execute(stmt)).one()
-    return int(row[0]), int(row[1])
+    return {scan_id: _ComponentTallies(*(int(n) for n in counts)) for scan_id, *counts in rows}
 
 
-async def _count_forbidden_license_components(
-    session: AsyncSession,
-    scan_id: uuid.UUID,
-) -> int:
-    """Count component_versions on ``scan_id`` that carry a forbidden license.
+async def _static_forbidden_counts(
+    session: AsyncSession, scan_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, int]:
+    """Count the component_versions of each scan that carry a forbidden license.
 
-    STATIC (no-policy) path — counts against the PERSISTED
+    STATIC (no-policy) path: counts against the PERSISTED
     ``licenses.category == 'forbidden'`` stored at scan time. This is the
     byte-for-byte legacy contract; the golden ``test_policy_gate`` cases pin it.
 
@@ -668,116 +780,21 @@ async def _count_forbidden_license_components(
     DISTINCT ``component_version_id`` so the count answers "how many
     components in this build are blocked", not "how many license rows".
     """
-    stmt = (
-        select(func.count(func.distinct(LicenseFinding.component_version_id)))
+    if not scan_ids:
+        return {}
+    rows = await session.execute(
+        select(
+            LicenseFinding.scan_id,
+            func.count(func.distinct(LicenseFinding.component_version_id)),
+        )
         .select_from(LicenseFinding)
         .join(LicenseModel, LicenseModel.id == LicenseFinding.license_id)
-        .where(LicenseFinding.scan_id == scan_id)
+        .where(LicenseFinding.scan_id == func.any(_ids(scan_ids)))
         .where(cast(LicenseModel.category, String) == "forbidden")
         .where(*not_excluded(LicenseFinding.scan_id, LicenseFinding.component_version_id))
+        .group_by(LicenseFinding.scan_id)
     )
-    result = await session.execute(stmt)
-    return int(result.scalar_one())
-
-
-@dataclass(frozen=True)
-class _MaliciousScanCounts:
-    """What the scan's catalog rows say about malicious packages.
-
-    ``assessed`` exists so the gate can tell "nothing malicious" from "nobody
-    looked". Both produce a count of zero, and only one of them is reassuring.
-    Rows predating the feature, scans persisted with ``MALICIOUS_ENABLED=false``
-    and scans whose snapshot failed to load all land in the second case.
-    """
-
-    flagged_purls: list[str]
-    assessed: int
-    total: int
-
-
-async def _malicious_scan_counts(
-    session: AsyncSession,
-    scan_id: uuid.UUID,
-) -> _MaliciousScanCounts:
-    """Versioned purls of the components on ``scan_id`` the snapshot flags (#26).
-
-    Reads the catalog column rather than a findings table, because this signal
-    deliberately creates no finding: a malicious package is removed and the
-    build's credentials rotated, not patched, so putting it on the severity
-    axis would prescribe the wrong action. That makes the shape here match the
-    project overview's rollup rather than the licence axis beside it.
-
-    Only ``flagged`` counts. A row that was never assessed is NULL and a row
-    the snapshot did not list is ``clear``; neither blocks, but they mean
-    different things and the gate must not read the first as the second.
-
-    Two statements rather than one. Reading every component to derive the
-    tallies would drop the ``malicious_state = 'flagged'`` predicate, and that
-    predicate is the only reason the partial index exists — a projects page,
-    a release snapshot and a PR comment each evaluate the gate, so hauling
-    every component of a large scan into Python has a cost the axis does not
-    need to pay. The tallies come from one conditional aggregate row; the
-    purls come from an indexed lookup over the flagged minority.
-
-    The purls come back rather than a count because the caller subtracts
-    policy waivers before counting.
-    """
-    tallies = (
-        await session.execute(
-            select(
-                func.count(func.distinct(ScanComponent.component_version_id)),
-                func.count(
-                    func.distinct(
-                        case(
-                            (
-                                ComponentVersion.malicious_state.is_not(None),
-                                ScanComponent.component_version_id,
-                            ),
-                        )
-                    )
-                ),
-            )
-            .select_from(ScanComponent)
-            .join(
-                ComponentVersion,
-                ComponentVersion.id == ScanComponent.component_version_id,
-            )
-            .where(ScanComponent.scan_id == scan_id)
-        )
-    ).one()
-    total, assessed = int(tallies[0]), int(tallies[1])
-
-    return _MaliciousScanCounts(
-        flagged_purls=await _flagged_purls_for_scan(session, scan_id),
-        assessed=assessed,
-        total=total,
-    )
-
-
-async def _flagged_purls_for_scan(
-    session: AsyncSession,
-    scan_id: uuid.UUID,
-) -> list[str]:
-    """Versioned purls the snapshot flags on ``scan_id``.
-
-    Split out because the action queue needs the same list to subtract its
-    waivers, and a second implementation there is exactly what the gate-parity
-    test exists to prevent. Rides the partial index.
-    """
-    rows = (
-        await session.execute(
-            select(ComponentVersion.purl_with_version)
-            .select_from(ScanComponent)
-            .join(
-                ComponentVersion,
-                ComponentVersion.id == ScanComponent.component_version_id,
-            )
-            .where(ScanComponent.scan_id == scan_id)
-            .where(ComponentVersion.malicious_state == "flagged")
-            .distinct()
-        )
-    ).scalars()
-    return list(rows)
+    return {scan_id: int(count) for scan_id, count in rows}
 
 
 def _active_malicious_waivers(policy: LicensePolicy | None, now: datetime) -> frozenset[str]:
@@ -818,18 +835,12 @@ def _active_malicious_waivers(policy: LicensePolicy | None, now: datetime) -> fr
     return frozenset(waived)
 
 
-async def _resolve_malicious_count(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    scan_id: uuid.UUID,
-    now: datetime,
-) -> tuple[int, _MaliciousScanCounts]:
-    """Blocking malicious count plus the raw scan tallies behind it.
+def _blocking_malicious(purls: list[str], waived: frozenset[str]) -> int:
+    """How many of the flagged ``purls`` no waiver covers.
 
     A waiver exists because the alternative is worse: an upstream false
     positive would otherwise stop every build until the advisory is retracted,
-    which takes days. It buys time to challenge the advisory — nothing more —
+    which takes days. It buys time to challenge the advisory (nothing more),
     so it is bounded by a mandatory expiry and it only affects this count. The
     component keeps its badge everywhere else.
 
@@ -838,19 +849,7 @@ async def _resolve_malicious_count(
     asking an operator to waive each version separately during an incident
     would be the wrong ergonomics.
     """
-    counts = await _malicious_scan_counts(session, scan_id)
-    if not counts.flagged_purls:
-        return 0, counts
-
-    team_id = await _team_id_for_project(session, project_id)
-    policy = await get_effective_policy(session, team_id=team_id) if team_id is not None else None
-    waived = _active_malicious_waivers(policy, now)
-    if not waived:
-        return len(counts.flagged_purls), counts
-    blocking = sum(
-        1 for purl in counts.flagged_purls if malicious_catalog.base_purl(purl) not in waived
-    )
-    return blocking, counts
+    return sum(1 for purl in purls if malicious_catalog.base_purl(purl) not in waived)
 
 
 def _static_default_for(spdx_id: str) -> str:
@@ -1032,11 +1031,10 @@ async def load_scan_license_rows_batch(
 
     One query for the whole batch, grouped by ``scan_id`` in Python afterwards.
     This is the multi-scan sibling of :func:`_load_scan_license_rows`, which
-    stays scan-at-a-time because :func:`evaluate_gate` only ever needs one
-    scan's rows. The dashboard action queue needs the dynamic forbidden-license
-    count for every scan in a policy-enabled team at once
-    (``services.action_queue_service``), and a query per scan there was
-    exactly the N+1 this function exists to avoid.
+    the SBOM export reads one scan with. The gate judges a whole portfolio in
+    one call for the dashboard's blocked list, and a query per scan there was
+    exactly the N+1 this function exists to avoid. Components left out of the
+    verdict (``services.dependency_scope``) are not in the answer.
 
     Callers are responsible for scoping ``scan_ids`` to what the caller may
     see; this function does not itself re-check project or team visibility,
@@ -1057,7 +1055,7 @@ async def load_scan_license_rows_batch(
             ComponentVersion,
             ComponentVersion.id == LicenseFinding.component_version_id,
         )
-        .where(LicenseFinding.scan_id.in_(scan_ids))
+        .where(LicenseFinding.scan_id == func.any(_ids(scan_ids)))
         .where(*not_excluded(LicenseFinding.scan_id, LicenseFinding.component_version_id))
         .distinct()
     )
@@ -1074,11 +1072,11 @@ async def load_flagged_purls_batch(
 ) -> dict[uuid.UUID, list[str]]:
     """Batch-load flagged component purls for MANY scans in one round trip.
 
-    Multi-scan sibling of :func:`_flagged_purls_for_scan`, for the same reason
-    :func:`load_scan_license_rows_batch` exists: the dashboard action queue
-    needs every policy-enabled team's waiver-eligible scans at once, and a
-    query per scan is the N+1 this avoids. Same visibility caveat as that
-    function: callers scope ``scan_ids`` before calling.
+    The purls come back rather than a count because the caller subtracts
+    policy waivers before counting. Rides the partial index on flagged rows.
+    One query for every scan asked about, for the reason
+    :func:`load_scan_license_rows_batch` gives, and with the same visibility
+    caveat: callers scope ``scan_ids`` before calling.
     """
     if not scan_ids:
         return {}
@@ -1089,7 +1087,7 @@ async def load_flagged_purls_batch(
             ComponentVersion,
             ComponentVersion.id == ScanComponent.component_version_id,
         )
-        .where(ScanComponent.scan_id.in_(scan_ids))
+        .where(ScanComponent.scan_id == func.any(_ids(scan_ids)))
         .where(ComponentVersion.malicious_state == "flagged")
         .distinct()
     )
@@ -1100,99 +1098,40 @@ async def load_flagged_purls_batch(
     return grouped
 
 
-async def _count_forbidden_license_components_dynamic(
-    session: AsyncSession,
-    scan_id: uuid.UUID,
-    policy: LicensePolicy,
-) -> int:
-    """Count components whose license resolves to ``forbidden`` under *policy*.
-
-    Thin wrapper over :func:`compute_component_policy_categories` — the build
-    gate only needs the forbidden count, but the per-component verdict map is
-    the reusable primitive (C3 SBOM profiles consume the same computation).
-    """
-    verdicts = await compute_component_policy_categories(session, scan_id, policy)
-    # Filtered here, not in the shared computation: the SBOM export profiles
-    # read it too and must keep judging excluded components.
-    excluded = await excluded_component_version_ids(session, scan_id)
-    return sum(
-        1
-        for cv_id, v in verdicts.items()
-        if v.category == "forbidden" and cv_id not in excluded
+async def _license_policies(
+    session: AsyncSession, project_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, LicensePolicy | None]:
+    """The EFFECTIVE, ENABLED license policy of each project (team >
+    org-default > none), None for a project that is gone."""
+    rows = await session.execute(
+        select(Project.id, Project.team_id).where(Project.id == func.any(_ids(project_ids)))
     )
+    teams = {project_id: team_id for project_id, team_id in rows}
+    policies = await get_effective_policies(session, set(teams.values()))
+    return {
+        project_id: policies[teams[project_id]] if project_id in teams else None
+        for project_id in project_ids
+    }
 
 
-async def _team_id_for_project(
-    session: AsyncSession,
-    project_id: uuid.UUID,
-) -> uuid.UUID | None:
-    """Return the owning ``team_id`` for *project_id*, or None if it is gone."""
-    return (
-        await session.execute(select(Project.team_id).where(Project.id == project_id))
-    ).scalar_one_or_none()
+async def _forbidden_license_counts(
+    session: AsyncSession, policies: Mapping[uuid.UUID, LicensePolicy | None]
+) -> dict[uuid.UUID, int]:
+    """Forbidden-license count per scan, dynamic under the scan's effective
+    policy, else static.
 
-
-async def _resolve_forbidden_license_count(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    scan_id: uuid.UUID,
-) -> int:
-    """Forbidden-license count, dynamic under an effective policy else static.
-
-    Looks up the project's owning team and resolves its EFFECTIVE, ENABLED
-    license policy ONCE (team > org-default > none). When a policy applies the
-    count is computed dynamically through the compound-SPDX evaluator; otherwise
-    it falls back to the original static SQL path — which is byte-for-byte the
-    pre-c2 contract (no policy lookups change the result, only an extra cheap
-    SELECT of the project's team_id and the policy rows happens, and a missing
-    project / no policy yields the identical static count).
+    The re-classification is per-scan CPU work over a memoised cache; its rows
+    are loaded with one query for every scan that needs them.
     """
-    team_id = await _team_id_for_project(session, project_id)
-    if team_id is None:
-        # Project vanished mid-evaluation (or a synthetic id): no team → no
-        # policy → static path. Defensive; evaluate_gate already found a scan.
-        return await _count_forbidden_license_components(session, scan_id)
-
-    policy = await get_effective_policy(session, team_id=team_id)
-    if policy is None:
-        # No enabled policy at any scope → byte-identical legacy static path.
-        return await _count_forbidden_license_components(session, scan_id)
-
-    return await _count_forbidden_license_components_dynamic(session, scan_id, policy)
-
-
-async def _count_left_out(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    scan_id: uuid.UUID,
-    epss_threshold: float | None,
-    kev: bool,
-    relaxation_applies: bool,
-) -> int:
-    """Components the exclusion actually took something away from.
-
-    Counts a component with an open finding one of the verdict conditions reads,
-    or a forbidden license under the same static or team policy.
-    """
-    excluded = await excluded_component_version_ids(session, scan_id)
-    if not excluded:
-        return 0
-    vuln = VulnerabilityModel
-    critical = cast(vuln.severity, String) == "critical"
-    if relaxation_applies:
-        critical = and_(critical, VulnerabilityFinding.reachable.isnot(False))
-    left_out = await left_out_component_version_ids(
-        session,
-        project_id=project_id,
-        scan_id=scan_id,
-        excluded=excluded,
-        epss_threshold=epss_threshold,
-        kev=kev,
-        also=(critical,),
+    counts = await _static_forbidden_counts(
+        session, [scan_id for scan_id, policy in policies.items() if policy is None]
     )
-    return len(left_out)
+    ruled = {scan_id: policy for scan_id, policy in policies.items() if policy is not None}
+    rows = await load_scan_license_rows_batch(session, list(ruled))
+    for scan_id, policy in ruled.items():
+        verdicts = _categorize_license_rows(rows.get(scan_id, []), policy)
+        counts[scan_id] = sum(1 for v in verdicts.values() if v.category == "forbidden")
+    return counts
 
 
 async def left_out_component_version_ids(
@@ -1203,52 +1142,114 @@ async def left_out_component_version_ids(
     excluded: frozenset[uuid.UUID],
     epss_threshold: float | None,
     kev: bool,
-    also: tuple[ColumnElement[bool], ...] = (),
 ) -> set[uuid.UUID]:
     """Those of ``excluded`` with an open finding that meets the EPSS or KEV
-    condition (or one of ``also``), or a forbidden license.
+    condition, or a forbidden license.
 
-    Shared with the per-gate SCA check (``services.gate_checks``), which
-    replaces the severity clause and so passes no ``also``."""
-    verdict = _gate_verdict()
+    For the per-gate SCA check (``services.gate_checks``), which replaces the
+    severity clause and so leaves the critical findings to itself."""
+    policies = await _license_policies(session, [project_id])
+    left_out = await _left_out_by_scan(
+        session,
+        {scan_id: excluded},
+        judged_with={scan_id: (epss_threshold, False)},
+        kev=kev,
+        policies={scan_id: policies[project_id]},
+        criticals=False,
+    )
+    return left_out[scan_id]
+
+
+async def _left_out_by_scan(
+    session: AsyncSession,
+    excluded: Mapping[uuid.UUID, frozenset[uuid.UUID]],
+    *,
+    judged_with: Mapping[uuid.UUID, tuple[float | None, bool]],
+    kev: bool,
+    policies: Mapping[uuid.UUID, LicensePolicy | None],
+    criticals: bool,
+) -> dict[uuid.UUID, set[uuid.UUID]]:
+    """Per scan, the ``excluded`` components the exclusion actually took
+    something away from: an open finding one of the verdict conditions reads
+    (a critical one only with ``criticals``), or a forbidden license under the
+    same static or team policy. ``judged_with`` as :func:`judged_scans`."""
+    left_out: dict[uuid.UUID, set[uuid.UUID]] = {scan_id: set() for scan_id in excluded}
+    if not excluded:
+        return left_out
+    components = _ids(frozenset().union(*excluded.values()))
+
+    def keep(rows: Iterable[Any]) -> None:
+        # Left out of one scan says nothing about another that has it too.
+        for scan_id, component_version_id in rows:
+            if component_version_id in excluded[scan_id]:
+                left_out[scan_id].add(component_version_id)
+
     vuln = VulnerabilityModel
     finding = VulnerabilityFinding
-    judged: list[ColumnElement[bool]] = list(also)
-    if epss_threshold is not None:
-        judged.append(vuln.epss_score >= epss_threshold)
+    judged = judged_scans({scan_id: judged_with[scan_id] for scan_id in excluded})
+    reasons: list[ColumnElement[bool]] = []
+    if criticals:
+        reasons.append(
+            and_(
+                cast(vuln.severity, String) == "critical",
+                or_(~judged.c.relax, finding.reachable.isnot(False)),
+            )
+        )
+    if any(judged_with[scan_id][0] is not None for scan_id in excluded):
+        reasons.append(vuln.epss_score >= judged.c.epss_threshold)
     if kev:
-        judged.append(vuln.kev.is_(True))
-    left_out: set[uuid.UUID] = set()
-    if judged:
-        rows = await session.execute(
-            select(finding.component_version_id)
-            .select_from(finding)
-            .join(verdict, verdict.c.vulnerability_finding_id == finding.id)
-            .join(vuln, vuln.id == finding.vulnerability_id)
-            .where(finding.scan_id == scan_id)
-            .where(_open(verdict))
-            .where(finding.component_version_id.in_(excluded))
-            .where(or_(*judged))
-            .distinct()
+        reasons.append(vuln.kev.is_(True))
+    if reasons:
+        verdict = _gate_verdict()
+        keep(
+            await session.execute(
+                select(finding.scan_id, finding.component_version_id)
+                .select_from(finding)
+                .join(verdict, verdict.c.vulnerability_finding_id == finding.id)
+                .join(vuln, vuln.id == finding.vulnerability_id)
+                .join(judged, judged.c.scan_id == finding.scan_id)
+                .where(_open(verdict))
+                .where(finding.component_version_id == func.any(components))
+                .where(or_(*reasons))
+                .distinct()
+            )
         )
-        left_out.update(rows.scalars())
 
-    team_id = await _team_id_for_project(session, project_id)
-    policy = None if team_id is None else await get_effective_policy(session, team_id=team_id)
-    if policy is None:
-        rows = await session.execute(
-            select(LicenseFinding.component_version_id)
+    unruled = [scan_id for scan_id in excluded if policies[scan_id] is None]
+    if unruled:
+        keep(
+            await session.execute(
+                select(LicenseFinding.scan_id, LicenseFinding.component_version_id)
+                .join(LicenseModel, LicenseModel.id == LicenseFinding.license_id)
+                .where(LicenseFinding.scan_id == func.any(_ids(unruled)))
+                .where(LicenseFinding.component_version_id == func.any(components))
+                .where(cast(LicenseModel.category, String) == "forbidden")
+                .distinct()
+            )
+        )
+    ruled = [scan_id for scan_id in excluded if policies[scan_id] is not None]
+    if ruled:
+        by_scan: dict[uuid.UUID, list[tuple[uuid.UUID, str | None, str | None]]] = {}
+        for scan_id, *row in await session.execute(
+            select(
+                LicenseFinding.scan_id,
+                LicenseFinding.component_version_id,
+                LicenseModel.spdx_id,
+                ComponentVersion.purl_with_version,
+            )
+            .select_from(LicenseFinding)
             .join(LicenseModel, LicenseModel.id == LicenseFinding.license_id)
-            .where(LicenseFinding.scan_id == scan_id)
-            .where(LicenseFinding.component_version_id.in_(excluded))
-            .where(cast(LicenseModel.category, String) == "forbidden")
-        )
-        left_out.update(rows.scalars())
-    else:
-        verdicts = await compute_component_policy_categories(session, scan_id, policy)
-        left_out.update(
-            cv_id for cv_id in excluded & verdicts.keys() if verdicts[cv_id].category == "forbidden"
-        )
+            .join(ComponentVersion, ComponentVersion.id == LicenseFinding.component_version_id)
+            .where(LicenseFinding.scan_id == func.any(_ids(ruled)))
+            .where(LicenseFinding.component_version_id == func.any(components))
+            .distinct()
+        ):
+            by_scan.setdefault(scan_id, []).append((row[0], row[1], row[2]))
+        for scan_id in ruled:
+            policy = policies[scan_id]
+            assert policy is not None  # noqa: S101 - narrows for mypy
+            verdicts = _categorize_license_rows(by_scan.get(scan_id, []), policy)
+            keep((scan_id, cv_id) for cv_id, v in verdicts.items() if v.category == "forbidden")
     return left_out
 
 
@@ -1358,6 +1359,480 @@ def _build_reason(
     return "; ".join(parts)
 
 
+@dataclass(frozen=True)
+class _Settings:
+    """What one project is judged with, policy first and environment second."""
+
+    epss_threshold: float | None
+    #: Opt-in reachable-only critical mode (default OFF: legacy behaviour).
+    reachable_critical_only: bool
+    #: #26: on by default; see the resolver for why this one differs.
+    malicious_gate_enabled: bool
+
+
+@dataclass(frozen=True)
+class _Axes:
+    """The deployment-wide settings, read once per call (core rule 11)."""
+
+    epss_on_missing_data: str
+    kev: bool
+    kev_on_missing_data: str
+    eol: bool
+    eol_on_missing_data: str
+    incomplete_scan: bool
+    incomplete_scan_on_unknown: str
+
+
+def _read_axes() -> _Axes:
+    return _Axes(
+        epss_on_missing_data=_resolve_epss_on_missing_data(),
+        kev=_resolve_axis_enabled("GATE_KEV_ENABLED"),
+        kev_on_missing_data=_resolve_axis_on_missing_data("GATE_KEV_ON_MISSING_DATA"),
+        eol=_resolve_axis_enabled("GATE_EOL_ENABLED"),
+        eol_on_missing_data=_resolve_axis_on_missing_data("GATE_EOL_ON_MISSING_DATA"),
+        incomplete_scan=_resolve_axis_enabled("GATE_INCOMPLETE_SCAN_ENABLED"),
+        incomplete_scan_on_unknown=_resolve_axis_on_missing_data("GATE_INCOMPLETE_SCAN_ON_UNKNOWN"),
+    )
+
+
+async def _settings_of(
+    session: AsyncSession, project_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, _Settings]:
+    """An organization or team may have written a policy row. Fields it left
+    NULL fall through to the environment, so a deployment with no rows
+    evaluates exactly as it did before the table existed. This is the one
+    place the two sources meet."""
+    policies = await resolve_for_projects(session, project_ids)
+    read: dict[str, Any] = {}
+
+    def fallback(resolver: Callable[[], Any]) -> Any:
+        # Once per call, and only when some project needs it: a resolver
+        # warns about a value it cannot read.
+        if resolver.__name__ not in read:
+            read[resolver.__name__] = resolver()
+        return read[resolver.__name__]
+
+    return {
+        project_id: _Settings(
+            epss_threshold=(
+                policy.epss_threshold
+                if policy.epss_threshold is not None
+                else fallback(_resolve_epss_threshold)
+            ),
+            reachable_critical_only=(
+                policy.reachable_critical_only
+                if policy.reachable_critical_only is not None
+                else fallback(_resolve_reachable_critical_only)
+            ),
+            malicious_gate_enabled=(
+                policy.malicious_blocks
+                if policy.malicious_blocks is not None
+                else fallback(_resolve_gate_malicious_enabled)
+            ),
+        )
+        for project_id, policy in policies.items()
+    }
+
+
+@dataclass(frozen=True)
+class _ScanInputs:
+    """Everything the verdict on one scan is decided from, besides settings."""
+
+    counts: VerdictCounts
+    forbidden_license_count: int
+    components: _ComponentTallies
+    flagged_purls: list[str]
+    waived_purls: frozenset[str]
+    #: Components left out; None while the exclusion is switched off.
+    left_out: int | None
+    #: None while the incomplete-scan axis is off.
+    completeness: sbom_completeness.Completeness | None
+    component_outcome: str | None
+
+
+@dataclass(frozen=True)
+class _Evaluation:
+    result: GateResult
+    #: None when there was no scan to judge.
+    inputs: _ScanInputs | None = None
+
+
+async def _load_inputs(
+    session: AsyncSession,
+    scans: Mapping[uuid.UUID, uuid.UUID],
+    settings: Mapping[uuid.UUID, _Settings],
+    axes: _Axes,
+    now: datetime,
+) -> dict[uuid.UUID, _ScanInputs]:
+    """The inputs of each project's scan. The number of statements does not
+    depend on how many projects there are."""
+    scan_ids = list(scans.values())
+    thresholds = {scans[p]: settings[p].epss_threshold for p in scans}
+    # Every count over the findings' verdicts in one statement, so they all
+    # describe one committed state of the scan (unit 2b-13a). The EPSS and
+    # KEV columns are asked for only when their axis is on.
+    if len(scan_ids) == 1:
+        ((only, threshold),) = thresholds.items()
+        counts = {
+            only: await _verdict_counts(session, only, epss_threshold=threshold, kev=axes.kev)
+        }
+    else:
+        counts = await _verdict_counts_by_scan(session, thresholds, kev=axes.kev)
+
+    by_project = await _license_policies(session, scans)
+    policies = {scans[p]: by_project[p] for p in scans}
+    forbidden = await _forbidden_license_counts(session, policies)
+
+    malicious = [scans[p] for p in scans if settings[p].malicious_gate_enabled]
+    components: dict[uuid.UUID, _ComponentTallies] = {}
+    if malicious or axes.eol or axes.incomplete_scan:
+        components = await _component_tallies(session, scan_ids)
+    flagged = await load_flagged_purls_batch(session, malicious)
+    records = await _scan_records(session, scan_ids)
+    graphs = await _scans_with_a_graph(session, scan_ids) if axes.incomplete_scan else frozenset()
+
+    left_out: dict[uuid.UUID, set[uuid.UUID]] | None = None
+    if dependency_scope_excluded_enabled():
+        left_out = await _left_out_by_scan(
+            session,
+            await excluded_component_version_ids_by_scan(session, scan_ids),
+            judged_with={
+                scans[p]: (
+                    settings[p].epss_threshold,
+                    _relaxation_applies(settings[p], counts[scans[p]]),
+                )
+                for p in scans
+            },
+            kev=axes.kev,
+            policies=policies,
+            criticals=True,
+        )
+
+    inputs: dict[uuid.UUID, _ScanInputs] = {}
+    for project_id, scan_id in scans.items():
+        kind, metadata = records.get(scan_id, (None, {}))
+        tallies = components.get(scan_id, _ComponentTallies())
+        purls = flagged.get(scan_id, [])
+        inputs[project_id] = _ScanInputs(
+            counts=counts[scan_id],
+            forbidden_license_count=forbidden.get(scan_id, 0),
+            components=tallies,
+            flagged_purls=purls,
+            waived_purls=(
+                _active_malicious_waivers(policies[scan_id], now) if purls else frozenset()
+            ),
+            left_out=None if left_out is None else len(left_out.get(scan_id, ())),
+            completeness=(
+                _completeness(
+                    kind,
+                    metadata,
+                    components=tallies.components,
+                    has_graph=scan_id in graphs,
+                )
+                if axes.incomplete_scan
+                else None
+            ),
+            component_outcome=_recorded_component_outcome(metadata),
+        )
+    return inputs
+
+
+def _relaxation_applies(settings: _Settings, counts: VerdictCounts) -> bool:
+    """Opt-in (flag on) with SAFE-BY-DEFAULT FALLBACK: the relaxation applies
+    ONLY when this scan's open criticals were actually reachability-analysed
+    (``counts.critical_analysed > 0``: true on Go scans, false on never-analysed
+    ecosystems like a pure-npm/PyPI scan whose findings are all NULL). When it
+    applies, we exclude ONLY proven-unreachable (``reachable IS FALSE``)
+    criticals; NULL (not analysed) stays blocking. When it does NOT apply
+    (analysed == 0), we fall back to the full legacy blocking population so the
+    gate is never silently disabled on an un-analysed ecosystem."""
+    return settings.reachable_critical_only and counts.critical_analysed > 0
+
+
+def _no_scan_result(
+    project_id: uuid.UUID, settings: _Settings, evaluated_at: datetime
+) -> GateResult:
+    """No signal: we explicitly pass. See module docstring. The EPSS threshold
+    is still in the answer, so callers can render "EPSS gate: 0.5 (no
+    signal)" consistently."""
+    return GateResult(
+        gate="pass",
+        reason=None,
+        critical_cve_count=0,
+        forbidden_license_count=0,
+        project_id=project_id,
+        scan_id=None,
+        evaluated_at=evaluated_at,
+        epss_threshold=settings.epss_threshold,
+        reachable_gate_enforced=settings.reachable_critical_only,
+        # Nothing was evaluated because nothing was scanned. Claiming the
+        # axis was enforced here would be the same lie as reporting a
+        # clean result for an unexamined scan.
+        malicious_gate_enforced=False,
+    )
+
+
+def _decide(
+    project_id: uuid.UUID,
+    scan_id: uuid.UUID,
+    settings: _Settings,
+    axes: _Axes,
+    inputs: _ScanInputs,
+    evaluated_at: datetime,
+) -> GateResult:
+    """The verdict, out of what was read. No I/O, and nothing here knows
+    whether other projects were judged in the same call."""
+    counts = inputs.counts
+
+    # ER43: what the EPSS count means when it is 0.
+    epss_outcome = EPSS_NOT_CONFIGURED
+    if settings.epss_threshold is not None:
+        epss_outcome = classify_epss_gate_outcome(
+            threshold=settings.epss_threshold,
+            open_findings=counts.epss_open,
+            findings_with_score=counts.epss_scored,
+        )
+    # ER29 KEV and end-of-life axes, same shape. Like EPSS, a count alone
+    # cannot say whether the catalog was ever consulted.
+    kev_outcome = eol_outcome = AXIS_NOT_CONFIGURED
+    if axes.kev:
+        kev_outcome = classify_axis_outcome(
+            configured=True, candidates=counts.kev_open, with_data=counts.kev_reconciled
+        )
+    if axes.eol:
+        eol_outcome = classify_axis_outcome(
+            configured=True,
+            candidates=inputs.components.components,
+            with_data=inputs.components.eol_known,
+        )
+    eol_gate_count = inputs.components.eol if axes.eol else 0
+    # U3-D incomplete-scan axis, same opt-in shape.
+    incomplete_scan_outcome = AXIS_NOT_CONFIGURED
+    incomplete_scan_basis: str | None = None
+    if inputs.completeness is not None:
+        incomplete_scan_outcome = inputs.completeness.assemblies
+        incomplete_scan_basis = inputs.completeness.basis
+
+    malicious_component_count = 0
+    malicious_scan_assessed = False
+    if settings.malicious_gate_enabled:
+        malicious_component_count = _blocking_malicious(inputs.flagged_purls, inputs.waived_purls)
+        # Every component, not merely one. The persist hook disables its
+        # evaluator on the first exception and leaves the rest of the scan
+        # unstamped, so a partially evaluated scan is the realistic failure,
+        # and `assessed > 0` would call that "assessed" and report a clean
+        # zero for the 4,998 rows nobody looked at. An empty scan satisfies
+        # this trivially, which is correct: there was nothing to examine.
+        malicious_scan_assessed = (
+            inputs.components.malicious_assessed == inputs.components.versions
+        )
+
+    # The critical count that DRIVES the verdict. By default every open
+    # critical blocks. total - unreachable == (reachable + null): NULL is kept
+    # conservatively.
+    relaxation_applies = _relaxation_applies(settings, counts)
+    blocking_critical_count = counts.critical - (
+        counts.critical_unreachable if relaxation_applies else 0
+    )
+
+    # Reason wording reflects the narrowed population only when the relaxation is
+    # actually in effect for this scan (analysed). On the safe-fallback path the
+    # legacy "critical" wording is preserved: the operator turned the flag on but
+    # it had no effect, so we must not claim "reachable critical".
+    reason = _build_reason(
+        blocking_critical_count,
+        inputs.forbidden_license_count,
+        counts.epss_above,
+        settings.epss_threshold,
+        malicious_component_count,
+        reachable_critical_only=relaxation_applies,
+        epss_blocked=epss_gate_blocks(epss_outcome, axes.epss_on_missing_data),
+        kev_gate_count=counts.kev_listed,
+        kev_blocked=axis_blocks(kev_outcome, axes.kev_on_missing_data),
+        eol_gate_count=eol_gate_count,
+        eol_blocked=axis_blocks(eol_outcome, axes.eol_on_missing_data),
+        incomplete_scan_blocked=axes.incomplete_scan
+        and incomplete_scan_blocks(incomplete_scan_outcome, axes.incomplete_scan_on_unknown),
+        incomplete_scan_outcome=incomplete_scan_outcome,
+        incomplete_scan_basis=incomplete_scan_basis,
+    )
+    gate: GateOutcome = "fail" if reason is not None else "pass"
+
+    # Said on a pass too: that is where leaving something out changes the answer.
+    if inputs.left_out:
+        note = (
+            f"{inputs.left_out} scope-excluded "
+            f"{'component' if inputs.left_out == 1 else 'components'} "
+            "left out of this verdict"
+        )
+        reason = note if reason is None else f"{reason}; {note}"
+
+    return GateResult(
+        gate=gate,
+        reason=reason,
+        excluded_component_count=inputs.left_out,
+        # ``critical_cve_count`` reflects the count the gate ACTED ON so existing
+        # consumers (SCA comment, CI) read a count consistent with the verdict.
+        # The full population is recoverable as reachable + (the rest); the
+        # always-present ``reachable_critical_cve_count`` is the subset signal.
+        critical_cve_count=blocking_critical_count,
+        forbidden_license_count=inputs.forbidden_license_count,
+        project_id=project_id,
+        scan_id=scan_id,
+        evaluated_at=evaluated_at,
+        epss_gate_count=counts.epss_above,
+        kev_gate_count=counts.kev_listed,
+        kev_gate_enabled=axes.kev,
+        kev_outcome=kev_outcome,
+        kev_on_missing_data=axes.kev_on_missing_data,
+        eol_gate_count=eol_gate_count,
+        eol_gate_enabled=axes.eol,
+        eol_outcome=eol_outcome,
+        eol_on_missing_data=axes.eol_on_missing_data,
+        incomplete_scan_gate_enabled=axes.incomplete_scan,
+        incomplete_scan_outcome=incomplete_scan_outcome,
+        incomplete_scan_basis=incomplete_scan_basis,
+        incomplete_scan_on_unknown=axes.incomplete_scan_on_unknown,
+        epss_threshold=settings.epss_threshold,
+        reachable_critical_cve_count=counts.critical_reachable,
+        reachable_gate_enforced=settings.reachable_critical_only,
+        reachable_relaxation_applied=relaxation_applies,
+        malicious_component_count=malicious_component_count,
+        malicious_gate_enforced=settings.malicious_gate_enabled,
+        malicious_scan_assessed=malicious_scan_assessed,
+        # The scan's own record of what it found. A pass on a scan with zero
+        # components is not a clean bill of health, and the CI consumer needs
+        # the difference in the payload rather than having to infer it from
+        # counts that are all 0 for both reasons.
+        component_outcome=inputs.component_outcome,
+        epss_outcome=epss_outcome,
+        epss_on_missing_data=axes.epss_on_missing_data,
+    )
+
+
+async def _evaluate(
+    session: AsyncSession, scans: Mapping[uuid.UUID, uuid.UUID | None]
+) -> dict[uuid.UUID, _Evaluation]:
+    """Judge each project on the scan given for it (None: it has none)."""
+    if not scans:
+        return {}
+    evaluated_at = datetime.now(tz=UTC)
+    settings = await _settings_of(session, scans)
+    scanned = {p: scan_id for p, scan_id in scans.items() if scan_id is not None}
+    evaluations = {
+        p: _Evaluation(_no_scan_result(p, settings[p], evaluated_at))
+        for p in scans
+        if p not in scanned
+    }
+    if scanned:
+        axes = _read_axes()
+        inputs = await _load_inputs(session, scanned, settings, axes, evaluated_at)
+        for p, scan_id in scanned.items():
+            result = _decide(p, scan_id, settings[p], axes, inputs[p], evaluated_at)
+            evaluations[p] = _Evaluation(result, inputs[p])
+    return evaluations
+
+
+def _log_evaluation(evaluation: _Evaluation) -> None:
+    """The log lines of one :func:`evaluate_gate` call."""
+    result, inputs = evaluation.result, evaluation.inputs
+    if inputs is None:
+        log.info(
+            "policy_gate.evaluated",
+            project_id=str(result.project_id),
+            gate=result.gate,
+            scan_id=None,
+            critical_cve_count=0,
+            forbidden_license_count=0,
+            epss_gate_count=0,
+            epss_threshold=result.epss_threshold,
+            reachable_critical_cve_count=0,
+            reachable_gate_enforced=result.reachable_gate_enforced,
+            reachable_relaxation_applied=False,
+            malicious_component_count=0,
+            malicious_gate_enforced=False,
+            malicious_scan_assessed=False,
+            reason=None,
+        )
+        return
+    counts = inputs.counts
+    judged = {"project_id": str(result.project_id), "scan_id": str(result.scan_id)}
+    if result.epss_outcome == EPSS_NO_DATA:
+        # The operator asked this axis to block and it judged nothing.
+        # Worth a WARNING whichever way the policy resolves: under
+        # ``allow`` the build passed on an axis that never ran, and under
+        # ``block`` the operator needs the reason the build went red.
+        log.warning(
+            "policy_gate.epss_no_data",
+            **judged,
+            epss_threshold=result.epss_threshold,
+            open_findings=counts.epss_open,
+            on_missing_data=result.epss_on_missing_data,
+        )
+    if result.kev_outcome == AXIS_NO_DATA:
+        log.warning(
+            "policy_gate.kev_no_data",
+            **judged,
+            open_findings=counts.kev_open,
+            on_missing_data=result.kev_on_missing_data,
+        )
+    if result.eol_outcome == AXIS_NO_DATA:
+        log.warning(
+            "policy_gate.eol_no_data",
+            **judged,
+            components=inputs.components.components,
+            on_missing_data=result.eol_on_missing_data,
+        )
+    if result.incomplete_scan_gate_enabled and (
+        result.incomplete_scan_outcome != sbom_completeness.COMPLETE
+    ):
+        log.warning(
+            "policy_gate.incomplete_scan",
+            **judged,
+            outcome=result.incomplete_scan_outcome,
+            basis=result.incomplete_scan_basis,
+            on_unknown=result.incomplete_scan_on_unknown,
+        )
+    if result.critical_cve_count < counts.critical:
+        # The relaxation actually SUPPRESSED at least one otherwise-blocking
+        # critical. The gate verdict was softened from what the legacy gate
+        # would have produced, so this is WARNING, not INFO.
+        log.warning(
+            "policy_gate.reachable_relaxation_suppressed_criticals",
+            **judged,
+            all_critical_cve_count=counts.critical,
+            blocking_critical_count=result.critical_cve_count,
+            unreachable_critical_count=counts.critical_unreachable,
+            reachable_critical_cve_count=counts.critical_reachable,
+            analysed_critical_count=counts.critical_analysed,
+        )
+    if inputs.left_out:
+        log.info(
+            "policy_gate.scope_excluded", scan_id=str(result.scan_id), count=inputs.left_out
+        )
+    log.info(
+        "policy_gate.evaluated",
+        **judged,
+        gate=result.gate,
+        epss_outcome=result.epss_outcome,
+        critical_cve_count=result.critical_cve_count,
+        all_critical_cve_count=counts.critical,
+        reachable_critical_cve_count=counts.critical_reachable,
+        analysed_critical_count=counts.critical_analysed,
+        unreachable_critical_count=counts.critical_unreachable,
+        reachable_gate_enforced=result.reachable_gate_enforced,
+        reachable_relaxation_applied=result.reachable_relaxation_applied,
+        forbidden_license_count=result.forbidden_license_count,
+        epss_gate_count=result.epss_gate_count,
+        epss_threshold=result.epss_threshold,
+        malicious_component_count=result.malicious_component_count,
+        malicious_gate_enforced=result.malicious_gate_enforced,
+        malicious_scan_assessed=result.malicious_scan_assessed,
+        component_outcome=result.component_outcome,
+        reason=result.reason,
+    )
+
+
 async def evaluate_gate(
     session: AsyncSession,
     project_id: uuid.UUID,
@@ -1367,7 +1842,7 @@ async def evaluate_gate(
 ) -> GateResult:
     """Compute the build-gate verdict for ``project_id``.
 
-    The function is a pure read against the live session — no auth check
+    The function is a pure read against the live session: no auth check
     happens here. Callers (HTTP routers, Celery tasks) are responsible for
     asserting team access before invoking it.
 
@@ -1382,7 +1857,7 @@ async def evaluate_gate(
     ``ref`` scopes that internal resolution to one branch, and must be passed
     whenever the caller resolved with a ref of its own. The caller's ``None``
     means "not pinned", but a ref that has never had a succeeded scan also
-    resolves to ``None`` — without this parameter the two collapse and the gate
+    resolves to ``None``. Without this parameter the two collapse and the gate
     would answer a branch-scoped request with the main line's findings, which is
     the exact confusion the ref anchor exists to prevent.
     """
@@ -1392,341 +1867,24 @@ async def evaluate_gate(
             # Unit 4-06: a ref whose only succeeded scans pin older commits is
             # judged on the newest of them rather than passed with no signal.
             scan_id = await gate_fallback_scan_id(session, project_id, ref)
-    evaluated_at = datetime.now(tz=UTC)
+    evaluation = (await _evaluate(session, {project_id: scan_id}))[project_id]
+    _log_evaluation(evaluation)
+    return evaluation.result
 
-    # Read the EPSS threshold once per evaluation (None when the gate is
-    # disabled). We surface it in the result meta even on the no-scan path so
-    # callers can render "EPSS gate: 0.5 (no signal)" consistently.
-    # An organization or team may have written a policy row. Fields it left
-    # NULL fall through to the resolvers below, so a deployment with no rows
-    # evaluates exactly as it did before the table existed. This is the one
-    # place the two sources meet.
-    policy = await resolve_for_project(session, project_id)
 
-    epss_threshold = (
-        policy.epss_threshold if policy.epss_threshold is not None else _resolve_epss_threshold()
-    )
-    # Opt-in reachable-only critical mode (default OFF → legacy behaviour).
-    reachable_critical_only = (
-        policy.reachable_critical_only
-        if policy.reachable_critical_only is not None
-        else _resolve_reachable_critical_only()
-    )
-    # #26 — on by default; see the resolver for why this one differs.
-    malicious_gate_enabled = (
-        policy.malicious_blocks
-        if policy.malicious_blocks is not None
-        else _resolve_gate_malicious_enabled()
-    )
+async def evaluate_gates(
+    session: AsyncSession, scans: Mapping[uuid.UUID, uuid.UUID | None]
+) -> dict[uuid.UUID, GateResult]:
+    """:func:`evaluate_gate` for several projects, each on the scan given for
+    it (None for a project without one), in a number of statements that does
+    not grow with them. The same code decides both, and what one project gets
+    does not depend on which others are asked about.
 
-    if scan_id is None:
-        # No signal: we explicitly pass. See module docstring.
-        result = GateResult(
-            gate="pass",
-            reason=None,
-            critical_cve_count=0,
-            forbidden_license_count=0,
-            project_id=project_id,
-            scan_id=None,
-            evaluated_at=evaluated_at,
-            epss_gate_count=0,
-            epss_threshold=epss_threshold,
-            reachable_critical_cve_count=0,
-            reachable_gate_enforced=reachable_critical_only,
-            # No scan → nothing analysed → the relaxation can never have applied.
-            reachable_relaxation_applied=False,
-            malicious_component_count=0,
-            # Nothing was evaluated because nothing was scanned. Claiming the
-            # axis was enforced here would be the same lie as reporting a
-            # clean result for an unexamined scan.
-            malicious_gate_enforced=False,
-            malicious_scan_assessed=False,
-        )
-        log.info(
-            "policy_gate.evaluated",
-            project_id=str(project_id),
-            gate=result.gate,
-            scan_id=None,
-            critical_cve_count=0,
-            forbidden_license_count=0,
-            epss_gate_count=0,
-            epss_threshold=epss_threshold,
-            reachable_critical_cve_count=0,
-            reachable_gate_enforced=reachable_critical_only,
-            reachable_relaxation_applied=False,
-            malicious_component_count=0,
-            malicious_gate_enforced=False,
-            malicious_scan_assessed=False,
-            reason=None,
-        )
-        return result
-
-    # ER29 KEV axis. Like EPSS, its count alone cannot say whether the
-    # catalog was ever synced, so the coverage pair comes with it.
-    kev_gate_enabled = _resolve_axis_enabled("GATE_KEV_ENABLED")
-    kev_on_missing_data = _resolve_axis_on_missing_data("GATE_KEV_ON_MISSING_DATA")
-    # Every count over the findings' verdicts in one statement, so they all
-    # describe one committed state of the scan (unit 2b-13a). The EPSS and
-    # KEV columns are asked for only when their axis is on.
-    counts = await _verdict_counts(
-        session, scan_id, epss_threshold=epss_threshold, kev=kev_gate_enabled
-    )
-    all_critical_cve_count = counts.critical
-    # Always surfaced (subset signal), independent of the opt-in mode.
-    reachable_critical_cve_count = counts.critical_reachable
-    forbidden_license_count = await _resolve_forbidden_license_count(
-        session, project_id=project_id, scan_id=scan_id
-    )
-    epss_gate_count = counts.epss_above
-    # ER43: what that count means when it is 0.
-    epss_on_missing_data = _resolve_epss_on_missing_data()
-    if epss_threshold is None:
-        epss_outcome = EPSS_NOT_CONFIGURED
-    else:
-        epss_outcome = classify_epss_gate_outcome(
-            threshold=epss_threshold,
-            open_findings=counts.epss_open,
-            findings_with_score=counts.epss_scored,
-        )
-        if epss_outcome == EPSS_NO_DATA:
-            # The operator asked this axis to block and it judged nothing.
-            # Worth a WARNING whichever way the policy resolves: under
-            # ``allow`` the build passed on an axis that never ran, and under
-            # ``block`` the operator needs the reason the build went red.
-            log.warning(
-                "policy_gate.epss_no_data",
-                project_id=str(project_id),
-                scan_id=str(scan_id),
-                epss_threshold=epss_threshold,
-                open_findings=counts.epss_open,
-                on_missing_data=epss_on_missing_data,
-            )
-    kev_gate_count = counts.kev_listed
-    kev_outcome = AXIS_NOT_CONFIGURED
-    if kev_gate_enabled:
-        kev_outcome = classify_axis_outcome(
-            configured=True,
-            candidates=counts.kev_open,
-            with_data=counts.kev_reconciled,
-        )
-        if kev_outcome == AXIS_NO_DATA:
-            log.warning(
-                "policy_gate.kev_no_data",
-                project_id=str(project_id),
-                scan_id=str(scan_id),
-                open_findings=counts.kev_open,
-                on_missing_data=kev_on_missing_data,
-            )
-
-    # ER29 end-of-life axis, same shape.
-    eol_gate_enabled = _resolve_axis_enabled("GATE_EOL_ENABLED")
-    eol_on_missing_data = _resolve_axis_on_missing_data("GATE_EOL_ON_MISSING_DATA")
-    eol_gate_count = 0
-    eol_outcome = AXIS_NOT_CONFIGURED
-    if eol_gate_enabled:
-        eol_gate_count = await _count_eol_components(session, scan_id)
-        eol_candidates, eol_known = await _count_eol_coverage(session, scan_id)
-        eol_outcome = classify_axis_outcome(
-            configured=True,
-            candidates=eol_candidates,
-            with_data=eol_known,
-        )
-        if eol_outcome == AXIS_NO_DATA:
-            log.warning(
-                "policy_gate.eol_no_data",
-                project_id=str(project_id),
-                scan_id=str(scan_id),
-                components=eol_candidates,
-                on_missing_data=eol_on_missing_data,
-            )
-
-    # U3-D incomplete-scan axis, same opt-in shape.
-    incomplete_scan_gate_enabled = _resolve_axis_enabled("GATE_INCOMPLETE_SCAN_ENABLED")
-    incomplete_scan_on_unknown = _resolve_axis_on_missing_data("GATE_INCOMPLETE_SCAN_ON_UNKNOWN")
-    incomplete_scan_outcome = AXIS_NOT_CONFIGURED
-    incomplete_scan_basis: str | None = None
-    if incomplete_scan_gate_enabled:
-        completeness = await _resolve_incomplete_scan(session, scan_id=scan_id)
-        incomplete_scan_outcome = completeness.assemblies
-        incomplete_scan_basis = completeness.basis
-        if incomplete_scan_outcome != sbom_completeness.COMPLETE:
-            log.warning(
-                "policy_gate.incomplete_scan",
-                project_id=str(project_id),
-                scan_id=str(scan_id),
-                outcome=incomplete_scan_outcome,
-                basis=incomplete_scan_basis,
-                on_unknown=incomplete_scan_on_unknown,
-            )
-
-    if malicious_gate_enabled:
-        malicious_component_count, malicious_counts = await _resolve_malicious_count(
-            session, project_id=project_id, scan_id=scan_id, now=evaluated_at
-        )
-        # Every component, not merely one. The persist hook disables its
-        # evaluator on the first exception and leaves the rest of the scan
-        # unstamped, so a partially evaluated scan is the realistic failure —
-        # and `assessed > 0` would call that "assessed" and report a clean
-        # zero for the 4,998 rows nobody looked at. An empty scan satisfies
-        # this trivially, which is correct: there was nothing to examine.
-        malicious_scan_assessed = malicious_counts.assessed == malicious_counts.total
-    else:
-        malicious_component_count = 0
-        malicious_scan_assessed = False
-
-    # The critical count that DRIVES the verdict.
-    #
-    # Default (flag off): every open critical blocks — identical to the pre-r2
-    # contract.
-    #
-    # Opt-in (flag on) with SAFE-BY-DEFAULT FALLBACK: the relaxation applies ONLY
-    # when this scan's open criticals were actually reachability-analysed
-    # (``counts.critical_analysed > 0``: true on Go scans, false on never-analysed
-    # ecosystems like a pure-npm/PyPI scan whose findings are all NULL). When it
-    # applies, we exclude ONLY proven-unreachable (``reachable IS FALSE``)
-    # criticals; NULL (not analysed) stays blocking. When it does NOT apply
-    # (analysed == 0), we fall back to the full legacy blocking population so the
-    # gate is never silently disabled on an un-analysed ecosystem.
-    relaxation_applies = reachable_critical_only and counts.critical_analysed > 0
-    if relaxation_applies:
-        # total - unreachable == (reachable + null). NULL kept conservatively.
-        blocking_critical_count = all_critical_cve_count - counts.critical_unreachable
-    else:
-        blocking_critical_count = all_critical_cve_count
-
-    # The relaxation actually SUPPRESSED at least one otherwise-blocking critical.
-    # This is an operational signal (the gate verdict was softened from what the
-    # legacy gate would have produced), so it is WARNING, not INFO.
-    relaxation_suppressed = (
-        relaxation_applies
-        and all_critical_cve_count > 0
-        and blocking_critical_count < all_critical_cve_count
-    )
-    if relaxation_suppressed:
-        log.warning(
-            "policy_gate.reachable_relaxation_suppressed_criticals",
-            project_id=str(project_id),
-            scan_id=str(scan_id),
-            all_critical_cve_count=all_critical_cve_count,
-            blocking_critical_count=blocking_critical_count,
-            unreachable_critical_count=counts.critical_unreachable,
-            reachable_critical_cve_count=reachable_critical_cve_count,
-            analysed_critical_count=counts.critical_analysed,
-        )
-
-    # Reason wording reflects the narrowed population only when the relaxation is
-    # actually in effect for this scan (analysed). On the safe-fallback path the
-    # legacy "critical" wording is preserved — the operator turned the flag on but
-    # it had no effect, so we must not claim "reachable critical".
-    reason = _build_reason(
-        blocking_critical_count,
-        forbidden_license_count,
-        epss_gate_count,
-        epss_threshold,
-        malicious_component_count,
-        reachable_critical_only=relaxation_applies,
-        epss_blocked=epss_gate_blocks(epss_outcome, epss_on_missing_data),
-        kev_gate_count=kev_gate_count,
-        kev_blocked=axis_blocks(kev_outcome, kev_on_missing_data),
-        eol_gate_count=eol_gate_count,
-        eol_blocked=axis_blocks(eol_outcome, eol_on_missing_data),
-        incomplete_scan_blocked=incomplete_scan_gate_enabled
-        and incomplete_scan_blocks(incomplete_scan_outcome, incomplete_scan_on_unknown),
-        incomplete_scan_outcome=incomplete_scan_outcome,
-        incomplete_scan_basis=incomplete_scan_basis,
-    )
-    gate: GateOutcome = "fail" if reason is not None else "pass"
-
-    # Said on a pass too: that is where leaving something out changes the answer.
-    excluded_component_count: int | None = None
-    if dependency_scope_excluded_enabled():
-        excluded_component_count = await _count_left_out(
-            session,
-            project_id=project_id,
-            scan_id=scan_id,
-            epss_threshold=epss_threshold,
-            kev=kev_gate_enabled,
-            relaxation_applies=relaxation_applies,
-        )
-        if excluded_component_count:
-            log.info(
-                "policy_gate.scope_excluded",
-                scan_id=str(scan_id),
-                count=excluded_component_count,
-            )
-            note = (
-                f"{excluded_component_count} scope-excluded "
-                f"{'component' if excluded_component_count == 1 else 'components'} "
-                "left out of this verdict"
-            )
-            reason = note if reason is None else f"{reason}; {note}"
-
-    # Read the scan's own record of what it found. A pass on a scan with zero
-    # components is not a clean bill of health, and the CI consumer needs the
-    # difference in the payload rather than having to infer it from counts that
-    # are all 0 for both reasons.
-    component_outcome = await _resolve_component_outcome(session, scan_id=scan_id)
-
-    result = GateResult(
-        gate=gate,
-        reason=reason,
-        excluded_component_count=excluded_component_count,
-        # ``critical_cve_count`` reflects the count the gate ACTED ON so existing
-        # consumers (SCA comment, CI) read a count consistent with the verdict.
-        # The full population is recoverable as reachable + (the rest); the
-        # always-present ``reachable_critical_cve_count`` is the subset signal.
-        critical_cve_count=blocking_critical_count,
-        forbidden_license_count=forbidden_license_count,
-        project_id=project_id,
-        scan_id=scan_id,
-        evaluated_at=evaluated_at,
-        epss_gate_count=epss_gate_count,
-        kev_gate_count=kev_gate_count,
-        kev_gate_enabled=kev_gate_enabled,
-        kev_outcome=kev_outcome,
-        kev_on_missing_data=kev_on_missing_data,
-        eol_gate_count=eol_gate_count,
-        eol_gate_enabled=eol_gate_enabled,
-        eol_outcome=eol_outcome,
-        eol_on_missing_data=eol_on_missing_data,
-        incomplete_scan_gate_enabled=incomplete_scan_gate_enabled,
-        incomplete_scan_outcome=incomplete_scan_outcome,
-        incomplete_scan_basis=incomplete_scan_basis,
-        incomplete_scan_on_unknown=incomplete_scan_on_unknown,
-        epss_threshold=epss_threshold,
-        reachable_critical_cve_count=reachable_critical_cve_count,
-        reachable_gate_enforced=reachable_critical_only,
-        reachable_relaxation_applied=relaxation_applies,
-        malicious_component_count=malicious_component_count,
-        malicious_gate_enforced=malicious_gate_enabled,
-        malicious_scan_assessed=malicious_scan_assessed,
-        component_outcome=component_outcome,
-        epss_outcome=epss_outcome,
-        epss_on_missing_data=epss_on_missing_data,
-    )
-    log.info(
-        "policy_gate.evaluated",
-        project_id=str(project_id),
-        gate=result.gate,
-        scan_id=str(scan_id),
-        epss_outcome=epss_outcome,
-        critical_cve_count=blocking_critical_count,
-        all_critical_cve_count=all_critical_cve_count,
-        reachable_critical_cve_count=reachable_critical_cve_count,
-        analysed_critical_count=counts.critical_analysed,
-        unreachable_critical_count=counts.critical_unreachable,
-        reachable_gate_enforced=reachable_critical_only,
-        reachable_relaxation_applied=relaxation_applies,
-        forbidden_license_count=forbidden_license_count,
-        epss_gate_count=epss_gate_count,
-        epss_threshold=epss_threshold,
-        malicious_component_count=malicious_component_count,
-        malicious_gate_enforced=malicious_gate_enabled,
-        malicious_scan_assessed=malicious_scan_assessed,
-        component_outcome=component_outcome,
-        reason=reason,
-    )
-    return result
+    As there, the caller answers for access, and for each scan being a
+    succeeded one of its project. Nothing is logged per project: a dashboard
+    read would write a line for every project of the portfolio.
+    """
+    return {p: e.result for p, e in (await _evaluate(session, scans)).items()}
 
 
 __all__ = [
@@ -1734,8 +1892,10 @@ __all__ = [
     "GateResult",
     "critical_clause",
     "evaluate_gate",
+    "evaluate_gates",
     "gate_open_condition",
     "gate_verdict_view",
+    "judged_scans",
     "load_flagged_purls_batch",
     "load_scan_license_rows_batch",
 ]

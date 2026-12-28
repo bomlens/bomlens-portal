@@ -721,12 +721,8 @@ async def test_silence_from_the_workers_is_not_no_worker(
     replies: dict[str, Any] | None,
     cause: str,
 ) -> None:
-    from tasks.celery_app import celery_app
-
     monkeypatch.setattr(
-        celery_app.control,
-        "inspect",
-        lambda **_: SimpleNamespace(active_queues=lambda: replies),
+        "services.admin_health_service.ask_workers", lambda: dict(replies or {})
     )
     old = datetime.now(UTC) - timedelta(hours=2)
     _add(schedule_name=ENTRY, outcome="succeeded", started_at=old)

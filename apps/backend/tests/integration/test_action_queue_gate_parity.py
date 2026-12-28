@@ -1,19 +1,7 @@
-"""The action queue's blocking rule must agree with ``evaluate_gate``.
+"""The dashboard's list of blocked builds agrees with ``evaluate_gate``.
 
-Why this test carries the design
---------------------------------
-``services/action_queue_service.py`` deliberately does not call
-:func:`services.policy_gate.evaluate_gate`. Doing so would cost five to seven
-queries per project, and the alternatives — stamping the verdict on the scan
-row, or caching it — go stale the moment someone triages a finding or edits a
-licence policy. So the queue aggregates the gate's *inputs* across the whole
-portfolio in two grouped queries and applies the same threshold itself.
-
-That leaves the blocking rule living in two places, which CLAUDE.md hardening
-rule #2 identifies as the shape defects hide in: each side stays green on its
-own while they quietly diverge. This test is the price of the design. It runs
-both paths over the same rows and fails on any disagreement, so a change to
-one that is not mirrored in the other cannot merge.
+The list asks the gate about every project at once (``evaluate_gates``). These
+tests run both over the same rows and fail on any disagreement.
 
 The matrix is deliberately about *disagreement-prone* states rather than happy
 paths: a finding that is open, one that is dismissed, a component with two
@@ -27,6 +15,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -244,17 +233,19 @@ async def test_queue_reads_the_same_scan_the_gate_does(
     project = await make_project(db_session, team=team)
 
     older = await make_scan(db_session, project=project, status="succeeded")
-    await _critical_finding(db_session, scan_id=older.id)
+    # Kept apart from the row, which a verdict may leave to be read again.
+    project_id, older_id = project.id, older.id
+    await _critical_finding(db_session, scan_id=older_id)
     # A later scan that failed carries no findings; if either side picked it
     # up, the project would read as clean.
     await make_scan(db_session, project=project, status="failed")
 
-    verdict = await evaluate_gate(db_session, project.id)
-    blocked = await _blocked_for_projects(db_session, project_ids=[project.id])
+    verdict = await evaluate_gate(db_session, project_id)
+    blocked = await _blocked_for_projects(db_session, project_ids=[project_id])
 
     assert verdict.gate == "fail"
     assert len(blocked) == 1
-    assert blocked[0].scan_id == older.id
+    assert blocked[0].scan_id == older_id
     assert blocked[0].critical_cve_count == verdict.critical_cve_count
 
 
@@ -660,15 +651,18 @@ async def test_parity_holds_when_a_waiver_lifts_a_malicious_block(
     )
     await db_session.commit()
 
+    # Read before the first verdict, which may leave the rows to be read again.
+    org_id, team_id = org.id, team.id
+    base_purl = cv.purl_with_version.rsplit("@", 1)[0]
+
     # Without a waiver both agree it blocks.
     assert (await evaluate_gate(db_session, project_id)).gate == "fail"
     assert await _blocked_for_projects(db_session, project_ids=[project_id])
 
-    base_purl = cv.purl_with_version.rsplit("@", 1)[0]
     db_session.add(
         LicensePolicy(
-            organization_id=org.id,
-            team_id=team.id,
+            organization_id=org_id,
+            team_id=team_id,
             name="waiver",
             category_overrides={},
             license_exceptions=[],
@@ -861,3 +855,155 @@ async def test_parity_holds_across_several_projects_in_one_policy_enabled_team(
         else:
             assert entry is None, f"{label}: gate passed but the queue still listed it"
 
+
+# --- every setting and the choice of the scan ------------------------------
+
+
+async def _finding(session: AsyncSession, scan_id: uuid.UUID, **values: Any) -> None:
+    from models import ScanComponent, Vulnerability, VulnerabilityFinding
+
+    reachable = values.pop("reachable", None)
+    cv_id = await _component_version(session)
+    session.add(ScanComponent(scan_id=scan_id, component_version_id=cv_id, direct=True))
+    advisory = Vulnerability(
+        external_id=f"CVE-2024-{unique_suffix()}",
+        source="NVD",
+        summary="x",
+        **{"severity": "high", **values},
+    )
+    session.add(advisory)
+    await session.flush()
+    session.add(
+        VulnerabilityFinding(
+            scan_id=scan_id,
+            component_version_id=cv_id,
+            vulnerability_id=advisory.id,
+            reachable=reachable,
+        )
+    )
+    await session.commit()
+
+
+async def _component(session: AsyncSession, scan_id: uuid.UUID, **values: Any) -> None:
+    from sqlalchemy import update
+
+    from models import ComponentVersion, ScanComponent
+
+    cv_id = await _component_version(session)
+    await session.execute(
+        update(ComponentVersion).where(ComponentVersion.id == cv_id).values(**values)
+    )
+    session.add(ScanComponent(scan_id=scan_id, component_version_id=cv_id, direct=True))
+    await session.commit()
+
+
+_FLAGGED = {"malicious_state": "flagged", "malicious_id": "M", "malicious_source": "x"}
+
+#: name -> (settings, gate policy and its level, finding, component, verdict)
+_SETTINGS: dict[str, tuple[dict[str, str], tuple[str, dict[str, Any]] | None, Any, Any, str]] = {
+    "the group's EPSS threshold": (
+        {}, ("group", {"epss_threshold": 0.5}), {"epss_score": 0.9}, None, "fail",
+    ),
+    "a looser EPSS threshold of the group": (
+        {"GATE_EPSS_THRESHOLD": "0.5"}, ("group", {"epss_threshold": 0.95}), {"epss_score": 0.9},
+        None, "pass",
+    ),
+    "EPSS without data": (
+        {"GATE_EPSS_THRESHOLD": "0.5", "GATE_EPSS_ON_MISSING_DATA": "block"}, None, {}, None,
+        "fail",
+    ),
+    "the organization's reachable-only rule": (
+        {}, ("organization", {"reachable_critical_only": True}),
+        {"severity": "critical", "reachable": False}, None, "pass",
+    ),
+    "reachable only": (
+        {"GATE_REACHABLE_CRITICAL_ONLY": "true"}, None,
+        {"severity": "critical", "reachable": False}, None, "pass",
+    ),
+    "malicious packages off for the group": (
+        {}, ("group", {"malicious_blocks": False}), None, _FLAGGED, "pass",
+    ),
+    "malicious packages off": ({"GATE_MALICIOUS_ENABLED": "false"}, None, None, _FLAGGED, "pass"),
+    "a malicious package": ({}, None, None, _FLAGGED, "fail"),
+    "KEV": ({"GATE_KEV_ENABLED": "true"}, None, {"kev": True}, None, "fail"),
+    "end of life": (
+        {"GATE_EOL_ENABLED": "true"}, None, None,
+        {"eol_state": "eol", "eol_evaluated_at": datetime(2026, 1, 1, tzinfo=UTC)}, "fail",
+    ),
+    "a scan that does not say it is complete": (
+        {"GATE_INCOMPLETE_SCAN_ENABLED": "true", "GATE_INCOMPLETE_SCAN_ON_UNKNOWN": "block"},
+        None, None, None, "fail",
+    ),
+}  # fmt: skip
+
+
+async def _assert_listed_as_judged(session: AsyncSession, project_id: uuid.UUID) -> str:
+    """The list row has every count and the reason of the gate."""
+    from services.action_queue_service import _blocked_for_projects
+    from services.policy_gate import evaluate_gate
+
+    verdict = await evaluate_gate(session, project_id)
+    listed = await _blocked_for_projects(session, project_ids=[project_id])
+    assert [row.project_id for row in listed] == ([project_id] if verdict.gate == "fail" else [])
+    for row in listed:
+        for field in (
+            "scan_id",
+            "critical_cve_count",
+            "forbidden_license_count",
+            "epss_gate_count",
+            "malicious_component_count",
+            "kev_gate_count",
+            "eol_gate_count",
+            "reason",
+        ):
+            assert getattr(row, field) == getattr(verdict, field), field
+        assert row.blocked_by
+    return verdict.gate
+
+
+@pytest.mark.parametrize("name", list(_SETTINGS))
+async def test_the_list_follows_every_setting_of_the_gate(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    from models import GatePolicy
+
+    environment, policy, finding, component, expected = _SETTINGS[name]
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    project_id, scan_id = await _project_with_scan(db_session, team=team)
+    for key, value in environment.items():
+        monkeypatch.setenv(key, value)
+    if policy is not None:
+        level, values = policy
+        group_id = team.id if level == "group" else None
+        db_session.add(GatePolicy(organization_id=org.id, group_id=group_id, **values))
+        await db_session.commit()
+    if finding is not None:
+        await _finding(db_session, scan_id, **finding)
+    if component is not None:
+        await _component(db_session, scan_id, **component)
+    assert await _assert_listed_as_judged(db_session, project_id) == expected
+
+
+@pytest.mark.parametrize("blocks", ["main", "feature/x"])
+async def test_the_list_judges_the_default_branch_as_the_gate_does(
+    db_session: AsyncSession, blocks: str
+) -> None:
+    """A newer scan of a feature branch neither adds the project to the list
+    nor takes it off."""
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team)
+    now = datetime.now(tz=UTC)
+    for minutes, ref in ((1, "main"), (2, "feature/x")):
+        scan = await make_scan(
+            db_session,
+            project=project,
+            status="succeeded",
+            ref=ref,
+            created_at=now + timedelta(minutes=minutes),
+        )
+        if ref == blocks:
+            await _critical_finding(db_session, scan_id=scan.id)
+    verdict = await _assert_listed_as_judged(db_session, project.id)
+    assert verdict == ("fail" if blocks == "main" else "pass")

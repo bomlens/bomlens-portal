@@ -612,7 +612,7 @@ The limits an integration meets first are these. They apply per key or per user 
 |---|---|---|
 | Starting a scan | `20/minute` | `SCAN_TRIGGER_RATE_LIMIT` |
 | Concurrent scans per team (`429`, type `urn:trustedoss:problem:concurrent_scan_limit`) | `10` | `SCAN_CONCURRENCY_CAP_PER_TEAM` |
-| Reads on the polled endpoints | `60/minute` | `API_READ_RATE_LIMIT` |
+| Reads on the polled endpoints, and `GET /v1/projects` with `gate`, `kev_due` or `stale` | `60/minute` | `API_READ_RATE_LIMIT` |
 | Search | `20/minute` | `SEARCH_RATE_LIMIT` |
 | CSV export | `5/minute` | `CSV_EXPORT_RATE_LIMIT` |
 | Webhook receivers, per source IP | `120/minute` | `WEBHOOK_RATE_LIMIT` |

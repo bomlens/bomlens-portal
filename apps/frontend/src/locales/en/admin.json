@@ -529,7 +529,13 @@
         "active_scans": "Active scans",
         "last_24h_errors": "Errors (last 24h)",
         "vulnerability_rematch": "CVE re-matching",
-        "gate_verdict_repost": "Gate verdict repost"
+        "gate_verdict_repost": "Gate verdict repost",
+        "beat": "Scheduler (beat)",
+        "backup": "Automatic backup",
+        "audit_export": "Audit log export",
+        "migrations": "Database schema",
+        "queues": "Task queues",
+        "engine": "Scan engine queue"
       },
       "status": {
         "ok": "Healthy",
@@ -541,7 +547,12 @@
         "celery": {
           "workers_responded": "{{count}} worker responded",
           "workers_responded_other": "{{count}} workers responded",
-          "no_workers": "No workers responded"
+          "queues_unconsumed": "None of the workers that answered consumes: {{queues}}",
+          "stopped_waiting": "No worker answered and {{count}} message is waiting. Check the worker containers",
+          "stopped_waiting_other": "No worker answered and {{count}} messages are waiting. Check the worker containers",
+          "stopped_idle": "No worker answered, and no task has started for {{count}} minute although beat publishes. Check the worker containers",
+          "stopped_idle_other": "No worker answered, and no task has started for {{count}} minutes although beat publishes. Check the worker containers",
+          "no_reply": "No worker answered in time. They may be busy; if this stays, check the worker containers"
         },
         "redis": {
           "ping_false": "PING returned false"
@@ -569,7 +580,9 @@
           "failing_and_no_sbom": "{{failing}} of {{count}} scans could not be matched, {{no_sbom}} without a stored SBOM",
           "overdue_and_failing": "{{overdue}} of {{count}} scans waiting too long for a match, {{failing}} could not be matched. If this lasts, check the beat, then raise VULN_REMATCH_BATCH_SIZE",
           "overdue_and_failing_and_no_sbom": "{{overdue}} of {{count}} scans waiting too long for a match, {{failing}} could not be matched, {{no_sbom}} without a stored SBOM. If this lasts, check the beat, then raise VULN_REMATCH_BATCH_SIZE",
-          "no_sbom": "No scan can be matched: {{no_sbom}} without a stored SBOM. Check that the workspace volume is mounted and was restored"
+          "no_sbom": "No scan can be matched: {{no_sbom}} without a stored SBOM. Check that the workspace volume is mounted and was restored",
+          "upload_lost": "The stored original of {{count}} upload is gone. Upload it again, or restore the workspace",
+          "upload_lost_other": "The stored originals of {{count}} uploads are gone. Upload them again, or restore the workspace"
         },
         "gate_verdict_repost": {
           "last_run": "Last run {{count}} minute ago",
@@ -577,6 +590,61 @@
           "stale": "Stale: last run {{count}} minute ago",
           "stale_other": "Stale: last run {{count}} minutes ago",
           "never": "No run in the last day"
+        },
+        "beat": {
+          "ok": "Last publish {{count}} minute ago",
+          "ok_other": "Last publish {{count}} minutes ago",
+          "starting": "Beat has just started; nothing was due yet",
+          "stopped": "No publish for {{count}} minute, so scheduled tasks are not running. Check the beat container",
+          "stopped_other": "No publish for {{count}} minutes, so scheduled tasks are not running. Check the beat container",
+          "never_published": "Beat has started but published nothing, so scheduled tasks are not running. Check the beat container",
+          "no_record": "No publish is recorded, so whether beat runs is not known",
+          "unreadable": "Redis could not be read, so beat's state is not known"
+        },
+        "backup": {
+          "ok": "Last automatic backup finished {{count}} hour ago",
+          "ok_other": "Last automatic backup finished {{count}} hours ago",
+          "not_due_yet": "The first automatic backup has not been due yet",
+          "after_restore": "Restored; no automatic backup has been due since",
+          "failed": "The last automatic backup failed, after the last one that finished",
+          "failed_none_completed": "The last automatic backup failed, and none has finished yet",
+          "overdue": "The scheduled backup did not finish; the last one was {{count}} hour ago",
+          "overdue_other": "The scheduled backup did not finish; the last one was {{count}} hours ago",
+          "none_recorded": "No finished automatic backup is recorded",
+          "unreadable": "The backup schedule could not be read"
+        },
+        "audit_export": {
+          "ok": "Running; {{count}} row waiting",
+          "ok_other": "Running; {{count}} rows waiting",
+          "behind_capped": "Sending; more than {{count}} rows waiting",
+          "waiting_first_run": "Beat has just started; no run was due yet",
+          "never_delivered": "Nothing has been delivered to the configured destination yet. See the export's runs and their errors",
+          "not_delivering": "The export has not delivered for {{minutes}} min. See its runs and their errors",
+          "stuck": "Audit rows are waiting and the export position is not moving"
+        },
+        "migrations": {
+          "at_head": "Schema at revision {{current}}",
+          "behind": "Schema at revision {{current}}; this release expects {{expected}}. Run alembic upgrade head",
+          "ahead": "Schema at revision {{current}}, which this release does not know (it expects {{expected}}). Run the release the database was upgraded with",
+          "unknown": "The schema revision could not be read"
+        },
+        "queues": {
+          "waiting": "Waiting: scan {{scan}}, default {{default}}, security checks {{security_check}}",
+          "backlog": "Backed up. Waiting: scan {{scan}}, default {{default}}, security checks {{security_check}}",
+          "unreadable": "The queues could not be read"
+        },
+        "engine": {
+          "waiting": "{{count}} scan waiting for the engine worker",
+          "waiting_other": "{{count}} scans waiting for the engine worker",
+          "backlog": "Backed up: {{count}} scan waiting for the engine worker",
+          "backlog_other": "Backed up: {{count}} scans waiting for the engine worker",
+          "not_picked_up": "{{count}} scan waiting, and no engine scan has started for {{minutes}} min, the longest a scan may run. Check the engine worker",
+          "not_picked_up_other": "{{count}} scans waiting, and no engine scan has started for {{minutes}} min, the longest a scan may run. Check the engine worker",
+          "not_reading": "The engine queue has not been read for more than {{minutes}} min. Check the engine worker",
+          "unreadable": "The engine queue could not be read"
+        },
+        "probe": {
+          "unreadable": "Could not be read ({{error}})"
         }
       },
       "updated_at": "Updated {{when}}",
@@ -585,7 +653,13 @@
         "subtitle": "The data scan results are matched against, and when each was last updated.",
         "source": "Source: the last update each feed recorded on this deployment."
       },
-      "database_link": "Database diagnostics"
+      "database_link": "Database diagnostics",
+      "link": {
+        "tasks": "Scheduled tasks",
+        "backup": "Backups",
+        "scans": "Scan queue",
+        "disk": "Disk"
+      }
     },
     "trivy_db": {
       "heading": "Trivy vulnerability DB",
@@ -1132,7 +1206,7 @@
         "late": {
           "beat_not_publishing": "The scheduler is not publishing. Check that the beat container is running and read its log.",
           "not_published": "The scheduler publishes other tasks but not this one. Compare the environment of the beat and backend containers, then restart beat.",
-          "no_worker": "The task was published but no worker consumes its queue. Start the worker for this queue.",
+          "no_worker": "The task was published but none of the workers that answered consumes its queue. Check that the worker for this queue is running.",
           "queue_backlog": "The task was published and messages are waiting in its queue. Look for a long task holding the worker.",
           "no_record": "The task was published and its queue is empty, but no run is recorded. The message may have expired, a busy worker may still hold it, or the history could not be saved. Read the worker log.",
           "queue_unknown": "The queue could not be read, so the cause cannot be told. Check Redis.",

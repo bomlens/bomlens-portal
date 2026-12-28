@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 from typing import Any, get_args
 
+import pytest
+
 from schemas.admin_tasks import LateCause, RunOutcome, TaskState
 from services.admin_task_service import RUN_OUTCOME_FILTERS
 from services.task_health import (
@@ -70,21 +72,21 @@ def test_the_scheduler_states_are_the_contract_ones() -> None:
     assert list(get_args(BeatStatusOut.model_fields["state"].annotation)) == list(BEAT_STATES)
 
 
-def test_enough_runs_are_read_to_reach_one_past_its_limit() -> None:
-    """Runs that never end must show, however often the entry is sent."""
-    from datetime import UTC, datetime
-    from math import ceil
+@pytest.mark.parametrize("limit_minutes", [45, 120])
+def test_enough_runs_are_read_to_reach_one_past_its_limit(
+    limit_minutes: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Runs that never end must show, however long a task may run."""
+    from datetime import UTC, datetime, timedelta
 
-    from services.admin_task_service import RECENT_RUNS, _time_limit
-    from services.beat_schedule import beat_schedule, period_of
+    from services import admin_task_service
+    from services.beat_schedule import beat_schedule
 
-    now = datetime.now(UTC)
-    needed = {}
-    for name, entry in beat_schedule().items():
-        period = period_of(entry["schedule"], now)
-        assert period is not None, name
-        # The newest, one per period until the limit, and the one beyond it.
-        needed[name] = ceil(_time_limit(str(entry["task"])) / period) + 2
+    limit = timedelta(minutes=limit_minutes)
+    monkeypatch.setattr(admin_task_service, "_time_limit", lambda _name: limit)
 
-    assert needed
-    assert max(needed.values()) <= RECENT_RUNS, needed
+    count = admin_task_service._recent_runs(beat_schedule(), datetime.now(UTC))
+
+    # Every five minutes is the shortest period. The oldest of these runs
+    # started ``count - 1`` periods ago, less the time since the newest.
+    assert timedelta(minutes=5) * (count - 2) >= limit

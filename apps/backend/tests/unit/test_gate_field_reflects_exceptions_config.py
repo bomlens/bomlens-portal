@@ -111,6 +111,7 @@ def test_the_document_differs_by_the_released_numbers_only(
         ("ReleaseSnapshot", "gate_released_by_exception"),
         ("DiffGateDelta", "base_released_by_exception"),
         ("DiffGateDelta", "target_released_by_exception"),
+        ("ActionQueue", "gate_released_count"),
     ):
         assert field not in schemas[model].get("required", [])
         del schemas[model]["properties"][field]

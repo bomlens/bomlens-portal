@@ -529,7 +529,13 @@
         "active_scans": "실행 중 스캔",
         "last_24h_errors": "최근 24시간 오류",
         "vulnerability_rematch": "CVE 재매칭",
-        "gate_verdict_repost": "게이트 판정 재게시"
+        "gate_verdict_repost": "게이트 판정 재게시",
+        "beat": "스케줄러(beat)",
+        "backup": "자동 백업",
+        "audit_export": "감사 로그 내보내기",
+        "migrations": "데이터베이스 스키마",
+        "queues": "작업 큐",
+        "engine": "스캔 엔진 큐"
       },
       "status": {
         "ok": "정상",
@@ -541,7 +547,12 @@
         "celery": {
           "workers_responded": "워커 {{count}}대가 응답했습니다",
           "workers_responded_other": "워커 {{count}}대가 응답했습니다",
-          "no_workers": "응답한 워커가 없습니다"
+          "queues_unconsumed": "응답한 워커 가운데 처리하는 워커가 없는 큐: {{queues}}",
+          "stopped_waiting": "응답한 워커가 없는데 메시지 {{count}}건이 대기하고 있습니다. 워커 컨테이너를 확인하세요",
+          "stopped_waiting_other": "응답한 워커가 없는데 메시지 {{count}}건이 대기하고 있습니다. 워커 컨테이너를 확인하세요",
+          "stopped_idle": "응답한 워커가 없고, beat가 작업을 보내는데도 {{count}}분 동안 시작된 작업이 없습니다. 워커 컨테이너를 확인하세요",
+          "stopped_idle_other": "응답한 워커가 없고, beat가 작업을 보내는데도 {{count}}분 동안 시작된 작업이 없습니다. 워커 컨테이너를 확인하세요",
+          "no_reply": "시간 안에 응답한 워커가 없습니다. 바빠서일 수 있으니, 계속되면 워커 컨테이너를 확인하세요"
         },
         "redis": {
           "ping_false": "PING이 false를 반환했습니다"
@@ -569,7 +580,9 @@
           "failing_and_no_sbom": "스캔 {{count}}개 중 {{failing}}개를 재매칭하지 못함, 저장된 SBOM이 없는 스캔 {{no_sbom}}개",
           "overdue_and_failing": "스캔 {{count}}개 중 {{overdue}}개가 재매칭을 너무 오래 기다리는 중, {{failing}}개는 재매칭하지 못함. 계속되면 beat가 실행 중인지 확인하고 VULN_REMATCH_BATCH_SIZE를 올리세요",
           "overdue_and_failing_and_no_sbom": "스캔 {{count}}개 중 {{overdue}}개가 재매칭을 너무 오래 기다리는 중, {{failing}}개는 재매칭하지 못함, 저장된 SBOM이 없는 스캔 {{no_sbom}}개. 계속되면 beat가 실행 중인지 확인하고 VULN_REMATCH_BATCH_SIZE를 올리세요",
-          "no_sbom": "재매칭할 수 있는 스캔이 없음: 저장된 SBOM이 없는 스캔 {{no_sbom}}개. 작업 공간 볼륨이 마운트되고 복원됐는지 확인하세요"
+          "no_sbom": "재매칭할 수 있는 스캔이 없음: 저장된 SBOM이 없는 스캔 {{no_sbom}}개. 작업 공간 볼륨이 마운트되고 복원됐는지 확인하세요",
+          "upload_lost": "업로드 원본 {{count}}개가 없습니다. 다시 업로드하거나 작업 공간을 복원하세요",
+          "upload_lost_other": "업로드 원본 {{count}}개가 없습니다. 다시 업로드하거나 작업 공간을 복원하세요"
         },
         "gate_verdict_repost": {
           "last_run": "마지막 실행 {{count}}분 전",
@@ -577,6 +590,61 @@
           "stale": "지연됨: 마지막 실행 {{count}}분 전",
           "stale_other": "지연됨: 마지막 실행 {{count}}분 전",
           "never": "최근 하루 동안 실행 기록 없음"
+        },
+        "beat": {
+          "ok": "마지막 발행 {{count}}분 전",
+          "ok_other": "마지막 발행 {{count}}분 전",
+          "starting": "beat가 방금 시작됐습니다. 아직 발행할 차례가 아닙니다",
+          "stopped": "{{count}}분째 발행이 없어 예약 작업이 돌지 않습니다. beat 컨테이너를 확인하세요",
+          "stopped_other": "{{count}}분째 발행이 없어 예약 작업이 돌지 않습니다. beat 컨테이너를 확인하세요",
+          "never_published": "beat가 시작됐지만 발행한 것이 없어 예약 작업이 돌지 않습니다. beat 컨테이너를 확인하세요",
+          "no_record": "발행 기록이 없어 beat가 도는지 알 수 없습니다",
+          "unreadable": "Redis를 읽지 못해 beat 상태를 알 수 없습니다"
+        },
+        "backup": {
+          "ok": "마지막 자동 백업이 {{count}}시간 전에 끝났습니다",
+          "ok_other": "마지막 자동 백업이 {{count}}시간 전에 끝났습니다",
+          "not_due_yet": "첫 자동 백업 시각이 아직 지나지 않았습니다",
+          "after_restore": "복원 뒤 자동 백업 시각이 아직 지나지 않았습니다",
+          "failed": "마지막으로 끝난 자동 백업 뒤에 자동 백업이 실패했습니다",
+          "failed_none_completed": "최근 자동 백업이 실패했고, 끝난 자동 백업이 아직 없습니다",
+          "overdue": "예정된 자동 백업이 끝나지 않았습니다. 마지막 완료는 {{count}}시간 전입니다",
+          "overdue_other": "예정된 자동 백업이 끝나지 않았습니다. 마지막 완료는 {{count}}시간 전입니다",
+          "none_recorded": "끝난 자동 백업 기록이 없습니다",
+          "unreadable": "백업 일정을 읽지 못했습니다"
+        },
+        "audit_export": {
+          "ok": "실행 중이며 {{count}}건이 대기하고 있습니다",
+          "ok_other": "실행 중이며 {{count}}건이 대기하고 있습니다",
+          "behind_capped": "보내는 중이며 {{count}}건 넘게 대기하고 있습니다",
+          "waiting_first_run": "beat가 방금 시작됐습니다. 아직 실행할 차례가 아닙니다",
+          "never_delivered": "설정된 목적지로 전달한 적이 아직 없습니다. 내보내기 작업의 실행 기록과 오류를 확인하세요",
+          "not_delivering": "{{minutes}}분 동안 전달하지 못했습니다. 내보내기 작업의 실행 기록과 오류를 확인하세요",
+          "stuck": "감사 로그가 대기하는데 내보내기 위치가 나아가지 않습니다"
+        },
+        "migrations": {
+          "at_head": "스키마 리비전 {{current}}",
+          "behind": "스키마 리비전이 {{current}}인데 이 릴리스에는 {{expected}} 리비전이 필요합니다. alembic upgrade head를 실행하세요",
+          "ahead": "스키마 리비전 {{current}}은 이 릴리스가 모르는 리비전입니다(필요한 리비전: {{expected}}). 데이터베이스를 업그레이드한 릴리스를 실행하세요",
+          "unknown": "스키마 리비전을 읽지 못했습니다"
+        },
+        "queues": {
+          "waiting": "대기: 스캔 {{scan}}, 기본 {{default}}, 보안 검사 {{security_check}}",
+          "backlog": "적체됨. 대기: 스캔 {{scan}}, 기본 {{default}}, 보안 검사 {{security_check}}",
+          "unreadable": "큐를 읽지 못했습니다"
+        },
+        "engine": {
+          "waiting": "엔진 워커를 기다리는 스캔 {{count}}건",
+          "waiting_other": "엔진 워커를 기다리는 스캔 {{count}}건",
+          "backlog": "적체됨: 엔진 워커를 기다리는 스캔 {{count}}건",
+          "backlog_other": "적체됨: 엔진 워커를 기다리는 스캔 {{count}}건",
+          "not_picked_up": "스캔 {{count}}건이 대기하는데 스캔 최대 실행 시간인 {{minutes}}분 동안 시작된 엔진 스캔이 없습니다. 엔진 워커를 확인하세요",
+          "not_picked_up_other": "스캔 {{count}}건이 대기하는데 스캔 최대 실행 시간인 {{minutes}}분 동안 시작된 엔진 스캔이 없습니다. 엔진 워커를 확인하세요",
+          "not_reading": "엔진 큐의 메시지가 {{minutes}}분 넘게 처리되지 않았습니다. 엔진 워커를 확인하세요",
+          "unreadable": "엔진 큐를 읽지 못했습니다"
+        },
+        "probe": {
+          "unreadable": "읽지 못했습니다 ({{error}})"
         }
       },
       "updated_at": "갱신 시각: {{when}}",
@@ -585,7 +653,13 @@
         "subtitle": "스캔 결과를 대조하는 데이터와 각 데이터의 마지막 갱신 시점입니다.",
         "source": "출처: 이 배포에서 데이터 피드마다 마지막으로 기록한 갱신입니다."
       },
-      "database_link": "데이터베이스 진단"
+      "database_link": "데이터베이스 진단",
+      "link": {
+        "tasks": "예약 작업",
+        "backup": "백업",
+        "scans": "스캔 큐",
+        "disk": "디스크"
+      }
     },
     "trivy_db": {
       "heading": "Trivy 취약점 DB",
@@ -1132,7 +1206,7 @@
         "late": {
           "beat_not_publishing": "스케줄러가 작업을 보내지 않습니다. beat 컨테이너가 실행 중인지 확인하고 로그를 읽으세요.",
           "not_published": "스케줄러가 다른 작업은 보내는데 이 작업은 보내지 않았습니다. beat와 backend 컨테이너의 환경 변수를 비교한 뒤 beat를 다시 시작하세요.",
-          "no_worker": "작업은 보냈지만 이 큐를 처리하는 작업자가 없습니다. 해당 큐의 작업자를 시작하세요.",
+          "no_worker": "작업은 보냈지만 응답한 작업자 가운데 이 큐를 처리하는 작업자가 없습니다. 해당 큐의 작업자가 실행 중인지 확인하세요.",
           "queue_backlog": "작업은 보냈고 큐에 메시지가 대기 중입니다. 작업자를 오래 점유하는 작업이 있는지 확인하세요.",
           "no_record": "작업을 보냈고 큐는 비어 있는데 실행 기록이 없습니다. 메시지가 만료됐거나, 바쁜 작업자가 아직 갖고 있거나, 이력 저장에 실패했을 수 있습니다. 작업자 로그를 확인하세요.",
           "queue_unknown": "큐를 읽지 못해 원인을 알 수 없습니다. Redis를 확인하세요.",

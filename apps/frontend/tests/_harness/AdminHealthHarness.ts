@@ -14,7 +14,13 @@ export type HealthComponentName =
   | "disk"
   | "active_scans"
   | "last_24h_errors"
-  | "vulnerability_rematch";
+  | "vulnerability_rematch"
+  | "beat"
+  | "backup"
+  | "audit_export"
+  | "migrations"
+  | "queues"
+  | "engine";
 
 export type HealthStatus = "ok" | "degraded" | "down";
 
@@ -71,6 +77,22 @@ export class AdminHealthHarness {
       if (value !== null) names.push(value as HealthComponentName);
     }
     return names;
+  }
+
+  /** The code of the state a component reports, ``null`` for none. */
+  async getComponentDetailCode(name: HealthComponentName): Promise<string | null> {
+    return this.page
+      .locator(`[data-testid="admin-health-card"][data-component="${name}"]`)
+      .getByTestId("admin-health-detail")
+      .getAttribute("data-detail-code");
+  }
+
+  /** Follow a component card's link to the screen it points at. */
+  async openComponentLink(name: HealthComponentName): Promise<void> {
+    await this.page
+      .locator(`[data-testid="admin-health-card"][data-component="${name}"]`)
+      .getByTestId("admin-health-link")
+      .click();
   }
 
   async refresh(): Promise<void> {

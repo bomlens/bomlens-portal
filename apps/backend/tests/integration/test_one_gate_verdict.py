@@ -14,6 +14,7 @@ recorded by running this module's recorder on the code before the unit.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -31,7 +32,7 @@ from sqlalchemy.orm import Session
 from api.v1.dashboard import router as dashboard_router
 from api.v1.policy_gate import router as gate_router
 from api.v1.projects import router as projects_router
-from models import FindingException, Scan
+from models import FindingException, GatePolicy, Scan
 from services.scan_resolution import latest_succeeded_scan_id
 from tests._db_required import migrate_to_head
 from tests._security_check_upload import build_app, issue_key
@@ -258,22 +259,165 @@ async def test_in_one_list_a_path_exception_releases_only_the_current_scan(
     assert set(older.values()) == {("fail", 0)}
 
 
-async def test_the_blocked_list_judges_a_path_exception_on_the_main_line(
+async def _listed(client: AsyncClient, s: Scene) -> dict[str, Any] | None:
+    """The project's row in the blocked list, held to the project list's
+    filter and, when it is there, to the gate result."""
+    queue = await _json(client, s, "/v1/dashboard/action-queue")
+    filtered = await _json(client, s, "/v1/projects", gate="blocked")
+    gate = await _json(client, s, s.url)
+    ours = [row for row in queue["gate_blocked"] if row["project_id"] == str(s.project_id)]
+    assert [p["id"] for p in filtered["items"]] == [r["project_id"] for r in queue["gate_blocked"]]
+    assert (gate["gate"] == "fail") == bool(ours)
+    if not ours:
+        return None
+    (row,) = ours
+    counts = ("critical_cve_count", "forbidden_license_count", "epss_gate_count", "reason")
+    assert {k: row[k] for k in (*counts, "scan_id")} == {k: gate[k] for k in (*counts, "scan_id")}
+    return dict(row)
+
+
+async def test_the_blocked_list_judges_the_scan_the_gate_calls_current(
     world, db_factory, client, monkeypatch
 ) -> None:
-    """The list reads the newest scan of any branch. When that is not the
-    project's current scan, a path exception releases nothing on it."""
+    """A newer scan of another branch is not the one judged, so a path
+    exception releases the finding on the main line's scan."""
     monkeypatch.setenv(SWITCH, "true")
     s = await scene(world, db_factory, excepted=False)
+    before = await _listed(client, s)
+    assert before is not None and before["scan_id"] == str(s.current)
+    world.s.execute(sa.update(Scan).where(Scan.id == s.current).values(ref="feature/x"))
+    world.s.commit()
+    after = await _listed(client, s)
+    assert after is not None and after["scan_id"] == str(s.older)
     rows = world.rows(s.current)
     key = next(k for k in keys_of(rows, MINIMIST) if k[0] == world.cve(CRITICAL))
     _path_exception(s, rows, key)
-    queue = await _json(client, s, "/v1/dashboard/action-queue")
-    assert queue["gate_blocked"] == []
-    world.s.execute(sa.update(Scan).where(Scan.id == s.current).values(ref="feature/x"))
+    assert await _listed(client, s) is None
+
+
+def _group_policy(world: World, **values: Any) -> None:
+    world.s.add(
+        GatePolicy(organization_id=world.group.organization_id, group_id=world.group.id, **values)
+    )
     world.s.commit()
-    (row,) = (await _json(client, s, "/v1/dashboard/action-queue"))["gate_blocked"]
-    assert (row["scan_id"], row["critical_cve_count"]) == (str(s.current), 1)
+
+
+@pytest.mark.parametrize(
+    ("environment", "policy", "releases"),
+    [
+        (None, 0.5, False),
+        # The group's threshold replaces the deployment's, either way.
+        ("0.95", 0.5, False),
+        ("0.5", 0.95, True),
+        ("0.5", None, False),
+    ],
+)
+async def test_an_exception_beside_the_policys_epss_threshold(
+    world, db_factory, client, monkeypatch, environment: str | None, policy: float | None,
+    releases: bool,
+) -> None:  # fmt: skip
+    """The excepted critical is also at or above the threshold in force: no
+    exception releases that rule, so every surface still counts it."""
+    monkeypatch.setenv(SWITCH, "true")
+    if environment is not None:
+        monkeypatch.setenv("GATE_EPSS_THRESHOLD", environment)
+    s = await scene(world, db_factory)
+    world.set_vulnerability(world.cve(CRITICAL), epss_score=0.9)
+    if policy is not None:
+        _group_policy(world, epss_threshold=policy)
+    said = await surfaces(client, s, s.current)
+    assert {v[0] for v in said.values()} == {"pass" if releases else "fail"}
+    row = await _listed(client, s)
+    if releases:
+        assert row is None
+    else:
+        assert row is not None
+        assert (row["critical_cve_count"], row["blocked_by"]) == (1, ["critical", "epss"])
+
+
+async def test_the_dashboard_says_how_many_projects_an_exception_released(
+    world, db_factory, client, monkeypatch
+) -> None:
+    s = await scene(world, db_factory)
+    path = "/v1/dashboard/action-queue"
+    off = await _json(client, s, path)
+    assert off["gate_blocked_count"] == 1 and "gate_released_count" not in off
+    monkeypatch.setenv(SWITCH, "true")
+    on = await _json(client, s, path)
+    assert (on["gate_blocked_count"], on["gate_released_count"]) == (0, 1)
+    # Something else blocks: listed for that, and not among the released.
+    _block_too(world, s.current, "license", monkeypatch)
+    also = await _json(client, s, path)
+    assert (also["gate_blocked_count"], also["gate_released_count"]) == (1, 0)
+    assert also["gate_blocked_by"] == {
+        "critical": 0, "forbidden_license": 1, "epss": 0, "kev": 0, "eol": 0,
+        "incomplete_scan": 0, "malicious": 0,
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize("switch", ["false", "true"])
+async def test_the_portfolio_verdicts_are_the_single_ones(
+    sync_session, db_factory, monkeypatch, switch: str
+) -> None:
+    """Projects under different policies, asked together and one by one."""
+    from services.stated_gate import (
+        stated_current_verdicts,
+        stated_verdict,
+        verdict_snapshot,
+    )
+
+    monkeypatch.setenv(SWITCH, switch)
+    scenes = []
+    for policy in (
+        {},
+        {"epss_threshold": 0.5},
+        {"epss_threshold": 0.95},
+        {"reachable_critical_only": True},
+        {"epss_threshold": 0.5, "reachable_critical_only": True},
+    ):
+        one = World(sync_session)
+        s = await scene(one, db_factory, excepted=policy != {"epss_threshold": 0.95})
+        one.set_vulnerability(one.cve(CRITICAL), epss_score=0.9)
+        if policy.get("reachable_critical_only"):
+            # A second critical, unreachable: not counted, so the excepted one
+            # is the only one. With the EPSS threshold it is the excepted one
+            # that is unreachable.
+            rows = one.rows(s.current)
+            critical = next(v for k, v in rows.items() if k[0] == one.cve(CRITICAL))
+            other = keys_of(rows, AXIOS)[0]
+            one.set_vulnerability(other[0], severity="critical")
+            one.set_snapshot(critical, reachable="epss_threshold" not in policy)
+            one.set_snapshot(rows[other], reachable="epss_threshold" in policy)
+        if policy:
+            _group_policy(one, **policy)
+        scenes.append(s)
+    path_only = scenes[2]
+    rows = path_only.world.rows(path_only.current)
+    key = next(k for k in keys_of(rows, MINIMIST) if k[0] == path_only.world.cve(CRITICAL))
+    _path_exception(path_only, rows, key)
+    ids = [s.project_id for s in scenes]
+    async with db_factory() as session:
+        async with verdict_snapshot(session):
+            together = await stated_current_verdicts(session, [*ids, scenes[0].sibling])
+        async with verdict_snapshot(session):
+            alone = {project_id: await stated_verdict(session, project_id) for project_id in ids}
+
+    def timeless(verdict: Any) -> Any:
+        return dataclasses.replace(
+            verdict, result=dataclasses.replace(verdict.result, evaluated_at=None)
+        )
+
+    # The sibling was never scanned.
+    assert {p: timeless(v) for p, v in together.items()} == {
+        p: timeless(v) for p, v in alone.items()
+    }
+    expected: list[int | None] = [1, 0, 1, 1, 0] if switch == "true" else [None] * 5
+    assert [together[p].released_by_exception for p in ids] == expected
+    assert [together[p].result.gate for p in ids] == (
+        ["pass", "fail", "pass", "pass", "fail"]
+        if switch == "true"
+        else ["fail"] * 5
+    )
 
 
 async def test_the_verdict_of_a_release_follows_its_exception(
@@ -296,13 +440,13 @@ async def test_the_verdict_of_a_release_follows_its_exception(
     assert (await surfaces(client, s, s.older, current=False))["release"] == ("fail", 0)
 
 
-@pytest.mark.parametrize("surface", ["header", "release", "diff"])
+@pytest.mark.parametrize("surface", ["header", "release", "diff", "queue", "projects"])
 async def test_a_scan_finishing_mid_request_cannot_release_the_older_scan(
     world, db_factory, client, monkeypatch, surface: str
 ) -> None:
     """As for the SARIF document and the comment: a new scan records a path
     exception right after the request read which scan is current."""
-    from services import gate_checks, release_snapshot_service
+    from services import gate_checks, release_snapshot_service, stated_gate
 
     monkeypatch.setenv(SWITCH, "true")
     s = await scene(world, db_factory, excepted=False)
@@ -319,8 +463,15 @@ async def test_a_scan_finishing_mid_request_cannot_release_the_older_scan(
             record_exception(world, target, path)
         return current
 
-    module = release_snapshot_service if surface == "release" else gate_checks
-    monkeypatch.setattr(module, "latest_succeeded_scan_id", then_a_new_scan)
+    async def then_a_new_scan_of(session: Any, project_ids: Any) -> dict[uuid.UUID, uuid.UUID]:
+        await then_a_new_scan(session, s.project_id)
+        return {s.project_id: s.current}
+
+    if surface in ("queue", "projects"):
+        monkeypatch.setattr(stated_gate, "current_scans", then_a_new_scan_of)
+    else:
+        module = release_snapshot_service if surface == "release" else gate_checks
+        monkeypatch.setattr(module, "latest_succeeded_scan_id", then_a_new_scan)
     base = f"/v1/projects/{s.project_id}"
     if surface == "header":
         gate = (await _json(client, s, f"{base}/governance"))["gate"]
@@ -329,6 +480,14 @@ async def test_a_scan_finishing_mid_request_cannot_release_the_older_scan(
         rows = (await _json(client, s, f"{base}/releases"))["items"]
         (row,) = [r for r in rows if r["scan_id"] == str(s.current)]
         said = (row["scan_id"], row["gate_status"], row["gate_released_by_exception"])
+    elif surface == "queue":
+        queue = await _json(client, s, "/v1/dashboard/action-queue")
+        (row,) = queue["gate_blocked"]
+        said = (row["scan_id"], "fail", queue["gate_released_count"])
+    elif surface == "projects":
+        listed = await _json(client, s, "/v1/projects", gate="blocked")
+        assert [p["id"] for p in listed["items"]] == [str(s.project_id)]
+        said = (str(s.current), "fail", 0)
     else:
         # The base is judged first, with the scan that was current before.
         ids = {"base": str(s.current), "target": str(s.older)}
@@ -339,7 +498,7 @@ async def test_a_scan_finishing_mid_request_cannot_release_the_older_scan(
 
 
 async def test_the_batched_current_scans_are_the_single_ones(world, db_factory) -> None:
-    from services.scan_resolution import current_scan_ids
+    from services.scan_resolution import current_scans
 
     s = await scene(world, db_factory)
     projects = [s.project_id, s.sibling]
@@ -347,10 +506,11 @@ async def test_the_batched_current_scans_are_the_single_ones(world, db_factory) 
         world.s.execute(sa.update(Scan).where(Scan.id == s.current).values(ref=ref))
         world.s.commit()
         async with db_factory() as session:
-            single = {await latest_succeeded_scan_id(session, p) for p in projects} - {None}
-            assert await current_scan_ids(session, projects) == single
-            assert single == {s.current if ref == "main" else s.older}
-            assert await current_scan_ids(session, []) == frozenset()
+            single = {p: await latest_succeeded_scan_id(session, p) for p in projects}
+            batched = await current_scans(session, projects)
+            assert batched == {p: scan for p, scan in single.items() if scan is not None}
+            assert batched == {s.project_id: s.current if ref == "main" else s.older}
+            assert await current_scans(session, []) == {}
 
 
 async def test_a_page_of_releases_adds_one_statement_per_row_with_a_critical(

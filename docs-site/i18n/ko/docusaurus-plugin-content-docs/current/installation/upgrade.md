@@ -251,6 +251,29 @@ docker-compose up -d
 
 설정이 꺼져 있으면 화면과 응답은 이전과 같습니다.
 
+## 0.32.0으로 업그레이드: 차단된 빌드 목록과 게이트의 판정 일치 {#blocked-list-parity}
+
+대시보드의 **차단된 빌드** 행과 `gate=blocked`로 거른 프로젝트 목록에는 이제 설정과 관계없이
+게이트 결과가 `fail`인 프로젝트가 나옵니다. 새 스캔이 없어도 업그레이드 직후 숫자가 바뀔 수
+있습니다.
+
+- **게이트와 같은 스캔을 봅니다.** 기본 브랜치의 최신 성공 스캔이고, 기본 브랜치에 없으면
+  모든 브랜치 가운데 최신 성공 스캔입니다. 기본 브랜치를 정하지 않은 프로젝트는 `main`을
+  기본 브랜치로 봅니다. 기능 브랜치를 더 나중에 스캔해도 그 때문에
+  프로젝트가 목록에 들어가거나 빠지지 않습니다. **KEV 기한** 행과 프로젝트 목록의 심각도
+  건수는 여전히 모든 브랜치 가운데 최신 성공 스캔을 보므로, 서로 다른 스캔의 숫자일 수
+  있습니다.
+- **게이트 정책을 적용합니다.** 조직이나 팀에 정한 EPSS 기준값, 도달 가능한 critical만 막는
+  설정, 악성 패키지 차단 설정이 목록에도 적용됩니다.
+- **켜 둔 조건을 모두 봅니다.** `GATE_REACHABLE_CRITICAL_ONLY`, `GATE_MALICIOUS_ENABLED`,
+  `GATE_KEV_ENABLED`, `GATE_EOL_ENABLED`, `GATE_INCOMPLETE_SCAN_ENABLED`와, 판정할 데이터가
+  없을 때 막는 설정이 해당합니다.
+
+`GET /v1/dashboard/action-queue`의 `gate_blocked_by`는 원인별 프로젝트 수를 주고,
+`gate_blocked`의 항목마다 `kev_gate_count`, `eol_gate_count`, `blocked_by`, `reason`이
+추가됩니다. `GATE_FIELD_REFLECTS_EXCEPTIONS`를 켜면 유일한 차단 사유가 승인된 예외로 풀린
+프로젝트는 목록에서 빠지고, `gate_released_count`에 그 수가 나옵니다.
+
 ## 0.31.1로 올릴 때 {#upgrade-0-31-1}
 
 0.31.1에는 새 데이터베이스 마이그레이션이 없습니다. 0.31.0에서 올린다면 아래 표에서 해당하는

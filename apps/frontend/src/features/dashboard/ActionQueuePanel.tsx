@@ -11,7 +11,8 @@ import { useTranslation } from "react-i18next";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { SummaryBox } from "@/components/primer/SummaryBox";
 import { SummaryCountRow } from "@/components/primer/SummaryCountRow";
-import { useActionQueue } from "@/features/dashboard/api/actionQueue";
+import { GATE_BLOCKERS, useActionQueue } from "@/features/dashboard/api/actionQueue";
+import { formatNumber, resolveLocale } from "@/lib/format";
 
 /**
  * The action queue: what is waiting on a person, above everything else.
@@ -28,7 +29,7 @@ import { useActionQueue } from "@/features/dashboard/api/actionQueue";
  * opens nothing.
  */
 export function ActionQueuePanel() {
-  const { t } = useTranslation("dashboard");
+  const { t, i18n } = useTranslation("dashboard");
   const query = useActionQueue();
   const title = t("action_queue.heading");
 
@@ -66,6 +67,19 @@ export function ActionQueuePanel() {
 
   const queue = query.data;
   const kevTotal = queue.kev_sla.project_count;
+  const blockers = GATE_BLOCKERS.flatMap((code) => {
+    const projects = queue.gate_blocked_by?.[code] ?? 0;
+    return projects > 0
+      ? t(`action_queue.blocked_by.${code}`, {
+          projects: formatNumber(projects, resolveLocale(i18n)),
+        })
+      : [];
+  });
+  const released = queue.gate_released_count ?? 0;
+  const gateLine =
+    blockers.length > 0
+      ? t("action_queue.gate_blocked_split", { blockers: blockers.join(", ") })
+      : t("action_queue.gate_blocked_source");
   const nothingWaiting =
     queue.pending_approvals === 0 &&
     kevTotal === 0 &&
@@ -106,7 +120,13 @@ export function ActionQueuePanel() {
       <SummaryCountRow
         icon={ShieldXIcon}
         label={t("action_queue.gate_blocked")}
-        description={t("action_queue.gate_blocked_source")}
+        description={
+          released > 0
+            ? `${gateLine}. ${t("action_queue.gate_released", {
+                projects: formatNumber(released, resolveLocale(i18n)),
+              })}`
+            : gateLine
+        }
         count={queue.gate_blocked_count}
         to="/projects?gate=blocked"
         data-testid="action-queue-gate"

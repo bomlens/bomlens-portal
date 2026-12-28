@@ -363,6 +363,27 @@ async def stored_sboms_lost(session: AsyncSession, counts: dict[str, int]) -> bo
     return (await session.scalar(lost)) is not None
 
 
+async def lost_uploads(session: AsyncSession) -> int:
+    """Newest uploads whose original is gone.
+
+    An original is written when the upload is accepted and removed only with
+    its scan row, so a current upload without one has lost it. A source scan
+    is not counted: its archive may not have been kept (size cap, preservation
+    off, one archive per project).
+    """
+    lost = await session.scalar(
+        select(func.count())
+        .select_from(Scan)
+        .join(Project, Project.id == Scan.project_id)
+        .where(
+            *_counted(),
+            Scan.kind == "sbom",
+            Scan.rematch_skip_reason == REASON_NO_STORED_SBOM,
+        )
+    )
+    return int(lost or 0)
+
+
 def _counted() -> tuple[ColumnElement[bool], ...]:
     """One current result per branch, of the projects in use."""
     return (
@@ -416,6 +437,7 @@ __all__ = [
     "claim_due",
     "is_live_result_stmt",
     "live_result",
+    "lost_uploads",
     "needs_attention",
     "record_failed_turn",
     "release",

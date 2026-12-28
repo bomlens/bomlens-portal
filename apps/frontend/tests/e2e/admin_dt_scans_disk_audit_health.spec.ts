@@ -222,6 +222,17 @@ test.describe("@critical admin scans / disk / audit / health", () => {
       const status = await health.getComponentStatus(required);
       expect(["ok", "degraded", "down"]).toContain(status);
     }
+
+    // The signals for work that stops without saying. Their state depends on
+    // the stack, so only their presence and a named state are asserted.
+    for (const added of ["beat", "backup", "migrations", "queues"] as const) {
+      expect(names).toContain(added);
+      expect(await health.getComponentDetailCode(added)).toMatch(
+        new RegExp(`^(${added}|probe)[.]`),
+      );
+    }
+    await health.openComponentLink("backup");
+    await expect(page).toHaveURL(/[/]admin[/]backup$/);
   });
 
   test("5b) Database diagnostics - opened from the PostgreSQL card", async ({

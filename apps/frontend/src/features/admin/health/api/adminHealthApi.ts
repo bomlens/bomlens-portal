@@ -23,14 +23,20 @@ export type HealthComponentName =
   | "active_scans"
   | "last_24h_errors"
   | "vulnerability_rematch"
-  | "gate_verdict_repost";
+  | "gate_verdict_repost"
+  | "beat"
+  | "backup"
+  | "audit_export"
+  | "migrations"
+  | "queues"
+  | "engine";
 
 export interface HealthComponent {
   name: HealthComponentName;
   status: HealthStatus;
   detail: string | null;
   /**
-   * Stable id for a known state, e.g. `celery.no_workers`. Null when `detail`
+   * Stable id for a known state, e.g. `celery.no_reply`. Null when `detail`
    * holds a probe exception — those stay in the language the runtime produced
    * them in, because a translated stack trace is a worse diagnostic.
    */

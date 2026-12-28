@@ -398,6 +398,8 @@ PYTHON
     expected="$(python3 scripts/ci/alembic_head.py apps/backend/alembic/versions)"
     [ "$(psql_value 'select version_num from alembic_version')" = "$expected" ] \
       || die "the restored database was not migrated to this tree's head"
+    [ "$(psql_value "select count(*) from audit_logs where action = 'backup.restored' and user_agent = 'scripts/restore.sh'")" = 1 ] \
+      || die "restore.sh did not record the restore in the audit log"
     echo "the previous release's backup restored with this tree's restore.sh"
     ;;
 
