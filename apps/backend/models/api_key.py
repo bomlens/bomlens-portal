@@ -283,8 +283,9 @@ class WebhookDelivery(Base):
 
     # Gap #39: how the delivery ended. ``enqueued_scan_id IS NULL`` collapsed
     # four different endings into one, so "which pushes went unscanned, and
-    # why" needed log aggregation rather than a SELECT. NULL means a row
-    # written before this column existed.
+    # why" needed log aggregation rather than a SELECT. NULL means no outcome
+    # was recorded: still in progress, processing or recording it failed, or
+    # the row is older than this column.
     outcome: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     __table_args__ = (

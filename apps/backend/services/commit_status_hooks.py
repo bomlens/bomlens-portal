@@ -86,6 +86,10 @@ EVENT_MAX_AGE = timedelta(hours=24)
 #: The ``pull_request`` actions that move the head commit or open the change.
 PULL_REQUEST_ACTIONS = frozenset({"opened", "synchronize", "reopened"})
 GITLAB_PIPELINE_EVENT = "Pipeline Hook"
+#: What the ids of recorded pipeline hooks start with. Like
+#: ``GITHUB_APP_DELIVERY_PREFIX``, no scan receiver builds one like it, so the
+#: admin delivery history tells the rows apart.
+PIPELINE_DELIVERY_PREFIX = "pipeline:"
 #: Longest delivery id kept (``webhook_deliveries.delivery_id`` is 128).
 _DELIVERY_ID_MAX = 100
 #: Longest ``Idempotency-Key`` taken (GitLab sends a UUID); with the project
@@ -220,7 +224,9 @@ def gitlab_delivery_id(
         # take a key another project's delivery will use.
         if len(idempotency_key) > _RETRY_KEY_MAX:
             raise WebhookHeaderMissing("the Idempotency-Key header is too long")
-        return _delivery_id(idempotency_key, f"pipeline:key:{project_id.hex}:")
+        return _delivery_id(
+            idempotency_key, f"{PIPELINE_DELIVERY_PREFIX}key:{project_id.hex}:"
+        )
     attributes = payload.get("object_attributes")
     if not isinstance(attributes, dict):
         return None
@@ -233,7 +239,7 @@ def gitlab_delivery_id(
     event = ""
     if event_uuid and len(event_uuid) <= 40 and event_uuid.isprintable():
         event = f":{event_uuid}"
-    return f"pipeline:{project_id.hex}:{pipeline_id}:{pipeline_status}{event}"
+    return f"{PIPELINE_DELIVERY_PREFIX}{project_id.hex}:{pipeline_id}:{pipeline_status}{event}"
 
 
 # ---------------------------------------------------------------------------
@@ -519,6 +525,7 @@ __all__ = [
     "gitlab_delivery_id",
     "record_receipt",
     "GITLAB_PIPELINE_EVENT",
+    "PIPELINE_DELIVERY_PREFIX",
     "PULL_REQUEST_ACTIONS",
     "HookResult",
     "WebhookBadPayload",

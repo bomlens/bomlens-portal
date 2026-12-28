@@ -8,7 +8,8 @@ import uuid
 from typing import Any
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import event, insert
+from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from models import AuditLog
@@ -71,3 +72,40 @@ async def test_a_marked_name_passes(db_factory: async_sessionmaker[Any]) -> None
         s.add(AuditLog(**_row("guard_marked")))
         await s.flush()
         await s.rollback()
+
+
+async def test_the_rows_of_a_large_insert_are_read_once(
+    db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One statement per row, each with every row: 10,000 rows took minutes."""
+    read: list[str] = []
+
+    class Counting:
+        def fullmatch(self, key: str) -> bool:
+            read.append(key)
+            return key == "target_table"
+
+    sent: list[str] = []
+
+    def note(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if statement.startswith("INSERT INTO audit_logs"):
+            sent.append(statement)
+
+    monkeypatch.setattr(guard, "_PARAMETER", Counting())
+    event.listen(Engine, "before_cursor_execute", note)
+    try:
+        async with db_factory() as s:
+            # The server makes the id and the time, so SQLAlchemy sends one
+            # statement per row.
+            s.add_all(
+                [AuditLog(action="update", target_table="guard_many", diff={}) for _ in range(50)]
+            )
+            await s.flush()
+            await s.rollback()
+    finally:
+        event.remove(Engine, "before_cursor_execute", note)
+
+    # With a single statement this test would pass whatever the check does.
+    assert len(sent) > 1
+    assert read.count("target_table") == 50
+    assert guard.take_unknown() == {"guard_many"}

@@ -22,6 +22,7 @@ import {
   adminScans,
   adminTeams,
   adminUsers,
+  adminWebhookDeliveries,
 } from "@/lib/demoStatic/lists/admin";
 import { projectCompliance } from "@/lib/demoStatic/lists/compliance";
 import {
@@ -74,6 +75,7 @@ export const LIST_HANDLERS: readonly ListHandler[] = [
   adminTeams,
   adminAudit,
   adminScans,
+  adminWebhookDeliveries,
   projectFindings,
   projectHolds,
   projectExceptions,

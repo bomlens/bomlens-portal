@@ -33,6 +33,9 @@ MARKER = "audit_target_outside_vocabulary"
 # Bind names: ``target_table``, or ``target_table_m0`` in a multi-row VALUES.
 _PARAMETER = re.compile(r"target_table(_m\d+)?")
 
+# Set on an execution whose rows were read.
+_READ = "_audit_target_rows_read"
+
 _seen: set[str] = set()
 
 
@@ -50,6 +53,11 @@ def _record(
     table = getattr(compiled.statement, "table", None)
     if getattr(table, "name", None) != "audit_logs":
         return
+    # A large insert goes out in many statements, down to one per row, and each
+    # of them comes here with every row of the whole insert.
+    if getattr(context, _READ, False):
+        return
+    setattr(context, _READ, True)
     for row in context.compiled_parameters:
         _seen.update(str(value) for key, value in row.items() if _PARAMETER.fullmatch(key))
 

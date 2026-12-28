@@ -23,6 +23,7 @@ import {
   ServerIcon,
   ShieldCheckIcon,
   TasklistIcon,
+  WebhookIcon,
   WorkflowIcon,
   NoteIcon,
   type Icon,
@@ -48,6 +49,7 @@ export const NAV_ICON: Record<string, Icon> = {
   "/admin/connections": PlugIcon,
   "/admin/disk": DatabaseIcon,
   "/admin/audit": NoteIcon,
+  "/admin/webhooks": WebhookIcon,
   "/admin/backup": ArchiveIcon,
   "/admin/health": PulseIcon,
 };

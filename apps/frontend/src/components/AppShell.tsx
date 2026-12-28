@@ -210,6 +210,12 @@ const ADMIN_NAV: NavItem[] = [
     testId: "nav-admin-audit",
   },
   {
+    to: "/admin/webhooks",
+    labelKey: "nav.admin.webhooks",
+    icon: NAV_ICON["/admin/webhooks"],
+    testId: "nav-admin-webhooks",
+  },
+  {
     // C1: the route, the page and both translations already existed; only
     // the nav entry was missing, so restoring a backup meant knowing the
     // URL. There is an e2e spec for it, which is how a live feature went
