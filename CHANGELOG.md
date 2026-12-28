@@ -278,12 +278,6 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - `restore.sh` with separate database roles gives the runtime role only what the
   backup names.
 
-### Added
-
-- **Administration > Scheduled tasks** shows, per background schedule, whether it
-  ran, how it ended, why it did nothing and what is late now, with the same
-  data at `GET /v1/admin/tasks/schedules` and `/v1/admin/tasks/runs`.
-
 ### Fixed
 
 - The last line of `scripts/install.sh` printed `\033[1m` around the portal address.
