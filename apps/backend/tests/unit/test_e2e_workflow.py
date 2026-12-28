@@ -19,7 +19,8 @@ WORKFLOWS = Path(__file__).resolve().parents[4] / ".github" / "workflows"
 
 
 def _workflow(name: str) -> dict[Any, Any]:
-    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+    workflow: dict[Any, Any] = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+    return workflow
 
 
 def test_the_suite_alone_holds_no_job_but_the_suite() -> None:
