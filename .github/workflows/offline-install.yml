@@ -35,8 +35,11 @@ jobs:
 
       - name: Install docker-compose V1 and make room for two copies of the images
         run: |
+          set -euo pipefail
           sudo curl -L "https://github.com/docker/compose/releases/download/1.29.2/docker-compose-$(uname -s)-$(uname -m)" \
             -o /usr/local/bin/docker-compose
+          # From docker-compose-Linux-x86_64.sha256, published with the 1.29.2 release.
+          echo "f3f10cf3dbb8107e9ba2ea5f23c1d2159ff7321d16f0a23051d68d8e2547b323  /usr/local/bin/docker-compose" | sha256sum -c -
           sudo chmod +x /usr/local/bin/docker-compose
           docker-compose --version
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc

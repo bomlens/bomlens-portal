@@ -9,9 +9,13 @@ the only step that drops the draft, waits for it.
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[4] / ".github" / "workflows"
@@ -27,7 +31,7 @@ def test_the_release_checks_the_images_and_scripts_of_its_own_tag() -> None:
     assert job["uses"] == CALL
     assert job["with"] == {
         "image_tag": "${{ needs.release.outputs.version }}",
-        "ref": "${{ needs.release.outputs.tag }}",
+        "ref": "refs/tags/${{ needs.release.outputs.tag }}",
     }
     assert "if" not in job
 
@@ -61,3 +65,41 @@ def test_the_weekly_install_uat_runs_the_same_check() -> None:
     jobs = _jobs("install-uat.yml")
     assert jobs["offline-install"]["uses"] == CALL
     assert "offline-install" in jobs["weekly-alert"]["needs"]
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash is required")
+@pytest.mark.parametrize(
+    ("ref", "input_tag", "passes"),
+    [
+        ("refs/tags/v1.2.3", "", True),
+        ("refs/tags/v1.2.3", "v1.2.3", True),
+        ("refs/heads/main", "v1.2.3", False),
+        ("refs/heads/v1.2.3", "v1.2.3", False),
+        ("refs/tags/v1.2.4", "v1.2.3", False),
+    ],
+)
+def test_a_release_run_goes_on_only_on_its_own_tag(ref: str, input_tag: str, passes: bool) -> None:
+    jobs = _jobs("release.yml")
+    step = jobs["tag-signature"]["steps"][0]
+    env = os.environ | {
+        "GITHUB_REF": ref,
+        "REF_NAME": ref.split("/", 2)[2],
+        "INPUT_TAG": input_tag,
+    }
+    done = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+    assert (done.returncode == 0) is passes, done.stdout + done.stderr
+    assert "tag-signature" in jobs["build"]["needs"]
+
+
+@pytest.mark.parametrize("name", ["release.yml", "offline-install.yml"])
+def test_the_downloaded_compose_binary_is_checked_before_it_runs(name: str) -> None:
+    scripts = [
+        step["run"]
+        for job in _jobs(name).values()
+        for step in job.get("steps", [])
+        if "docker/compose/releases/download" in step.get("run", "")
+    ]
+    assert scripts
+    for script in scripts:
+        assert script.index("sha256sum -c") < script.index("chmod +x")
+        assert script.index("set -euo pipefail") < script.index("sha256sum -c")

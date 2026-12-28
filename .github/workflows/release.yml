@@ -99,6 +99,20 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
+      # build checks out the ref the run is on. A dispatch on a branch would
+      # publish that branch's code under the tag's version, so it stops here.
+      - name: Stop unless the run is on the release tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "::error::run this workflow on the tag it releases: gh workflow run release.yml --ref <tag> -f tag=<tag>"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -730,7 +744,7 @@ jobs:
     uses: ./.github/workflows/offline-install.yml
     with:
       image_tag: ${{ needs.release.outputs.version }}
-      ref: ${{ needs.release.outputs.tag }}
+      ref: refs/tags/${{ needs.release.outputs.tag }}
 
   # ===========================================================================
   # release-gate — prove the PUBLISHED images before revealing the Release
@@ -825,8 +839,11 @@ jobs:
       # exercises the documented `docker-compose` (hyphenated) invocation.
       - name: Install docker-compose V1
         run: |
+          set -euo pipefail
           sudo curl -L "https://github.com/docker/compose/releases/download/1.29.2/docker-compose-$(uname -s)-$(uname -m)" \
             -o /usr/local/bin/docker-compose
+          # From docker-compose-Linux-x86_64.sha256, published with the 1.29.2 release.
+          echo "f3f10cf3dbb8107e9ba2ea5f23c1d2159ff7321d16f0a23051d68d8e2547b323  /usr/local/bin/docker-compose" | sha256sum -c -
           sudo chmod +x /usr/local/bin/docker-compose
           docker-compose --version
 
@@ -972,8 +989,6 @@ jobs:
   # release back, because the release is already public by then; this job
   # turns red and the documentation site keeps the previous release's demo
   # until `gh workflow run demo-bundle.yml --ref <tag> -f ref=<tag>` succeeds.
-  # A release run dispatched on a branch builds the demo but does not attach
-  # it (only a run on the tag does), so the same command attaches it then.
   # ===========================================================================
   static-demo:
     name: static demo bundle

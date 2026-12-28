@@ -84,11 +84,19 @@ If a `release-gate` step fails, the reveal step is skipped (it has no
   is not marked `latest`, and does not notify watchers. Nothing announces a
   release whose images failed to boot.
 
-To recover, fix the underlying problem and re-run the workflow for the same tag
-(or dispatch it manually with the `tag` input). The `release` job is idempotent:
-it leaves an existing draft untouched, and `release-gate` re-pulls the same
-published images and re-runs the smoke. Only when the smoke passes does the
-draft flip to public.
+Re-run the same tag only for a temporary fault of a registry or a runner: use
+**Re-run failed jobs**. The `release` job is idempotent: it leaves an existing
+draft untouched, and `release-gate` re-pulls the same published images and
+re-runs the smoke. Only when the smoke passes does the draft flip to public.
+
+If the cause is in a file of the tag (`scripts/bundle-offline.sh`,
+`scripts/install.sh`, a compose file or the workflow itself), a re-run reads the
+same file again. Fix it and release a new patch version.
+
+To dispatch the workflow by hand, run it on the tag:
+`gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z`. A run on a branch
+stops at its first step, because `build` would publish that branch's code under
+the tag's version.
 
 :::note Manual reveal
 If you have independently verified a release whose gate is failing for an
