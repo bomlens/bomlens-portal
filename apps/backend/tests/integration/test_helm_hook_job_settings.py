@@ -91,3 +91,47 @@ def test_an_extra_variable_does_not_replace_the_owner_address(tmp_path: Path, na
     last = {e["name"]: e for e in container["env"]}
     for variable in ("DATABASE_URL_OWNER", "DATABASE_URL"):
         assert last[variable]["valueFrom"]["secretKeyRef"]["key"] == "DATABASE_URL_OWNER"
+
+
+#: Hook Job to the Deployment that runs the same image.
+_SAME_AS = {"migrate": "worker-default", "check-config": "backend", "sca-verdict-check": "backend"}
+
+_UNSET_UID = {"runAsUser": None, "runAsGroup": None, "fsGroup": None}
+_SECURITY_VALUES: dict[str, dict[str, Any]] = {
+    "default": {},
+    # OpenShift assigns the UID: the fixed one is taken out of the values.
+    "arbitrary-uid": {
+        "backend": {"podSecurityContext": _UNSET_UID},
+        "worker": {"podSecurityContext": _UNSET_UID},
+    },
+    "removed": {
+        "backend": {"podSecurityContext": None, "containerSecurityContext": None},
+        "worker": {"podSecurityContext": None, "containerSecurityContext": None},
+    },
+    # The two components differ, so a Job that reads the wrong one shows.
+    "per-component": {
+        "backend": {"podSecurityContext": {"runAsUser": 2001}},
+        "worker": {"podSecurityContext": {"runAsUser": 2002}},
+    },
+}
+
+
+@pytest.mark.parametrize("values", _SECURITY_VALUES.values(), ids=_SECURITY_VALUES.keys())
+def test_the_hook_jobs_run_with_the_security_context_of_their_image(
+    tmp_path: Path, values: dict[str, Any]
+) -> None:
+    pods = _render_upgrade(tmp_path, _INPROCESS, values)
+    for job, deployment in _SAME_AS.items():
+        pod, reference = pods[job], pods[deployment]
+        assert pod.get("securityContext") == reference.get("securityContext"), job
+        expected = reference["containers"][0].get("securityContext")
+        for container in pod.get("initContainers", []) + pod["containers"]:
+            assert container.get("securityContext") == expected, (job, container["name"])
+
+
+def test_the_hook_jobs_are_sealed_by_default(tmp_path: Path) -> None:
+    pods = _render_upgrade(tmp_path, _INPROCESS)
+    for job in _HOOK_JOBS:
+        assert pods[job]["securityContext"]["runAsNonRoot"] is True, job
+        for container in pods[job].get("initContainers", []) + pods[job]["containers"]:
+            assert container["securityContext"]["readOnlyRootFilesystem"] is True, job

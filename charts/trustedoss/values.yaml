@@ -736,6 +736,9 @@ backend:
   # the image does rather than changing it. fsGroup makes the workspace
   # volume group-writable for that user.
   #
+  # The hook Jobs run with these too: check-config and sca-verdict-check with
+  # the backend maps, migrate with the worker maps.
+  #
   # Override both maps if you build the image with a different uid. To drop a
   # block entirely, set it to `null`, not `{}` — Helm deep-merges maps, so an
   # empty map leaves every default in place and the block renders unchanged.

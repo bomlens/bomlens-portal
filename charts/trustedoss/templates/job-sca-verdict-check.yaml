@@ -61,11 +61,19 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with .Values.backend.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- if .Values.postgres.bundled }}
       initContainers:
         - name: wait-for-postgres
           image: {{ include "trustedoss.image" (dict "repository" .Values.postgres.image.repository "tag" .Values.postgres.image.tag "digest" .Values.postgres.image.digest) | quote }}
           imagePullPolicy: {{ .Values.postgres.image.pullPolicy }}
+          {{- with .Values.backend.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           command:
             - sh
             - -c
@@ -85,6 +93,10 @@ spec:
         - name: sca-verdict-check
           image: {{ include "trustedoss.image" (dict "repository" .Values.image.backendRepository "tag" .Values.image.tag "digest" .Values.image.backendDigest) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.backend.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           command: ["python", "-m", "scripts.sca_verdict_cutover", "--check"]
           {{- with .Values.env.extraEnvFrom }}
           envFrom:
