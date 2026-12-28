@@ -1060,7 +1060,7 @@ def test_alembic_head_is_read_only_from_a_single_revision(
         calls.append(argv)
         return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
 
-    monkeypatch.setattr(task_module.subprocess, "run", _run)
+    monkeypatch.setattr(subprocess, "run", _run)
 
     assert task_module._alembic_head() == expected
     assert calls == [["alembic", "current"]]
