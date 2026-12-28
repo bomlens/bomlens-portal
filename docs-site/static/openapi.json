@@ -27771,6 +27771,9 @@
                   "status": 503,
                   "title": "Service Not Ready",
                   "type": "urn:trustedoss:problem:schema-not-ready"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
                 }
               }
             },
@@ -27899,6 +27902,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Unknown document id, or absent from this deployment."
           },
           "422": {
@@ -31275,6 +31285,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The report took longer than its time limit."
           }
         },
@@ -31491,6 +31508,13 @@
             "description": "Not found"
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "That address already has an account."
           },
           "422": {
@@ -31711,6 +31735,13 @@
             "description": "Not found"
           },
           "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "More people than one export will build; page the API instead."
           }
         },
@@ -32088,7 +32119,11 @@
           },
           "409": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Not sent: the account is deactivated, or it signs in through an external provider and has no password."
           },
@@ -32104,13 +32139,21 @@
           },
           "429": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Not sent: a link was issued recently and still works."
           },
           "503": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Not sent: email is not configured, or the queue is unreachable."
           }
@@ -32701,9 +32744,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller may not issue at the requested scope."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not found (when scope='project')."
           },
           "422": {
@@ -32717,6 +32774,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Could not allocate a unique key prefix after retries — transient and retryable."
           }
         },
@@ -32761,9 +32825,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller can see the key but lacks permission to revoke it (needs to be the issuer, a team_admin of the key's team, or super_admin)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Key not found, or not visible to the caller."
           },
           "422": {
@@ -32833,9 +32911,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller can see the key but may not change it."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Key not found, or not visible to the caller."
           },
           "422": {
@@ -32907,6 +32999,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Key not found, or not visible to the caller."
           },
           "422": {
@@ -33162,9 +33261,23 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project or component not found, or caller lacks team access."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "An open approval already exists for this component + project. ``approval_already_open = true`` extension in the Problem Details body."
           },
           "422": {
@@ -33229,9 +33342,23 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Approval not found, or not visible / deletable by the caller."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Approval is in a terminal state (approved / rejected) and cannot be deleted. ``approval_terminal_state = true`` extension."
           },
           "422": {
@@ -33309,6 +33436,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Approval not found, or not visible to the caller."
           },
           "422": {
@@ -33386,6 +33520,13 @@
             "description": "Approval transitioned. Body is the post-commit approval."
           },
           "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "If-Match header is missing or cannot be parsed."
           },
           "401": {
@@ -33399,15 +33540,43 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller's role is insufficient for the requested transition (under_review / approved / rejected require team_admin or super_admin)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Approval not found, or not visible to the caller."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Transition is not permitted by the state machine. ``approval_invalid_transition = true`` + ``allowed_to`` extension lists the valid next states."
           },
           "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "If-Match version did not match the row's current version. Re-fetch the approval and retry."
           },
           "422": {
@@ -33880,6 +34049,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such request, or it is not the caller's to see."
           },
           "422": {
@@ -33941,12 +34117,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only the requester cancels (``reason``: ``not_requester``)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such request, or it is not the caller's to see."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The request is closed or past its expiry."
           },
           "422": {
@@ -33960,6 +34157,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A decision holds the request; retry after Retry-After."
           }
         },
@@ -34021,12 +34225,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The caller does not administer the request's group (``reason``: ``not_group_admin``) or asked for the change (``self_decision``). A super admin's own request is refused too."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such request, or it is not the caller's to see."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The request is closed (``already_closed``), past its expiry (``expired``), its requester is gone (``requester_gone``), the policy changed after it was made (``revision_conflict``), or its kind cannot be applied yet (``apply_unavailable``). The request stays pending in the last three cases of an approval."
           },
           "422": {
@@ -34040,6 +34265,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another decision holds the request; retry after Retry-After."
           }
         },
@@ -34101,6 +34333,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or it is not the caller's to see."
           },
           "422": {
@@ -34206,12 +34445,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The caller does not administer the group (``not_group_admin``)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
           },
           "422": {
@@ -34225,6 +34485,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another policy change holds the organization; retry after Retry-After."
           }
         },
@@ -34311,12 +34578,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The caller does not administer the group (``not_group_admin``)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
           },
           "422": {
@@ -34330,6 +34618,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another policy change holds the organization; retry after Retry-After."
           }
         },
@@ -34391,6 +34686,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or it is not the caller's to see."
           },
           "422": {
@@ -34496,12 +34798,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only a super admin writes here (``not_super_admin``)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
           },
           "422": {
@@ -34515,6 +34838,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another policy change holds the organization; retry after Retry-After."
           }
         },
@@ -34601,12 +34931,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only a super admin writes here (``not_super_admin``)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
           },
           "422": {
@@ -34620,6 +34971,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another policy change holds the organization; retry after Retry-After."
           }
         },
@@ -34691,12 +35049,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only a super admin writes here (``not_super_admin``)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
           },
           "422": {
@@ -34710,6 +35089,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another policy change holds the organization; retry after Retry-After."
           }
         },
@@ -34771,6 +35157,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or it is not the caller's to see."
           },
           "422": {
@@ -35267,6 +35660,13 @@
             "description": "Lookup result. `found=false` means deps.dev has no such advisory -- not an error."
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No / invalid bearer token."
           },
           "403": {
@@ -35280,6 +35680,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The lookup is disabled on this deployment."
           },
           "422": {
@@ -35293,6 +35700,13 @@
             "description": "Validation error"
           },
           "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "deps.dev did not answer cleanly."
           }
         },
@@ -35347,6 +35761,13 @@
             "description": "Lookup result. `found=false` means deps.dev has no such package -- not an error."
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No / invalid bearer token."
           },
           "403": {
@@ -35360,6 +35781,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The lookup is disabled on this deployment."
           },
           "422": {
@@ -35373,6 +35801,13 @@
             "description": "Validation error"
           },
           "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "deps.dev did not answer cleanly."
           }
         },
@@ -35614,9 +36049,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only a super admin may set the organization default."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Organization not found."
           },
           "409": {
@@ -35647,6 +36096,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another policy change holds the organization (``reason``: ``busy``). Sent with ``Retry-After``."
           }
         },
@@ -35701,6 +36157,13 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller does not administer this team; or, when the organization asks for approval of policy changes, the write changes the resolved policy of a group the caller does not administer (``reason``: ``not_group_admin``)."
           },
           "404": {
@@ -35721,6 +36184,13 @@
             "description": "Team not found (a plain Not Found), or the team you administer has no policy of its own to remove (problem type https://docs.trustedoss.io/errors/gate-policy-not-set)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The organization asks for approval of this change and a change request on this row is already open (``already_open``), or change requests are switched off (``change_requests_disabled``)."
           },
           "422": {
@@ -35734,6 +36204,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another policy change holds the organization (``reason``: ``busy``). Sent with ``Retry-After``."
           }
         },
@@ -35938,9 +36415,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller does not administer this team; or, when the organization asks for approval of policy changes, the write changes the resolved policy of a group the caller does not administer (``reason``: ``not_group_admin``)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Team not found."
           },
           "409": {
@@ -35971,6 +36462,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another policy change holds the organization (``reason``: ``busy``). Sent with ``Retry-After``."
           }
         },
@@ -36141,9 +36639,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller is not a team admin of the target team."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A credential for this (team, app_id) already exists."
           },
           "422": {
@@ -36198,9 +36710,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller is not a team admin of the credential's team."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Not found, or not visible to the caller."
           },
           "422": {
@@ -36270,6 +36796,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Not found, or not visible to the caller."
           },
           "422": {
@@ -36365,6 +36898,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Credential not found / not visible."
           },
           "422": {
@@ -36434,9 +36974,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller is not a team admin, or the project belongs to another team."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Credential or project not found / not visible."
           },
           "422": {
@@ -36501,9 +37055,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller is not a team admin of the credential's team."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Credential not found / not visible."
           },
           "422": {
@@ -36696,7 +37264,11 @@
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "The group does not exist, or the caller cannot reach it (existence-hidden, both cases return the same body)."
           },
@@ -37231,7 +37803,11 @@
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "The group does not exist, or the caller cannot reach it (existence-hidden, same body as the detail endpoint's 404)."
           },
@@ -37330,6 +37906,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "This deployment does not use an intake queue."
           },
           "422": {
@@ -37397,9 +37980,23 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "This deployment does not use an intake queue, or the project is not the caller's to see. One code for both: whether the feature is on is not worth telling somebody who cannot use it."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Somebody is already asking about this package here."
           },
           "422": {
@@ -37471,15 +38068,43 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller does not administer the project's team."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Not on in this deployment, or no such request."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Already answered; open a new request instead."
           },
           "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The If-Match version is stale; reload and retry."
           },
           "422": {
@@ -37676,6 +38301,13 @@
             "description": "One page of packages in use across every project the caller can read. 'In use' means present in a project's latest succeeded scan; a project whose newest scan attempt failed still contributes its last succeeded one."
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No / invalid bearer token."
           },
           "403": {
@@ -37960,6 +38592,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The component does not exist, or none of the caller's projects use it. The two are deliberately indistinguishable."
           },
           "422": {
@@ -38054,6 +38693,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The CVE does not exist, or affects none of the caller's projects. The two are deliberately indistinguishable."
           },
           "422": {
@@ -38241,6 +38887,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No org default, or non-super-admin existence-hide."
           },
           "422": {
@@ -38320,9 +38973,23 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Not found (non-super-admin existence-hide)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "An org-default policy already exists (race)."
           },
           "422": {
@@ -38377,9 +39044,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller is not a team_admin of this team."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Team or policy not found (existence-hidden)."
           },
           "422": {
@@ -38439,9 +39120,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller is not a member of this team."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No enabled policy applies (the team falls back to the static catalog)."
           },
           "422": {
@@ -38511,12 +39206,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller is not a team_admin of this team."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Team not found (existence-hidden)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Uniqueness conflict on the (org, team) scope."
           },
           "422": {
@@ -38606,9 +39322,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller is not a team_admin of this team."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Team or policy not found."
           },
           "422": {
@@ -38678,9 +39408,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller is not a team_admin of this team."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Team not found (existence-hidden)."
           },
           "422": {
@@ -38752,6 +39496,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Finding does not exist, or exists in a team the caller cannot access. Returned in lieu of 403 to avoid leaking existence."
           },
           "422": {
@@ -38816,9 +39567,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only a super admin may write NOTICE templates."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The organization has written no template for this format."
           },
           "422": {
@@ -38898,6 +39663,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The organization has written no template for this format."
           },
           "422": {
@@ -38977,9 +39749,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only a super admin may write NOTICE templates."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Organization not found."
           },
           "422": {
@@ -39127,6 +39913,13 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only a super admin writes at this scope."
           },
           "404": {
@@ -39365,6 +40158,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such rule, or not the caller's to remove."
           },
           "422": {
@@ -39606,6 +40406,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Notification does not exist OR belongs to a different user (existence-hide)."
           },
           "422": {
@@ -39687,6 +40494,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The project does not exist, or the caller is not a member of its team. Returned in lieu of 403 so membership does not leak."
           },
           "422": {
@@ -39888,9 +40702,23 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The caller is not a deployment administrator. 404 rather than 403, matching the other administrator surfaces: whether the route exists is not something to confirm by status code."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A ruling on this component is already being worked on."
           },
           "422": {
@@ -39972,12 +40800,33 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such ruling, or the caller does not administer the deployment."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The ruling is decided; open a new one to change it."
           },
           "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The If-Match version is stale; reload and retry."
           },
           "422": {
@@ -40625,6 +41474,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A restore could not get its locks in time: an upload is being judged or the group is being changed. Nothing was changed; retry after ``Retry-After``."
           }
         },
@@ -40677,9 +41533,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller is not on the team that owns the project. Matches the project read above rather than the finding PATCH's 404: reaching this needs a project id the caller already has."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such project."
           },
           "422": {
@@ -41628,7 +42498,11 @@
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Project does not exist, the caller is not a member of its owning team, or the pinned `scan_id` is not a succeeded scan of THIS project (nonexistent / another project's scan / non-succeeded — all existence-hidden behind one 404). Also returned when the project has no succeeded scan to read. RFC 7807 problem+json."
           },
@@ -41716,13 +42590,21 @@
           },
           "403": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Caller is not a member of the project's owning team (super_admin bypasses). RFC 7807 problem+json."
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Project does not exist, or one of `base`/`target` is not a succeeded scan of THIS project (existence-hidden: nonexistent / another project's scan / non-succeeded all collapse to the same 404). RFC 7807 problem+json."
           },
@@ -44227,6 +45109,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project does not exist, the caller is not a member of the project's team (existence-hidden), or a pinned ``scan_id`` is not a succeeded scan of this project."
           },
           "422": {
@@ -44241,7 +45130,11 @@
           },
           "429": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Rate limit exceeded for this client IP."
           }
@@ -44608,6 +45501,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Obligation does not exist, exists in a team the caller cannot access, or is not surfaced by the project's latest scan. Returned in lieu of 403 to avoid leaking existence."
           },
           "422": {
@@ -44672,12 +45572,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Needs developer or higher in the project's group."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such project, or not the caller's to see."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The project is archived."
           },
           "422": {
@@ -44758,15 +45679,43 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Needs developer or higher in the project's group."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such project or obligation, or not the caller's to see."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The project is archived, or somebody recorded this at the same time."
           },
           "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The If-Match version is stale; reload and retry."
           },
           "422": {
@@ -45007,13 +45956,21 @@
           },
           "403": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Caller is not a member of the project's owning team (super_admin bypasses). RFC 7807 problem+json."
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Project does not exist. RFC 7807 problem+json."
           },
@@ -45083,6 +46040,13 @@
             "description": "Computed dry-run (may be a no-op / no-manifest)."
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -45096,6 +46060,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not found / not accessible"
           },
           "422": {
@@ -45171,15 +46142,43 @@
             "description": "Nothing to remediate (no manifest change)."
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller is not a team_admin of the project's team"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not found / not accessible"
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project is not opted in to automated remediation PRs"
           },
           "422": {
@@ -45193,6 +46192,13 @@
             "description": "Validation error"
           },
           "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A GitHub write failed"
           }
         },
@@ -45258,6 +46264,13 @@
             "description": "The project's remediation-PR records (newest first)."
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -45271,6 +46284,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not found / not accessible"
           },
           "422": {
@@ -45416,6 +46436,13 @@
             "description": "Paginated report-download history (newest first)."
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -45430,7 +46457,11 @@
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Project does not exist, or the caller is not a member of its team (existence-hidden — same envelope either way)."
           },
@@ -45446,7 +46477,11 @@
           },
           "429": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Rate limit exceeded for this client."
           }
@@ -45566,6 +46601,13 @@
             "description": "SBOM document download"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -45579,6 +46621,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not found or not accessible"
           },
           "422": {
@@ -45640,35 +46689,62 @@
             "description": "SBOM accepted; a queued scan row is returned."
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Caller (for an API key, its issuer) is not a member of the project's owning team or is below developer in it, or a project-scoped API key targets a different project. RFC 7807."
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Project not found (existence-hidden). RFC 7807."
           },
           "409": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "A scan is already queued/running for this project, or the project is archived. RFC 7807."
           },
           "413": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "SBOM exceeds the ingest size cap. RFC 7807."
           },
           "415": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Upload is not a CycloneDX or SPDX media type. RFC 7807."
           },
@@ -45684,7 +46760,11 @@
           },
           "429": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Rate limited (too many scan creations from this user) or the team's concurrent-scan cap is reached. RFC 7807 + Retry-After; the concurrency-cap variant adds `limit` and, when the deployment has queue-backlog metrics on, an `estimated_wait_seconds` extension field."
           }
@@ -45723,6 +46803,13 @@
             "description": "in-toto / DSSE SLSA provenance attestation"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -45736,6 +46823,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not accessible, or no attestation exists"
           },
           "422": {
@@ -45749,6 +46843,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The stored signature files cannot be read"
           }
         },
@@ -45786,6 +46887,13 @@
             "description": "Fulcio certificate for the in-toto attestation (keyless verification)"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -45799,6 +46907,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not accessible, or no attestation certificate exists"
           },
           "422": {
@@ -45812,6 +46927,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The stored signature files cannot be read"
           }
         },
@@ -45849,6 +46971,13 @@
             "description": "Fulcio signing certificate (keyless verification)"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -45862,6 +46991,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not accessible, or no keyless certificate exists"
           },
           "422": {
@@ -45875,6 +47011,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The stored signature files cannot be read"
           }
         },
@@ -45912,6 +47055,13 @@
             "description": "cosign PUBLIC key (verify with cosign verify-blob --key)"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -45925,6 +47075,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not accessible, or no public key is configured"
           },
           "422": {
@@ -45938,6 +47095,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The stored signature files cannot be read"
           }
         },
@@ -45975,6 +47139,13 @@
             "description": "Detached cosign signature (verify with cosign verify-blob)"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -45988,6 +47159,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not accessible, or the SBOM was not signed"
           },
           "422": {
@@ -46001,6 +47179,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The stored signature files cannot be read"
           }
         },
@@ -46038,6 +47223,13 @@
             "description": "Zip bundle for external cosign verification"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -46051,6 +47243,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not accessible, or the SBOM was not signed"
           },
           "422": {
@@ -46064,6 +47263,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The stored signature files cannot be read"
           }
         },
@@ -46275,7 +47481,11 @@
           },
           "429": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Rate limited (too many triggers from this user) or the team's concurrent-scan cap is reached. RFC 7807 problem+json with a Retry-After header; the concurrency-cap variant adds a `limit` extension field and, when the deployment has queue-backlog metrics on, an `estimated_wait_seconds` extension field. The live per-team active-scan count is intentionally not exposed."
           }
@@ -46328,6 +47538,13 @@
             "description": "The SBOM conformance verdict (pass/warn/fail + per-check detail)."
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -46342,7 +47559,11 @@
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Project not accessible (existence-hidden), or no conformance verdict exists for this scan (not an ingested SBOM scan, or still queued). RFC 7807."
           },
@@ -48721,9 +49942,23 @@
             "description": "Capped file JSON (default), or — with ``raw=true`` — the FULL member streamed as application/octet-stream."
           },
           "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Malformed path selector"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -48737,9 +49972,23 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project / scan / file not available"
           },
           "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Requested member is a directory / non-regular file"
           },
           "422": {
@@ -48869,9 +50118,23 @@
             "description": "Successful Response"
           },
           "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Malformed path selector"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -48885,6 +50148,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project / scan / preserved source not available"
           },
           "422": {
@@ -48986,6 +50256,13 @@
             "description": "VEX document download"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -48999,6 +50276,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project or release snapshot not found or not accessible"
           },
           "422": {
@@ -49060,18 +50344,53 @@
             "description": "Import summary (matched/applied/skipped/errors)"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Requires team_admin within the project's team"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not found or not accessible"
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The project is archived and its findings' verdicts live on the finding layer (the pair is cut over), or the findings changed while the document was imported (nothing was kept)."
           },
           "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "VEX document too large"
           },
           "422": {
@@ -49085,9 +50404,23 @@
             "description": "Validation error"
           },
           "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Too many finding changes; retry after `Retry-After`."
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A scan or another change holds the findings; retry after `Retry-After`."
           }
         },
@@ -49928,12 +51261,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller's role on the project's group is below developer."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project does not exist, OR the caller is not a member of the project's team. Returned in lieu of 403 to avoid leaking team membership (mirrors the single-row PATCH existence-hide policy)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The organization asks for a second person for the target, or the project is archived and a named finding's verdict lives on the findings layer."
           },
           "422": {
@@ -49947,9 +51301,23 @@
             "description": "Validation error"
           },
           "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Too many changes from this caller (the budget the findings layer's writes share); retry after `Retry-After`."
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A scan of the same check is being saved; retry after `Retry-After`."
           }
         },
@@ -50029,6 +51397,13 @@
             "description": "PDF report download"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -50042,6 +51417,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not found or not accessible"
           },
           "422": {
@@ -50056,7 +51438,11 @@
           },
           "500": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "PDF rendering failed (e.g. weasyprint unavailable)"
           }
@@ -50095,6 +51481,13 @@
             "description": "XLSX report download"
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Authentication required"
           },
           "403": {
@@ -50108,6 +51501,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not found or not accessible"
           },
           "422": {
@@ -50170,9 +51570,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller is not a team admin on the owning team."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such project."
           },
           "422": {
@@ -50245,9 +51659,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller is not a team admin on the owning team."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such project."
           },
           "422": {
@@ -50261,6 +51689,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The deployment's credential encryption key is unset or malformed, so no secret can be stored."
           }
         },
@@ -50382,9 +51817,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only a super admin may write report formatting templates."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The organization has written no report formatting row."
           },
           "422": {
@@ -50454,6 +51903,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The organization has written no report formatting row."
           },
           "422": {
@@ -50523,9 +51979,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only a super admin may write report formatting templates."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Organization not found."
           },
           "422": {
@@ -50639,6 +52109,13 @@
             "description": "Not permitted for this caller"
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The caller already has a saved search by that name."
           },
           "422": {
@@ -50703,6 +52180,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such saved search, or it belongs to another user. The two are deliberately indistinguishable."
           },
           "422": {
@@ -50852,9 +52336,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only a super admin may set the organization default."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Organization not found."
           },
           "422": {
@@ -50909,10 +52407,34 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller does not administer this project's team."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not found, or it had no schedule of its own."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The project is archived."
           },
           "422": {
             "content": {
@@ -50981,6 +52503,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not found, or it has written no schedule."
           },
           "422": {
@@ -51050,10 +52579,34 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller does not administer this project's team."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not found."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The project is archived."
           },
           "422": {
             "content": {
@@ -51231,9 +52784,23 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Scan not found, or not visible to the caller."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Scan is active (cancel it first) or carries a release label (pass ``force=true`` to delete)."
           },
           "422": {
@@ -51459,7 +53026,11 @@
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "No scan log is available for this scan id. The body is deliberately the same for every miss path (scan not found, caller has no access, log file not yet on disk, or path traversal defense triggered) so the response envelope cannot be used to enumerate scan ids across teams. Operators can distinguish branches via the ``scan_log_not_found`` structlog event's ``reason`` field."
           },
@@ -51776,6 +53347,13 @@
             "description": "Search results, each category capped at 20 rows. A query shorter than 3 chars (after trim) returns empty lists with a 200 — not a 422 — so the debounced search palette can fire harmlessly on every keystroke."
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No / invalid bearer token."
           },
           "403": {
@@ -52115,6 +53693,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Team not found, or the caller does not administer it. Returned in lieu of 403 so membership does not leak."
           },
           "422": {
@@ -52172,9 +53757,23 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller does not administer this team."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A service account with this name already exists."
           },
           "422": {
@@ -52247,6 +53846,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such account, or not the caller's to manage."
           },
           "422": {
@@ -52328,6 +53934,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such account, or not the caller's to manage."
           },
           "422": {
@@ -52432,12 +54045,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller may not make this change even with approval (a hold release needs a Team Admin)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Subject does not exist, or the caller is not a member of its group. Returned in lieu of 403 so membership does not leak. A security finding, hold or exception also answers 404 while the findings workflow is switched off."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The policy does not ask for approval on this status (make the change directly), a request for this subject is already open, or the subject is not in a state the request can be opened in (``reason``: ``subject_state``)."
           },
           "422": {
@@ -52451,6 +54085,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "An upload or a scan of the same check is being judged; retry after ``Retry-After``."
           }
         },
@@ -52512,12 +54153,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller opened this request, does not administer the subject's group, asked for the exception, or designated or made the baseline key behind the hold (when the designator is no longer known, only a super admin who did not make the key decides)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such request, or it is not the caller's to see."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The request has already been decided, or its subject moved to a state it can no longer be approved in (a hold no longer open, or one whose every finding has its own open request)."
           },
           "422": {
@@ -52531,6 +54193,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "An upload or a scan of the same check is being judged; retry after ``Retry-After``. Without that header, approving the exception held its locks for 90 seconds with projects left and was taken back; ask for a narrower one."
           }
         },
@@ -52590,9 +54259,23 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such user."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A request for this subject is already open, or the caller named themselves as the subject."
           },
           "422": {
@@ -52720,6 +54403,13 @@
             "description": "Not found"
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such request, or it has already been executed."
           },
           "422": {
@@ -52733,6 +54423,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another decision on this request held it too long; retry after ``Retry-After``."
           }
         },
@@ -52804,6 +54501,13 @@
             "description": "Not found"
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such request, or it is not pending, or it has expired, or the caller opened it. The approver must be a third party to both the requester and the subject."
           },
           "422": {
@@ -52817,6 +54521,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another decision on this request held it too long; retry after ``Retry-After``."
           }
         },
@@ -53431,12 +55142,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller's role on the project's group is below developer."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Finding does not exist, or exists in a team the caller cannot access. Returned in lieu of 403 to avoid leaking existence."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "if_match snapshot did not match the current updated_at, or the project is archived (a finding whose verdict lives on the findings layer)."
           },
           "422": {
@@ -53450,9 +55182,23 @@
             "description": "Validation error"
           },
           "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Too many changes from this caller (the budget the findings layer's writes share); retry after `Retry-After`."
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A scan of the same check is being saved; retry after `Retry-After`."
           }
         },
@@ -53514,12 +55260,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller's role on the project's group is below developer, or insufficient for the target (e.g. developer attempting `→ suppressed`)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Finding does not exist, or exists in a team the caller cannot access. Returned in lieu of 403 to avoid leaking existence."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "if_match snapshot did not match the current updated_at, the organization asks for a second person, or the project is archived (a finding whose verdict lives on the findings layer)."
           },
           "422": {
@@ -53533,9 +55300,23 @@
             "description": "Validation error"
           },
           "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Too many changes from this caller (the budget the findings layer's writes share); retry after `Retry-After`."
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A scan of the same check is being saved; retry after `Retry-After`."
           }
         },
@@ -53587,12 +55368,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Caller's role on the project's group is below developer."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Finding does not exist, or exists in a team the caller cannot access. Returned in lieu of 403 to avoid leaking existence."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The ticket changed while it was being checked, or the project is archived (a finding whose verdict lives on the findings layer)."
           },
           "422": {
@@ -53606,6 +55408,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A scan of the same check is being saved; retry after `Retry-After`."
           }
         },
@@ -53683,15 +55492,43 @@
             "description": "Delivery accepted. Body shape: ``{\"status\": \"enqueued\"|\"duplicate\"|\"ignored\"|\"skipped_active_scan\"|\"skipped_team_at_capacity\"|\"skipped_disk_full\", \"delivery_id\": str, \"scan_id\": uuid?}``. The ``skipped_*`` values all mean the delivery was accepted and scannable but no scan started: the ref already had one, the team is at its concurrency cap, or the workspace volume is full. They are distinct from ``duplicate``, which means this delivery had already been seen."
           },
           "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Required webhook headers are missing or malformed JSON body."
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "HMAC verification failed."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The payload carried no recognisable repository URL. A URL that simply matches no project answers 401, identical to a bad signature, so the status code cannot be used to enumerate which repositories this portal watches."
           },
           "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Body over ``WEBHOOK_MAX_BODY_BYTES`` (default 2 MiB). Refused before it is buffered and before any signature work."
           },
           "422": {
@@ -53705,6 +55542,13 @@
             "description": "Validation error"
           },
           "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Source IP over ``WEBHOOK_RATE_LIMIT`` (default 120/minute). The delivery is not recorded; redeliver it from the Git host."
           }
         },
@@ -53810,15 +55654,43 @@
             "description": "Delivery accepted. Body shape: ``{\"status\": \"enqueued\"|\"duplicate\"|\"ignored\"|\"skipped_active_scan\"|\"skipped_team_at_capacity\"|\"skipped_disk_full\", \"delivery_id\": str, \"scan_id\": uuid?}``"
           },
           "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Required webhook headers are missing or malformed JSON body."
           },
           "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "X-Gitlab-Token mismatch."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The payload carried no recognisable repository URL. A URL that simply matches no project answers 401, identical to a bad token, so the status code cannot be used to enumerate which repositories this portal watches."
           },
           "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Body over ``WEBHOOK_MAX_BODY_BYTES`` (default 2 MiB). Refused before it is buffered and before any token comparison."
           },
           "422": {
@@ -53832,6 +55704,13 @@
             "description": "Validation error"
           },
           "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Source IP over ``WEBHOOK_RATE_LIMIT`` (default 120/minute). The delivery is not recorded; redeliver it from the Git host."
           }
         },

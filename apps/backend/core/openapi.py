@@ -37,7 +37,8 @@ errs toward declaring.
 
 Left alone on purpose: 400, 409 and 503 showed up on a handful of operations
 each, and unlike the above they are specific to what those endpoints do. They
-belong in the route decorators, next to the code that raises them.
+belong in the route decorators, next to the code that raises them. A decorator
+that gives only a description gets the problem body filled in here.
 
 The same fix-it-once shape applies to authentication (C7): every auth
 dependency reads the ``Authorization`` header off ``Request`` directly rather
@@ -151,6 +152,10 @@ CREDENTIAL_PATHS: frozenset[str] = frozenset(
 
 _METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
 
+#: Error answers that have no body, as ``(path, method, status)``. The metrics
+#: route answers an empty 404 whether it is off or the token is wrong.
+BODYLESS_ERRORS: frozenset[tuple[str, str, str]] = frozenset({("/metrics", "get", "404")})
+
 
 def problem_response_entry(description: str) -> dict[str, Any]:
     """One ``responses`` entry with the shape every error of this API has."""
@@ -201,6 +206,19 @@ def describe_error_responses(schema: dict[str, Any]) -> dict[str, Any]:
 
             if has_path_param or is_admin:
                 responses.setdefault("404", problem_response_entry("Not found"))
+
+            # A route that declares an error with only a description, or with
+            # a media type and no schema, still sends a problem body, so name it.
+            for code, response in responses.items():
+                if code[0] not in "45" or (path, method, code) in BODYLESS_ERRORS:
+                    continue
+                named = problem_response_entry("")["content"]
+                if "content" not in response:
+                    response["content"] = named
+                    continue
+                problem = response["content"].get(PROBLEM_CONTENT_TYPE)
+                if problem is not None and "schema" not in problem:
+                    problem["schema"] = named[PROBLEM_CONTENT_TYPE]["schema"]
 
     return schema
 

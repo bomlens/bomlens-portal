@@ -33,6 +33,7 @@ from schemas.scan_schedule import (
 )
 from services.scan_schedule_service import (
     ScanScheduleForbidden,
+    ScanScheduleProjectArchived,
     ScanScheduleScopeNotFound,
     delete_project_schedule,
     get_effective_schedule,
@@ -46,6 +47,13 @@ log = structlog.get_logger("scan_schedules.api")
 
 
 def _problem_for(request: Request, exc: Exception) -> Response:
+    if isinstance(exc, ScanScheduleProjectArchived):
+        return problem_response(
+            status_code=status.HTTP_409_CONFLICT,
+            title="Project Archived",
+            detail=str(exc),
+            instance=request.url.path,
+        )
     if isinstance(exc, ScanScheduleScopeNotFound):
         return problem_response(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -68,6 +76,7 @@ def _problem_for(request: Request, exc: Exception) -> Response:
     responses={
         403: {"description": "Caller does not administer this project's team."},
         404: {"description": "Project not found."},
+        409: problem_response_entry("The project is archived."),
     },
 )
 async def upsert_project_schedule_endpoint(
@@ -81,7 +90,11 @@ async def upsert_project_schedule_endpoint(
         row = await upsert_project_schedule(
             session, actor, project_id=project_id, payload=payload
         )
-    except (ScanScheduleForbidden, ScanScheduleScopeNotFound) as exc:
+    except (
+        ScanScheduleForbidden,
+        ScanScheduleProjectArchived,
+        ScanScheduleScopeNotFound,
+    ) as exc:
         return _problem_for(request, exc)
     return Response(
         content=ScanScheduleOut.model_validate(row).model_dump_json(),
@@ -157,6 +170,7 @@ async def get_project_schedule_endpoint(
         204: {"description": "Row removed."},
         403: {"description": "Caller does not administer this project's team."},
         404: {"description": "Project not found, or it had no schedule of its own."},
+        409: problem_response_entry("The project is archived."),
     },
 )
 async def delete_project_schedule_endpoint(
@@ -167,7 +181,11 @@ async def delete_project_schedule_endpoint(
 ) -> Response:
     try:
         removed = await delete_project_schedule(session, actor, project_id=project_id)
-    except (ScanScheduleForbidden, ScanScheduleScopeNotFound) as exc:
+    except (
+        ScanScheduleForbidden,
+        ScanScheduleProjectArchived,
+        ScanScheduleScopeNotFound,
+    ) as exc:
         return _problem_for(request, exc)
     if not removed:
         return problem_response(

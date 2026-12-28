@@ -26,8 +26,14 @@ export function useRefreshTicketStatus() {
   return useMutation<TicketStatusRefreshResult, unknown, string>({
     mutationFn: (findingId) => refreshTicketStatus(findingId),
     onSuccess: (result, findingId) => {
+      const queryKey = vulnerabilityKey(findingId);
+      // A read sent before the check must not answer over its result. With no
+      // detail yet there is nothing to patch, and the first load goes on.
+      if (queryClient.getQueryData(queryKey) !== undefined) {
+        void queryClient.cancelQueries({ queryKey, exact: true });
+      }
       queryClient.setQueryData<VulnerabilityDetail>(
-        vulnerabilityKey(findingId),
+        queryKey,
         (previous) =>
           previous === undefined
             ? previous

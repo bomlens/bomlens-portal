@@ -118,7 +118,9 @@ export function useUpdateNotificationPrefs(): UseMutationResult<
     meta: { errorToast: false },
     onSuccess: (saved) => {
       // Reflect the server's authoritative row back into cache so the
-      // form's `defaultValues` re-derive on next render.
+      // form's `defaultValues` re-derive on next render. A read sent before
+      // the save would otherwise answer later and put the old row back.
+      void queryClient.cancelQueries({ queryKey: NOTIFICATION_PREFS_KEY, exact: true });
       queryClient.setQueryData<NotificationPrefs>(NOTIFICATION_PREFS_KEY, saved);
     },
   });

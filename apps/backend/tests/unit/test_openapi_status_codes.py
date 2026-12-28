@@ -14,6 +14,7 @@ import pytest
 
 from api.v1.auth import _mfa_required_response
 from core.errors import PROBLEM_CONTENT_TYPE
+from core.openapi import BODYLESS_ERRORS
 from main import app
 from services.security_check_errors import RunNotFound, SecurityCheckUploadError
 
@@ -72,3 +73,34 @@ def test_the_effective_schedule_declares_the_body_of_its_404() -> None:
     assert declared["description"] == "Project not found."
     schema = declared["content"][PROBLEM_CONTENT_TYPE]["schema"]
     assert schema == {"$ref": "#/components/schemas/ProblemDetail"}
+
+
+def test_every_declared_error_names_its_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A description alone tells a generated client nothing about the body."""
+    # The routes behind a switch are only in the document while it is on.
+    for name in (
+        "SERVICES_ENABLED",
+        "CHANGE_REQUESTS_ENABLED",
+        "CHECK_POLICIES_WRITE_ENABLED",
+        "PRIORITY_STORAGE_ENABLED",
+        "GATE_CHECKS_ENABLED",
+        "GATE_VERDICTS_ENABLED",
+        "VCS_CONNECTIONS_ENABLED",
+        "DEPLOYMENT_RECORDS_ENABLED",
+        "SECURITY_CHECK_REPORTED_SERVICE_ENABLED",
+    ):
+        monkeypatch.setenv(name, "true")
+
+    bodyless = {
+        (path, method, code)
+        for path, operations in app.openapi()["paths"].items()
+        for method, operation in operations.items()
+        for code, response in operation.get("responses", {}).items()
+        if code[0] in "45"
+        and (
+            "content" not in response
+            or any("schema" not in body for body in response["content"].values())
+        )
+    }
+
+    assert bodyless == set(BODYLESS_ERRORS)

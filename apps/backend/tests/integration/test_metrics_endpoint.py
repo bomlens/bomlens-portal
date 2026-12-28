@@ -99,6 +99,8 @@ async def test_the_endpoint_is_not_there_unless_a_deployment_asks(
     response = await client.get("/metrics")
 
     assert response.status_code == 404, response.text
+    # The document declares no body for this answer.
+    assert response.content == b""
 
 
 async def test_a_wrong_token_looks_exactly_like_switched_off(

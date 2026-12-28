@@ -41,6 +41,8 @@ export function useUpdateFindingAssignment(projectId: string) {
       // effective deadline, which one governs, and whether a date just typed
       // is being ignored. Recomputing any of that here would duplicate the
       // rule that decides it.
+      // A detail read sent before the write must not answer over it.
+      void queryClient.cancelQueries({ queryKey: vulnerabilityKey(findingId) });
       queryClient.setQueryData(vulnerabilityKey(findingId), detail);
       // The row's owner badge and the "mine" filter both change, so the list
       // has to come from the server rather than be patched from here.

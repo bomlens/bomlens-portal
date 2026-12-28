@@ -18,11 +18,11 @@ reach a state-derived 409:
                                           ProjectForbidden (not the 200 or the
                                           busy 503 a group admin gets)
   - scan schedule read, write, delete × project with and without a row of its
-    own, role changed since sign-in
+    own, role changed since sign-in, archived project
                                        → ScanScheduleScopeNotFound (stranger, unknown id) /
                                           ScanScheduleForbidden (viewer, developer)
-                                          (not the row or the "none to delete" a
-                                          group admin gets)
+                                          (not ScanScheduleProjectArchived, the row or the
+                                          "none to delete" a group admin gets)
   - project address × stored git credential, no credential
                                        → ProjectForbidden (not the 422 a group
                                           admin gets)
@@ -4601,10 +4601,14 @@ async def test_gate_verdict_conflicts_stay_behind_the_permission_gate(
     assert answers["member"].json()["type"].endswith("gate-verdict-" + slug)
 
 
+@pytest.mark.parametrize("archived", [False, True])
 @pytest.mark.parametrize("has_row", [True, False])
 async def test_scan_schedule_state_stays_behind_the_permission_gate(
-    db_session: AsyncSession, has_row: bool
+    db_session: AsyncSession, has_row: bool, archived: bool
 ) -> None:
+    import sqlalchemy as sa
+
+    from models import Project
     from schemas.scan_schedule import ScanScheduleUpsertIn
     from services import scan_schedule_service as schedules
 
@@ -4632,6 +4636,11 @@ async def test_scan_schedule_state_stays_behind_the_permission_gate(
         await schedules.upsert_project_schedule(
             db_session, actors["admin"], project_id=project_id, payload=payload
         )
+    if archived:
+        await db_session.execute(
+            sa.update(Project).where(Project.id == project_id).values(archived_at=sa.func.now())
+        )
+        await db_session.commit()
 
     async def write(name: str, target: uuid.UUID) -> object:
         return await schedules.upsert_project_schedule(
@@ -4662,7 +4671,14 @@ async def test_scan_schedule_state_stays_behind_the_permission_gate(
             with pytest.raises(schedules.ScanScheduleForbidden):
                 await call(name, project_id)
     assert (await read("viewer", project_id) is not None) is has_row
-    assert await delete("admin", project_id) is has_row
+    if archived:
+        for call in (write, delete):
+            with pytest.raises(schedules.ScanScheduleProjectArchived):
+                await call("admin", project_id)
+        # The refused writes left the row as it was.
+        assert (await read("viewer", project_id) is not None) is has_row
+    else:
+        assert await delete("admin", project_id) is has_row
 
 
 @pytest.mark.parametrize("state", ["active", "archived", "busy"])

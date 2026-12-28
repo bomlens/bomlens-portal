@@ -107,6 +107,32 @@ export function guardMutationFn<
   };
 }
 
+/**
+ * Make an invalidation restart a first load that is still on its way.
+ *
+ * TanStack Query cancels a running fetch on invalidation only when the query
+ * already has data. While the first load is running it hands back that same
+ * request, so a read sent before a write answers after it, and the screen
+ * shows the value from before the save until the next refetch. Cancelling
+ * those loads first makes the invalidation send a new request.
+ *
+ * Only mounted queries: they are the ones the invalidation reads again. A
+ * cancelled `fetchQuery` that nothing watches would only reject its caller.
+ */
+function dropStaleFirstLoads(client: QueryClient): void {
+  const invalidateQueries = client.invalidateQueries.bind(client);
+  client.invalidateQueries = (filters, options) => {
+    if (filters?.refetchType !== "none") {
+      for (const query of client.getQueryCache().findAll(filters)) {
+        if (query.state.data === undefined && query.isActive()) {
+          void client.cancelQueries({ queryKey: query.queryKey, exact: true });
+        }
+      }
+    }
+    return invalidateQueries(filters, options);
+  };
+}
+
 export function createQueryClient() {
   const client = new QueryClient({
     mutationCache: new MutationCache({
@@ -138,5 +164,6 @@ export function createQueryClient() {
     if (options?._defaulted) return options;
     return guardMutationFn(defaultMutationOptions(options));
   }) as QueryClient["defaultMutationOptions"];
+  dropStaleFirstLoads(client);
   return client;
 }
