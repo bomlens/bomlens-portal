@@ -298,8 +298,9 @@ The script:
 2. Stops `backend`, `frontend`, `worker-scan`, `worker-default`, `worker-security-check`, `beat` (and `worker-engine`). Postgres + Redis stay up. If they cannot be stopped, the restore ends here and the database is left as it was.
 3. Restores `postgres.sql.gz` into the live database in one transaction that stops at the first error (`pg_dump --clean` drops objects first). From 0.31.1 it commits only after the whole dump has been applied, so a restore that is stopped before that is rolled back too. If any statement fails, the whole restore is rolled back: the database stays as it was, the script exits non-zero, and the application containers stay stopped until you run `docker-compose up -d`.
 4. Restores `workspace.tar.gz` into the workspace volume through a one-off backend container. It is extracted into a staging directory in the same volume first, set-user-ID and set-group-ID bits are cleared, and only then are the old files replaced. If the extraction fails, the workspace stays as it was and the script says the database is restored but the workspace is not; run the restore again. It also restores `security-checks.tar.gz` into the security check volume. Backups taken by older releases, whose top-level directory is named after their `WORKSPACE_HOST_PATH`, restore the same way. Uploads that were still waiting when the backup was taken have no original, so those runs end as failed and their CI jobs have to upload again. A backup without this file leaves the volume as it is.
-5. Restarts the application containers.
-6. Verifies the live Alembic head matches `manifest.json` and warns if not.
+5. Records the restore in the audit log (`backup.restored`), as a restore from the app does. If that fails, the restore still counts as done and the script prints a warning; [System health](./disk-and-health.md) may then report the automatic backup as overdue until the next one finishes.
+6. Restarts the application containers.
+7. Verifies the live Alembic head matches `manifest.json` and warns if not.
 
 The containers start with the `IMAGE_TAG` in `.env`. On a newer release than the backup, the restored database is migrated to that release's schema: by the backend with `AUTO_MIGRATE=true` (the default), or by `restore.sh` with separate database roles. To go back to an earlier release, set `IMAGE_TAG` first; see [Rollback](../installation/upgrade.md#rollback).
 
@@ -310,6 +311,7 @@ A successful restore prints:
 ...
 ✓ database restored
 ✓ workspace restored
+✓ restore recorded in the audit log
 ✓ application restarted
 ✓ alembic head matches manifest (0145)
 

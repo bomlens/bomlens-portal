@@ -5919,7 +5919,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"components\": [\n    {\n      \"name\": \"active_scans\",\n      \"status\": \"degraded\",\n      \"detail\": \"string\",\n      \"detail_code\": \"string\",\n      \"detail_params\": {\n        \"key_0\": \"string\",\n        \"key_1\": \"string\"\n      },\n      \"value\": 5000\n    },\n    {\n      \"name\": \"active_scans\",\n      \"status\": \"degraded\",\n      \"detail\": \"string\",\n      \"detail_code\": \"string\",\n      \"detail_params\": {\n        \"key_0\": \"string\",\n        \"key_1\": \"string\"\n      },\n      \"value\": 5000\n    }\n  ],\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n}",
+              "body": "{\n  \"components\": [\n    {\n      \"name\": \"gate_verdict_repost\",\n      \"status\": \"degraded\",\n      \"detail\": \"string\",\n      \"detail_code\": \"string\",\n      \"detail_params\": {\n        \"key_0\": \"string\",\n        \"key_1\": \"string\"\n      },\n      \"value\": 5000\n    },\n    {\n      \"name\": \"gate_verdict_repost\",\n      \"status\": \"degraded\",\n      \"detail\": \"string\",\n      \"detail_code\": \"string\",\n      \"detail_params\": {\n        \"key_0\": \"string\",\n        \"key_1\": \"string\"\n      },\n      \"value\": 5000\n    }\n  ],\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },

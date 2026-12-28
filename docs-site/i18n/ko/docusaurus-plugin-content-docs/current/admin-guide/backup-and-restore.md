@@ -294,8 +294,9 @@ Continue? [y/N]
 2. `backend`, `frontend`, `worker-scan`, `worker-default`, `worker-security-check`, `beat`(와 `worker-engine`) 중지. Postgres + Redis 유지. 멈추지 못하면 복원을 여기서 끝내고 데이터베이스는 그대로 둡니다.
 3. `postgres.sql.gz`를 라이브 데이터베이스로 복원합니다. 복원은 하나의 트랜잭션으로 실행되고 첫 오류에서 멈춥니다(`pg_dump --clean`이 객체 drop 선행). 0.31.1부터는 덤프를 모두 적용한 뒤에만 커밋하므로, 그 전에 중단된 복원도 롤백됩니다. 문장 하나라도 실패하면 복원 전체가 롤백됩니다. 데이터베이스는 그대로 남고, 스크립트는 0이 아닌 값으로 끝나며, 애플리케이션 컨테이너는 `docker-compose up -d`를 실행할 때까지 멈춰 있습니다.
 4. `workspace.tar.gz`를 일회용 backend 컨테이너로 작업 공간 볼륨에 복원합니다. 먼저 같은 볼륨의 임시 디렉터리에 풀고 setuid·setgid 비트를 지운 뒤에 기존 파일을 바꿉니다. 풀기에 실패하면 작업 공간은 그대로 남고, 스크립트는 데이터베이스는 복원됐지만 작업 공간은 복원되지 않았다고 알립니다. 이때는 복원을 다시 실행하세요. 이어서 `security-checks.tar.gz`를 보안 검사 볼륨으로 복원합니다. 최상위 디렉터리 이름이 그 설치의 `WORKSPACE_HOST_PATH`를 따르는 이전 릴리스의 백업도 같은 방식으로 복원됩니다. 백업 시점에 처리를 기다리던 업로드는 원본이 없으므로 해당 실행은 실패로 끝나고 CI 작업이 다시 업로드해야 합니다. 이 파일이 없는 백업을 복원하면 볼륨은 그대로 둡니다.
-5. 애플리케이션 컨테이너 재시작.
-6. 라이브 Alembic head가 `manifest.json`과 일치하는지 검증, 불일치 시 경고.
+5. 앱에서 복원할 때와 같이 감사 로그에 복원을 기록합니다(`backup.restored`). 기록에 실패해도 복원은 끝난 것으로 보고 경고만 출력합니다. 이때는 다음 자동 백업이 끝날 때까지 [시스템 상태](./disk-and-health.md)가 자동 백업이 늦었다고 표시할 수 있습니다.
+6. 애플리케이션 컨테이너 재시작.
+7. 라이브 Alembic head가 `manifest.json`과 일치하는지 검증, 불일치 시 경고.
 
 컨테이너는 `.env`의 `IMAGE_TAG`로 시작합니다. 백업보다 새 릴리스라면 복원한 데이터베이스를 그 릴리스의 스키마로 마이그레이션합니다. `AUTO_MIGRATE=true`(기본값)면 backend가, 데이터베이스 역할을 나눈 설치면 `restore.sh`가 합니다. 이전 릴리스로 돌아가려면 먼저 `IMAGE_TAG`를 바꿉니다. [롤백](../installation/upgrade.md#롤백)을 참고하세요.
 
@@ -306,6 +307,7 @@ Continue? [y/N]
 ...
 ✓ database restored
 ✓ workspace restored
+✓ restore recorded in the audit log
 ✓ application restarted
 ✓ alembic head matches manifest (0145)
 

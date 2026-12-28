@@ -10769,7 +10769,7 @@
                 "type": "null"
               }
             ],
-            "description": "Stable identifier for a KNOWN detail, e.g. ``celery.no_workers``. Set only for the states this service produces itself, so a UI can translate them; ``null`` when ``detail`` carries a probe exception, which is a diagnostic and is not translated.",
+            "description": "Stable identifier for a KNOWN detail, e.g. ``celery.no_reply``. Set only for the states this service produces itself, so a UI can translate them; ``null`` when ``detail`` carries a probe exception, which is a diagnostic and is not translated.",
             "title": "Detail Code"
           },
           "detail_params": {
@@ -10806,7 +10806,13 @@
               "active_scans",
               "last_24h_errors",
               "vulnerability_rematch",
-              "gate_verdict_repost"
+              "gate_verdict_repost",
+              "beat",
+              "backup",
+              "audit_export",
+              "migrations",
+              "queues",
+              "engine"
             ],
             "title": "Name",
             "type": "string"

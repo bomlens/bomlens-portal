@@ -164,6 +164,47 @@ describe("AdminHealthPage", () => {
     ).toBe("down");
   });
 
+  it("shows what is wrong first and keeps the server's order within a status", async () => {
+    mockedGet.mockResolvedValue(
+      fixture([
+        component("postgres"),
+        component("beat", { status: "degraded" }),
+        component("redis"),
+        component("migrations", { status: "down" }),
+        component("queues", { status: "degraded" }),
+      ]),
+    );
+    renderPage();
+    await waitFor(() => {
+      expect(
+        screen.getAllByTestId("admin-health-card").map((c) => c.dataset.component),
+      ).toEqual(["migrations", "beat", "queues", "postgres", "redis"]);
+    });
+  });
+
+  it("links a component to the screen where its cause is looked into", async () => {
+    mockedGet.mockResolvedValue(
+      fixture([
+        component("beat"),
+        component("backup"),
+        component("audit_export"),
+        component("queues"),
+        component("migrations"),
+      ]),
+    );
+    renderPage();
+    await screen.findAllByTestId("admin-health-card");
+    const href = (name: string) =>
+      document
+        .querySelector(`[data-component="${name}"] [data-testid="admin-health-link"]`)
+        ?.getAttribute("href");
+    expect(href("beat")).toBe("/admin/tasks");
+    expect(href("backup")).toBe("/admin/backup");
+    expect(href("audit_export")).toBe("/admin/tasks");
+    expect(href("queues")).toBe("/admin/scans");
+    expect(href("migrations")).toBeUndefined();
+  });
+
   it("lists the four data feeds as rows of one summary box, not as tiles", async () => {
     mockedGet.mockResolvedValue(fixture([component("postgres")]));
     renderPage();
@@ -216,7 +257,7 @@ describe("AdminHealthPage", () => {
     });
   });
 
-  // G0-5 backlog — "no workers responded" used to sit untranslated in the
+  // G0-5 backlog - "No worker answered in time" used to sit untranslated in the
   // middle of an otherwise Korean page. The backend now names the states it
   // produces itself; these three cases are the whole contract.
   describe("detail line", () => {
@@ -225,21 +266,21 @@ describe("AdminHealthPage", () => {
         fixture([
           component("celery", {
             status: "down",
-            detail: "no workers responded",
-            detail_code: "celery.no_workers",
-            value: 0,
+            detail: "No worker answered in time",
+            detail_code: "celery.no_reply",
+            value: null,
           }),
         ]),
       );
       renderPage();
       await waitFor(() => {
         expect(screen.getByTestId("admin-health-detail")).toHaveTextContent(
-          "No workers responded",
+          "No worker answered in time",
         );
       });
       expect(screen.getByTestId("admin-health-detail")).toHaveAttribute(
         "data-detail-code",
-        "celery.no_workers",
+        "celery.no_reply",
       );
     });
 
