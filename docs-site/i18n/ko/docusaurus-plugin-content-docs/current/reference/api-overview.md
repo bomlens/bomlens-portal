@@ -14,7 +14,7 @@ sidebar_label: API 개요
 :::
 
 :::tip 전체 레퍼런스
-이 페이지는 오리엔테이션입니다. 요청 본문·응답 스키마·검증 규칙까지 엔드포인트별로 탐색 가능한 전체 레퍼런스는 <strong>[API 레퍼런스 (Redoc)](pathname:///reference/api)</strong>를 참고하세요. 기본 설치의 OpenAPI 스키마에서 렌더되며 문서 사이트와 함께 배포됩니다(백엔드 구동 불필요). 기본값이 꺼진 기능(서비스, 변경 요청, 검사 정책, 게이트 판정, 배포 기록, 코드 호스트 연결 등)의 엔드포인트는 그 스키마에 들어 있지 않습니다. 이들은 각자의 페이지에 설명되어 있고, Redoc 레퍼런스, [Postman 컬렉션](./postman-collection.md), [Python SDK](./python-sdk.md)에는 없습니다.
+이 페이지는 오리엔테이션입니다. 요청 본문·응답 스키마·검증 규칙까지 엔드포인트별로 탐색 가능한 전체 레퍼런스는 <strong>[API 레퍼런스 (Redoc)](pathname:///reference/api)</strong>를 참고하세요. 기본 설치의 OpenAPI 스키마에서 렌더되며 문서 사이트와 함께 배포됩니다(백엔드 구동 불필요). 기본값이 꺼진 기능(서비스, 게이트 판정, 배포 기록, 코드 호스트 연결 등)의 엔드포인트는 그 스키마에 들어 있지 않습니다. 이들은 각자의 페이지에 설명되어 있고, Redoc 레퍼런스, [Postman 컬렉션](./postman-collection.md), [Python SDK](./python-sdk.md)에는 없습니다.
 :::
 
 :::info 경로 매핑

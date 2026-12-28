@@ -151,7 +151,7 @@ def _loosened_groups(body: dict[str, Any], field: str | None = None) -> set[str 
 async def test_switched_off_every_route_answers_as_an_unknown_path(
     client: AsyncClient, app, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("CHECK_POLICIES_WRITE_ENABLED", raising=False)
+    monkeypatch.setenv("CHECK_POLICIES_WRITE_ENABLED", "false")
     monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
     world = await _world(client)
     unknown = await client.get("/v1/check-policies-nope", headers=_bearer(world.child_admin))
@@ -180,7 +180,7 @@ async def test_switched_off_every_route_answers_as_an_unknown_path(
     paths = app.openapi()["paths"]
     assert not [p for p in paths if p.startswith("/v1/check-policies")]
 
-    monkeypatch.setenv("CHECK_POLICIES_WRITE_ENABLED", "true")
+    monkeypatch.delenv("CHECK_POLICIES_WRITE_ENABLED", raising=False)
     paths = app.openapi()["paths"]
     assert "/v1/check-policies/groups/{group_id}/gates/{check_type}" in paths
     response = await client.get(
@@ -192,6 +192,46 @@ async def test_switched_off_every_route_answers_as_an_unknown_path(
 # ---------------------------------------------------------------------------
 # Tightening applies, loosening asks
 # ---------------------------------------------------------------------------
+
+
+async def test_a_write_that_changes_no_value_leaves_the_revision(
+    client: AsyncClient, enabled: None
+) -> None:
+    """Saving a policy as it is must not refuse the approvals waiting on the
+    revision, and the answer keeps its shape."""
+    world = await _world(client)
+    path, headers = _group_path(world.child, "sast"), _bearer(world.child_admin)
+    block = {"enforcement_mode": "block"}
+    first = (await client.put(path, json=block, headers=headers)).json()
+    held = await client.put(path, json={"enforcement_mode": "observe"}, headers=headers)
+    assert held.status_code == 202, held.text
+    before = await _revision(client, world.org.id)
+
+    again = await client.put(path, json=block, headers=headers)
+    assert (again.status_code, again.json()) == (200, first)
+    # A row that only inherits says what no row says, made or removed.
+    other = _group_path(world.child, "secret_detection")
+    made = await client.put(other, json={}, headers=headers)
+    assert (made.status_code, made.json()["policy_revision"]) == (200, before)
+    assert await _row(client, world.org.id, world.child, "secret_detection") is not None
+    gone = await client.delete(other, headers=headers)
+    assert (gone.status_code, gone.json()["policy_revision"]) == (200, before)
+    assert await _row(client, world.org.id, world.child, "secret_detection") is None
+    async with _factory(client)() as session:
+        audited = (
+            await session.execute(
+                select(AuditLog.action).where(
+                    AuditLog.target_table == "security_check_policies",
+                    AuditLog.target_id == made.json()["policy"]["id"],
+                )
+            )
+        ).scalars()
+        assert sorted(audited) == ["create", "delete"]
+
+    # The waiting request was worked out against a policy that still stands.
+    assert await _revision(client, world.org.id) == before
+    approved = await _decide(client, world.super_admin, held.json()["change_request_id"])
+    assert (approved.status_code, approved.json()["state"]) == (200, "applied"), approved.text
 
 
 async def test_tightening_applies_at_once_and_raises_the_revision_once(
@@ -800,7 +840,7 @@ async def test_the_live_check_equals_the_approval_vocabulary(client: AsyncClient
         ).all()
     assert tuple(re.findall(r"'([^']*)'", definition)) == POLICY_CHANGE_APPROVAL_VALUES
     assert {name: str(default) for name, default in defaults} == {
-        "policy_change_approval": "'off'::character varying",
+        "policy_change_approval": "'loosening_only'::character varying",
         "gate_policy_floor": "false",
     }
 

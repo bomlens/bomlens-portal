@@ -78,7 +78,8 @@ def _bearer_for(user: User) -> dict[str, str]:
 async def _seed(client: AsyncClient, *, role: str = "group_admin"):
     factory = await _factory(client)
     async with factory() as session:
-        org = await make_organization(session)
+        # The direct write is the subject here; the request path has its own suite.
+        org = await make_organization(session, policy_change_approval="off")
         team = await make_team(session, organization=org)
         user = await make_user(session)
         await make_membership(session, user=user, team=team, role=role)

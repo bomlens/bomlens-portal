@@ -14,7 +14,7 @@ Engineers integrating with the portal — CI runners, partner tooling, custom da
 :::
 
 :::tip Full reference
-This page is the orientation. For the complete, browsable endpoint-by-endpoint reference (request bodies, response schemas, and validation rules), see the **[API reference (Redoc)](pathname:///reference/api)**. It is rendered from the OpenAPI schema of a default installation and ships with the docs site (no running backend required). Endpoints of features that are off by default, such as services, change requests, check policies, gate verdicts, deployment records and code host connections, are not in that schema. They are described on their own pages and are missing from the Redoc reference, the [Postman collection](./postman-collection.md) and the [Python SDK](./python-sdk.md).
+This page is the orientation. For the complete, browsable endpoint-by-endpoint reference (request bodies, response schemas, and validation rules), see the **[API reference (Redoc)](pathname:///reference/api)**. It is rendered from the OpenAPI schema of a default installation and ships with the docs site (no running backend required). Endpoints of features that are off by default, such as services, gate verdicts, deployment records and code host connections, are not in that schema. They are described on their own pages and are missing from the Redoc reference, the [Postman collection](./postman-collection.md) and the [Python SDK](./python-sdk.md).
 :::
 
 :::info Path mapping

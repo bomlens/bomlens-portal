@@ -14,8 +14,9 @@ developers and Team Admins. Setting up the hosts and switching the features on
 is in [Running merge gates](../admin-guide/merge-gate-operations.md).
 
 :::note Switched by settings
-Per-gate policies, verdicts and commit statuses are off by default. They are
-server settings (environment variables, or Helm values), turned on by whoever
+Per-gate results, verdicts and commit statuses are off by default. Per-gate
+policies and change requests are on by default since 0.32.0. All of them are
+server settings (environment variables, or Helm values), changed by whoever
 operates the server, not in a screen. The CI job that fails on the build gate
 keeps working without any of them.
 
@@ -25,7 +26,7 @@ keeps working without any of them.
 | Per-gate results | `GATE_CHECKS_ENABLED` (`env.gateChecks`) | `gate-result` has no per-gate `checks` |
 | Verdicts | `GATE_VERDICTS_ENABLED` (`env.gateVerdicts`) | The **DevSecOps** tab has no **Verdicts** view |
 | Commit statuses | `VCS_CONNECTIONS_ENABLED` (`env.vcsConnections`), with the verdict setting | Verdicts are stored, but no status is posted on the commit |
-| Change requests | `CHANGE_REQUESTS_ENABLED` (`env.changeRequests`) | The **Approvals** page has no **Change requests** tab. If the organization requires approval of policy changes, a change that needs it is refused; if not (the default), changes apply at once |
+| Change requests | `CHANGE_REQUESTS_ENABLED` (`env.changeRequests`) | The **Approvals** page has no **Change requests** tab. If the organization requires approval of policy changes, a change that needs it is refused; if not, changes apply at once |
 
 The order to turn them on in is in
 [Running merge gates](../admin-guide/merge-gate-operations.md).
@@ -90,8 +91,9 @@ When the organization asks for approval (`policy_change_approval` is
 `loosening_only` or `all`), a change that would let more through does not take
 effect. It becomes a change request that another admin approves under
 **Approvals > Change requests**; see
-[Change requests](approvals.md#change-requests). The default in this release is
-`off`, where changes apply at once.
+[Change requests](approvals.md#change-requests). An organization created on
+0.32.0 or later starts at `loosening_only`. An older one keeps its value,
+usually `off`, where changes apply at once.
 
 ## Gate verdicts {#verdicts}
 

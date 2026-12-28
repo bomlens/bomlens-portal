@@ -7,7 +7,7 @@ sidebar_label: Python SDK
 
 # Python SDK
 
-Every [release](https://github.com/bomlens/bomlens-portal/releases) ships a Python client generated from that exact version's [OpenAPI spec](./api-overview.md), attached as a wheel and an sdist. The spec is the one of a default installation, so endpoints of features that are off by default (services, change requests, check policies, gate verdicts, deployment records, code host connections and similar) have no methods in the client. There is no PyPI package yet (roadmap); download the wheel matching your deployment's version from its release page.
+Every [release](https://github.com/bomlens/bomlens-portal/releases) ships a Python client generated from that exact version's [OpenAPI spec](./api-overview.md), attached as a wheel and an sdist. The spec is the one of a default installation, so endpoints of features that are off by default (services, gate verdicts, deployment records, code host connections and similar) have no methods in the client. There is no PyPI package yet (roadmap); download the wheel matching your deployment's version from its release page.
 
 :::note Audience
 Python engineers scripting against the API (CI glue, internal dashboards, bulk operations) who would rather call typed methods than build `requests` calls by hand.

@@ -32,6 +32,7 @@ from sqlalchemy import delete, select, text, update
 from models import AuditLog, Membership, SecurityFinding, Team, User
 from models.change_request import ChangeRequest
 from models.service import Service, ServiceProject
+from tests._check_policies import set_mode
 from tests._db_required import migrate_to_head
 from tests._existing_policy_writes import bearer, factory_of
 from tests._helpers import make_project
@@ -864,6 +865,9 @@ async def test_a_move_to_another_organization_round_trip(client: AsyncClient) ->
     from tests._service_attribute_writes import set_approval
 
     x = await seed_service_world(client)
+    # The destination asks for no approval, so the way back is open too.
+    async with factory_of(client)() as session:
+        await set_mode(session, x.w.other_org.id, "off")
     request_id = await _requested(client, x, exposure="internal")
     await x_unlink(client, x)
 

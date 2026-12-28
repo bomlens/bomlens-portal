@@ -336,6 +336,16 @@ jobs:
           cat /tmp/uat_scan_poll.json
           exit 1
 
+      # The organization install.sh made holds a loosening policy change for a
+      # second person, and the two switches it needs are on by default.
+      - name: Smoke - a loosening policy change needs a second person
+        env:
+          ADMIN_EMAIL: admin@uat.example.com
+          ADMIN_PASSWORD: UatAdminPassword123!
+          POSTGRES_USER: trustedoss
+          POSTGRES_DB: trustedoss
+        run: scripts/ci/policy-approval-smoke.sh fresh http://localhost:8000
+
       # FINDING_HISTORY_ENABLED and POSTURE_SNAPSHOTS_ENABLED are on by default
       # (0.31.1) and nothing in this job sets them: a baseline SARIF upload
       # opens episodes, a person's close writes a deadline outcome, and the

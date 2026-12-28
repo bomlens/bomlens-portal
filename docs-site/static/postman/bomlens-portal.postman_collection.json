@@ -21018,6 +21018,4816 @@
       "event": []
     },
     {
+      "id": "9f3ae60a-bb50-5653-84ac-b6955e68e968",
+      "name": "change-requests",
+      "description": {
+        "content": "",
+        "type": "text/plain"
+      },
+      "item": [
+        {
+          "id": "43244f31-d71b-5f69-b2d7-91671c5135a1",
+          "name": "Policy change requests the caller can see",
+          "request": {
+            "name": "Policy change requests the caller can see",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "change-requests"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [
+                {
+                  "disabled": false,
+                  "key": "state",
+                  "value": "rejected",
+                  "description": "Only requests in these states (repeat the parameter)."
+                },
+                {
+                  "disabled": false,
+                  "key": "state",
+                  "value": "rejected",
+                  "description": "Only requests in these states (repeat the parameter)."
+                }
+              ],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "a06c619e-ce2f-5b3d-af7d-f75961e2b807",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "state",
+                      "value": "rejected"
+                    },
+                    {
+                      "key": "state",
+                      "value": "rejected"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"items\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"target_kind\": \"baseline_key\",\n      \"target_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"target_key\": \"string\",\n      \"payload\": {\n        \"key_0\": 5000,\n        \"key_1\": 5000\n      },\n      \"base_revision\": 5000,\n      \"classification\": \"other\",\n      \"state\": \"rejected\",\n      \"justification\": \"string\",\n      \"requested_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"decided_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"decision_note\": \"string\",\n      \"closed_at\": \"1986-01-01T00:00:00.500Z\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\"\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"target_kind\": \"baseline_key\",\n      \"target_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"target_key\": \"string\",\n      \"payload\": {\n        \"key_0\": 5000,\n        \"key_1\": 5000\n      },\n      \"base_revision\": 5000,\n      \"classification\": \"other\",\n      \"state\": \"rejected\",\n      \"justification\": \"string\",\n      \"requested_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"decided_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"decision_note\": \"string\",\n      \"closed_at\": \"1986-01-01T00:00:00.500Z\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\"\n    }\n  ],\n  \"total\": 5000\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "ee77ea51-ddf5-57f6-a90f-90dd6a0ff381",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "state",
+                      "value": "rejected"
+                    },
+                    {
+                      "key": "state",
+                      "value": "rejected"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "c4a3159c-df9a-5d27-8c0f-32d723eb8655",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "state",
+                      "value": "rejected"
+                    },
+                    {
+                      "key": "state",
+                      "value": "rejected"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "b3fce67b-0448-5431-8dd0-58e6c83d9606",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "state",
+                      "value": "rejected"
+                    },
+                    {
+                      "key": "state",
+                      "value": "rejected"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "15857839-7ac8-5a1a-a2d3-668011f55d75",
+          "name": "One policy change request",
+          "request": {
+            "name": "One policy change request",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "change-requests",
+                ":change_request_id"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "change_request_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "9341aaf3-478e-5f8e-9fb8-219fe08901b5",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"target_kind\": \"baseline_key\",\n  \"target_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"target_key\": \"string\",\n  \"payload\": {\n    \"key_0\": 5000,\n    \"key_1\": 5000\n  },\n  \"base_revision\": 5000,\n  \"classification\": \"other\",\n  \"state\": \"rejected\",\n  \"justification\": \"string\",\n  \"requested_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"decided_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"decision_note\": \"string\",\n  \"closed_at\": \"1986-01-01T00:00:00.500Z\",\n  \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "08fed629-3886-5f99-bc38-1a5257432c2f",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "93e68de7-fb1f-572b-ba7f-ead95109253f",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "2d868541-62bb-5617-b841-b20f27a210c2",
+              "name": "No such request, or it is not the caller's to see.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "c98d1527-b674-540a-abca-b85632edabae",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "b8f51c98-55b3-5617-ad84-10ee553f6a44",
+          "name": "Withdraw a pending policy change request (the requester)",
+          "request": {
+            "name": "Withdraw a pending policy change request (the requester)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "change-requests",
+                ":change_request_id",
+                "cancel"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "change_request_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "77d9c285-3579-5fbc-a487-885102b12bbd",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "cancel"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "POST",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"target_kind\": \"baseline_key\",\n  \"target_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"target_key\": \"string\",\n  \"payload\": {\n    \"key_0\": 5000,\n    \"key_1\": 5000\n  },\n  \"base_revision\": 5000,\n  \"classification\": \"other\",\n  \"state\": \"rejected\",\n  \"justification\": \"string\",\n  \"requested_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"decided_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"decision_note\": \"string\",\n  \"closed_at\": \"1986-01-01T00:00:00.500Z\",\n  \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "4fcadf7c-5b4d-50a7-bd8a-3d2dfa581bf4",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "cancel"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "0bd4e7a4-7042-5640-a332-af151e137c5d",
+              "name": "Only the requester cancels (``reason``: ``not_requester``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "cancel"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "POST",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "4d408363-73fa-5dd0-826d-4d5a997859ab",
+              "name": "No such request, or it is not the caller's to see.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "cancel"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "POST",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "fffda2a8-002c-5355-b050-9b4029641583",
+              "name": "The request is closed or past its expiry.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "cancel"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "POST",
+                "body": {}
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "688297d4-6ee2-5bdb-8f9e-e474b962fef4",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "cancel"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "6eec89e1-3c3a-55ed-929b-25834cd91560",
+              "name": "A decision holds the request; retry after Retry-After.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "cancel"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "POST",
+                "body": {}
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "2de95aa6-3d4a-5e2e-a33f-e9f430dcd850",
+          "name": "Apply or reject a policy change somebody else asked for",
+          "request": {
+            "name": "Apply or reject a policy change somebody else asked for",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "change-requests",
+                ":change_request_id",
+                "decision"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "change_request_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approve\": false,\n  \"note\": \"string\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "id": "ab89042b-7074-5e51-8a6f-f4c59d775289",
+              "name": "Decided. On approval the change has been applied and the organization's policy revision raised by one.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "decision"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"approve\": false,\n  \"note\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"target_kind\": \"baseline_key\",\n  \"target_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"target_key\": \"string\",\n  \"payload\": {\n    \"key_0\": 5000,\n    \"key_1\": 5000\n  },\n  \"base_revision\": 5000,\n  \"classification\": \"other\",\n  \"state\": \"rejected\",\n  \"justification\": \"string\",\n  \"requested_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"decided_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"decision_note\": \"string\",\n  \"closed_at\": \"1986-01-01T00:00:00.500Z\",\n  \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "bcdbb77d-1374-5679-bc70-2e9fb3a17417",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "decision"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"approve\": false,\n  \"note\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "98c23314-a3fa-5d1a-9737-0d0120c8a6d8",
+              "name": "The caller does not administer the request's group (``reason``: ``not_group_admin``) or asked for the change (``self_decision``). A super admin's own request is refused too.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "decision"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"approve\": false,\n  \"note\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "d5f87aa2-4275-558a-bd72-64100d1d5c0a",
+              "name": "No such request, or it is not the caller's to see.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "decision"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"approve\": false,\n  \"note\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "7e7e93f3-8906-5d96-b7c4-e7f14856c1d0",
+              "name": "The request is closed (``already_closed``), past its expiry (``expired``), its requester is gone (``requester_gone``), the policy changed after it was made (``revision_conflict``), or its kind cannot be applied yet (``apply_unavailable``). The request stays pending in the last three cases of an approval.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "decision"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"approve\": false,\n  \"note\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "2efdb764-8786-54cf-a459-0dcd8031ba35",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "decision"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"approve\": false,\n  \"note\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "98a7220a-91f3-5c7c-9ed3-414a3ed87b54",
+              "name": "Another decision holds the request; retry after Retry-After.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "change-requests",
+                    ":change_request_id",
+                    "decision"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "change_request_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"approve\": false,\n  \"note\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        }
+      ],
+      "event": []
+    },
+    {
+      "id": "9a3bd18a-7a61-5799-99a6-8b503d4d6715",
+      "name": "check-policies",
+      "description": {
+        "content": "",
+        "type": "text/plain"
+      },
+      "item": [
+        {
+          "id": "05f6d7f3-940a-560b-9245-6b653a9be6cd",
+          "name": "A group's own check policy rows, and what a project in it resolves to",
+          "request": {
+            "name": "A group's own check policy rows, and what a project in it resolves to",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "check-policies",
+                "groups",
+                ":group_id"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "group_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "480eeaea-c04e-5a6d-afdb-4ed9df5d0a31",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"chain\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ],\n  \"rows\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"check_type\": \"container\",\n      \"block_severity\": \"medium\",\n      \"enforcement_mode\": \"warn\",\n      \"missing_run_mode\": \"failed\",\n      \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"check_type\": \"container\",\n      \"block_severity\": \"medium\",\n      \"enforcement_mode\": \"warn\",\n      \"missing_run_mode\": \"failed\",\n      \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n    }\n  ],\n  \"effective\": [\n    {\n      \"check_type\": \"container\",\n      \"block_severity\": \"medium\",\n      \"enforcement_mode\": \"warn\",\n      \"missing_run_mode\": \"failed\",\n      \"commit_status_enforcement_mode\": \"warn\",\n      \"commit_status_observe_reason\": \"string\",\n      \"sources\": {\n        \"key_0\": {\n          \"origin\": \"organization\",\n          \"floored_group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\"\n        },\n        \"key_1\": {\n          \"origin\": \"organization\",\n          \"floored_group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\"\n        }\n      }\n    },\n    {\n      \"check_type\": \"container\",\n      \"block_severity\": \"medium\",\n      \"enforcement_mode\": \"warn\",\n      \"missing_run_mode\": \"failed\",\n      \"commit_status_enforcement_mode\": \"warn\",\n      \"commit_status_observe_reason\": \"string\",\n      \"sources\": {\n        \"key_0\": {\n          \"origin\": \"organization\",\n          \"floored_group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\"\n        },\n        \"key_1\": {\n          \"origin\": \"organization\",\n          \"floored_group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\"\n        }\n      }\n    }\n  ]\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "5a90b9e0-2e84-5758-9c70-33d545c4ad4e",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "70224677-44f4-52c5-a3f4-44ade2136105",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "5c03228c-3f63-5b3a-89cf-f018e0f5f138",
+              "name": "No such scope, or it is not the caller's to see.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "6ac7fb94-b5f4-5341-97ea-ad95ba0a5850",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "7343b1f5-1011-59c7-89bf-e83cdf0ee870",
+          "name": "Remove a group's policy for one gate, so it inherits again (group admin)",
+          "request": {
+            "name": "Remove a group's policy for one gate, so it inherits again (group admin)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "check-policies",
+                "groups",
+                ":group_id",
+                "gates",
+                ":check_type"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "group_id",
+                  "description": "(Required) "
+                },
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "container",
+                  "key": "check_type",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "DELETE",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"justification\": \"string\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "id": "c15e3316-1500-506f-b0ad-4ebc424d27e7",
+              "name": "Applied: in force, and the policy revision raised by one.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"outcome\": \"requested\",\n  \"classification\": \"other\",\n  \"policy_revision\": 5000,\n  \"loosened\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    }\n  ],\n  \"loosened_count\": 5000,\n  \"affected_project_count\": 5000,\n  \"loosened_project_count\": 5000,\n  \"change_request_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"policy\": {\n    \"id\": \"88888888-8888-8888-8888-888888888888\",\n    \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"check_type\": \"container\",\n    \"block_severity\": \"medium\",\n    \"enforcement_mode\": \"warn\",\n    \"missing_run_mode\": \"failed\",\n    \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"created_at\": \"1986-01-01T00:00:00.500Z\",\n    \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n  },\n  \"settings\": {\n    \"policy_change_approval\": \"loosening_only\",\n    \"gate_policy_floor\": false\n  }\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "16bf8e46-830e-5b03-894a-e71b026b3dfb",
+              "name": "Requested: nothing changed; a change request waits for a second person (``change_request_id``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Accepted",
+              "code": 202,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"outcome\": \"requested\",\n  \"classification\": \"other\",\n  \"policy_revision\": 5000,\n  \"loosened\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    }\n  ],\n  \"loosened_count\": 5000,\n  \"affected_project_count\": 5000,\n  \"loosened_project_count\": 5000,\n  \"change_request_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"policy\": {\n    \"id\": \"88888888-8888-8888-8888-888888888888\",\n    \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"check_type\": \"container\",\n    \"block_severity\": \"medium\",\n    \"enforcement_mode\": \"warn\",\n    \"missing_run_mode\": \"failed\",\n    \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"created_at\": \"1986-01-01T00:00:00.500Z\",\n    \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n  },\n  \"settings\": {\n    \"policy_change_approval\": \"loosening_only\",\n    \"gate_policy_floor\": false\n  }\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "6d5c4fa8-af0e-5063-ab96-279a1864c909",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "b6b83fab-2b43-510f-9fd4-b0c94b99cff5",
+              "name": "The caller does not administer the group (``not_group_admin``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "74a2fbe5-5a01-592d-829a-0426b9d7a681",
+              "name": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "014bab20-f544-5219-b4e5-8e73e6b3b4cb",
+              "name": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "a081f6b0-d18f-54c3-8eea-227e9c387317",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "228bd813-4d30-5a14-b26a-671e647c2930",
+              "name": "Another policy change holds the organization; retry after Retry-After.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "c76e41e8-caa6-50ca-b25c-c6ed596e29e2",
+          "name": "Write a group's policy for one gate (group admin)",
+          "request": {
+            "name": "Write a group's policy for one gate (group admin)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "check-policies",
+                "groups",
+                ":group_id",
+                "gates",
+                ":check_type"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "group_id",
+                  "description": "(Required) "
+                },
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "container",
+                  "key": "check_type",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "id": "4fea3427-41e0-5be3-8027-7ee0db241e90",
+              "name": "Applied: in force, and the policy revision raised by one.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"outcome\": \"requested\",\n  \"classification\": \"other\",\n  \"policy_revision\": 5000,\n  \"loosened\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    }\n  ],\n  \"loosened_count\": 5000,\n  \"affected_project_count\": 5000,\n  \"loosened_project_count\": 5000,\n  \"change_request_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"policy\": {\n    \"id\": \"88888888-8888-8888-8888-888888888888\",\n    \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"check_type\": \"container\",\n    \"block_severity\": \"medium\",\n    \"enforcement_mode\": \"warn\",\n    \"missing_run_mode\": \"failed\",\n    \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"created_at\": \"1986-01-01T00:00:00.500Z\",\n    \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n  },\n  \"settings\": {\n    \"policy_change_approval\": \"loosening_only\",\n    \"gate_policy_floor\": false\n  }\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "abe102d2-5362-5b21-814c-c4a15708aae1",
+              "name": "Requested: nothing changed; a change request waits for a second person (``change_request_id``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Accepted",
+              "code": 202,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"outcome\": \"requested\",\n  \"classification\": \"other\",\n  \"policy_revision\": 5000,\n  \"loosened\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    }\n  ],\n  \"loosened_count\": 5000,\n  \"affected_project_count\": 5000,\n  \"loosened_project_count\": 5000,\n  \"change_request_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"policy\": {\n    \"id\": \"88888888-8888-8888-8888-888888888888\",\n    \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"check_type\": \"container\",\n    \"block_severity\": \"medium\",\n    \"enforcement_mode\": \"warn\",\n    \"missing_run_mode\": \"failed\",\n    \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"created_at\": \"1986-01-01T00:00:00.500Z\",\n    \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n  },\n  \"settings\": {\n    \"policy_change_approval\": \"loosening_only\",\n    \"gate_policy_floor\": false\n  }\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "7228a475-a39e-58a9-b864-5105890ba1c0",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "72d03b6b-a108-5573-9156-3817d28b1bf8",
+              "name": "The caller does not administer the group (``not_group_admin``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "9e6d6b75-5711-5cf5-8b1d-e226c98100f4",
+              "name": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "a3d2cdce-e602-5db6-8861-e980803adf0b",
+              "name": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "3911db2e-c183-5cfb-a0a0-8c09630cba70",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "5eaa5caa-5899-5cfd-a7fd-a4545e7a9d08",
+              "name": "Another policy change holds the organization; retry after Retry-After.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "groups",
+                    ":group_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "group_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "60d6c67b-6737-5205-821e-a1a150807f06",
+          "name": "The organization's check policy rows, floors and change settings",
+          "request": {
+            "name": "The organization's check policy rows, floors and change settings",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "check-policies",
+                "organizations",
+                ":organization_id"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "organization_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "aee94a02-b563-5246-b3db-588660629955",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"rows\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"check_type\": \"container\",\n      \"block_severity\": \"medium\",\n      \"enforcement_mode\": \"warn\",\n      \"missing_run_mode\": \"failed\",\n      \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"check_type\": \"container\",\n      \"block_severity\": \"medium\",\n      \"enforcement_mode\": \"warn\",\n      \"missing_run_mode\": \"failed\",\n      \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n    }\n  ],\n  \"floors\": [\n    {\n      \"check_type\": \"container\",\n      \"block_severity\": \"medium\",\n      \"enforcement_mode\": \"warn\",\n      \"missing_run_mode\": \"failed\",\n      \"commit_status_enforcement_mode\": \"warn\",\n      \"commit_status_observe_reason\": \"string\",\n      \"sources\": {\n        \"key_0\": {\n          \"origin\": \"organization\",\n          \"floored_group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\"\n        },\n        \"key_1\": {\n          \"origin\": \"organization\",\n          \"floored_group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\"\n        }\n      }\n    },\n    {\n      \"check_type\": \"container\",\n      \"block_severity\": \"medium\",\n      \"enforcement_mode\": \"warn\",\n      \"missing_run_mode\": \"failed\",\n      \"commit_status_enforcement_mode\": \"warn\",\n      \"commit_status_observe_reason\": \"string\",\n      \"sources\": {\n        \"key_0\": {\n          \"origin\": \"organization\",\n          \"floored_group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\"\n        },\n        \"key_1\": {\n          \"origin\": \"organization\",\n          \"floored_group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\"\n        }\n      }\n    }\n  ],\n  \"settings\": {\n    \"policy_change_approval\": \"loosening_only\",\n    \"gate_policy_floor\": false\n  },\n  \"policy_revision\": 5000\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "20b3f479-8f16-521a-af31-4610303b9a8a",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "ad2385e6-93e9-53e2-b611-5bd147690d0d",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "c89ecbec-e7c8-5d78-9962-60b804441d34",
+              "name": "No such scope, or it is not the caller's to see.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "7ec821c4-bd58-56e7-99fd-fe1a7bf30fef",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "2f4b472c-4be1-544c-9933-5181f8b8dee0",
+          "name": "Remove the organization's policy for one gate (super admin)",
+          "request": {
+            "name": "Remove the organization's policy for one gate (super admin)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "check-policies",
+                "organizations",
+                ":organization_id",
+                "gates",
+                ":check_type"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "organization_id",
+                  "description": "(Required) "
+                },
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "container",
+                  "key": "check_type",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "DELETE",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"justification\": \"string\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "id": "8e4520ee-2835-56f8-a70c-d67ad53d6632",
+              "name": "Applied: in force, and the policy revision raised by one.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"outcome\": \"requested\",\n  \"classification\": \"other\",\n  \"policy_revision\": 5000,\n  \"loosened\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    }\n  ],\n  \"loosened_count\": 5000,\n  \"affected_project_count\": 5000,\n  \"loosened_project_count\": 5000,\n  \"change_request_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"policy\": {\n    \"id\": \"88888888-8888-8888-8888-888888888888\",\n    \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"check_type\": \"container\",\n    \"block_severity\": \"medium\",\n    \"enforcement_mode\": \"warn\",\n    \"missing_run_mode\": \"failed\",\n    \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"created_at\": \"1986-01-01T00:00:00.500Z\",\n    \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n  },\n  \"settings\": {\n    \"policy_change_approval\": \"loosening_only\",\n    \"gate_policy_floor\": false\n  }\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "92990fbb-5f0d-555a-874d-461ea7acee49",
+              "name": "Requested: nothing changed; a change request waits for a second person (``change_request_id``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Accepted",
+              "code": 202,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"outcome\": \"requested\",\n  \"classification\": \"other\",\n  \"policy_revision\": 5000,\n  \"loosened\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    }\n  ],\n  \"loosened_count\": 5000,\n  \"affected_project_count\": 5000,\n  \"loosened_project_count\": 5000,\n  \"change_request_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"policy\": {\n    \"id\": \"88888888-8888-8888-8888-888888888888\",\n    \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"check_type\": \"container\",\n    \"block_severity\": \"medium\",\n    \"enforcement_mode\": \"warn\",\n    \"missing_run_mode\": \"failed\",\n    \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"created_at\": \"1986-01-01T00:00:00.500Z\",\n    \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n  },\n  \"settings\": {\n    \"policy_change_approval\": \"loosening_only\",\n    \"gate_policy_floor\": false\n  }\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "587cb8b5-5db4-5980-8521-8fddc6cc0210",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "5e2d9ea2-1874-578c-98ef-953a577ce0f9",
+              "name": "Only a super admin writes here (``not_super_admin``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "57003945-b486-5ec3-aa10-9a3250e5347c",
+              "name": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "0bd039c1-e3b4-56b3-8c40-f767e5b9ecae",
+              "name": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "0225c8a9-b5a1-5f08-b2de-71d947a3e485",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "1e9dccf3-5669-5d38-9ac0-f6ec8e0b1a59",
+              "name": "Another policy change holds the organization; retry after Retry-After.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "DELETE",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"justification\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "d2c986ea-cc43-5b62-befe-e9acaf59b3f7",
+          "name": "Write the organization's policy (the floor) for one gate (super admin)",
+          "request": {
+            "name": "Write the organization's policy (the floor) for one gate (super admin)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "check-policies",
+                "organizations",
+                ":organization_id",
+                "gates",
+                ":check_type"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "organization_id",
+                  "description": "(Required) "
+                },
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "container",
+                  "key": "check_type",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "id": "516623b1-5e35-503b-963c-46e510bd43ec",
+              "name": "Applied: in force, and the policy revision raised by one.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"outcome\": \"requested\",\n  \"classification\": \"other\",\n  \"policy_revision\": 5000,\n  \"loosened\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    }\n  ],\n  \"loosened_count\": 5000,\n  \"affected_project_count\": 5000,\n  \"loosened_project_count\": 5000,\n  \"change_request_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"policy\": {\n    \"id\": \"88888888-8888-8888-8888-888888888888\",\n    \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"check_type\": \"container\",\n    \"block_severity\": \"medium\",\n    \"enforcement_mode\": \"warn\",\n    \"missing_run_mode\": \"failed\",\n    \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"created_at\": \"1986-01-01T00:00:00.500Z\",\n    \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n  },\n  \"settings\": {\n    \"policy_change_approval\": \"loosening_only\",\n    \"gate_policy_floor\": false\n  }\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "f035e819-27b9-5c99-9940-6c2182fae463",
+              "name": "Requested: nothing changed; a change request waits for a second person (``change_request_id``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Accepted",
+              "code": 202,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"outcome\": \"requested\",\n  \"classification\": \"other\",\n  \"policy_revision\": 5000,\n  \"loosened\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    }\n  ],\n  \"loosened_count\": 5000,\n  \"affected_project_count\": 5000,\n  \"loosened_project_count\": 5000,\n  \"change_request_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"policy\": {\n    \"id\": \"88888888-8888-8888-8888-888888888888\",\n    \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"check_type\": \"container\",\n    \"block_severity\": \"medium\",\n    \"enforcement_mode\": \"warn\",\n    \"missing_run_mode\": \"failed\",\n    \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"created_at\": \"1986-01-01T00:00:00.500Z\",\n    \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n  },\n  \"settings\": {\n    \"policy_change_approval\": \"loosening_only\",\n    \"gate_policy_floor\": false\n  }\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "bf37b3e4-a032-5544-834d-2253ae051faa",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "bda583cd-b7c7-57f1-a28d-0d3b9ccb9886",
+              "name": "Only a super admin writes here (``not_super_admin``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "e913f4be-b237-585c-842d-d67b28f9db62",
+              "name": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "b6bc33b4-2434-5320-b75a-76490c99e853",
+              "name": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "5eaff440-f326-5424-8891-4e846a43f08d",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "57fb9119-0f49-573b-94d1-584036999467",
+              "name": "Another policy change holds the organization; retry after Retry-After.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "gates",
+                    ":check_type"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    },
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "container",
+                      "key": "check_type",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"block_severity\": \"medium\",\n  \"enforcement_mode\": \"warn\",\n  \"justification\": \"string\",\n  \"missing_run_mode\": \"failed\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "8f46a09d-5148-5777-becf-293f157fb3d0",
+          "name": "Change the organization's policy change approval and gate policy floor (super admin)",
+          "request": {
+            "name": "Change the organization's policy change approval and gate policy floor (super admin)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "check-policies",
+                "organizations",
+                ":organization_id",
+                "settings"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "organization_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gate_policy_floor\": false,\n  \"justification\": \"string\",\n  \"policy_change_approval\": \"loosening_only\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "id": "c9a7c156-9c70-5e71-834d-9638df2c94a7",
+              "name": "Applied: in force, and the policy revision raised by one.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "settings"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"gate_policy_floor\": false,\n  \"justification\": \"string\",\n  \"policy_change_approval\": \"loosening_only\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"outcome\": \"requested\",\n  \"classification\": \"other\",\n  \"policy_revision\": 5000,\n  \"loosened\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    }\n  ],\n  \"loosened_count\": 5000,\n  \"affected_project_count\": 5000,\n  \"loosened_project_count\": 5000,\n  \"change_request_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"policy\": {\n    \"id\": \"88888888-8888-8888-8888-888888888888\",\n    \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"check_type\": \"container\",\n    \"block_severity\": \"medium\",\n    \"enforcement_mode\": \"warn\",\n    \"missing_run_mode\": \"failed\",\n    \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"created_at\": \"1986-01-01T00:00:00.500Z\",\n    \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n  },\n  \"settings\": {\n    \"policy_change_approval\": \"loosening_only\",\n    \"gate_policy_floor\": false\n  }\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "a908ed51-0296-58e9-b1b9-a3ecc55d65f3",
+              "name": "Requested: nothing changed; a change request waits for a second person (``change_request_id``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "settings"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"gate_policy_floor\": false,\n  \"justification\": \"string\",\n  \"policy_change_approval\": \"loosening_only\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Accepted",
+              "code": 202,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"outcome\": \"requested\",\n  \"classification\": \"other\",\n  \"policy_revision\": 5000,\n  \"loosened\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"field\": \"string\",\n      \"before\": \"string\",\n      \"after\": \"string\",\n      \"hidden\": false,\n      \"project_archived\": false,\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\"\n    }\n  ],\n  \"loosened_count\": 5000,\n  \"affected_project_count\": 5000,\n  \"loosened_project_count\": 5000,\n  \"change_request_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"policy\": {\n    \"id\": \"88888888-8888-8888-8888-888888888888\",\n    \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"check_type\": \"container\",\n    \"block_severity\": \"medium\",\n    \"enforcement_mode\": \"warn\",\n    \"missing_run_mode\": \"failed\",\n    \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"created_at\": \"1986-01-01T00:00:00.500Z\",\n    \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n  },\n  \"settings\": {\n    \"policy_change_approval\": \"loosening_only\",\n    \"gate_policy_floor\": false\n  }\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "753380d3-56a7-5541-a1f3-76d08d14777f",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "settings"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"gate_policy_floor\": false,\n  \"justification\": \"string\",\n  \"policy_change_approval\": \"loosening_only\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "6e3b9f27-8710-5aad-a0dd-257b3d66d604",
+              "name": "Only a super admin writes here (``not_super_admin``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "settings"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"gate_policy_floor\": false,\n  \"justification\": \"string\",\n  \"policy_change_approval\": \"loosening_only\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "c16e3804-2088-5b74-9d5f-b54701973ac3",
+              "name": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "settings"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"gate_policy_floor\": false,\n  \"justification\": \"string\",\n  \"policy_change_approval\": \"loosening_only\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "c5c74d57-6af6-52c6-b5ec-e9ccd70be220",
+              "name": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``).",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "settings"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"gate_policy_floor\": false,\n  \"justification\": \"string\",\n  \"policy_change_approval\": \"loosening_only\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "b80a299d-511c-507a-be4c-648142141ee8",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "settings"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"gate_policy_floor\": false,\n  \"justification\": \"string\",\n  \"policy_change_approval\": \"loosening_only\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "64f0fb64-82c7-51cb-b099-5c4cff9adf69",
+              "name": "Another policy change holds the organization; retry after Retry-After.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "organizations",
+                    ":organization_id",
+                    "settings"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "organization_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"gate_policy_floor\": false,\n  \"justification\": \"string\",\n  \"policy_change_approval\": \"loosening_only\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "c53ece6b-b207-59d0-9a35-e1f3ec3774d9",
+          "name": "What each gate of a project resolves to, and where each value came from",
+          "request": {
+            "name": "What each gate of a project resolves to, and where each value came from",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "check-policies",
+                "projects",
+                ":project_id"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "project_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "7ee188ce-5ed1-569d-bd51-aa72a9edc1b9",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "projects",
+                    ":project_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "project_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"project_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"chain\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ],\n  \"policies\": [\n    {\n      \"check_type\": \"container\",\n      \"block_severity\": \"medium\",\n      \"enforcement_mode\": \"warn\",\n      \"missing_run_mode\": \"failed\",\n      \"commit_status_enforcement_mode\": \"warn\",\n      \"commit_status_observe_reason\": \"string\",\n      \"sources\": {\n        \"key_0\": {\n          \"origin\": \"organization\",\n          \"floored_group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\"\n        },\n        \"key_1\": {\n          \"origin\": \"organization\",\n          \"floored_group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\"\n        }\n      }\n    },\n    {\n      \"check_type\": \"container\",\n      \"block_severity\": \"medium\",\n      \"enforcement_mode\": \"warn\",\n      \"missing_run_mode\": \"failed\",\n      \"commit_status_enforcement_mode\": \"warn\",\n      \"commit_status_observe_reason\": \"string\",\n      \"sources\": {\n        \"key_0\": {\n          \"origin\": \"organization\",\n          \"floored_group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\"\n        },\n        \"key_1\": {\n          \"origin\": \"organization\",\n          \"floored_group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\"\n        }\n      }\n    }\n  ]\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "202d9ce1-a0b7-50c7-bdeb-8e7dd56542e4",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "projects",
+                    ":project_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "project_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "9caea4d5-4ba1-54ab-b9b2-b8021f961407",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "projects",
+                    ":project_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "project_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "bd23ef00-c393-54e2-a558-73940b78593f",
+              "name": "No such scope, or it is not the caller's to see.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "projects",
+                    ":project_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "project_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "215ac75c-1963-5062-856d-ae98f1e88b11",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "check-policies",
+                    "projects",
+                    ":project_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "project_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        }
+      ],
+      "event": []
+    },
+    {
       "id": "3c4e5489-8539-566c-beda-aa3ec85ba913",
       "name": "client-errors",
       "description": {
@@ -86318,7 +91128,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"items\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"subject_kind\": \"hold\",\n      \"finding_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"security_finding_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"hold_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"exception_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"target_status\": \"string\",\n      \"justification\": \"string\",\n      \"requested_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"state\": \"string\",\n      \"decided_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"decision_note\": \"string\",\n      \"decided_at\": \"1986-01-01T00:00:00.500Z\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"check_type\": \"string\",\n      \"severity\": \"string\",\n      \"subject_location\": \"string\",\n      \"subject_package_purl\": \"string\",\n      \"subject_ref\": \"string\",\n      \"vulnerability_finding_id\": \"88888888-8888-8888-8888-888888888888\"\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"subject_kind\": \"hold\",\n      \"finding_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"security_finding_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"hold_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"exception_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"target_status\": \"string\",\n      \"justification\": \"string\",\n      \"requested_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"state\": \"string\",\n      \"decided_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"decision_note\": \"string\",\n      \"decided_at\": \"1986-01-01T00:00:00.500Z\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"check_type\": \"string\",\n      \"severity\": \"string\",\n      \"subject_location\": \"string\",\n      \"subject_package_purl\": \"string\",\n      \"subject_ref\": \"string\",\n      \"vulnerability_finding_id\": \"88888888-8888-8888-8888-888888888888\"\n    }\n  ],\n  \"total\": 5000\n}",
+              "body": "{\n  \"items\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"subject_kind\": \"hold\",\n      \"finding_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"security_finding_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"hold_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"exception_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"target_status\": \"string\",\n      \"justification\": \"string\",\n      \"requested_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"state\": \"string\",\n      \"decided_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"decision_note\": \"string\",\n      \"decided_at\": \"1986-01-01T00:00:00.500Z\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"check_type\": \"string\",\n      \"severity\": \"string\",\n      \"subject_location\": \"string\",\n      \"subject_package_purl\": \"string\",\n      \"subject_ref\": \"string\",\n      \"vulnerability_finding_id\": \"88888888-8888-8888-8888-888888888888\"\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"subject_kind\": \"hold\",\n      \"finding_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"security_finding_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"hold_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"exception_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"target_status\": \"string\",\n      \"justification\": \"string\",\n      \"requested_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"state\": \"string\",\n      \"decided_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"decision_note\": \"string\",\n      \"decided_at\": \"1986-01-01T00:00:00.500Z\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"check_type\": \"string\",\n      \"severity\": \"string\",\n      \"subject_location\": \"string\",\n      \"subject_package_purl\": \"string\",\n      \"subject_ref\": \"string\",\n      \"vulnerability_finding_id\": \"88888888-8888-8888-8888-888888888888\"\n    }\n  ],\n  \"total\": 5000,\n  \"change_requests\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"target_kind\": \"baseline_key\",\n      \"target_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"target_key\": \"string\",\n      \"payload\": {\n        \"key_0\": 5000,\n        \"key_1\": 5000\n      },\n      \"base_revision\": 5000,\n      \"classification\": \"other\",\n      \"state\": \"rejected\",\n      \"justification\": \"string\",\n      \"requested_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"decided_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"decision_note\": \"string\",\n      \"closed_at\": \"1986-01-01T00:00:00.500Z\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\"\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"target_kind\": \"baseline_key\",\n      \"target_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"target_key\": \"string\",\n      \"payload\": {\n        \"key_0\": 5000,\n        \"key_1\": 5000\n      },\n      \"base_revision\": 5000,\n      \"classification\": \"other\",\n      \"state\": \"rejected\",\n      \"justification\": \"string\",\n      \"requested_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"decided_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"decision_note\": \"string\",\n      \"closed_at\": \"1986-01-01T00:00:00.500Z\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\"\n    }\n  ]\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },

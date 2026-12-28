@@ -3925,6 +3925,286 @@
         "title": "BulkUserCreateIn",
         "type": "object"
       },
+      "ChangeRequestDecisionIn": {
+        "additionalProperties": false,
+        "properties": {
+          "approve": {
+            "title": "Approve",
+            "type": "boolean"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "approve"
+        ],
+        "title": "ChangeRequestDecisionIn",
+        "type": "object"
+      },
+      "ChangeRequestListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeRequestOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "ChangeRequestListOut",
+        "type": "object"
+      },
+      "ChangeRequestOut": {
+        "description": "One policy change request and what became of it.",
+        "properties": {
+          "base_revision": {
+            "description": "The organization's policy revision the request was made against. Approving after the revision moved answers 409 (revision_conflict).",
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "classification": {
+            "enum": [
+              "loosening",
+              "other"
+            ],
+            "title": "Classification",
+            "type": "string"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the request left pending.",
+            "title": "Closed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_by_user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By User Id"
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group whose administrators decide. Null for an organization-wide target, which super admins decide.",
+            "title": "Group Id"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "justification": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Justification"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "description": "The requested change.",
+            "title": "Payload",
+            "type": "object"
+          },
+          "requested_by_user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By User Id"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "applied",
+              "rejected",
+              "cancelled",
+              "expired"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "target_id": {
+            "format": "uuid",
+            "title": "Target Id",
+            "type": "string"
+          },
+          "target_key": {
+            "title": "Target Key",
+            "type": "string"
+          },
+          "target_kind": {
+            "enum": [
+              "check_policy",
+              "gate_policy",
+              "not_applicable",
+              "baseline_key",
+              "org_setting",
+              "service_attribute",
+              "service_link"
+            ],
+            "title": "Target Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "group_id",
+          "target_kind",
+          "target_id",
+          "target_key",
+          "payload",
+          "base_revision",
+          "classification",
+          "state",
+          "justification",
+          "requested_by_user_id",
+          "decided_by_user_id",
+          "decision_note",
+          "closed_at",
+          "expires_at",
+          "created_at"
+        ],
+        "title": "ChangeRequestOut",
+        "type": "object"
+      },
+      "CheckFieldSourceOut": {
+        "properties": {
+          "floored_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The nearest group that decided a looser value the organization's floor overrode.",
+            "title": "Floored Group Id"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "origin": {
+            "enum": [
+              "group",
+              "organization",
+              "default"
+            ],
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin"
+        ],
+        "title": "CheckFieldSourceOut",
+        "type": "object"
+      },
+      "CheckPolicyDeleteIn": {
+        "additionalProperties": false,
+        "properties": {
+          "justification": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why, recorded on the change request when the write opens one.",
+            "title": "Justification"
+          }
+        },
+        "title": "CheckPolicyDeleteIn",
+        "type": "object"
+      },
       "CheckPolicyRowOut": {
         "properties": {
           "block_severity": {
@@ -4047,6 +4327,76 @@
           "updated_at"
         ],
         "title": "CheckPolicyRowOut",
+        "type": "object"
+      },
+      "CheckPolicyWriteIn": {
+        "additionalProperties": false,
+        "description": "The row a scope writes for one gate. An omitted field is stored as\nnull: the scope stops deciding it and inherits it again.",
+        "properties": {
+          "block_severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "critical",
+                  "high",
+                  "medium",
+                  "low",
+                  "info"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Severity"
+          },
+          "enforcement_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "observe",
+                  "warn",
+                  "block"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement Mode"
+          },
+          "justification": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why, recorded on the change request when the write opens one.",
+            "title": "Justification"
+          },
+          "missing_run_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Run Mode"
+          }
+        },
+        "title": "CheckPolicyWriteIn",
         "type": "object"
       },
       "CheckRunsRefusedProject": {
@@ -6337,6 +6687,88 @@
           "recommended_version"
         ],
         "title": "DryRunRecommendationOut",
+        "type": "object"
+      },
+      "EffectiveCheckPolicyOut": {
+        "properties": {
+          "block_severity": {
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low",
+              "info"
+            ],
+            "title": "Block Severity",
+            "type": "string"
+          },
+          "check_type": {
+            "enum": [
+              "secret_detection",
+              "sast",
+              "sca",
+              "container",
+              "iac",
+              "dast"
+            ],
+            "title": "Check Type",
+            "type": "string"
+          },
+          "commit_status_enforcement_mode": {
+            "enum": [
+              "observe",
+              "warn",
+              "block"
+            ],
+            "title": "Commit Status Enforcement Mode",
+            "type": "string"
+          },
+          "commit_status_observe_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit Status Observe Reason"
+          },
+          "enforcement_mode": {
+            "enum": [
+              "observe",
+              "warn",
+              "block"
+            ],
+            "title": "Enforcement Mode",
+            "type": "string"
+          },
+          "missing_run_mode": {
+            "enum": [
+              "pending",
+              "failed"
+            ],
+            "title": "Missing Run Mode",
+            "type": "string"
+          },
+          "sources": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CheckFieldSourceOut"
+            },
+            "title": "Sources",
+            "type": "object"
+          }
+        },
+        "required": [
+          "check_type",
+          "block_severity",
+          "enforcement_mode",
+          "missing_run_mode",
+          "commit_status_enforcement_mode",
+          "commit_status_observe_reason",
+          "sources"
+        ],
+        "title": "EffectiveCheckPolicyOut",
         "type": "object"
       },
       "EffectiveGatePolicyOut": {
@@ -9294,6 +9726,53 @@
           "slug"
         ],
         "title": "GroupBreadcrumbEntry",
+        "type": "object"
+      },
+      "GroupCheckPoliciesOut": {
+        "properties": {
+          "chain": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Chain",
+            "type": "array"
+          },
+          "effective": {
+            "description": "What a project directly in this group resolves to.",
+            "items": {
+              "$ref": "#/components/schemas/EffectiveCheckPolicyOut"
+            },
+            "title": "Effective",
+            "type": "array"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "rows": {
+            "description": "The group's own rows.",
+            "items": {
+              "$ref": "#/components/schemas/CheckPolicyRowOut"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_id",
+          "organization_id",
+          "chain",
+          "rows",
+          "effective"
+        ],
+        "title": "GroupCheckPoliciesOut",
         "type": "object"
       },
       "GroupDetail": {
@@ -13895,6 +14374,47 @@
         "title": "ObligationRef",
         "type": "object"
       },
+      "OrganizationCheckPoliciesOut": {
+        "properties": {
+          "floors": {
+            "description": "The organization's floor per gate: its row, or the built-in default where it decides nothing.",
+            "items": {
+              "$ref": "#/components/schemas/EffectiveCheckPolicyOut"
+            },
+            "title": "Floors",
+            "type": "array"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "policy_revision": {
+            "title": "Policy Revision",
+            "type": "integer"
+          },
+          "rows": {
+            "description": "The organization's rows.",
+            "items": {
+              "$ref": "#/components/schemas/CheckPolicyRowOut"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/PolicyChangeSettingsOut"
+          }
+        },
+        "required": [
+          "organization_id",
+          "rows",
+          "floors",
+          "settings",
+          "policy_revision"
+        ],
+        "title": "OrganizationCheckPoliciesOut",
+        "type": "object"
+      },
       "OrganizationDocument": {
         "description": "A document prepared outside the portal, and the Trusted OSS agent that drafts it.",
         "properties": {
@@ -14544,6 +15064,54 @@
         "title": "Page[RuleCount]",
         "type": "object"
       },
+      "PolicyChangeSettingsIn": {
+        "additionalProperties": false,
+        "description": "The settings to change; at least one.",
+        "properties": {
+          "gate_policy_floor": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gate Policy Floor"
+          },
+          "justification": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why, recorded on the change request when the write opens one.",
+            "title": "Justification"
+          },
+          "policy_change_approval": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "loosening_only",
+                  "all"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Change Approval"
+          }
+        },
+        "title": "PolicyChangeSettingsIn",
+        "type": "object"
+      },
       "PolicyChangeSettingsOut": {
         "properties": {
           "gate_policy_floor": {
@@ -14960,6 +15528,44 @@
           "projects"
         ],
         "title": "ProjectBatchCreate",
+        "type": "object"
+      },
+      "ProjectCheckPoliciesOut": {
+        "properties": {
+          "chain": {
+            "description": "The group chain walked, nearest first.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Chain",
+            "type": "array"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "policies": {
+            "items": {
+              "$ref": "#/components/schemas/EffectiveCheckPolicyOut"
+            },
+            "title": "Policies",
+            "type": "array"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "group_id",
+          "chain",
+          "policies"
+        ],
+        "title": "ProjectCheckPoliciesOut",
         "type": "object"
       },
       "ProjectCreate": {
@@ -22893,6 +23499,21 @@
       "TransitionApprovalListOut": {
         "description": "The queue. Oldest first, so the longest wait is answered first.",
         "properties": {
+          "change_requests": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pending policy change requests the caller can see, oldest first (stage 4). Present only while change requests are switched on (``CHANGE_REQUESTS_ENABLED``); ``total`` counts ``items`` only.",
+            "title": "Change Requests"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/TransitionApprovalOut"
@@ -33123,6 +33744,1054 @@
         "summary": "Search audit log scoped to the caller's teams (team_admin+)",
         "tags": [
           "audit"
+        ]
+      }
+    },
+    "/v1/change-requests": {
+      "get": {
+        "operationId": "list_change_requests_endpoint_v1_change_requests_get",
+        "parameters": [
+          {
+            "description": "Only requests in these states (repeat the parameter).",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "pending",
+                      "applied",
+                      "rejected",
+                      "cancelled",
+                      "expired"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only requests in these states (repeat the parameter).",
+              "title": "State"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Policy change requests the caller can see",
+        "tags": [
+          "change-requests"
+        ]
+      }
+    },
+    "/v1/change-requests/{change_request_id}": {
+      "get": {
+        "operationId": "get_change_request_endpoint_v1_change_requests__change_request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Change Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "description": "No such request, or it is not the caller's to see."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "One policy change request",
+        "tags": [
+          "change-requests"
+        ]
+      }
+    },
+    "/v1/change-requests/{change_request_id}/cancel": {
+      "post": {
+        "operationId": "cancel_change_request_endpoint_v1_change_requests__change_request_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Change Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Only the requester cancels (``reason``: ``not_requester``)."
+          },
+          "404": {
+            "description": "No such request, or it is not the caller's to see."
+          },
+          "409": {
+            "description": "The request is closed or past its expiry."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "503": {
+            "description": "A decision holds the request; retry after Retry-After."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Withdraw a pending policy change request (the requester)",
+        "tags": [
+          "change-requests"
+        ]
+      }
+    },
+    "/v1/change-requests/{change_request_id}/decision": {
+      "post": {
+        "operationId": "decide_change_request_endpoint_v1_change_requests__change_request_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Change Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRequestDecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeRequestOut"
+                }
+              }
+            },
+            "description": "Decided. On approval the change has been applied and the organization's policy revision raised by one."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "The caller does not administer the request's group (``reason``: ``not_group_admin``) or asked for the change (``self_decision``). A super admin's own request is refused too."
+          },
+          "404": {
+            "description": "No such request, or it is not the caller's to see."
+          },
+          "409": {
+            "description": "The request is closed (``already_closed``), past its expiry (``expired``), its requester is gone (``requester_gone``), the policy changed after it was made (``revision_conflict``), or its kind cannot be applied yet (``apply_unavailable``). The request stays pending in the last three cases of an approval."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "503": {
+            "description": "Another decision holds the request; retry after Retry-After."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Apply or reject a policy change somebody else asked for",
+        "tags": [
+          "change-requests"
+        ]
+      }
+    },
+    "/v1/check-policies/groups/{group_id}": {
+      "get": {
+        "operationId": "group_check_policies_endpoint_v1_check_policies_groups__group_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupCheckPoliciesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "description": "No such scope, or it is not the caller's to see."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "A group's own check policy rows, and what a project in it resolves to",
+        "tags": [
+          "check-policies"
+        ]
+      }
+    },
+    "/v1/check-policies/groups/{group_id}/gates/{check_type}": {
+      "delete": {
+        "operationId": "delete_group_check_policy_endpoint_v1_check_policies_groups__group_id__gates__check_type__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "check_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "secret_detection",
+                "sast",
+                "sca",
+                "container",
+                "iac",
+                "dast"
+              ],
+              "title": "Check Type",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckPolicyDeleteIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyWriteOut"
+                }
+              }
+            },
+            "description": "Applied: in force, and the policy revision raised by one."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyWriteOut"
+                }
+              }
+            },
+            "description": "Requested: nothing changed; a change request waits for a second person (``change_request_id``)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "The caller does not administer the group (``not_group_admin``)."
+          },
+          "404": {
+            "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
+          },
+          "409": {
+            "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "503": {
+            "description": "Another policy change holds the organization; retry after Retry-After."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Remove a group's policy for one gate, so it inherits again (group admin)",
+        "tags": [
+          "check-policies"
+        ]
+      },
+      "put": {
+        "operationId": "put_group_check_policy_endpoint_v1_check_policies_groups__group_id__gates__check_type__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "check_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "secret_detection",
+                "sast",
+                "sca",
+                "container",
+                "iac",
+                "dast"
+              ],
+              "title": "Check Type",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckPolicyWriteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyWriteOut"
+                }
+              }
+            },
+            "description": "Applied: in force, and the policy revision raised by one."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyWriteOut"
+                }
+              }
+            },
+            "description": "Requested: nothing changed; a change request waits for a second person (``change_request_id``)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "The caller does not administer the group (``not_group_admin``)."
+          },
+          "404": {
+            "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
+          },
+          "409": {
+            "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "503": {
+            "description": "Another policy change holds the organization; retry after Retry-After."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Write a group's policy for one gate (group admin)",
+        "tags": [
+          "check-policies"
+        ]
+      }
+    },
+    "/v1/check-policies/organizations/{organization_id}": {
+      "get": {
+        "operationId": "organization_check_policies_endpoint_v1_check_policies_organizations__organization_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationCheckPoliciesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "description": "No such scope, or it is not the caller's to see."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The organization's check policy rows, floors and change settings",
+        "tags": [
+          "check-policies"
+        ]
+      }
+    },
+    "/v1/check-policies/organizations/{organization_id}/gates/{check_type}": {
+      "delete": {
+        "operationId": "delete_organization_check_policy_endpoint_v1_check_policies_organizations__organization_id__gates__check_type__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "check_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "secret_detection",
+                "sast",
+                "sca",
+                "container",
+                "iac",
+                "dast"
+              ],
+              "title": "Check Type",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckPolicyDeleteIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyWriteOut"
+                }
+              }
+            },
+            "description": "Applied: in force, and the policy revision raised by one."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyWriteOut"
+                }
+              }
+            },
+            "description": "Requested: nothing changed; a change request waits for a second person (``change_request_id``)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Only a super admin writes here (``not_super_admin``)."
+          },
+          "404": {
+            "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
+          },
+          "409": {
+            "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "503": {
+            "description": "Another policy change holds the organization; retry after Retry-After."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Remove the organization's policy for one gate (super admin)",
+        "tags": [
+          "check-policies"
+        ]
+      },
+      "put": {
+        "operationId": "put_organization_check_policy_endpoint_v1_check_policies_organizations__organization_id__gates__check_type__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "check_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "secret_detection",
+                "sast",
+                "sca",
+                "container",
+                "iac",
+                "dast"
+              ],
+              "title": "Check Type",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckPolicyWriteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyWriteOut"
+                }
+              }
+            },
+            "description": "Applied: in force, and the policy revision raised by one."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyWriteOut"
+                }
+              }
+            },
+            "description": "Requested: nothing changed; a change request waits for a second person (``change_request_id``)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Only a super admin writes here (``not_super_admin``)."
+          },
+          "404": {
+            "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
+          },
+          "409": {
+            "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "503": {
+            "description": "Another policy change holds the organization; retry after Retry-After."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Write the organization's policy (the floor) for one gate (super admin)",
+        "tags": [
+          "check-policies"
+        ]
+      }
+    },
+    "/v1/check-policies/organizations/{organization_id}/settings": {
+      "put": {
+        "operationId": "put_policy_change_settings_endpoint_v1_check_policies_organizations__organization_id__settings_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyChangeSettingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyWriteOut"
+                }
+              }
+            },
+            "description": "Applied: in force, and the policy revision raised by one."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyWriteOut"
+                }
+              }
+            },
+            "description": "Requested: nothing changed; a change request waits for a second person (``change_request_id``)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Only a super admin writes here (``not_super_admin``)."
+          },
+          "404": {
+            "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
+          },
+          "409": {
+            "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "503": {
+            "description": "Another policy change holds the organization; retry after Retry-After."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Change the organization's policy change approval and gate policy floor (super admin)",
+        "tags": [
+          "check-policies"
+        ]
+      }
+    },
+    "/v1/check-policies/projects/{project_id}": {
+      "get": {
+        "operationId": "project_check_policies_endpoint_v1_check_policies_projects__project_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectCheckPoliciesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "description": "No such scope, or it is not the caller's to see."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "What each gate of a project resolves to, and where each value came from",
+        "tags": [
+          "check-policies"
         ]
       }
     },
