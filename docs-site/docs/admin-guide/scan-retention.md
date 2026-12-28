@@ -27,6 +27,7 @@ scan #3 on main  ──► live, scan #2 becomes superseded ──► reclaimed 
 
 - **Live** - the most recent successful scan for a target. Always queryable; never reclaimed by age.
 - **Superseded** — a previously-live scan replaced by a newer success on the same target. Kept for a grace window (`SCAN_RETENTION_SUPERSEDED_GRACE_DAYS`, default 7 days) so you can diff or roll back, then reclaimed by the sweep.
+- **Current** - the scan the project pages and the build gate read ([which scan that is](../user-guide/projects.md#build-gate-verdict-overview-tab)). From 0.32.0 the sweep never deletes it, whatever its age, also when it has no ref or was superseded. It becomes an ordinary scan again once a newer one takes its place. You can still delete it by hand.
 - **Release** — a scan whose `metadata.release` label is set. **Permanent** — the sweep never deletes it, regardless of age or supersession. Only another scan claiming the same label can displace it from the Releases list, and even then the row survives. See [Keep a scan forever](#keep-a-scan-forever-release-label).
 - **Ref-less / failed** — scans with no ref target (ad-hoc UI scans) and failed scans are not part of the supersession chain. They are protected by a per-project floor (`SCAN_RETENTION_KEEP_LAST`, default 30) and an age ceiling (`SCAN_RETENTION_MAX_AGE_DAYS`, default 180).
 
@@ -59,7 +60,7 @@ SCAN_RETENTION_MAX_AGE_DAYS=180           # age ceiling for ref-less / failed sc
 |---|---|---|
 | `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` | `7` | Days a superseded snapshot survives before the sweep reclaims it. Raise it to keep more rollback history per branch. |
 | `SCAN_RETENTION_KEEP_LAST` | `30` | Minimum ref-less and failed scans kept **per project**, regardless of age. The sweep never trims below this floor. |
-| `SCAN_RETENTION_MAX_AGE_DAYS` | `180` | Among **ref-less successful scans and failed/cancelled scans**, those older than this (and beyond the keep-last floor) are reclaimed. The **live snapshot of a ref** and **release-labelled scans** are exempt — retire, not age, manages those. |
+| `SCAN_RETENTION_MAX_AGE_DAYS` | `180` | Among **ref-less successful scans and failed/cancelled scans**, those older than this (and beyond the keep-last floor) are reclaimed. The project's **current scan** (from 0.32.0), the **live snapshot of a ref** and **release-labelled scans** are exempt, whatever their age. |
 
 :::caution Lowering a value reclaims sooner
 Lowering `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` or `SCAN_RETENTION_MAX_AGE_DAYS` means the next sweep reclaims more snapshots. The sweep is irreversible — reclaimed scans and their findings are gone. Tune up first, observe disk, then tune down.
@@ -73,7 +74,7 @@ Each sweep:
 
 1. Reclaims **superseded** snapshots older than `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS`.
 2. Among **ref-less successful scans and all failed/cancelled scans**, keeps the newest `SCAN_RETENTION_KEEP_LAST` per project and reclaims the rest that are older than `SCAN_RETENTION_MAX_AGE_DAYS`.
-3. Never touches the **live snapshot of a ref** (managed by retire, not the sweep) or a scan with a `metadata.release` label.
+3. Never touches the project's **current scan** (from 0.32.0), the **live snapshot of a ref** (managed by retire, not the sweep) or a scan with a `metadata.release` label.
 
 Reclaiming a scan deletes its database rows (components, licenses, findings). The preserved source bundle under `scan-sources/` and the other workspace folders are removed by their own cleaners, on their own schedule (see [Disk & health](./disk-and-health.md#what-to-do-when-disk-fills-up)). The audit log records a `scans` `delete` event per reclaimed scan with the reason - `superseded` (step 1) or `aged` (step 2). The event also keeps the scan's `status`, `kind`, `created_at`, `started_at` and `completed_at`, as does the event of a scan a person deletes; [Scan usage](./usage.md) counts deleted scans from them.
 

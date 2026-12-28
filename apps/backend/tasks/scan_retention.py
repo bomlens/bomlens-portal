@@ -32,6 +32,10 @@ Absolute protections (never reclaimed):
   - any scan carrying a non-blank string ``metadata.release`` label;
   - the ref-keyed live snapshot (succeeded + ref set + superseded_at NULL) —
     excluded from the keep-last sweep because retire owns it;
+  - the project's current scan, the one its pages and the build gate read
+    (``services.scan_resolution.latest_succeeded_scan_select``), in both
+    reclaim steps, re-asserted in each DELETE. ``latest_scan_id`` is the last
+    attempt, so it does not cover this;
   - (unit 4-10) any scan a head gate verdict inside the repost window stands
     on (``services.gate_verdict_retention.scan_pinned_by_verdict``), in both
     reclaim steps, re-asserted in each DELETE.
@@ -54,14 +58,16 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import String, cast, delete, func, or_, select, true, update
+from sqlalchemy import ARRAY, String, cast, delete, func, literal, or_, select, true, update
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
+from sqlalchemy.sql import Select
 
 from core.db import sync_session_scope
 from models import (
@@ -78,6 +84,7 @@ from services.finding_priority_store import is_deadlock, request_recompute
 from services.gate_verdict_retention import lock_removable_scans, scan_pinned_by_verdict
 from services.priority_debt import inputs_changed, pairs_read_from
 from services.scan_deletion_record import DELETION_RECORD_COLUMNS, deletion_record
+from services.scan_resolution import latest_succeeded_scan_select
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.scan_retention")
@@ -133,6 +140,23 @@ def _release_absent() -> Any:
         label.astext.is_(None),  # key absent
         func.jsonb_typeof(label) != "string",  # present but not a string
         func.btrim(label.astext) == "",  # string but blank
+    )
+
+
+def _current_scan_ids(project_ids: Collection[uuid.UUID]) -> Select[tuple[uuid.UUID]]:
+    """``SELECT scan_id``: the current scan of each of the projects that has one.
+
+    Read once before the sweep picks its scans, and again inside each DELETE:
+    a scan can become current in between, when a person deletes the newer one.
+    The ids go as one array, since a sweep can reach more projects than a
+    statement may have parameters. ``correlate(None)`` keeps the subquery's own
+    ``scans`` apart from the one the DELETE removes from.
+    """
+    wanted = literal(list(project_ids), ARRAY(PG_UUID(as_uuid=True)))
+    return (
+        latest_succeeded_scan_select(Project.id == func.any(wanted))
+        .with_only_columns(Scan.id)
+        .correlate(None)
     )
 
 
@@ -337,7 +361,7 @@ def scan_retention_task() -> dict[str, Any]:
             detail=(
                 "KEEP_LAST=0 and MAX_AGE_DAYS=0 — every reclaimable (ref-less "
                 "succeeded / failed / cancelled) scan will be deleted on this "
-                "run; release / live-ref / latest scans remain protected"
+                "run; release / live-ref / latest / current scans remain protected"
             ),
         )
 
@@ -404,6 +428,9 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
     quietly turn into "rescanning a version destroys the previous one after the
     grace period" — the same protection ``_reclaim_aged`` and the manual delete
     endpoint already give labelled scans, applied on this path too.
+
+    The project's current scan is exempt too. A superseded scan is current
+    again once the scan that replaced it was deleted by hand.
     """
     cutoff = now - timedelta(days=grace_days)
     pre = session.execute(
@@ -414,6 +441,10 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
             ~scan_pinned_by_verdict(now),
         )
     ).all()
+    if not pre:
+        return 0
+    current = set(session.execute(_current_scan_ids({row[2] for row in pre})).scalars())
+    pre = [row for row in pre if row[0] not in current]
     if not pre:
         return 0
 
@@ -428,7 +459,8 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
     }
 
     # Unit 4-10: delete only what is locked here, and check the pin again in
-    # the DELETE (a verdict committed after the read above is seen there).
+    # the DELETE (a verdict committed after the read above is seen there). The
+    # current scans too: they are read again there.
     locked_ids = lock_removable_scans(session, ids, now)
     read_from_them = pairs_read_from(session, locked_ids)
     records = (
@@ -436,7 +468,11 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
             row.id: deletion_record(row)
             for row in session.execute(
                 delete(Scan)
-                .where(Scan.id.in_(locked_ids), ~scan_pinned_by_verdict(now))
+                .where(
+                    Scan.id.in_(locked_ids),
+                    ~scan_pinned_by_verdict(now),
+                    Scan.id.not_in(_current_scan_ids(set(project_ids))),
+                )
                 .returning(Scan.id, *DELETION_RECORD_COLUMNS)
             )
         }
@@ -474,7 +510,8 @@ def _reclaim_aged(
     an older commit of a ref (``current_result_candidate`` false), which
     retire never supersedes. Per project the
     newest ``keep_last`` such scans are always kept; among the remainder, those
-    older than ``max_age_days`` are deleted.
+    older than ``max_age_days`` are deleted, except the project's current scan:
+    it stays however many attempts failed after it.
 
     The protections are re-asserted INSIDE the DELETE predicate (not just the
     precomputed id list) so a scan that became ``latest`` / was re-triggered
@@ -508,6 +545,10 @@ def _reclaim_aged(
         ).scalars()
     )
 
+    current = (
+        set(session.execute(_current_scan_ids(project_ids)).scalars()) if project_ids else set()
+    )
+
     reclaimed = 0
     for pid in project_ids:
         team_id = session.execute(
@@ -521,7 +562,9 @@ def _reclaim_aged(
         ).all()
 
         stale_ids = [
-            sid for (sid, _ref, created_at) in rows[keep_last:] if created_at < age_cutoff
+            sid
+            for (sid, _ref, created_at) in rows[keep_last:]
+            if created_at < age_cutoff and sid not in current
         ]
         if not stale_ids:
             continue
@@ -555,6 +598,7 @@ def _reclaim_aged(
                 cast(Scan.status, String).notin_(_ACTIVE_SCAN_STATES),
                 Scan.id.is_distinct_from(latest_sq),
                 ~scan_pinned_by_verdict(now),
+                Scan.id.not_in(_current_scan_ids([pid])),
             )
             .returning(Scan.id, Scan.ref, *DELETION_RECORD_COLUMNS)
         ).all()

@@ -164,6 +164,7 @@ def sweep_aged() -> int:
 async def superseded_scan(factory: async_sessionmaker[Any], project: Project) -> uuid.UUID:
     async with factory() as session:
         scan = await make_scan(session, project=project, status="succeeded", superseded_at=ago(30))
+        await make_scan(session, project=project, status="succeeded")  # the current scan
         return scan.id
 
 

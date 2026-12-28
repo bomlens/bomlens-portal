@@ -303,7 +303,7 @@ These keys tune the automatic retention sweep that reclaims superseded and stale
 |---|---|---|---|
 | `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` | `7` | `tasks/scan_retention.py` | Days a superseded snapshot is kept before the sweep reclaims it. A snapshot is superseded when a newer successful scan lands on the same `(project, normalized ref)` target. Set higher to keep more rollback history per target. |
 | `SCAN_RETENTION_KEEP_LAST` | `30` | `tasks/scan_retention.py` | Minimum number of ref-less and failed scans kept **per project**, regardless of age. The sweep never trims below this floor; it protects ad-hoc and diagnostic scans that carry no ref target. |
-| `SCAN_RETENTION_MAX_AGE_DAYS` | `180` | `tasks/scan_retention.py` | Hard age ceiling. Any non-release scan older than this is reclaimed by the sweep even if it is still the live snapshot for its target. Scans labelled `metadata.release` are exempt and kept forever. |
+| `SCAN_RETENTION_MAX_AGE_DAYS` | `180` | `tasks/scan_retention.py` | Among ref-less successful scans and failed or cancelled scans, those older than this and beyond the `SCAN_RETENTION_KEEP_LAST` floor are reclaimed by the sweep. The live snapshot of a ref, scans labelled `metadata.release` and, from 0.32.0, the project's current scan are exempt. |
 
 ## Webhook receivers
 

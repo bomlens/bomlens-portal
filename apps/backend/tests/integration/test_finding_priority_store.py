@@ -885,6 +885,8 @@ def test_a_reclaimed_scan_takes_its_inputs_with_it(on: list[dict[str, Any]]) -> 
             .where(Scan.id == scan_id)
             .values(superseded_at=datetime.now(tz=UTC) - timedelta(days=400))
         )
+        # The scan that replaced it: the project's current scan is never removed.
+        s.add(Scan(project_id=project_id, kind="source", status="succeeded", progress_percent=0))
         s.commit()
     _recompute(project_id, "sca")
     assert {"reachable", "fix_available"} <= set(_stored(finding_id)[2])

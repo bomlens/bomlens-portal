@@ -7,6 +7,8 @@ Covers the security review findings that drove the BLOCK:
     snapshots, ignores other refs, and is a no-op for ref-less scans;
   - the reaper hard-deletes superseded-past-grace scans AND emits an AuditLog
     row per reclaim (Critical: bulk DELETE must not be audit-silent);
+  - neither step removes the project's current scan, also when it became
+    current between the read and the DELETE;
   - the keep-last/max-age sweep protects latest_scan_id / release / ref-live
     snapshots and re-asserts them in the DELETE predicate.
 
@@ -17,13 +19,21 @@ path, the reaper in the beat), so the whole test drives a synchronous Session.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, text, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import Session
 
+from core.db import sync_session_scope
 from models import AuditLog, Organization, Project, Scan, Team
+from services import gate_verdict_retention
+from services.scan_resolution import latest_succeeded_scan_id, latest_succeeded_scan_select
+from services.scan_service import delete_scan
+from tasks import scan_retention
 from tasks.scan_retention import (
     _reclaim_aged,
     _reclaim_superseded,
@@ -31,6 +41,15 @@ from tasks.scan_retention import (
     supersede_prior_release_scans,
 )
 from tests._db_required import migrate_to_head
+from tests._helpers import (
+    make_membership,
+    make_organization,
+    make_project,
+    make_scan,
+    make_team,
+    make_user,
+    principal_for,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -313,7 +332,9 @@ def test_reclaim_superseded_past_grace_deletes_and_audits(
         project_id=pid,
         ref="main",
         superseded_at=now - timedelta(days=30),
+        created_at=now - timedelta(days=60),
     )
+    _add_scan(sync_session, project_id=pid, ref="main")  # the scan that replaced it
     sync_session.commit()
 
     reclaimed = _reclaim_superseded(sync_session, now=now, grace_days=7)
@@ -469,3 +490,221 @@ def test_reclaim_aged_retires_an_older_commits_pin_on_a_quiet_ref(
     _reclaim_aged(sync_session, now=now, keep_last=0, max_age_days=180)
 
     assert _exists(sync_session, sid) is not reclaimed
+
+
+# ---------------------------------------------------------------------------
+# Layer 2 - the project's current scan
+# ---------------------------------------------------------------------------
+
+
+def _current(session: Session, project_id: uuid.UUID) -> uuid.UUID | None:
+    row = session.execute(latest_succeeded_scan_select(Project.id == project_id)).first()
+    return row.scan_id if row else None
+
+
+def _delete_by_hand(scan_id: uuid.UUID) -> None:
+    """In a transaction of its own, as the delete endpoint does it."""
+    with sync_session_scope() as other:
+        # A sweep that wrongly locked the scan fails the test, not hangs it.
+        other.execute(text("SET LOCAL lock_timeout = '5s'"))
+        other.execute(delete(Scan).where(Scan.id == scan_id))
+        other.commit()
+
+
+def _failures_after(
+    session: Session, project_id: uuid.UUID, start: datetime, count: int
+) -> list[uuid.UUID]:
+    return [
+        _add_scan(
+            session,
+            project_id=project_id,
+            status="failed",
+            created_at=start + timedelta(minutes=i + 1),
+        )
+        for i in range(count)
+    ]
+
+
+def test_the_last_success_stays_however_many_scans_failed_after_it(
+    sync_session: Session,
+) -> None:
+    now = datetime.now(UTC)
+    old = now - timedelta(days=400)
+    pids = [_seed_project(sync_session)[0] for _ in range(3)]
+    current, earlier, failures = {}, {}, {}
+    for pid in pids:
+        earlier[pid] = _add_scan(sync_session, project_id=pid, created_at=old - timedelta(days=1))
+        current[pid] = _add_scan(sync_session, project_id=pid, created_at=old)
+        failures[pid] = _failures_after(sync_session, pid, old, 4)
+        # The last attempt, which is not the scan the pages read.
+        sync_session.execute(
+            update(Project).where(Project.id == pid).values(latest_scan_id=failures[pid][-1])
+        )
+    sync_session.commit()
+
+    _reclaim_aged(sync_session, now=now, keep_last=2, max_age_days=180)
+
+    for pid in pids:
+        assert _current(sync_session, pid) == current[pid]
+        assert not _exists(sync_session, earlier[pid])
+        # The floor still counts the newest scans of any kind.
+        assert [_exists(sync_session, s) for s in failures[pid]] == [False, False, True, True]
+        assert _audit_count_for(sync_session, current[pid]) == 0
+
+
+def test_a_former_current_scan_goes_once_a_newer_one_succeeded(sync_session: Session) -> None:
+    pid, _ = _seed_project(sync_session)
+    now = datetime.now(UTC)
+    former = _add_scan(sync_session, project_id=pid, created_at=now - timedelta(days=400))
+    sync_session.commit()
+    _reclaim_aged(sync_session, now=now, keep_last=0, max_age_days=180)
+    assert _exists(sync_session, former)
+
+    newer = _add_scan(sync_session, project_id=pid, created_at=now - timedelta(days=300))
+    sync_session.commit()
+    _reclaim_aged(sync_session, now=now, keep_last=0, max_age_days=180)
+
+    assert not _exists(sync_session, former)
+    assert _exists(sync_session, newer)
+
+
+def test_a_received_main_line_scan_stays_while_it_is_current(sync_session: Session) -> None:
+    """The Scan button's scan of the default branch, in a project CI scans too:
+    newer uploads do not make it old."""
+    pid, _ = _seed_project(sync_session)
+    now = datetime.now(UTC)
+    old = now - timedelta(days=400)
+    _add_scan(sync_session, project_id=pid, ref="main", created_at=old)
+    button = _add_scan(sync_session, project_id=pid, created_at=old + timedelta(days=1))
+    sync_session.execute(update(Scan).where(Scan.id == button).values(fetched_branch="main"))
+    upload = _add_scan(sync_session, project_id=pid, created_at=old + timedelta(days=2))
+    sync_session.commit()
+
+    _reclaim_aged(sync_session, now=now, keep_last=0, max_age_days=180)
+
+    assert _current(sync_session, pid) == button
+    assert not _exists(sync_session, upload)
+
+
+def test_a_superseded_scan_that_is_current_again_stays(
+    sync_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, _ = _seed_project(sync_session)
+    now = datetime.now(UTC)
+    oldest, previous = (
+        _add_scan(
+            sync_session,
+            project_id=pid,
+            ref="main",
+            created_at=now - timedelta(days=days),
+            superseded_at=now - timedelta(days=30),
+        )
+        for days in (60, 50)
+    )
+    winner = _add_scan(
+        sync_session, project_id=pid, ref="main", created_at=now - timedelta(days=30)
+    )
+    # Another branch: what the pages would fall back to without ``previous``.
+    _add_scan(sync_session, project_id=pid, ref="release/1.x")
+    sync_session.commit()
+    _delete_by_hand(winner)
+    assert _current(sync_session, pid) == previous
+    locked: list[uuid.UUID] = []
+
+    def lock(session: Session, ids: list[uuid.UUID], at: datetime) -> list[uuid.UUID]:
+        locked.extend(ids)
+        return gate_verdict_retention.lock_removable_scans(session, ids, at)
+
+    monkeypatch.setattr(scan_retention, "lock_removable_scans", lock)
+
+    _reclaim_superseded(sync_session, now=now, grace_days=7)
+
+    assert _current(sync_session, pid) == previous
+    assert not _exists(sync_session, oldest)
+    # Not locked either: somebody can delete it by hand while the sweep runs.
+    assert oldest in locked
+    assert previous not in locked
+
+    # A new scan of the branch replaces it, and the next sweep takes it.
+    _add_scan(sync_session, project_id=pid, ref="main")
+    sync_session.commit()
+    _reclaim_superseded(sync_session, now=now, grace_days=7)
+    assert not _exists(sync_session, previous)
+
+
+def _sweep_superseded(session: Session, now: datetime) -> None:
+    _reclaim_superseded(session, now=now, grace_days=7)
+
+
+def _sweep_aged(session: Session, now: datetime) -> None:
+    _reclaim_aged(session, now=now, keep_last=0, max_age_days=180)
+
+
+@pytest.mark.parametrize(
+    ("ref", "sweep"),
+    [("main", _sweep_superseded), (None, _sweep_aged)],
+    ids=["superseded", "aged"],
+)
+def test_a_scan_that_becomes_current_before_the_delete_stays(
+    sync_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    ref: str | None,
+    sweep: Callable[[Session, datetime], None],
+) -> None:
+    """A person deletes the current scan after the sweep chose and locked the
+    one before it: the DELETE reads the current scans again."""
+    pid, _ = _seed_project(sync_session)
+    now = datetime.now(UTC)
+    old = now - timedelta(days=400)
+    superseded_at = now - timedelta(days=30) if ref else None
+    oldest, previous = (
+        _add_scan(
+            sync_session,
+            project_id=pid,
+            ref=ref,
+            created_at=old + timedelta(days=day),
+            superseded_at=superseded_at,
+        )
+        for day in (0, 1)
+    )
+    newest = _add_scan(sync_session, project_id=pid, ref=ref, created_at=old + timedelta(days=2))
+    sync_session.commit()
+    locked: list[uuid.UUID] = []
+
+    def lock_then_lose_the_newest(
+        session: Session, ids: list[uuid.UUID], at: datetime
+    ) -> list[uuid.UUID]:
+        got = gate_verdict_retention.lock_removable_scans(session, ids, at)
+        if previous in got:
+            locked.extend(got)
+            _delete_by_hand(newest)
+        return got
+
+    monkeypatch.setattr(scan_retention, "lock_removable_scans", lock_then_lose_the_newest)
+
+    sweep(sync_session, now)
+
+    assert {oldest, previous} <= set(locked)
+    assert not _exists(sync_session, newest)
+    assert _current(sync_session, pid) == previous
+    assert _audit_count_for(sync_session, previous) == 0
+    assert not _exists(sync_session, oldest)
+
+
+async def test_a_person_can_still_delete_the_current_scan(
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    async with db_factory() as session:
+        org = await make_organization(session)
+        team = await make_team(session, organization=org)
+        project = await make_project(session, team=team)
+        user = await make_user(session)
+        await make_membership(session, user=user, team=team, role="developer")
+        scan = await make_scan(session, project=project, status="succeeded")
+        actor = principal_for(user, team_ids=[team.id], role="developer")
+        assert await latest_succeeded_scan_id(session, project.id) == scan.id
+
+        await delete_scan(session, scan_id=scan.id, actor=actor)
+        await session.commit()
+
+        assert await latest_succeeded_scan_id(session, project.id) is None
