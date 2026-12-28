@@ -60,10 +60,18 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with .Values.backend.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: check-config
           image: {{ include "trustedoss.image" (dict "repository" .Values.image.backendRepository "tag" .Values.image.tag "digest" .Values.image.backendDigest) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.backend.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           command: ["python", "-m", "scripts.check_config"]
           envFrom:
             - configMapRef:

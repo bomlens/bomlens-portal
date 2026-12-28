@@ -14,6 +14,9 @@ leaves the settings out fails here.
 
 from __future__ import annotations
 
+import copy
+import importlib.util
+import json
 from pathlib import Path
 from typing import Any
 
@@ -91,3 +94,83 @@ def test_an_extra_variable_does_not_replace_the_owner_address(tmp_path: Path, na
     last = {e["name"]: e for e in container["env"]}
     for variable in ("DATABASE_URL_OWNER", "DATABASE_URL"):
         assert last[variable]["valueFrom"]["secretKeyRef"]["key"] == "DATABASE_URL_OWNER"
+
+
+#: Hook Job to the Deployment that runs the same image.
+_SAME_AS = {"migrate": "worker-default", "check-config": "backend", "sca-verdict-check": "backend"}
+
+_UNSET_UID = {"runAsUser": None, "runAsGroup": None, "fsGroup": None}
+_SECURITY_VALUES: dict[str, dict[str, Any]] = {
+    "default": {},
+    # OpenShift assigns the UID: the fixed one is taken out of the values.
+    "arbitrary-uid": {
+        "backend": {"podSecurityContext": _UNSET_UID},
+        "worker": {"podSecurityContext": _UNSET_UID},
+    },
+    "removed": {
+        "backend": {"podSecurityContext": None, "containerSecurityContext": None},
+        "worker": {"podSecurityContext": None, "containerSecurityContext": None},
+    },
+    # The two components differ, so a Job that reads the wrong one shows.
+    "per-component": {
+        "backend": {"podSecurityContext": {"runAsUser": 2001}},
+        "worker": {"podSecurityContext": {"runAsUser": 2002}},
+    },
+}
+
+
+@pytest.mark.parametrize("values", _SECURITY_VALUES.values(), ids=_SECURITY_VALUES.keys())
+def test_the_hook_jobs_run_with_the_security_context_of_their_image(
+    tmp_path: Path, values: dict[str, Any]
+) -> None:
+    pods = _render_upgrade(tmp_path, _INPROCESS, values)
+    for job, deployment in _SAME_AS.items():
+        pod, reference = pods[job], pods[deployment]
+        assert pod.get("securityContext") == reference.get("securityContext"), job
+        expected = reference["containers"][0].get("securityContext")
+        for container in pod.get("initContainers", []) + pod["containers"]:
+            assert container.get("securityContext") == expected, (job, container["name"])
+
+
+def test_the_hook_jobs_are_sealed_by_default(tmp_path: Path) -> None:
+    pods = _render_upgrade(tmp_path, _INPROCESS)
+    for job in _HOOK_JOBS:
+        assert pods[job]["securityContext"]["runAsNonRoot"] is True, job
+        for container in pods[job].get("initContainers", []) + pods[job]["containers"]:
+            assert container["securityContext"]["readOnlyRootFilesystem"] is True, job
+
+
+def _kind_check() -> Any:
+    """The script chart-hooks-kind.yml reads its watch with."""
+    path = Path(__file__).resolve().parents[4] / "tests" / "e2e" / "chart-hooks" / "check_hooks.py"
+    spec = importlib.util.spec_from_file_location("check_hooks", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_kind_check_tells_a_good_release_from_a_bad_one(tmp_path: Path) -> None:
+    check = _kind_check()
+    jobs = [doc for doc in _render(tmp_path, _INPROCESS) if doc["kind"] == "Job"]
+    # As a watch prints them: each Job before and after it succeeded.
+    stream = "".join(
+        json.dumps(job | {"status": status}, indent=4) + "\n"
+        for job in jobs
+        for status in ({"active": 1}, {"succeeded": 1})
+    )
+    seen = check.objects(stream + '{"kind": "Job", "metad')
+
+    def problems(watched: list[dict[str, Any]], uid: int = 1000) -> list[str]:
+        found: list[str] = check.problems(watched, "t-trustedoss-", uid, _HOOK_JOBS)
+        return found
+
+    assert problems(seen) == []
+    assert problems(seen, uid=1000790000)
+    assert problems([j for j in seen if not j["metadata"]["name"].endswith("-migrate")])
+    assert problems([j for j in seen if j["status"].get("active")])
+    writable = copy.deepcopy(seen)
+    for job in writable:
+        for container in job["spec"]["template"]["spec"].get("initContainers", []):
+            container["securityContext"]["readOnlyRootFilesystem"] = False
+    assert problems(writable)
