@@ -53,7 +53,8 @@ check_build_override() {
   done
   for file in ${files[@]+"${files[@]}"}; do
     [ -f "$file" ] || continue
-    if grep -qE '^  worker-scan:' "$file" && ! grep -qE '^  worker-build:' "$file"; then
+    if grep -qE '^[[:space:]]+["'"'"']?worker-scan["'"'"']?[[:space:]]*:' "$file" \
+      && ! grep -qE '^[[:space:]]+["'"'"']?worker-build["'"'"']?[[:space:]]*:' "$file"; then
       _build_worker_say "${file} changes worker-scan and not worker-build. Source builds run in worker-build now:"
       _build_worker_say "give it the proxy, certificate and package registry settings your builds need as well."
     fi

@@ -45,7 +45,11 @@ log = structlog.get_logger("integrations.build_worker.server")
 _PR_SET_DUMPABLE: Final = 4
 _REQUEST_TIMEOUT_SECONDS: Final = 60
 _HEADER_TIMEOUT_SECONDS: Final = 10
-_MAX_CONNECTIONS: Final = 32
+#: In all, from one other address, and from this container itself: its health
+#: check and whatever a build opens. The last two leave room for scan workers.
+_MAX_CONNECTIONS: Final = 128
+_MAX_FROM_ONE: Final = 16
+_MAX_FROM_HERE: Final = 2
 _KILL_SECONDS: Final = 15
 _EXIT_UNCLEAN: Final = 70
 _END_SIGNALS: Final = frozenset({signal.SIGTERM, signal.SIGINT})
@@ -160,15 +164,18 @@ def _settings() -> list[Any]:
     next job would inherit."""
     threads = sorted(int(name) for name in os.listdir("/proc/self/task"))
     names = [name for name in dir(resource) if name.startswith("RLIMIT_")]
-    per_thread = {
-        (
-            os.getpriority(os.PRIO_PROCESS, thread),
-            os.sched_getscheduler(thread),
-            frozenset(os.sched_getaffinity(thread)),
-            _io_priority(thread),
-        )
-        for thread in threads
-    }
+    per_thread = set()
+    for thread in threads:
+        with contextlib.suppress(ProcessLookupError):
+            read = (
+                os.getpriority(os.PRIO_PROCESS, thread),
+                os.sched_getscheduler(thread),
+                frozenset(os.sched_getaffinity(thread)),
+                _io_priority(thread),
+            )
+            # One that answered a status request can end while it is read.
+            if os.path.exists(f"/proc/self/task/{thread}"):
+                per_thread.add(read)
     return [[resource.getrlimit(getattr(resource, name)) for name in names], per_thread]
 
 
@@ -345,18 +352,55 @@ def _event_frame(line: bytes) -> bytes | None:
         return protocol.json_frame(protocol.FRAME_LINE, {"stream": stream, "line": text})
     if name == "stage" and event.get("stage") in protocol.STAGES:
         return protocol.json_frame(protocol.FRAME_STAGE, {"stage": event["stage"]})
-    if name == "outcome" and event.get("reason") in protocol.OUTCOME_REASONS:
-        return protocol.json_frame(protocol.FRAME_OUTCOME, {"reason": event["reason"]})
+    reason = event.get("reason")
+    if name == "outcome" and isinstance(reason, str) and reason in protocol.OUTCOME_REASONS:
+        return protocol.json_frame(protocol.FRAME_OUTCOME, {"reason": reason})
     return None
+
+
+class _Pulse:
+    """While it is open, says that the job goes on. Ends what the job started
+    when its time is over or the scan worker went away. Closed before a file is
+    sent: nothing else may come between the parts of one."""
+
+    def __init__(self, handler: Handler, seconds: int) -> None:
+        self._handler = handler
+        self._seconds = seconds
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self.timed_out = False
+
+    def __enter__(self) -> _Pulse:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._stop.set()
+        self._thread.join()
+
+    def _run(self) -> None:
+        deadline = time.monotonic() + self._seconds
+        while not self._stop.wait(protocol.HEARTBEAT_SECONDS):
+            try:
+                self._handler.send(protocol.frame(protocol.FRAME_HEARTBEAT))
+                if time.monotonic() < deadline:
+                    continue
+                if not self.timed_out:
+                    log.warning("build_worker_job_timeout", seconds=self._seconds)
+                self.timed_out = True
+            except OSError:
+                log.info("build_worker_caller_gone")
+            # Again at every beat: the build may not have started yet.
+            _kill_all()
 
 
 class Worker:
     """The state of this container: the job lock and what identifies it."""
 
-    def __init__(self, job_seconds: int) -> None:
+    def __init__(self, job_seconds: int, key: str | None = None) -> None:
         self.instance = secrets.token_hex(16)
         self.job_seconds = job_seconds
-        self.key: str | None = None
+        self.key = key
         self._key_lock = threading.Lock()
         self.busy = threading.Lock()
         self._nonces: dict[str, float] = {}
@@ -367,8 +411,8 @@ class Worker:
     # -- requests ----------------------------------------------------------
 
     def take_key(self, text: str) -> bool:
-        """Keep the first key given. It comes before the first job, so no build
-        has run that could have sent it; a different one is refused after that."""
+        """Keep the first key given, when the settings held none. A different one
+        is refused after that."""
         protocol.public_key_from(text)
         with self._key_lock:
             if self.key is None:
@@ -432,22 +476,25 @@ class Worker:
 
     def _clean_or_end(self) -> None:
         """Leave nothing of the job, or end the container. No way past it."""
-        clean = False
+        left = "cleaning"
         try:
             # Order matters: folders are emptied when nothing can write to them.
-            clean = (
-                kill_everything()
-                and _mount_points() == self._mounts
-                and empty_folders()
-                and _settings() == self._settings
-            )
-            if clean:
+            if not kill_everything():
+                left = "processes"
+            elif _mount_points() != self._mounts:
+                left = "mounts"
+            elif not empty_folders():
+                left = "files"
+            elif _settings() != self._settings:
+                left = "limits and priorities"
+            else:
                 make_home()
-        except BaseException:  # noqa: BLE001 - whatever it was, the state is unknown
-            clean = False
+                left = ""
+        except BaseException as exc:  # noqa: BLE001 - whatever it was, the state is unknown
+            left = type(exc).__name__
         finally:
-            if not clean:
-                log.error("build_worker_not_clean", detail="ending the container")
+            if left:
+                log.error("build_worker_not_clean", left=left, detail="ending the container")
                 os._exit(_EXIT_UNCLEAN)
 
     def _job(self, handler: Handler, headers: Any) -> None:
@@ -461,13 +508,14 @@ class Worker:
             handler.receive(body, headers[protocol.HEADER_BODY_SHA256])
             body.seek(0)
             handler.begin()
-            archive.unpack_source(body, source)
-        project = Path(job["project_root"])
-        before = {
-            name: archive.read_beneath(work, project / name, protocol.MAX_LOCKFILE_BYTES)
-            for name in protocol.LOCKFILE_NAMES
-        }
-        final = self._child(handler, job)
+            with _Pulse(handler, self.job_seconds) as pulse:
+                archive.unpack_source(body, source)
+                project = Path(job["project_root"])
+                before = {
+                    name: archive.read_beneath(work, project / name, protocol.MAX_LOCKFILE_BYTES)
+                    for name in protocol.LOCKFILE_NAMES
+                }
+                final = self._child(handler, job, pulse)
         # Nothing of the build is left running while its files are read.
         if not kill_everything():
             raise protocol.ProtocolError("the build left processes that could not be ended")
@@ -499,7 +547,7 @@ class Worker:
             chunks = iter(lambda: source.read(protocol.MAX_FRAME_BYTES), b"")
             handler.send_file(protocol.SBOM_NAME, size, chunks)
 
-    def _child(self, handler: Handler, job: dict[str, Any]) -> dict[str, Any]:
+    def _child(self, handler: Handler, job: dict[str, Any], pulse: _Pulse) -> dict[str, Any]:
         """Run the job's process and pass its events on; return the last one."""
         child = subprocess.Popen(  # noqa: S603 - fixed command
             [sys.executable, "-s", "-m", "integrations.build_worker.job"],
@@ -511,23 +559,6 @@ class Worker:
             start_new_session=True,
         )
         assert child.stdin is not None and child.stdout is not None
-        stop = threading.Event()
-
-        def pulse() -> None:
-            # Says the job goes on, and notices a scan worker that went away.
-            deadline = time.monotonic() + self.job_seconds
-            while not stop.wait(protocol.HEARTBEAT_SECONDS):
-                try:
-                    handler.send(protocol.frame(protocol.FRAME_HEARTBEAT))
-                    if time.monotonic() < deadline:
-                        continue
-                    log.warning("build_worker_job_timeout", seconds=self.job_seconds)
-                except OSError:
-                    log.info("build_worker_caller_gone")
-                _kill_all()
-
-        beat = threading.Thread(target=pulse, daemon=True)
-        beat.start()
         final: dict[str, Any] = {
             "event": "error",
             "kind": "failed",
@@ -552,11 +583,16 @@ class Worker:
                     elif event.get("event") == "done":
                         final = pending or event
         finally:
-            stop.set()
             with contextlib.suppress(ProcessLookupError):
                 child.kill()
             child.wait()
-            beat.join()
+        if pulse.timed_out:
+            return {
+                "event": "error",
+                "kind": "timeout",
+                "message": f"the build ran longer than {self.job_seconds} s "
+                "(WORKER_BUILD_JOB_SECONDS)",
+            }
         return final
 
 
@@ -710,7 +746,8 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, port: int, worker: Worker) -> None:
         self.worker = worker
-        self._slots = threading.BoundedSemaphore(_MAX_CONNECTIONS)
+        self._open: dict[str, int] = {}
+        self._open_lock = threading.Lock()
         # One socket for IPv4 and IPv6, so neither half of the port is free.
         self.address_family = socket.AF_INET6 if _has_ipv6() else socket.AF_INET
         host = "::" if _has_ipv6() else "0.0.0.0"  # noqa: S104 - its own container and network
@@ -725,19 +762,53 @@ class Server(ThreadingHTTPServer):
         self.server_name, self.server_port = "worker-build", self.socket.getsockname()[1]
 
     def process_request(self, request: Any, client_address: Any) -> None:
-        if not self._slots.acquire(blocking=False):
+        peer = _peer(client_address)
+        with self._open_lock:
+            here = self._open.get(peer, 0)
+            limit = _MAX_FROM_HERE if peer == _HERE else _MAX_FROM_ONE
+            taken = here < limit and sum(self._open.values()) < _MAX_CONNECTIONS
+            if taken:
+                self._open[peer] = here + 1
+        if not taken:
             self.shutdown_request(request)
             return
-        super().process_request(request, client_address)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._closed(peer)
+            raise
+
+    def _closed(self, peer: str) -> None:
+        with self._open_lock:
+            self._open[peer] -= 1
+            if not self._open[peer]:
+                del self._open[peer]
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._slots.release()
+            self._closed(_peer(client_address))
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         log.warning("build_worker_connection_failed", exc_info=True)
+
+
+_HERE: Final = "here"
+
+
+def _peer(client_address: Any) -> str:
+    """Who a connection counts for. One name for every address of this
+    container: a process in it can use any of them."""
+    address = str(client_address[0]).removeprefix("::ffff:")
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            # Only an address of this container can be bound.
+            probe.bind((address, 0, *client_address[2:]) if ":" in address else (address, 0))
+    except OSError:
+        return address
+    return _HERE
 
 
 def _has_ipv6() -> bool:
@@ -753,9 +824,26 @@ def wait_for_the_end() -> None:
     """Return when the container is told to stop. The same signal sent by a
     process of the container is dropped: a build could send it."""
     while True:
-        # The sender's id is 0 when it is outside this container.
-        if signal.sigwaitinfo(_END_SIGNALS).si_pid == 0:
+        got = signal.sigwaitinfo(_END_SIGNALS)
+        # The sender's id is 0 when it is outside this container. A process can
+        # write that id itself, but only into a signal with a negative code.
+        if got.si_pid == 0 and got.si_code >= 0:
             return
+
+
+def _given_key() -> str | None:
+    """The public key of the requests, when the settings name one."""
+    text = os.getenv("WORKER_BUILD_PUBLIC_KEY", "").strip()
+    if not text:
+        return None
+    try:
+        protocol.public_key_from(text)
+    except protocol.ProtocolError as exc:
+        raise Unsafe(
+            "WORKER_BUILD_PUBLIC_KEY is not a public key: use what "
+            "python -m integrations.build_worker.public_key prints on worker-scan"
+        ) from exc
+    return text
 
 
 def make_home() -> None:
@@ -773,6 +861,7 @@ def main() -> int:
     signal.pthread_sigmask(signal.SIG_BLOCK, _END_SIGNALS)
     try:
         check_conditions()
+        key = _given_key()
         _protect_self()
         if not (kill_everything() and empty_folders()):
             raise Unsafe("the folders of an earlier run could not be emptied")
@@ -780,7 +869,7 @@ def main() -> int:
         log.error("build_worker_not_started", reason=str(exc))
         return _EXIT_UNCLEAN
     make_home()
-    worker = Worker(int(os.getenv("WORKER_BUILD_JOB_SECONDS", "5400")))
+    worker = Worker(int(os.getenv("WORKER_BUILD_JOB_SECONDS", "5400")), key)
     server = Server(protocol.PORT, worker)
     log.info("build_worker_ready", port=protocol.PORT, host=socket.gethostname())
     threading.Thread(target=server.serve_forever, daemon=True).start()

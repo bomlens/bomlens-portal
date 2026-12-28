@@ -256,8 +256,8 @@ env:
 
   # Private package-registry auth for source-scan dependency resolution
   # (Maven / npm / pip) is NOT set here. It is scoped to
-  # worker-scan only (the one workload that runs cdxgen itself) via
-  # worker.scan.extraEnv / extraVolumes / extraVolumeMounts below, rather
+  # worker-build only (the one workload that runs cdxgen itself) via
+  # worker.build.extraEnv / extraVolumes / extraVolumeMounts below, rather
   # than through the four-workload mechanism above - see that block's
   # comment for the full walkthrough.
 
@@ -1118,7 +1118,7 @@ worker:
         memory: 512Mi
       limits:
         cpu: "4"
-        memory: 4Gi
+        memory: 6Gi
 
     # Private package-registry auth for source-scan dependency resolution
     # (Maven / npm / pip). Scoped to worker-build ONLY (unlike

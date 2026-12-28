@@ -1184,7 +1184,8 @@ services:
   # and says so; scans of the default engine continue, without the
   # reachability analysis of Go modules.
   #
-  # One build at a time: `--scale worker-build=N` runs N at once.
+  # One build at a time. More containers run more builds, and need
+  # WORKER_BUILD_PUBLIC_KEY.
   # ---------------------------------------------------------------------------
   worker-build:
     image: ${IMAGE_REGISTRY:-ghcr.io/bomlens}/bomlens-portal-backend-worker:${IMAGE_TAG:-0.31.2}
@@ -1208,6 +1209,8 @@ services:
       # The path worker-scan uses, so an SBOM names the same files.
       WORKSPACE_HOST_PATH: /workspace
       WORKER_BUILD_JOB_SECONDS: ${WORKER_BUILD_JOB_SECONDS:-5400}
+      # Set it before running more than one of these; see .env.example.
+      WORKER_BUILD_PUBLIC_KEY: ${WORKER_BUILD_PUBLIC_KEY:-}
       CDXGEN_FETCH_LICENSE: ${CDXGEN_FETCH_LICENSE:-}
       GOVULNCHECK_MAX_OUTPUT_BYTES: ${GOVULNCHECK_MAX_OUTPUT_BYTES:-67108864}
       GOVULNCHECK_TIMEOUT_SECONDS: ${GOVULNCHECK_TIMEOUT_SECONDS:-600}
@@ -1288,7 +1291,7 @@ services:
       retries: 3
       start_period: 20s
     # Honoured by plain `docker-compose up`, unlike `deploy.resources`.
-    mem_limit: ${WORKER_BUILD_MEMORY_LIMIT:-4g}
+    mem_limit: ${WORKER_BUILD_MEMORY_LIMIT:-6g}
     # The same share of the host as worker-scan, which waits meanwhile.
     cpus: "${WORKER_CPU_LIMIT:-4.0}"
 

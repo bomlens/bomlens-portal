@@ -64,6 +64,10 @@ def test_no_room_for_a_network_is_an_error_that_says_what_to_do(tmp_path: Path) 
         ("services:\n  worker-scan:\n    environment: {}\n", True),
         ("services:\n  worker-scan: {}\n  worker-build: {}\n", False),
         ("services:\n  backend: {}\n", False),
+        ("services:\n    worker-scan:\n        environment: {}\n", True),
+        ('services:\n  "worker-scan" : {}\n', True),
+        ("services:\n    worker-scan: {}\n    worker-build: {}\n", False),
+        ("services:\n  # worker-scan: {}\n  backend: {}\n", False),
     ],
 )
 def test_an_override_for_the_scan_worker_alone_is_named(

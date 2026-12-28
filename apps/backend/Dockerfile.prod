@@ -58,6 +58,7 @@ ENV TRUSTEDOSS_BUILT_AT=${TRUSTEDOSS_BUILT_AT}
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONNOUSERSITE=1 \
     PIP_NO_CACHE_DIR=1
 
 # Runtime libs only — libpq for psycopg, curl for the healthcheck, tini for

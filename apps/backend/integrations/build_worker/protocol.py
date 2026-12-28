@@ -4,10 +4,11 @@
 
 A job is one HTTP POST. Its body is the source archive; its headers describe
 the job and carry an Ed25519 signature over all of it. The private key is
-derived from ``SECRET_KEY`` and never leaves the scan worker. worker-build is
-given the public key once, before its first job, and keeps that one until it
-ends: no build has run when it is given, and what a build can see there does not
-let it send a request of its own.
+derived from ``SECRET_KEY`` and never leaves the scan worker. worker-build has
+the public key from its settings (``WORKER_BUILD_PUBLIC_KEY``), or is given it
+once, before its first job, and keeps that one until it ends. The second way is
+for a single worker-build only: no build has run then that could answer first.
+What a build can see there does not let it send a request of its own.
 
 The answer is a stream of frames: one type byte, a four byte length, the
 payload. The scan worker treats it as untrusted: file names come from a fixed
@@ -75,8 +76,11 @@ FRAME_DONE: Final = b"Z"
 
 HEARTBEAT_SECONDS: Final = 10
 MAX_FRAME_BYTES: Final = 1024 * 1024
-#: The BomLens engine's limits for the same document.
-MAX_SBOM_BYTES: Final = 256 * 1024 * 1024
+#: What the scan worker reads into memory. cdxgen writes about 1 KB and 70
+#: marks for a component, so both leave room for more than 50,000 of them, the
+#: number an uploaded SBOM may have.
+MAX_SBOM_BYTES: Final = 64 * 1024 * 1024
+MAX_SBOM_MARKS: Final = 6_000_000
 MAX_COMPONENTS: Final = 250_000
 MAX_LOCKFILE_BYTES: Final = 64 * 1024 * 1024
 #: Everything that is not a file: log lines, stages, heartbeats.

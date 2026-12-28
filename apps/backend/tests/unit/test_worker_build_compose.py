@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ def test_it_gets_its_own_settings_only(compose: tuple[dict[str, Any], str]) -> N
         "LOG_LEVEL",
         "WORKSPACE_HOST_PATH",
         "WORKER_BUILD_JOB_SECONDS",
+        "WORKER_BUILD_PUBLIC_KEY",
         "CDXGEN_FETCH_LICENSE",
         "GOVULNCHECK_MAX_OUTPUT_BYTES",
         "GOVULNCHECK_TIMEOUT_SECONDS",
@@ -106,7 +108,19 @@ def test_the_folders_earlier_builds_wrote_to_are_not_mounted() -> None:
         assert f"{name}-home:/home/trustedoss" in document["services"][name]["volumes"]
 
 
-@pytest.mark.parametrize("name", ["Dockerfile", "Dockerfile.worker"])
+@pytest.mark.parametrize("name", ["Dockerfile", "Dockerfile.prod", "Dockerfile.worker"])
 def test_the_services_load_no_python_code_from_a_home_folder(name: str) -> None:
     text = (ROOT / "apps/backend" / name).read_text(encoding="utf-8")
-    assert "PYTHONNOUSERSITE=1" in text
+    # In the last stage or the one it is made from: others leave nothing in the image.
+    stages = re.split(r"(?m)^FROM ", text)[1:]
+    made_from = stages[-1].split()[0]
+    kept = [stages[-1], *(s for s in stages if f" AS {made_from}" in s.splitlines()[0])]
+    assert any("PYTHONNOUSERSITE=1" in stage for stage in kept)
+
+
+def test_a_build_may_use_as_much_memory_as_the_scan_worker() -> None:
+    services = _document("docker-compose.yml")["services"]
+    chart = yaml.safe_load((ROOT / "charts/trustedoss/values.yaml").read_text(encoding="utf-8"))
+    assert services["worker-build"]["mem_limit"] == "${WORKER_BUILD_MEMORY_LIMIT:-6g}"
+    assert services["worker-scan"]["deploy"]["resources"]["limits"]["memory"] == "6G"
+    assert chart["worker"]["build"]["resources"]["limits"]["memory"] == "6Gi"

@@ -362,7 +362,7 @@ until it binds.
 | `worker.build.enabled` | `true` | The pod that runs the build tools of in-process source scans and Go reachability analysis. It can be `false` only while `env.scan.engine` is `bomlens`; Go reachability is not analysed then. |
 | `worker.build.replicaCount` | `1` | Fixed at 1; the render fails with another number. |
 | `worker.build.jobSeconds` | `5400` | The longest one build may run. |
-| `worker.build.resources` | 250m / 512Mi requests, 4 / 4Gi limits | A build that needs more memory than the limit ends, and its scan fails. |
+| `worker.build.resources` | 250m / 512Mi requests, 4 / 6Gi limits | A build that needs more memory than the limit ends, and its scan fails. |
 | `worker.build.extraEnv` / `extraVolumes` / `extraVolumeMounts` | `{}` / `[]` / `[]` | Private package registries, proxy and certificate for the build tools. The pod gets none of the `env.*` values. See the worked example in `values.yaml`. |
 | `worker.default.replicaCount` | `1` | Notifications / audit export / catalog refreshes / the scan-schedule poll. |
 | `worker.default.concurrency` | `4` | Higher than the scan worker's default - none of these tasks fork a full pipeline. |

@@ -59,6 +59,7 @@ from integrations import govulncheck as gv
 from integrations.build_worker.client import (
     BuildWorkerBusy,
     BuildWorkerError,
+    BuildWorkerTimeout,
     analyse_go_module,
 )
 from models import (
@@ -127,6 +128,7 @@ def scan_reachability_task(self: Any, scan_id: str) -> None:
         # Reachability is best-effort; a timeout just means "leave findings as
         # they are". We don't mark the scan failed — the scan already succeeded.
         log.warning("reachability_timed_out", scan_id=str(scan_uuid))
+        record_stage_outcome(scan_uuid, "reachability", "timeout")
     except Exception as exc:  # noqa: BLE001 — enrichment must never crash loudly
         # Any unexpected error degrades to "no reachability signal written".
         # Re-raising would have Celery retry; reachability is not worth a retry
@@ -190,7 +192,8 @@ def _run(*, scan_uuid: uuid.UUID, workspace: Path) -> None:
         raise
     except BuildWorkerError as exc:
         log.error("reachability_build_worker_failed", error=str(exc)[:300])
-        record_stage_outcome(scan_uuid, "reachability", "unavailable")
+        outcome = "timeout" if isinstance(exc, BuildWorkerTimeout) else "unavailable"
+        record_stage_outcome(scan_uuid, "reachability", outcome)
         return
     if not result.analysed:
         log.info("reachability_not_analysed", scan_id=str(scan_uuid))

@@ -4,19 +4,26 @@
 
 from __future__ import annotations
 
+import http.client
 import io
+import json
 import os
+import runpy
+import socket
 import subprocess
 import tarfile
 import threading
 import time
 import uuid
+import zipfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from core.config import sbom_ingest_max_components
 from integrations import cdxgen
 from integrations.build_worker import archive, client, protocol, server
 from integrations.scan_executor.base import SbomGenRequest
@@ -76,6 +83,38 @@ def test_what_is_packed_is_unpacked(tmp_path: Path) -> None:
         archive.unpack_source(body, target)
     assert (target / "bin" / "run").read_text() == "#!/bin/sh\n"
     assert os.access(target / "bin" / "run", os.X_OK)
+
+
+def _unpacked(root: Path, tmp_path: Path) -> Path:
+    packed, target = tmp_path / "source.tar", tmp_path / "unpacked"
+    archive.pack_source(root, packed)
+    target.mkdir()
+    with packed.open("rb") as body:
+        archive.unpack_source(body, target)
+    return target
+
+
+@pytest.mark.parametrize(
+    ("changed", "kept"),
+    [
+        (1_700_000_000.75, 1_700_000_000),
+        (0, 315_619_200),
+        (-5, 315_619_200),
+        (2**40, 4_102_444_800),
+    ],
+)
+def test_a_file_keeps_its_time_within_what_a_zip_can_hold(
+    changed: float, kept: int, tmp_path: Path
+) -> None:
+    root = tmp_path / "source"
+    (root / "package").mkdir(parents=True)
+    file = root / "package" / "module.py"
+    file.write_text("x = 1")
+    os.utime(file, (changed, changed))
+    copy = _unpacked(root, tmp_path) / "package" / "module.py"
+    assert copy.stat().st_mtime == kept
+    with zipfile.ZipFile(tmp_path / "wheel.zip", "w") as wheel:
+        wheel.write(copy)
 
 
 @pytest.mark.parametrize("kind", ["hard link", "device", "pipe", "parent path"])
@@ -295,6 +334,71 @@ def test_files_mounted_below_a_folder_are_left(tmp_path: Path) -> None:
     ]
 
 
+class _Sink:
+    """What a job sends, without a connection."""
+
+    def __init__(self) -> None:
+        self.sent: list[bytes] = []
+
+    def receive(self, _target: Any, _sha256: str) -> None: ...
+
+    def begin(self) -> None: ...
+
+    def send(self, data: bytes) -> None:
+        self.sent.append(data)
+
+    def fail(self, kind: str, message: str) -> None:
+        self.sent.append(protocol.json_frame(protocol.FRAME_ERROR, {"kind": kind, "is": message}))
+
+
+@pytest.fixture
+def job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+    monkeypatch.setattr(protocol, "HEARTBEAT_SECONDS", 0.01)
+    monkeypatch.setattr(server, "kill_everything", lambda: True)
+    monkeypatch.setattr(server, "_kill_all", lambda: None)
+    described = protocol.encode_job({"kind": "sbom", "scan_id": str(uuid.uuid4())})
+    return {protocol.HEADER_JOB: described, protocol.HEADER_BODY_SHA256: ""}
+
+
+def test_a_job_shows_that_it_goes_on_while_the_source_is_unpacked(
+    job: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sink = _Sink()
+    during: list[bytes] = []
+
+    def slow(_body: Any, _target: Path) -> None:
+        end = time.monotonic() + 5
+        while not sink.sent and time.monotonic() < end:
+            time.sleep(0.005)
+        during.extend(sink.sent)
+        raise archive.ArchiveRefused("enough")
+
+    monkeypatch.setattr(archive, "unpack_source", slow)
+    with pytest.raises(archive.ArchiveRefused):
+        server.Worker(job_seconds=60)._job(sink, job)  # type: ignore[arg-type]
+    assert during and set(during) == {protocol.frame(protocol.FRAME_HEARTBEAT)}
+
+
+def test_a_build_past_its_time_is_reported_as_a_timeout(
+    job: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ended = threading.Event()
+    monkeypatch.setattr(server, "_kill_all", ended.set)
+    monkeypatch.setattr(archive, "unpack_source", lambda *_a: None)
+
+    def lines(*_a: Any) -> Iterator[bytes]:
+        assert ended.wait(5)
+        return iter(())
+
+    monkeypatch.setattr(server, "_lines", lines)
+    sink = _Sink()
+    server.Worker(job_seconds=0)._job(sink, job)  # type: ignore[arg-type]
+    kind, payload = sink.sent[-1][:1], protocol.object_of(sink.sent[-1][5:])
+    assert kind == protocol.FRAME_ERROR and payload["kind"] == "timeout"
+    assert "WORKER_BUILD_JOB_SECONDS" in payload["is"]
+
+
 # ---------------------------------------------------------------------------
 # What an answer may hold
 # ---------------------------------------------------------------------------
@@ -346,6 +450,8 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Fake]:
     monkeypatch.setenv("WORKER_BUILD_URL", f"http://127.0.0.1:{started.http.server_port}")
     monkeypatch.setattr(client, "_BUSY_POLL_SECONDS", 0.01)
     monkeypatch.setattr(client, "_MISSING_SECONDS", 0.05)
+    # The client of these tests connects from the same machine.
+    monkeypatch.setattr(server, "_MAX_FROM_HERE", 64)
     yield started
     started.http.shutdown()
     started.http.server_close()
@@ -400,6 +506,7 @@ def _with(change: Callable[[list[bytes]], None]) -> bytes:
         _with(lambda f: f.__setitem__(0, F(b"S", {"stage": "sign"}))),
         _with(lambda f: f.insert(3, F(b"S", {"stage": "cdxgen"}))),
         _with(lambda f: f.__setitem__(1, F(b"O", {"reason": "<b>"}))),
+        _with(lambda f: f.__setitem__(1, F(b"O", {"reason": ["failed"]}))),
         _with(lambda f: f.insert(0, protocol.frame(b"D", b"x"))),
         _with(lambda f: f.insert(0, protocol.frame(b"?"))),
         _with(lambda f: f.insert(0, protocol.frame(b"S", b"[" * 100_000))),
@@ -448,6 +555,37 @@ def test_too_many_components_are_refused(
         client.BuildWorkerExecutor().generate_sbom(request_)
 
 
+def test_an_sbom_is_measured_before_it_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = tmp_path / "sbom.json"
+    sent.write_text('{"components": [' + ",".join(["{}"] * 200) + "]}")
+    monkeypatch.setattr(protocol, "MAX_SBOM_MARKS", 402)
+    assert len(client.load_sbom(sent)["components"]) == 200
+
+    def never(*_a: Any, **_k: Any) -> None:
+        raise AssertionError("read into memory")
+
+    monkeypatch.setattr("json.load", never)
+    monkeypatch.setattr(protocol, "MAX_SBOM_MARKS", 401)
+    with pytest.raises(cdxgen.CdxgenFailed, match="too many values"):
+        client.load_sbom(sent)
+    monkeypatch.setattr(protocol, "MAX_SBOM_MARKS", 402)
+    monkeypatch.setattr(protocol, "MAX_SBOM_BYTES", sent.stat().st_size - 1)
+    with pytest.raises(cdxgen.CdxgenFailed, match="bytes"):
+        client.load_sbom(sent)
+
+
+def test_the_limits_leave_room_for_as_many_components_as_an_upload_may_have() -> None:
+    fixtures = Path(__file__).parents[2] / "fixtures" / "sbom_ingest"
+    fixture = fixtures / "real_cyclonedx_large_js_2544.cdx.json"
+    data = fixture.read_bytes()
+    count = len(client.load_sbom(fixture)["components"])
+    marks = sum(data.count(mark) for mark in (b"{", b"[", b",", b":"))
+    assert protocol.MAX_SBOM_BYTES / (len(data) / count) > sbom_ingest_max_components()
+    assert protocol.MAX_SBOM_MARKS / (marks / count) > sbom_ingest_max_components()
+
+
 @pytest.mark.parametrize(
     ("kind", "raised"),
     [
@@ -490,7 +628,7 @@ def test_a_missing_worker_is_named(
 
 def test_a_busy_worker_is_waited_for_and_named(fake: _Fake, tmp_path: Path) -> None:
     (tmp_path / "source").mkdir()
-    with fake.worker.busy, pytest.raises(client.BuildWorkerBusy, match="--scale worker-build=N"):
+    with fake.worker.busy, pytest.raises(client.BuildWorkerBusy, match="Run more worker-build"):
         client.analyse_go_module(
             scan_id=str(uuid.uuid4()),
             source_dir=tmp_path / "source",
@@ -506,6 +644,150 @@ def test_a_worker_with_another_key_is_not_used(fake: _Fake, request_: SbomGenReq
     with pytest.raises(client.BuildWorkerUnavailable, match="restart worker-build"):
         client.BuildWorkerExecutor().generate_sbom(request_)
     assert fake.jobs == []
+
+
+def _two(fake: _Fake, monkeypatch: pytest.MonkeyPatch, key: str | None) -> server.Server:
+    """A second worker-build beside ``fake``, both answering for the service."""
+    second = server.Server(0, server.Worker(job_seconds=60, key=key))
+    threading.Thread(target=second.serve_forever, daemon=True).start()
+    ports = [fake.http.server_port, second.server_port]
+    monkeypatch.setattr(client, "_addresses", lambda: [("127.0.0.1", port) for port in ports])
+    return second
+
+
+def test_one_of_several_workers_is_used_only_when_it_was_started_with_the_key(
+    fake: _Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SECRET_KEY", "a-secret-only-the-scan-worker-has")
+    monkeypatch.setattr(client, "secret_key", lambda: "a-secret-only-the-scan-worker-has")
+    ours = protocol.public_key_text(_KEY)
+    second = _two(fake, monkeypatch, ours)
+    try:
+        assert client.usable_workers() == 1
+        assert fake.worker.key is None
+        with pytest.raises(client.BuildWorkerUnavailable, match="WORKER_BUILD_PUBLIC_KEY"):
+            client._give_key(client.statuses()[0], alone=False)
+        fake.worker.key = ours
+        assert client.usable_workers() == 2
+    finally:
+        second.shutdown()
+        second.server_close()
+
+
+def test_a_key_from_the_settings_is_never_replaced(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WORKER_BUILD_PUBLIC_KEY", f" {protocol.public_key_text(_KEY)}\n")
+    worker = server.Worker(60, server._given_key())
+    assert not worker.take_key(protocol.public_key_text(_OTHER))
+    assert worker.authentic(_headers(worker)) and not worker.authentic(_headers(worker, key=_OTHER))
+    monkeypatch.setenv("WORKER_BUILD_PUBLIC_KEY", "")
+    assert server._given_key() is None
+    monkeypatch.setenv("WORKER_BUILD_PUBLIC_KEY", "a-secret-pasted-by-mistake")
+    with pytest.raises(server.Unsafe) as caught:
+        server._given_key()
+    assert "pasted" not in str(caught.value)
+
+
+def test_the_printed_key_is_the_one_requests_are_signed_with(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secret = "a-secret-only-the-scan-worker-has"
+    monkeypatch.setattr("core.config.secret_key", lambda: secret)
+    runpy.run_module("integrations.build_worker.public_key", run_name="__main__")
+    printed = capsys.readouterr().out
+    assert printed == protocol.public_key_text(_KEY) + "\n" and secret not in printed
+
+
+def test_the_wait_is_not_begun_again_for_a_second_try(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[float] = []
+
+    def offer(*_a: Any, wait_seconds: float, **_k: Any) -> Any:
+        given.append(wait_seconds)
+        time.sleep(0.05)
+        return SimpleNamespace(close=lambda: None), None
+
+    def lost(*_a: Any, **_k: Any) -> None:
+        raise client.BuildWorkerUnavailable("ended")
+
+    monkeypatch.setattr(client, "_offer", offer)
+    monkeypatch.setattr(client, "_receive", lost)
+    (tmp_path / "source").mkdir()
+    with pytest.raises(client.BuildWorkerUnavailable):
+        client._run(
+            {}, tmp_path / "source", names=frozenset(), folder=tmp_path, wait_seconds=10
+        )
+    assert given[0] == 10 and 0 < given[1] <= 9.95
+
+
+def _held(port: int, count: int, address: str = "127.0.0.1") -> list[socket.socket]:
+    return [socket.create_connection((address, port), timeout=5) for _ in range(count)]
+
+
+def _answers(port: int, source: str) -> bool:
+    connection = http.client.HTTPConnection(
+        "127.0.0.1", port, timeout=5, source_address=(source, 0)
+    )
+    try:
+        connection.request("GET", protocol.STATUS_PATH)
+        return connection.getresponse().status == 200
+    except OSError:
+        return False
+    finally:
+        connection.close()
+
+
+def test_one_address_leaves_connections_for_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server, "_peer", lambda address: address[0])
+    monkeypatch.setattr(server, "_MAX_FROM_ONE", 3)
+    started = server.Server(0, server.Worker(job_seconds=60))
+    threading.Thread(target=started.serve_forever, daemon=True).start()
+    held: list[socket.socket] = []
+    try:
+        held = _held(started.server_port, 3)
+        assert not _answers(started.server_port, "127.0.0.1")
+        assert _answers(started.server_port, "127.0.0.2")
+        for one in held:
+            one.close()
+        end = time.monotonic() + 5
+        while started._open and time.monotonic() < end:
+            time.sleep(0.01)
+        assert _answers(started.server_port, "127.0.0.1")
+    finally:
+        for one in held:
+            one.close()
+        started.shutdown()
+        started.server_close()
+
+
+@pytest.mark.parametrize(
+    ("address", "peer"),
+    [
+        (("127.0.0.1", 5), server._HERE),
+        (("127.9.8.7", 5), server._HERE),
+        (("::ffff:127.0.0.2", 5, 0, 0), server._HERE),
+        (("::1", 5, 0, 0), server._HERE),
+        (("192.0.2.7", 5), "192.0.2.7"),
+        (("::ffff:192.0.2.7", 5, 0, 0), "192.0.2.7"),
+        (("2001:db8::7", 5, 0, 0), "2001:db8::7"),
+    ],
+)
+def test_every_address_of_the_container_counts_as_one(address: Any, peer: str) -> None:
+    assert server._peer(address) == peer
+    assert server._MAX_FROM_HERE < server._MAX_FROM_ONE < server._MAX_CONNECTIONS
+
+
+@pytest.mark.parametrize("reason", [["failed"], {"failed": 1}, 1, None])
+def test_an_outcome_that_is_not_a_text_is_not_passed_on(reason: Any) -> None:
+    line = json.dumps({"event": "outcome", "reason": reason}).encode()
+    assert server._event_frame(line) is None
+
+
+def test_a_thread_that_ends_while_it_is_read_is_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = server._settings()
+    listed = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda path: [*listed(path), "4194305"])
+    assert server._settings() == before
 
 
 def test_go_verdicts_are_read_and_the_whole_source_is_sent(fake: _Fake, tmp_path: Path) -> None:

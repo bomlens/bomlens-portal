@@ -62,6 +62,10 @@ class BuildWorkerUnavailable(BuildWorkerError):
     """worker-build is not there, does not answer, or refused the request."""
 
 
+class BuildWorkerTimeout(BuildWorkerError):
+    """The analysis ran past its time limit in worker-build."""
+
+
 class BuildWorkerBusy(BuildWorkerError):
     """Every worker-build stayed busy for as long as the caller would wait."""
 
@@ -102,12 +106,12 @@ def _addresses() -> list[tuple[str, int]]:
     url = worker_build_url()
     if not url:
         raise BuildWorkerUnavailable(
-            "WORKER_BUILD_URL is not set, so there is no worker-build to run the build tools. "
+            "This worker has no address of a worker-build service to run the build tools. "
             "Use the compose files (or Helm chart) and the image version of one release"
         )
     parts = urlsplit(url)
     if parts.scheme != "http" or not parts.hostname:
-        raise BuildWorkerUnavailable("WORKER_BUILD_URL must be http://<host>:<port>")
+        raise BuildWorkerUnavailable("the address of worker-build must be http://<host>:<port>")
     port = parts.port or protocol.PORT
     try:
         found = socket.getaddrinfo(parts.hostname, port, type=socket.SOCK_STREAM)
@@ -151,11 +155,18 @@ def statuses() -> list[Status]:
     return [status for status in found if status is not None]
 
 
-def _give_key(status: Status) -> None:
-    """Give a worker that has none the public half of the signing key."""
+def _give_key(status: Status, *, alone: bool) -> None:
+    """Give a worker that has none the public half of the signing key. Only when
+    it is ``alone``: with others beside it, a build in one of them could give it
+    a key first, so several have to be started with the key."""
     text = protocol.public_key_text(protocol.signing_key(secret_key()))
     if status.key == protocol.fingerprint(text):
         return
+    if status.key is None and not alone:
+        raise BuildWorkerUnavailable(
+            "more than one worker-build runs, and one of them was started without "
+            "WORKER_BUILD_PUBLIC_KEY: set it, or run a single worker-build"
+        )
     if status.key is None:
         connection = http.client.HTTPConnection(
             status.address, status.port, timeout=_CONNECT_SECONDS
@@ -171,16 +182,23 @@ def _give_key(status: Status) -> None:
         finally:
             connection.close()
     raise BuildWorkerUnavailable(
-        "worker-build has the request key of another SECRET_KEY: restart worker-build"
+        "worker-build has the request key of another SECRET_KEY: restart worker-build, "
+        "with the WORKER_BUILD_PUBLIC_KEY of this SECRET_KEY if you set that one"
     )
+
+
+def _alone(found: list[Status]) -> bool:
+    """One container can answer at an IPv4 and an IPv6 address."""
+    return len({status.instance for status in found}) == 1
 
 
 def usable_workers() -> int:
     """How many worker-build containers answer and take this worker's requests."""
     usable = 0
-    for status in statuses():
+    found = statuses()
+    for status in found:
         with contextlib.suppress(BuildWorkerUnavailable):
-            _give_key(status)
+            _give_key(status, alone=_alone(found))
             usable += 1
     return usable
 
@@ -252,14 +270,14 @@ def _offer(
     while True:
         found = statuses()
         problem = None if found else BuildWorkerUnavailable(
-            f"worker-build does not answer at {worker_build_url()}. Source scans of the "
+            "the worker-build service does not answer. Source scans of the "
             "in-process engine need it: start the worker-build service"
         )
         for status in found:
             if status.busy:
                 continue
             try:
-                _give_key(status)
+                _give_key(status, alone=_alone(found))
                 taken = _send(status, job, body, sha256, size)
             except BuildWorkerUnavailable as exc:
                 # It may have ended between the two calls; it starts again.
@@ -274,8 +292,9 @@ def _offer(
             raise problem
         if found and now - begun >= wait_seconds:
             raise BuildWorkerBusy(
-                f"worker-build was busy with other builds for {int(now - begun)} s. Run more of "
-                "them (--scale worker-build=N) or fewer scans at a time (CELERY_CONCURRENCY)"
+                f"worker-build was busy with other builds for {int(now - begun)} s. Run more "
+                "worker-build containers (Docker Compose installation guide, Tuning) or fewer "
+                "scans at a time (CELERY_CONCURRENCY)"
             )
         if cancelled():
             raise BuildWorkerError("the scan was cancelled")
@@ -329,10 +348,10 @@ def _receive(
                     on_stage(expected)
             elif kind == protocol.FRAME_OUTCOME:
                 reason = protocol.object_of(payload).get("reason")
-                if reason not in protocol.OUTCOME_REASONS:
+                if not isinstance(reason, str) or reason not in protocol.OUTCOME_REASONS:
                     raise protocol.ProtocolError("an unexpected outcome")
                 if on_outcome is not None:
-                    on_outcome(str(reason))
+                    on_outcome(reason)
             elif kind == protocol.FRAME_VERDICTS:
                 into.verdicts = protocol.object_of(payload)
             elif kind == protocol.FRAME_ERROR:
@@ -391,15 +410,19 @@ def _run(
     except (archive.ArchiveRefused, OSError) as exc:
         raise BuildWorkerError(f"the source could not be sent to worker-build: {exc}") from exc
     described = protocol.encode_job(job)
+    waited = 0.0
     for attempt in range(1, _ATTEMPTS + 1):
+        begun = time.monotonic()
         connection, answer = _offer(
             described,
             body,
             sha256,
             size,
-            wait_seconds=wait_seconds,
+            # A second try gets what the first left of the wait, not a new one.
+            wait_seconds=max(0.0, wait_seconds - waited),
             cancelled=cancelled or (lambda: False),
         )
+        waited += time.monotonic() - begun
         into = _Answer(folder=folder / f"answer-{attempt}", names=names)
         into.folder.mkdir()
         try:
@@ -426,7 +449,24 @@ def _relative_root(request: SbomGenRequest) -> str:
     return "" if relative == "." else relative
 
 
+def _refuse_an_oversized_sbom(path: Path) -> None:
+    """Before it is parsed: a small file can hold enough empty values to fill
+    this worker's memory. Every value but the first follows one of these marks;
+    the ones inside a text count as well."""
+    if path.stat().st_size > protocol.MAX_SBOM_BYTES:
+        raise cdxgen.CdxgenFailed(
+            f"cdxgen wrote an SBOM of more than {protocol.MAX_SBOM_BYTES} bytes"
+        )
+    marks = 0
+    with path.open("rb") as source:
+        while part := source.read(1024 * 1024):
+            marks += sum(part.count(mark) for mark in (b"{", b"[", b",", b":"))
+            if marks > protocol.MAX_SBOM_MARKS:
+                raise cdxgen.CdxgenFailed("cdxgen wrote an SBOM with too many values to read")
+
+
 def load_sbom(path: Path) -> dict[str, Any]:
+    _refuse_an_oversized_sbom(path)
     try:
         with path.open("r", encoding="utf-8") as source:
             sbom = json.load(source)
@@ -526,6 +566,8 @@ def analyse_go_module(
                 folder=Path(name),
                 wait_seconds=wait_seconds,
             )
+        except cdxgen.CdxgenTimeout as exc:
+            raise BuildWorkerTimeout(str(exc)) from exc
         except cdxgen.CdxgenError as exc:
             raise BuildWorkerError(str(exc)) from exc
     value = answer.verdicts or {}
@@ -546,6 +588,7 @@ __all__ = [
     "BuildWorkerBusy",
     "BuildWorkerError",
     "BuildWorkerExecutor",
+    "BuildWorkerTimeout",
     "BuildWorkerUnavailable",
     "analyse_go_module",
     "statuses",

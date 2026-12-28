@@ -4,14 +4,20 @@
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import os
 import signal
+import struct
 import subprocess
+import sys
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 
 from integrations._subprocess_env import scrubbed_env_for_git
 from integrations.build_worker import client, server
@@ -169,6 +175,36 @@ def test_reachability_that_never_got_its_turn_is_shown_as_not_done(
     assert seen["outcomes"] == [("reachability", "timeout")]
 
 
+@pytest.mark.parametrize("error", [SoftTimeLimitExceeded(), client.BuildWorkerTimeout("late")])
+def test_reachability_that_ran_out_of_time_is_shown_as_not_done(
+    error: Exception, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    if isinstance(error, SoftTimeLimitExceeded):
+        assert _reach(monkeypatch, error, retries=0)["outcomes"] == [("reachability", "timeout")]
+        return
+    outcomes: list[tuple[str, str]] = []
+
+    def late(**_k: Any) -> None:
+        raise error
+
+    session = SimpleNamespace(
+        get=lambda _model, _id: SimpleNamespace(kind="source", project_id="p", id="p")
+    )
+    tarball = tmp_path / "source.tar.gz"
+    tarball.touch()
+    for name, value in {
+        "sync_session_scope": lambda: contextlib.nullcontext(session),
+        "scan_source_tarball_path": lambda *_a: tarball,
+        "_safe_extract_tarball": lambda **_k: True,
+        "_find_go_module_dir": lambda folder: folder,
+        "analyse_go_module": late,
+        "record_stage_outcome": lambda _scan, *outcome: outcomes.append(outcome),
+    }.items():
+        monkeypatch.setattr(scan_reachability, name, value)
+    scan_reachability._run(scan_uuid=uuid.uuid4(), workspace=tmp_path)
+    assert outcomes == [("reachability", "timeout")]
+
+
 # --- git on the scan worker ---------------------------------------------------
 
 
@@ -195,13 +231,44 @@ def test_git_gets_none_of_the_portals_settings(monkeypatch: pytest.MonkeyPatch) 
 def test_only_a_signal_from_outside_the_container_ends_the_server(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    senders = iter([4242, 1, 0, 7])
-    monkeypatch.setattr(
-        signal, "sigwaitinfo", lambda _signals: SimpleNamespace(si_pid=next(senders))
-    )
+    senders = iter([(4242, 0), (1, 0), (0, -1), (0, 0), (7, 0)])
+
+    def wait(_signals: Any) -> SimpleNamespace:
+        sender, code = next(senders)
+        return SimpleNamespace(si_pid=sender, si_code=code)
+
+    monkeypatch.setattr(signal, "sigwaitinfo", wait)
     server.wait_for_the_end()
     # The one from outside (0) ended the wait: only the last is left unread.
-    assert list(senders) == [7]
+    assert list(senders) == [(7, 0)]
+
+
+def test_a_queued_signal_that_names_no_sender_does_not_end_the_server() -> None:
+    """A real one: the kernel passes on what the sender wrote."""
+    number = {"x86_64": 129, "aarch64": 138}.get(os.uname().machine)
+    if number is None:
+        pytest.skip("the system call's number is not known here")
+    waiting = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import signal; from integrations.build_worker import server\n"
+            "signal.pthread_sigmask(signal.SIG_BLOCK, server._END_SIGNALS)\n"
+            "print('ready', flush=True); server.wait_for_the_end()",
+        ],
+        cwd=Path(server.__file__).parents[2],
+        stdout=subprocess.PIPE,
+    )
+    try:
+        assert waiting.stdout is not None and waiting.stdout.readline() == b"ready\n"
+        written = struct.pack("iiiiii104x", signal.SIGTERM, 0, -1, 0, 0, 0)
+        info = ctypes.create_string_buffer(written, 128)
+        assert ctypes.CDLL(None).syscall(number, waiting.pid, int(signal.SIGTERM), info) == 0
+        with pytest.raises(subprocess.TimeoutExpired):
+            waiting.wait(1)
+    finally:
+        waiting.kill()
+        waiting.wait()
 
 
 def test_without_an_address_the_message_names_the_version_mix(

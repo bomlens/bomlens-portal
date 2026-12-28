@@ -23,6 +23,11 @@ LEFT_OUT: Final = frozenset({".git", ".hg", ".svn", ".bzr"})
 MAX_SOURCE_BYTES: Final = 20 * 1024 * 1024 * 1024
 MAX_SOURCE_ENTRIES: Final = 2_000_000
 
+#: Zip archives, which many build tools write, hold times from 1980 to 2107.
+#: A day later than the first of them, for a time zone behind UTC.
+_FIRST_TIME: Final = 315_619_200  # 1980-01-02
+_LAST_TIME: Final = 4_102_444_800  # 2100-01-01
+
 
 class ArchiveRefused(Exception):
     """The archive is outside the limits, or holds an entry it must not."""
@@ -61,6 +66,11 @@ def _link_stays_inside(root: Path, path: Path) -> bool:
     return resolved == inside or resolved.startswith(inside + os.sep)
 
 
+def _time(changed: float) -> int:
+    """A file's own time, in whole seconds, that every build tool can store."""
+    return max(_FIRST_TIME, min(int(changed), _LAST_TIME))
+
+
 def pack_source(root: Path, target: Path) -> tuple[str, int]:
     """Write ``root`` to ``target``; return its SHA-256 and size."""
     entries = 0
@@ -70,8 +80,10 @@ def pack_source(root: Path, target: Path) -> tuple[str, int]:
             for path in _walk(root):
                 name = path.relative_to(root).as_posix()
                 info = tarfile.TarInfo(name)
-                mode = path.lstat().st_mode
+                found = path.lstat()
+                mode = found.st_mode
                 info.mode = stat.S_IMODE(mode) & 0o755
+                info.mtime = _time(found.st_mtime)
                 if stat.S_ISLNK(mode):
                     if not _link_stays_inside(root, path):
                         continue
