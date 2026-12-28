@@ -31285,6 +31285,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The report took longer than its time limit."
           }
         },
@@ -34042,6 +34049,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such request, or it is not the caller's to see."
           },
           "422": {
@@ -34103,12 +34117,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only the requester cancels (``reason``: ``not_requester``)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such request, or it is not the caller's to see."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The request is closed or past its expiry."
           },
           "422": {
@@ -34122,6 +34157,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A decision holds the request; retry after Retry-After."
           }
         },
@@ -34183,12 +34225,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The caller does not administer the request's group (``reason``: ``not_group_admin``) or asked for the change (``self_decision``). A super admin's own request is refused too."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such request, or it is not the caller's to see."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The request is closed (``already_closed``), past its expiry (``expired``), its requester is gone (``requester_gone``), the policy changed after it was made (``revision_conflict``), or its kind cannot be applied yet (``apply_unavailable``). The request stays pending in the last three cases of an approval."
           },
           "422": {
@@ -34202,6 +34265,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another decision holds the request; retry after Retry-After."
           }
         },
@@ -34263,6 +34333,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or it is not the caller's to see."
           },
           "422": {
@@ -34368,12 +34445,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The caller does not administer the group (``not_group_admin``)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
           },
           "422": {
@@ -34387,6 +34485,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another policy change holds the organization; retry after Retry-After."
           }
         },
@@ -34473,12 +34578,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "The caller does not administer the group (``not_group_admin``)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
           },
           "422": {
@@ -34492,6 +34618,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another policy change holds the organization; retry after Retry-After."
           }
         },
@@ -34553,6 +34686,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or it is not the caller's to see."
           },
           "422": {
@@ -34658,12 +34798,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only a super admin writes here (``not_super_admin``)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
           },
           "422": {
@@ -34677,6 +34838,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another policy change holds the organization; retry after Retry-After."
           }
         },
@@ -34763,12 +34931,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only a super admin writes here (``not_super_admin``)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
           },
           "422": {
@@ -34782,6 +34971,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another policy change holds the organization; retry after Retry-After."
           }
         },
@@ -34853,12 +35049,33 @@
             "description": "Not authenticated"
           },
           "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Only a super admin writes here (``not_super_admin``)."
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or hidden from the caller; or, for a delete, no row for this gate (``reason``: ``not_set``)."
           },
           "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "A change request on this row is already open (``already_open``), or the write needs one and change requests are switched off (``change_requests_disabled``)."
           },
           "422": {
@@ -34872,6 +35089,13 @@
             "description": "Validation error"
           },
           "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Another policy change holds the organization; retry after Retry-After."
           }
         },
@@ -34933,6 +35157,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "No such scope, or it is not the caller's to see."
           },
           "422": {

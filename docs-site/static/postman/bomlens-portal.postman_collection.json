@@ -13180,6 +13180,12 @@
                   ],
                   "variable": []
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "GET",
                 "body": {}
               },
@@ -13188,12 +13194,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             }
           ],
           "event": [],
@@ -21578,6 +21584,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "GET",
                 "body": {}
               },
@@ -21586,12 +21598,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "c98d1527-b674-540a-abca-b85632edabae",
@@ -21806,6 +21818,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "POST",
                 "body": {}
               },
@@ -21814,12 +21832,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "4d408363-73fa-5dd0-826d-4d5a997859ab",
@@ -21846,6 +21864,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "POST",
                 "body": {}
               },
@@ -21854,12 +21878,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "fffda2a8-002c-5355-b050-9b4029641583",
@@ -21886,6 +21910,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "POST",
                 "body": {}
               },
@@ -21894,12 +21924,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "688297d4-6ee2-5bdb-8f9e-e474b962fef4",
@@ -21972,6 +22002,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "POST",
                 "body": {}
               },
@@ -21980,12 +22016,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             }
           ],
           "event": [],
@@ -22184,6 +22220,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "POST",
                 "body": {
                   "mode": "raw",
@@ -22200,12 +22242,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "d5f87aa2-4275-558a-bd72-64100d1d5c0a",
@@ -22232,6 +22274,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "POST",
                 "body": {
                   "mode": "raw",
@@ -22248,12 +22296,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "7e7e93f3-8906-5d96-b7c4-e7f14856c1d0",
@@ -22280,6 +22328,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "POST",
                 "body": {
                   "mode": "raw",
@@ -22296,12 +22350,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "2efdb764-8786-54cf-a459-0dcd8031ba35",
@@ -22382,6 +22436,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "POST",
                 "body": {
                   "mode": "raw",
@@ -22398,12 +22458,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             }
           ],
           "event": [],
@@ -22630,6 +22690,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "GET",
                 "body": {}
               },
@@ -22638,12 +22704,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "6ac7fb94-b5f4-5341-97ea-ad95ba0a5850",
@@ -22987,6 +23053,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "DELETE",
                 "body": {
                   "mode": "raw",
@@ -23003,12 +23075,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "74a2fbe5-5a01-592d-829a-0426b9d7a681",
@@ -23044,6 +23116,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "DELETE",
                 "body": {
                   "mode": "raw",
@@ -23060,12 +23138,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "014bab20-f544-5219-b4e5-8e73e6b3b4cb",
@@ -23101,6 +23179,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "DELETE",
                 "body": {
                   "mode": "raw",
@@ -23117,12 +23201,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "a081f6b0-d18f-54c3-8eea-227e9c387317",
@@ -23221,6 +23305,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "DELETE",
                 "body": {
                   "mode": "raw",
@@ -23237,12 +23327,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             }
           ],
           "event": [],
@@ -23540,6 +23630,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "PUT",
                 "body": {
                   "mode": "raw",
@@ -23556,12 +23652,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "9e6d6b75-5711-5cf5-8b1d-e226c98100f4",
@@ -23597,6 +23693,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "PUT",
                 "body": {
                   "mode": "raw",
@@ -23613,12 +23715,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "a3d2cdce-e602-5db6-8861-e980803adf0b",
@@ -23654,6 +23756,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "PUT",
                 "body": {
                   "mode": "raw",
@@ -23670,12 +23778,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "3911db2e-c183-5cfb-a0a0-8c09630cba70",
@@ -23774,6 +23882,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "PUT",
                 "body": {
                   "mode": "raw",
@@ -23790,12 +23904,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             }
           ],
           "event": [],
@@ -24011,6 +24125,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "GET",
                 "body": {}
               },
@@ -24019,12 +24139,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "7ec821c4-bd58-56e7-99fd-fe1a7bf30fef",
@@ -24368,6 +24488,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "DELETE",
                 "body": {
                   "mode": "raw",
@@ -24384,12 +24510,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "57003945-b486-5ec3-aa10-9a3250e5347c",
@@ -24425,6 +24551,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "DELETE",
                 "body": {
                   "mode": "raw",
@@ -24441,12 +24573,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "0bd039c1-e3b4-56b3-8c40-f767e5b9ecae",
@@ -24482,6 +24614,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "DELETE",
                 "body": {
                   "mode": "raw",
@@ -24498,12 +24636,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "0225c8a9-b5a1-5f08-b2de-71d947a3e485",
@@ -24602,6 +24740,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "DELETE",
                 "body": {
                   "mode": "raw",
@@ -24618,12 +24762,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             }
           ],
           "event": [],
@@ -24921,6 +25065,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "PUT",
                 "body": {
                   "mode": "raw",
@@ -24937,12 +25087,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "e913f4be-b237-585c-842d-d67b28f9db62",
@@ -24978,6 +25128,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "PUT",
                 "body": {
                   "mode": "raw",
@@ -24994,12 +25150,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "b6bc33b4-2434-5320-b75a-76490c99e853",
@@ -25035,6 +25191,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "PUT",
                 "body": {
                   "mode": "raw",
@@ -25051,12 +25213,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "5eaff440-f326-5424-8891-4e846a43f08d",
@@ -25155,6 +25317,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "PUT",
                 "body": {
                   "mode": "raw",
@@ -25171,12 +25339,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             }
           ],
           "event": [],
@@ -25434,6 +25602,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "PUT",
                 "body": {
                   "mode": "raw",
@@ -25450,12 +25624,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "c16e3804-2088-5b74-9d5f-b54701973ac3",
@@ -25483,6 +25657,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "PUT",
                 "body": {
                   "mode": "raw",
@@ -25499,12 +25679,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "c5c74d57-6af6-52c6-b5ec-e9ccd70be220",
@@ -25532,6 +25712,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "PUT",
                 "body": {
                   "mode": "raw",
@@ -25548,12 +25734,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "b80a299d-511c-507a-be4c-648142141ee8",
@@ -25636,6 +25822,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "PUT",
                 "body": {
                   "mode": "raw",
@@ -25652,12 +25844,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             }
           ],
           "event": [],
@@ -25873,6 +26065,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "GET",
                 "body": {}
               },
@@ -25881,12 +26079,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "215ac75c-1963-5062-856d-ae98f1e88b11",
