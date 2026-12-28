@@ -283,9 +283,14 @@ critical findings an exception released:
 | PR comment | the **Gate** line | a line of its own |
 
 The dashboard's list of blocked builds and the project list filtered by
-`gate=blocked` leave the same critical findings out, so a project whose only
-blocker was released is no longer listed. With the setting off, the fields for
-the released number are absent and every place counts excepted findings.
+`gate=blocked` hold the projects whose gate result, asked without a scan or a
+branch, is `fail`. They read the same scan, gate policy, license policy and
+settings, so a project whose only blocker was released is no longer listed.
+`GET /v1/dashboard/action-queue` gives the same counts and `reason` for each
+listed project, and `blocked_by` names what fails it. `gate_released_count` is
+the number of projects that pass because of an exception. With the setting off,
+the fields for the released number are absent and every place counts excepted
+findings.
 
 The verdicts in this table are never stored (a verdict recorded for a commit
 with [`POST gate-verdicts`](gate-verdicts-api.md) is). The verdict of an older

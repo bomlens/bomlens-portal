@@ -244,11 +244,9 @@ SITE_READ_MODES: dict[str, frozenset[str]] = {
     "services/vex_export.py": frozenset({VERDICT_READ_SCAN_PINNED}),
     # The self-scan run record keeps the counts of that scan.
     "services/security_check_self_scan.py": frozenset({VERDICT_READ_SCAN_PINNED}),
-    # The action queue's gate-blocked bucket lists the builds the gate blocks,
-    # so it reads as the gate does; its KEV deadline bucket is work owed now.
-    "services/action_queue_service.py": frozenset(
-        {VERDICT_READ_SCAN_PINNED, VERDICT_READ_CURRENT}
-    ),
+    # The action queue's KEV deadline bucket is work owed now. Which builds are
+    # blocked it asks the gate.
+    "services/action_queue_service.py": frozenset({VERDICT_READ_CURRENT}),
     # Questions about the project now.
     "services/inventory_service.py": frozenset({VERDICT_READ_CURRENT}),
     "services/iso18974_evidence_service.py": frozenset({VERDICT_READ_CURRENT}),

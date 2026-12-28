@@ -96,9 +96,8 @@ async def get_action_queue_endpoint(
 
     Same scoping contract as ``/summary``: the caller's identity is the scope,
     enforced in the service through the shared accessible-projects helper. The
-    gate bucket aggregates the gate's inputs rather than calling
-    ``evaluate_gate`` per project — see ``services.action_queue_service`` for
-    why, and for the parity test that keeps the two in agreement.
+    gate bucket is the build gate's own verdict on each project's current
+    scan, the one ``GET /v1/projects/{id}/gate-result`` answers.
 
     Each bucket returns its exact count (``gate_blocked_count``,
     ``stale_project_count``, ``kev_sla.project_count``) beside a preview, and

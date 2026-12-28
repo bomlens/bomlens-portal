@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Who may call ``evaluate_gate`` directly (unit Q1-13c).
+"""Who may call ``evaluate_gate`` or ``evaluate_gates`` directly (unit Q1-13c).
 
-It counts what an approved exception released. A surface that stated its
+They count what an approved exception released. A surface that stated its
 answer would say ``fail`` where the gate result says ``pass`` once
 ``GATE_FIELD_REFLECTS_EXCEPTIONS`` is on, so surfaces read
 ``services.stated_gate`` instead.
@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[2]
-NAME = "evaluate_gate"
+NAMES = ("evaluate_gate", "evaluate_gates")
 
 #: Module -> why it refers to the base verdict. Held both ways.
 ALLOWED: dict[str, str] = {
@@ -48,10 +48,10 @@ def _modules_where(root: Path, matches: Callable[[ast.AST], bool]) -> set[str]:
 def modules_that_refer_to_it(root: Path = BACKEND) -> set[str]:
     return _modules_where(
         root,
-        lambda node: (isinstance(node, ast.Name) and node.id == NAME)
-        or (isinstance(node, ast.Attribute) and node.attr == NAME)
-        or (isinstance(node, ast.alias) and node.name.rsplit(".", 1)[-1] == NAME)
-        or (isinstance(node, ast.AsyncFunctionDef) and node.name == NAME),
+        lambda node: (isinstance(node, ast.Name) and node.id in NAMES)
+        or (isinstance(node, ast.Attribute) and node.attr in NAMES)
+        or (isinstance(node, ast.alias) and node.name.rsplit(".", 1)[-1] in NAMES)
+        or (isinstance(node, ast.AsyncFunctionDef) and node.name in NAMES),
     )
 
 
@@ -79,6 +79,7 @@ def test_the_finder_sees_each_form_and_not_a_docstring(tmp_path: Path) -> None:
     samples = {
         "services/call.py": "from services.policy_gate import evaluate_gate as judge\n",
         "services/attr.py": "import services.policy_gate as g\n\nx = g.evaluate_gate\n",
+        "services/many.py": "from services.policy_gate import evaluate_gates\n",
         "services/doc.py": '"""Mentions evaluate_gate."""\n# evaluate_gate\n',
         "services/check.py": "def f(c):\n    return c.gate_result.gate\n",
         "services/local.py": "gate_result = None\n# c.gate_result\n",
@@ -88,5 +89,9 @@ def test_the_finder_sees_each_form_and_not_a_docstring(tmp_path: Path) -> None:
         target = tmp_path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
-    assert modules_that_refer_to_it(tmp_path) == {"services/call.py", "services/attr.py"}
+    assert modules_that_refer_to_it(tmp_path) == {
+        "services/call.py",
+        "services/attr.py",
+        "services/many.py",
+    }
     assert modules_that_read_gate_result(tmp_path) == {"services/check.py"}

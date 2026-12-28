@@ -142,6 +142,7 @@ from services.policy_gate import (
     gate_open_condition,
     gate_verdict_view,
     incomplete_scan_blocks,
+    judged_scans,
     left_out_component_version_ids,
 )
 from services.priority_debt import current_tier
@@ -625,7 +626,7 @@ async def _sca_exception_ids(
     return tuple(sorted((r for r in rows if r is not None), key=str))
 
 
-def _sca_open_rows(stmt: Any, scan_id: Any, identity: Any, relax: bool) -> Any:
+def _sca_open_rows(stmt: Any, scan_id: Any, identity: Any, relax: Any) -> Any:
     """The rows the check counts: :func:`_sca_gate_rows` without the
     scope-excluded components."""
     finding = VulnerabilityFinding
@@ -634,8 +635,9 @@ def _sca_open_rows(stmt: Any, scan_id: Any, identity: Any, relax: bool) -> Any:
     )
 
 
-def _sca_gate_rows(stmt: Any, scan_id: Any, identity: Any, relax: bool) -> Any:
-    """The scan's open rows by the gate's verdict, joined to their identity."""
+def _sca_gate_rows(stmt: Any, scan_id: Any, identity: Any, relax: Any) -> Any:
+    """The scan's open rows by the gate's verdict, joined to their identity.
+    ``scan_id`` and ``relax`` are values, or columns of a table of scans."""
     verdict = gate_verdict_view()
     finding = VulnerabilityFinding
     stmt = (
@@ -646,10 +648,11 @@ def _sca_gate_rows(stmt: Any, scan_id: Any, identity: Any, relax: bool) -> Any:
         .where(finding.scan_id == scan_id)
         .where(gate_open_condition(verdict))
     )
-    if relax:
+    if relax is not False:
         # evaluate_gate's reachable-only relaxation, on the same rows.
         severity = cast(VulnerabilityModel.severity, String)
-        stmt = stmt.where(~and_(severity == "critical", finding.reachable.is_(False)))
+        relaxed = and_(severity == "critical", finding.reachable.is_(False))
+        stmt = stmt.where(~relaxed if relax is True else ~and_(relax, relaxed))
     return stmt
 
 
@@ -792,7 +795,7 @@ async def _sca_check(
 def excepted_and_held(
     identity: Any,
     *,
-    epss_threshold: float | None,
+    epss_threshold: Any,
     kev: bool,
     path_patterns: bool,
     today: date | None,
@@ -801,7 +804,8 @@ def excepted_and_held(
     and the vulnerability joined: whether an exception in force
     covers it, and whether the EPSS or KEV rule fails the gate on it all the
     same. No exception releases those rules, so a finding is released when
-    the first holds and the second does not."""
+    the first holds and the second does not. ``epss_threshold`` is a value
+    (None for no rule) or a column holding each scan's own."""
     held: list[ColumnElement[bool]] = []
     if epss_threshold is not None:
         above = VulnerabilityModel.epss_score >= epss_threshold
@@ -823,30 +827,39 @@ class CurrentScan:
     statements: dict[tuple[Any, ...], Any] = field(default_factory=dict, compare=False, repr=False)
 
 
-def _reflection_stmt(result: GateResult, *, path_patterns: bool, today: date) -> Any:
-    """The open critical rows of the scan bound as ``scan_id``: all of them,
-    the released, the released and reachable, and the ones that have an
-    exception but stay blocked."""
+def _reflection_stmt(
+    scan_id: Any,
+    *leading: Any,
+    epss_threshold: Any,
+    kev: bool,
+    relax: Any,
+    path_patterns: bool,
+    today: date,
+) -> Any:
+    """The open critical rows of ``scan_id``: all of them, the released, the
+    released and reachable, and the ones that have an exception but stay
+    blocked. ``leading`` columns come first."""
     identity = aliased(SecurityFinding, name="sca_identity")
     severity = cast(VulnerabilityModel.severity, String)
     excepted, held = excepted_and_held(
         identity,
-        epss_threshold=result.epss_threshold,
-        kev=result.kev_gate_enabled,
+        epss_threshold=epss_threshold,
+        kev=kev,
         path_patterns=path_patterns,
         today=today,
     )
     released_row = and_(excepted, ~held)
     return _sca_open_rows(
         select(
+            *leading,
             func.count(),
             func.count().filter(released_row),
             func.count().filter(and_(released_row, VulnerabilityFinding.reachable.is_(True))),
             func.count().filter(and_(excepted, held)),
         ),
-        bindparam("scan_id", type_=VulnerabilityFinding.scan_id.type),
+        scan_id,
         identity,
-        result.reachable_relaxation_applied,
+        relax,
     ).where(severity == "critical")
 
 
@@ -907,9 +920,64 @@ async def reflect_exceptions(
     )
     stmt = current.statements.get(key)
     if stmt is None:
-        stmt = _reflection_stmt(result, path_patterns=path_patterns, today=day)
+        stmt = _reflection_stmt(
+            bindparam("scan_id", type_=VulnerabilityFinding.scan_id.type),
+            epss_threshold=result.epss_threshold,
+            kev=result.kev_gate_enabled,
+            relax=result.reachable_relaxation_applied,
+            path_patterns=path_patterns,
+            today=day,
+        )
         current.statements[key] = stmt
     row = (await session.execute(stmt, {"scan_id": result.scan_id})).one()
+    return _reflected(project_id, result, row)
+
+
+async def reflect_exceptions_on_current_scans(
+    session: AsyncSession, results: Mapping[uuid.UUID, GateResult], *, today: date
+) -> dict[uuid.UUID, GateResult]:
+    """:func:`reflect_exceptions` for several projects, in one statement.
+
+    Every result has to be about its project's current scan, looked up by the
+    caller once: that is what lets a ``path_pattern`` exception release here.
+    Each scan is read with the EPSS threshold and the relaxation of its own
+    result, so what one project gets does not depend on the others."""
+    reflected = dict(results)
+    judged = {
+        result.scan_id: project_id
+        for project_id, result in results.items()
+        if result.scan_id is not None and result.critical_cve_count > 0
+    }
+    if not judged:
+        return reflected
+    scans = judged_scans(
+        {
+            scan_id: (results[p].epss_threshold, results[p].reachable_relaxation_applied)
+            for scan_id, p in judged.items()
+        }
+    )
+    stmt = _reflection_stmt(
+        scans.c.scan_id,
+        scans.c.scan_id,
+        epss_threshold=scans.c.epss_threshold,
+        # A setting of the deployment, the same in every result.
+        kev=any(result.kev_gate_enabled for result in results.values()),
+        relax=scans.c.relax,
+        path_patterns=True,
+        today=today,
+    ).group_by(scans.c.scan_id)
+    # A scan whose criticals are gone by now has no row, and a count of 0
+    # does not match either: its result stays as it is.
+    rows: dict[uuid.UUID, Sequence[Any]] = dict.fromkeys(judged, (0, 0, 0, 0))
+    for scan_id, *counts in await session.execute(stmt):
+        rows[scan_id] = tuple(counts)
+    for scan_id, project_id in judged.items():
+        reflected[project_id] = _reflected(project_id, results[project_id], rows[scan_id])
+    return reflected
+
+
+def _reflected(project_id: uuid.UUID, result: GateResult, row: Sequence[Any]) -> GateResult:
+    """``result`` with the counts of its :func:`_reflection_stmt` row applied."""
     counted, released, released_reachable, still_held = (int(v) for v in row)
     if counted != result.critical_cve_count:
         log.warning(

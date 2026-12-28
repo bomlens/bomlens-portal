@@ -298,6 +298,7 @@ SWITCHED_FIELDS: tuple[tuple[str, str, Any, tuple[str, ...]], ...] = (
     *(
         (model, field, gate_field_reflects_exceptions_enabled, ())
         for model, field in (
+            ("ActionQueue", "gate_released_count"),
             ("GateResultResponse", "released_by_exception"),
             ("GovernanceGate", "released_by_exception"),
             ("ReleaseSnapshot", "gate_released_by_exception"),

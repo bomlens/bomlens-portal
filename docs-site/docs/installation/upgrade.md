@@ -242,6 +242,31 @@ on, know that:
 
 With the setting off, the screens and answers stay as they were.
 
+## Upgrading to 0.32.0: the list of blocked builds follows the gate {#blocked-list-parity}
+
+The dashboard's **Builds blocked** row and the project list filtered by
+`gate=blocked` now hold the projects whose gate result is `fail`, whatever the
+settings. The numbers can change right after the upgrade, without a new scan:
+
+- **The scan is the gate's.** It is the latest succeeded scan of the default
+  branch, or of any branch when the default branch has none. A newer scan of a
+  feature branch no longer adds a project to the list or takes one off it. The
+  **KEV deadlines** row and the severity counts in the project list still read
+  the latest succeeded scan of any branch, so they can describe another scan.
+- **The gate policy counts.** An EPSS threshold, reachable-only blocking or
+  malicious package blocking set for an organization or a team applies to the
+  list too.
+- **Every switched-on condition counts:** `GATE_REACHABLE_CRITICAL_ONLY`,
+  `GATE_MALICIOUS_ENABLED`, `GATE_KEV_ENABLED`, `GATE_EOL_ENABLED`,
+  `GATE_INCOMPLETE_SCAN_ENABLED`, and blocking when there is no data to judge
+  with.
+
+In `GET /v1/dashboard/action-queue`, `gate_blocked_by` gives the number of
+projects per cause, and each `gate_blocked` item gains `kev_gate_count`,
+`eol_gate_count`, `blocked_by` and `reason`. With
+`GATE_FIELD_REFLECTS_EXCEPTIONS` on, the list leaves out projects whose only
+blocker an approved exception released, and `gate_released_count` says how many.
+
 ## Upgrading to 0.31.1 {#upgrade-0-31-1}
 
 0.31.1 has no database migration of its own. From 0.31.0, check the rows below that

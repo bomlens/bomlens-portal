@@ -395,9 +395,9 @@ async def list_projects_endpoint(
     gate: Literal["blocked"] | None = Query(
         default=None,
         description=(
-            "'blocked' keeps the projects whose latest succeeded scan the build "
-            "gate blocks under the owning team's policy: the projects the "
-            "dashboard action queue counts in `gate_blocked_count`."
+            "'blocked' keeps the projects the build gate blocks on their current "
+            "scan, as `gate-result` answers: the projects the dashboard action "
+            "queue counts in `gate_blocked_count`."
         ),
     ),
     kev_due: bool = Query(

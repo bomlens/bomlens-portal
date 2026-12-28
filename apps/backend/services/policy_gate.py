@@ -521,7 +521,7 @@ async def _verdict_counts_by_scan(
     grouped by scan; :func:`_verdict_counts` stays apart only so that the
     common call, one scan, keeps its plain lookup by scan id."""
     epss = any(threshold is not None for threshold in thresholds.values())
-    judged = _judged_scans({scan_id: (value, False) for scan_id, value in thresholds.items()})
+    judged = judged_scans({scan_id: (value, False) for scan_id, value in thresholds.items()})
     stmt = (
         _counted_rows(
             select(
@@ -550,7 +550,7 @@ def _ids(values: Collection[uuid.UUID]) -> Any:
     return literal(list(values), ARRAY(PG_UUID(as_uuid=True)))
 
 
-def _judged_scans(settings: Mapping[uuid.UUID, tuple[float | None, bool]]) -> Any:
+def judged_scans(settings: Mapping[uuid.UUID, tuple[float | None, bool]]) -> Any:
     """The scans of one call as a table: ``scan_id``, and what each is judged
     with, ``epss_threshold`` (NULL for none) and ``relax`` (whether the
     reachable-only relaxation applies to it)."""
@@ -1172,7 +1172,7 @@ async def _left_out_by_scan(
     """Per scan, the ``excluded`` components the exclusion actually took
     something away from: an open finding one of the verdict conditions reads
     (a critical one only with ``criticals``), or a forbidden license under the
-    same static or team policy. ``judged_with`` as :func:`_judged_scans`."""
+    same static or team policy. ``judged_with`` as :func:`judged_scans`."""
     left_out: dict[uuid.UUID, set[uuid.UUID]] = {scan_id: set() for scan_id in excluded}
     if not excluded:
         return left_out
@@ -1186,7 +1186,7 @@ async def _left_out_by_scan(
 
     vuln = VulnerabilityModel
     finding = VulnerabilityFinding
-    judged = _judged_scans({scan_id: judged_with[scan_id] for scan_id in excluded})
+    judged = judged_scans({scan_id: judged_with[scan_id] for scan_id in excluded})
     reasons: list[ColumnElement[bool]] = []
     if criticals:
         reasons.append(
@@ -1895,6 +1895,7 @@ __all__ = [
     "evaluate_gates",
     "gate_open_condition",
     "gate_verdict_view",
+    "judged_scans",
     "load_flagged_purls_batch",
     "load_scan_license_rows_batch",
 ]
