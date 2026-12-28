@@ -164,9 +164,15 @@ Raw lists rather than a shape of our own, for the reason `extraEnvFrom` is one:
 the source is the operator's (a Secret, a ConfigMap, a CSI driver), and a
 wrapper would support the sources we thought of.
 
-Both go to backend, beat and both workers, not to frontend or redis. A
-certificate is for the processes that make outbound calls, and the two that do
-not are left alone rather than given a mount they would not read.
+Both go to backend, beat, the workers and the three hook Jobs, not to frontend,
+redis or the bundled postgres. A certificate is for the processes that make
+outbound calls, the database connection among them, and the others are left
+alone rather than given a mount they would not read.
+
+The hook Jobs (check-config, sca-verdict-check, migrate) run before the
+release's ordinary resources exist, so whatever these settings name has to be
+there already: a Secret or ConfigMap the operator created beforehand, or one of
+the chart's own hooks.
 */}}
 {{- define "trustedoss.extraVolumes" -}}
 {{- with .Values.env.extraVolumes }}
