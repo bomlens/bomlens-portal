@@ -12902,6 +12902,300 @@
           }
         },
         {
+          "id": "8431f8ab-20ac-59c6-af19-6c04d7a8f1a1",
+          "name": "Scan usage (admin): monthly scans, stage durations, storage by project",
+          "request": {
+            "name": "Scan usage (admin): monthly scans, stage durations, storage by project",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "usage"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [
+                {
+                  "disabled": false,
+                  "key": "months",
+                  "value": "6"
+                }
+              ],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "267cc575-583f-5d5e-a45e-ea73fdde57c0",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "usage"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "months",
+                      "value": "6"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"generated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"months\": [\n    {\n      \"month\": \"string\",\n      \"in_progress\": false,\n      \"scans\": 5000,\n      \"by_kind\": {\n        \"source\": 5000,\n        \"container\": 5000,\n        \"sbom\": 5000,\n        \"unknown\": 5000\n      },\n      \"succeeded\": 5000,\n      \"failed\": 5000,\n      \"cancelled\": 5000,\n      \"unfinished\": 5000,\n      \"unverifiable\": 5000,\n      \"incomplete\": false,\n      \"wait\": {\n        \"samples\": 5000,\n        \"p50_seconds\": 5000,\n        \"p95_seconds\": 5000\n      },\n      \"run\": {\n        \"samples\": 5000,\n        \"p50_seconds\": 5000,\n        \"p95_seconds\": 5000\n      },\n      \"failure_rate\": 5000\n    },\n    {\n      \"month\": \"string\",\n      \"in_progress\": false,\n      \"scans\": 5000,\n      \"by_kind\": {\n        \"source\": 5000,\n        \"container\": 5000,\n        \"sbom\": 5000,\n        \"unknown\": 5000\n      },\n      \"succeeded\": 5000,\n      \"failed\": 5000,\n      \"cancelled\": 5000,\n      \"unfinished\": 5000,\n      \"unverifiable\": 5000,\n      \"incomplete\": false,\n      \"wait\": {\n        \"samples\": 5000,\n        \"p50_seconds\": 5000,\n        \"p95_seconds\": 5000\n      },\n      \"run\": {\n        \"samples\": 5000,\n        \"p50_seconds\": 5000,\n        \"p95_seconds\": 5000\n      },\n      \"failure_rate\": 5000\n    }\n  ],\n  \"undated_deleted_scans\": 5000,\n  \"stage_months\": 5000,\n  \"stages\": [\n    {\n      \"samples\": 5000,\n      \"stage\": \"string\",\n      \"p50_seconds\": 5000,\n      \"p95_seconds\": 5000\n    },\n    {\n      \"samples\": 5000,\n      \"stage\": \"string\",\n      \"p50_seconds\": 5000,\n      \"p95_seconds\": 5000\n    }\n  ],\n  \"projects\": [\n    {\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"name\": \"string\",\n      \"archived\": false,\n      \"artifact_bytes\": 5000,\n      \"artifacts\": 5000,\n      \"unsized_artifacts\": 5000,\n      \"scans\": 5000\n    },\n    {\n      \"project_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"name\": \"string\",\n      \"archived\": false,\n      \"artifact_bytes\": 5000,\n      \"artifacts\": 5000,\n      \"unsized_artifacts\": 5000,\n      \"scans\": 5000\n    }\n  ],\n  \"timezone\": \"UTC\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "a0356a43-f613-551f-95a6-3367a1e68bcf",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "usage"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "months",
+                      "value": "6"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "090ffecb-c491-5593-b82f-01634e97fbb0",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "usage"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "months",
+                      "value": "6"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "46cd98b0-627d-5b83-857e-e6d1108dd7cc",
+              "name": "Not found",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "usage"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "months",
+                      "value": "6"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "1003106e-5709-5891-a9e9-86f85cbe438e",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "usage"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "months",
+                      "value": "6"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "1ded8637-d7b0-5f71-ba6f-ae337a017f5c",
+              "name": "The report took longer than its time limit.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "usage"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "months",
+                      "value": "6"
+                    }
+                  ],
+                  "variable": []
+                },
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
           "id": "fbb9c995-a46f-5804-a4f2-2d8df088f833",
           "name": "List users (admin) — paginated, filterable",
           "request": {
