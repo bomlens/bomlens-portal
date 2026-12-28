@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from services.gate_sarif import SARIF_VERSION, build_sarif, severity_to_level
+from services.gate_sarif import SARIF_VERSION, SarifVerdict, build_sarif, severity_to_level
 
 
 def _finding(**overrides: object) -> dict[str, object]:
@@ -224,3 +224,16 @@ def test_every_emitted_level_is_one_the_schema_allows(severity: str) -> None:
 def test_version_is_the_one_the_schema_pins() -> None:
     doc = build_sarif(findings=[], project_name="d", tool_version="1")
     assert doc["version"] == "2.1.0"
+
+
+def test_the_run_says_the_verdict_only_when_it_is_given() -> None:
+    plain = build_sarif(findings=[_finding()], project_name="d", tool_version="1")
+    assert "properties" not in plain["runs"][0]
+    said = build_sarif(
+        findings=[_finding()],
+        project_name="d",
+        tool_version="1",
+        verdict=SarifVerdict(gate="fail", released_count=3),
+    )
+    assert said["runs"][0].pop("properties") == {"gate": "fail", "releasedByException": 3}
+    assert said == plain

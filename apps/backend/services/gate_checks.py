@@ -107,11 +107,11 @@ import uuid
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 import structlog
-from sqlalchemy import String, and_, case, cast, func, or_, select
+from sqlalchemy import String, and_, case, cast, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -789,8 +789,25 @@ async def _sca_check(
     )
 
 
+def _excepted_and_held(
+    identity: Any, result: GateResult, *, path_patterns: bool, today: date | None
+) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
+    """For an open row of ``result``'s scan: whether an exception in force
+    covers it, and whether the EPSS or KEV rule fails the gate on it all the
+    same. No exception releases those rules, so a finding is released when
+    the first holds and the second does not."""
+    held: list[ColumnElement[bool]] = []
+    if result.epss_threshold is not None:
+        above = VulnerabilityModel.epss_score >= result.epss_threshold
+        held.append(func.coalesce(above, False))
+    if result.kev_gate_enabled:
+        held.append(VulnerabilityModel.kev.is_(True))
+    excepted = gate_exception_in_force(identity, today=today, path_patterns=path_patterns)
+    return excepted, or_(false(), *held)
+
+
 async def reflect_exceptions(
-    session: AsyncSession, project_id: uuid.UUID, result: GateResult
+    session: AsyncSession, project_id: uuid.UUID, result: GateResult, *, today: date | None = None
 ) -> GateResult:
     """``result`` with its critical clause counted as the SCA check counts it
     (unit 4-24, D4-10, behind ``GATE_FIELD_REFLECTS_EXCEPTIONS``).
@@ -803,7 +820,14 @@ async def reflect_exceptions(
     project's current scan. ``gate`` then fails only when a critical is left
     or another blocker of :func:`sca_blockers` holds; no exception releases
     those. ``reason`` gets the new critical clause and says how many were
-    released. Nothing released, or no critical counted: ``result`` as it is.
+    released. No critical has an exception, or none was counted: ``result``
+    as it is.
+
+    An excepted critical the EPSS or KEV rule still fails the gate on is not
+    released (:func:`_excepted_and_held`): it stays in the counts, as it stays
+    in the PR comment and the SARIF document, and ``reason`` says so. The
+    verdict is ``fail`` either way. The SCA check, which counts severity
+    apart from those rules, leaves it out of its counts.
 
     One statement counts the open critical rows and the released ones among
     them. If the open ones are not the number ``evaluate_gate`` counted (the
@@ -815,25 +839,31 @@ async def reflect_exceptions(
     Which scan is current and the counts are two reads, so call it inside
     :func:`checks_snapshot`, together with the ``evaluate_gate`` call that
     made ``result``: a scan finishing in between could otherwise renew a
-    ``path_pattern`` exception for a finding of ``result``'s older scan."""
+    ``path_pattern`` exception for a finding of ``result``'s older scan.
+    ``today`` is the UTC date exceptions are judged on; give the same one to
+    :func:`released_finding_ids`."""
     if result.scan_id is None or result.critical_cve_count == 0:
         return result
     current = await latest_succeeded_scan_id(session, project_id)
     identity = aliased(SecurityFinding, name="sca_identity")
     severity = cast(VulnerabilityModel.severity, String)
-    released_row = gate_exception_in_force(identity, path_patterns=result.scan_id == current)
+    excepted, held = _excepted_and_held(
+        identity, result, path_patterns=result.scan_id == current, today=today
+    )
+    released_row = and_(excepted, ~held)
     stmt = _sca_open_rows(
         select(
             func.count(),
             func.count().filter(released_row),
             func.count().filter(and_(released_row, VulnerabilityFinding.reachable.is_(True))),
+            func.count().filter(and_(excepted, held)),
         ),
         result.scan_id,
         identity,
         result.reachable_relaxation_applied,
     ).where(severity == "critical")
     row = (await session.execute(stmt)).one()
-    counted, released, released_reachable = (int(v) for v in row)
+    counted, released, released_reachable, still_held = (int(v) for v in row)
     if counted != result.critical_cve_count:
         log.warning(
             "policy_gate.exceptions_not_reflected",
@@ -843,7 +873,7 @@ async def reflect_exceptions(
             check_criticals=counted,
         )
         return result
-    if released == 0:
+    if released == 0 and still_held == 0:
         return result
     critical = result.critical_cve_count - released
     relaxed = result.reachable_relaxation_applied
@@ -851,15 +881,23 @@ async def reflect_exceptions(
     parts = [critical_clause(critical, relaxed)] if critical > 0 else []
     if rest.removeprefix("; "):
         parts.append(rest.removeprefix("; "))
-    parts.append(
-        f"{released} critical {'CVE' if released == 1 else 'CVEs'} released by an exception"
-    )
+    if released:
+        parts.append(
+            f"{released} critical {'CVE' if released == 1 else 'CVEs'} released by an exception"
+        )
+    if still_held:
+        parts.append(
+            "1 critical CVE has an exception but EPSS or KEV still blocks it"
+            if still_held == 1
+            else f"{still_held} critical CVEs have an exception but EPSS or KEV still blocks them"
+        )
     blocked = critical > 0 or bool(sca_blockers(result))
     log.info(
         "policy_gate.exceptions_reflected",
         project_id=str(project_id),
         scan_id=str(result.scan_id),
         released=released,
+        still_held=still_held,
         gate_before=result.gate,
         gate=("fail" if blocked else "pass"),
     )
@@ -870,6 +908,37 @@ async def reflect_exceptions(
         critical_cve_count=critical,
         reachable_critical_cve_count=result.reachable_critical_cve_count - released_reachable,
     )
+
+
+async def released_finding_ids(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    result: GateResult,
+    reflected: GateResult,
+    *,
+    today: date | None = None,
+) -> frozenset[uuid.UUID]:
+    """The findings ``reflected`` (:func:`reflect_exceptions` of ``result``)
+    stopped counting, for the surfaces that list findings beside the verdict:
+    the PR comment and the SARIF document (unit Q1-13a).
+
+    The rows and the exception rule are those of :func:`reflect_exceptions`,
+    so where it subtracted nothing nothing is named here. Call it in the
+    snapshot the two results were read in, with the same ``today``."""
+    if reflected is result or result.scan_id is None:
+        return frozenset()
+    current = await latest_succeeded_scan_id(session, project_id)
+    identity = aliased(SecurityFinding, name="sca_identity")
+    excepted, held = _excepted_and_held(
+        identity, result, path_patterns=result.scan_id == current, today=today
+    )
+    stmt = _sca_open_rows(
+        select(VulnerabilityFinding.id),
+        result.scan_id,
+        identity,
+        result.reachable_relaxation_applied,
+    ).where(cast(VulnerabilityModel.severity, String) == "critical", excepted, ~held)
+    return frozenset((await session.execute(stmt)).scalars())
 
 
 # ---------------------------------------------------------------------------
