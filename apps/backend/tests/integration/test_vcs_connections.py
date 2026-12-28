@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, select, text, update
 from structlog.testing import capture_logs
 
 from core.security import create_access_token
@@ -65,6 +65,20 @@ async def app():  # noqa: ANN201
 async def client(app) -> AsyncIterator[AsyncClient]:  # noqa: ANN001
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
+
+
+@pytest.fixture(autouse=True)
+async def _leave_no_connection(client: AsyncClient) -> AsyncIterator[None]:
+    """Delete the connections the test stored. A registered connection tells
+    every scan in the database what kind of host its address is."""
+    factory = await _factory(client)
+    async with factory() as session:
+        before = set((await session.execute(select(VcsConnection.id))).scalars())
+    yield
+    async with factory() as session:
+        stored = set((await session.execute(select(VcsConnection.id))).scalars())
+        await session.execute(delete(VcsConnection).where(VcsConnection.id.in_(stored - before)))
+        await session.commit()
 
 
 @pytest.fixture
