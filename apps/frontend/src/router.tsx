@@ -47,7 +47,7 @@ const AdminDiskPage = lazy(() =>
 const AdminUsagePage = lazy(() =>
   import("@/features/admin/usage/AdminUsagePage").then((m) => ({
     default: m.AdminUsagePage,
-    })),
+  })),
 );
 const AdminDatabasePage = lazy(() =>
   import("@/features/admin/health/database/AdminDatabasePage").then((m) => ({
