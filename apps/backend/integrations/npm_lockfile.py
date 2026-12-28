@@ -71,6 +71,8 @@ from typing import Any
 
 import structlog
 
+from integrations import json_size
+
 log = structlog.get_logger("integrations.npm_lockfile")
 
 # Defensive cap on packages we will inspect from a single lockfile. npm
@@ -127,6 +129,9 @@ class NpmLockfileData:
 #: Largest ``package-lock.json`` / ``package.json`` read. Real lockfiles of
 #: large monorepos are tens of MiB; anything far past that is not one.
 MAX_LOCKFILE_BYTES = 64 * 1024 * 1024
+#: Most JSON separators in one. Real lockfiles of the largest size have about
+#: half as many.
+MAX_LOCKFILE_MARKS = 8_000_000
 
 
 def _read_regular_file(path: Path, limit: int) -> bytes | None:
@@ -158,6 +163,25 @@ def _read_regular_file(path: Path, limit: int) -> bytes | None:
     return data if len(data) <= limit else None
 
 
+def _read_object(path: Path) -> dict[str, Any] | None:
+    """The JSON object in ``path``; ``None`` for anything else. Never raises."""
+    raw = _read_regular_file(path, MAX_LOCKFILE_BYTES)
+    if raw is None:
+        return None
+    marks = json_size.marks([raw])
+    if marks > MAX_LOCKFILE_MARKS:
+        log.warning("npm_lockfile_not_read", path=path.name, separators=marks)
+        return None
+    text = raw.decode("utf-8", errors="replace")
+    del raw  # Not held beside the text while that is parsed.
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError) as exc:
+        log.warning("npm_lockfile_parse_failed", path=str(path), error=str(exc)[:200])
+        return None
+    return data if isinstance(data, dict) else None
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -171,19 +195,8 @@ def read_lockfile(source_dir: Path) -> NpmLockfileData | None:
     caller treats absence as "no enrichment available".
     """
     lockfile_path = source_dir / "package-lock.json"
-    raw_bytes = _read_regular_file(lockfile_path, MAX_LOCKFILE_BYTES)
-    if raw_bytes is None:
-        return None
-    try:
-        data = json.loads(raw_bytes.decode("utf-8", errors="replace"))
-    except (json.JSONDecodeError, ValueError) as exc:
-        log.warning(
-            "npm_lockfile_parse_failed",
-            path=str(lockfile_path),
-            error=str(exc)[:200],
-        )
-        return None
-    if not isinstance(data, dict):
+    data = _read_object(lockfile_path)
+    if data is None:
         return None
 
     packages = data.get("packages")
@@ -594,9 +607,12 @@ def _npm_purl(name: str, version: str) -> str:
 
 
 def _as_str_str_map(value: Any) -> dict[str, str]:
-    """Defensively coerce a value to ``{str: str}``; non-conforming entries dropped."""
+    """Defensively coerce a value to ``{str: str}``; non-conforming entries dropped.
+    A map that conforms, as real ones do, is used as it is and not copied."""
     if not isinstance(value, dict):
         return {}
+    if all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
+        return value
     out: dict[str, str] = {}
     for k, v in value.items():
         if isinstance(k, str) and isinstance(v, str):
@@ -606,14 +622,7 @@ def _as_str_str_map(value: Any) -> dict[str, str]:
 
 def _read_manifest(source_dir: Path) -> dict[str, Any] | None:
     """Read ``<source_dir>/package.json`` defensively; returns ``None`` on any error."""
-    raw = _read_regular_file(source_dir / "package.json", MAX_LOCKFILE_BYTES)
-    if raw is None:
-        return None
-    try:
-        data = json.loads(raw.decode("utf-8", errors="replace"))
-    except (json.JSONDecodeError, ValueError, RecursionError):
-        return None
-    return data if isinstance(data, dict) else None
+    return _read_object(source_dir / "package.json")
 
 
 # Internal package-row record. Frozen for hashability + defensive immutability.

@@ -60,6 +60,7 @@ resolves the ``SCAN_SCOPE_FILTER_*`` toggles). Same discipline as
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -189,6 +190,28 @@ def filter_sbom_to_runtime_scope(
         components = sbom.get("components")
         kept = len(components) if isinstance(components, list) else 0
         return ScopeFilterResult(applied=False, kept_components=kept)
+
+
+def editable_copy(sbom: dict[str, Any]) -> dict[str, Any]:
+    """A copy whose component list, dependency entries and metadata can be
+    changed without a change to ``sbom``.
+
+    The components themselves are shared, not copied: they are nearly all of
+    a large document. An edit that changes a component in place needs a copy
+    of that component.
+    """
+    copied = dict(sbom)
+    components = sbom.get("components")
+    if isinstance(components, list):
+        copied["components"] = list(components)
+    dependencies = sbom.get("dependencies")
+    if isinstance(dependencies, list):
+        copied["dependencies"] = [
+            dict(entry) if isinstance(entry, dict) else entry for entry in dependencies
+        ]
+    if "metadata" in sbom:
+        copied["metadata"] = copy.deepcopy(sbom["metadata"])
+    return copied
 
 
 def rewrite_sbom_file(path: Path, sbom: dict[str, Any]) -> bool:
@@ -427,6 +450,7 @@ __all__ = [
     "NON_DEPLOYABLE_DIR_NAMES",
     "NON_DEPLOYABLE_KEY",
     "ScopeFilterResult",
+    "editable_copy",
     "filter_sbom_to_runtime_scope",
     "rewrite_sbom_file",
 ]

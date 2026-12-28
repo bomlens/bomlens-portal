@@ -19,6 +19,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import IO, Any, Final
 from urllib.parse import urlsplit
@@ -26,7 +27,7 @@ from urllib.parse import urlsplit
 import structlog
 
 from core.config import secret_key, worker_build_url
-from integrations import cdxgen
+from integrations import cdxgen, json_size
 from integrations._line_streamer import LineCallback
 from integrations._secret_scrub import scrubbed_head
 from integrations.build_worker import archive, protocol
@@ -518,16 +519,12 @@ def _relative_root(request: SbomGenRequest) -> str:
 
 
 def _refuse_an_oversized_sbom(path: Path) -> None:
-    """Before it is parsed: a small file can hold enough empty values to fill
-    this worker's memory. Every value but the first follows one of these marks;
-    the ones inside a text count as well."""
+    """Before it is parsed."""
     size = path.stat().st_size
     if size > protocol.MAX_SBOM_BYTES:
         raise cdxgen.CdxgenFailed(protocol.sbom_too_large(size, "bytes", protocol.MAX_SBOM_BYTES))
-    marks = 0
     with path.open("rb") as source:
-        while part := source.read(1024 * 1024):
-            marks += sum(part.count(mark) for mark in (b"{", b"[", b",", b":"))
+        marks = json_size.marks(iter(partial(source.read, 1024 * 1024), b""))
     if marks > protocol.MAX_SBOM_MARKS:
         what = "JSON separators"
         raise cdxgen.CdxgenFailed(protocol.sbom_too_large(marks, what, protocol.MAX_SBOM_MARKS))
@@ -546,6 +543,10 @@ def load_sbom(path: Path) -> dict[str, Any]:
     if isinstance(components, list) and len(components) > protocol.MAX_COMPONENTS:
         raise cdxgen.CdxgenFailed(
             protocol.sbom_too_large(len(components), "components", protocol.MAX_COMPONENTS)
+        )
+    if json_size.deeper_than(sbom, protocol.MAX_SBOM_DEPTH):
+        raise cdxgen.CdxgenFailed(
+            f"the SBOM is nested more than {protocol.MAX_SBOM_DEPTH} levels deep"
         )
     return sbom
 

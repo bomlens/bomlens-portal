@@ -53,7 +53,6 @@ Workspace:
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import re
@@ -2970,7 +2969,7 @@ def _merge_cocoapods_components(
 ) -> None:
     """Fill CocoaPods components back into the SBOM from Podfile.lock (Phase L).
 
-    Same copy-then-commit shape as ``_apply_scope_filter``: merge into a deep
+    Same copy-then-commit shape as ``_apply_scope_filter``: merge into an editable
     copy, rewrite the on-disk file atomically, and only then swap the
     in-memory document — persist, signing and Trivy can never see diverging
     documents. Best-effort throughout; ``dependency_scope`` stays NULL for
@@ -2980,7 +2979,7 @@ def _merge_cocoapods_components(
         lock_data = cocoapods_lockfile.read_podfile_lock(source_dir)
         if lock_data is None:
             return
-        working = copy.deepcopy(cdxgen_result.sbom)
+        working = sbom_scope_filter.editable_copy(cdxgen_result.sbom)
         merged = cocoapods_lockfile.merge_into_sbom(working, lock_data)
         if merged <= 0:
             return
@@ -3034,8 +3033,8 @@ def _stamp_document_metadata(
 ) -> None:
     """Record what the SBOM says about itself, on disk and in memory.
 
-    Same copy-then-commit shape as the scope filter: the statements go onto a
-    deep copy, the on-disk file is rewritten atomically, and only then is the
+    Same copy-then-commit shape as the scope filter: the statements go onto an
+    editable copy, the on-disk file is rewritten atomically, and only then is the
     in-memory document swapped. A failed rewrite leaves both consistent and the
     scan continues with an unstamped SBOM — degraded, never fatal.
 
@@ -3043,7 +3042,7 @@ def _stamp_document_metadata(
     scan, unlike a supplier SBOM we merely re-serve.
     """
     try:
-        working = copy.deepcopy(cdxgen_result.sbom)
+        working = sbom_scope_filter.editable_copy(cdxgen_result.sbom)
         sbom_document_metadata.stamp_document_metadata(working, scan_kind="source")
         if not sbom_scope_filter.rewrite_sbom_file(cdxgen_result.sbom_path, working):
             return
@@ -3064,7 +3063,7 @@ def _apply_scope_filter(
 ) -> None:
     """Filter the cdxgen SBOM down to the deployable runtime set (Phase K).
 
-    Copy-then-commit transactional shape: the filter runs on a deep copy, the
+    Copy-then-commit transactional shape: the filter runs on an editable copy, the
     on-disk file (the same file Trivy later reads) is rewritten atomically,
     and only after that succeeds is the in-memory document swapped. A failed
     rewrite therefore degrades to "filter skipped" with memory and disk still
@@ -3075,7 +3074,7 @@ def _apply_scope_filter(
         return
     try:
         npm_lock = read_lockfile(source_dir)
-        working = copy.deepcopy(cdxgen_result.sbom)
+        working = sbom_scope_filter.editable_copy(cdxgen_result.sbom)
         result = sbom_scope_filter.filter_sbom_to_runtime_scope(
             working,
             npm_lock=npm_lock,
