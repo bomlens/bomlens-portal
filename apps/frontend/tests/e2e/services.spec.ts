@@ -1,7 +1,7 @@
 /**
  * The Services screens (stage 3, unit 3-10), against the docker-compose dev
  * stack. The first scenario runs on the real services API, so the stack needs
- * `SERVICES_ENABLED=true` (ci.yml sets it). In the rest the services
+ * `SERVICES_ENABLED=true` (e2e.yml sets it). In the rest the services
  * endpoints answer from a stub in the harness, so their data is fixed; sign-in,
  * groups, projects and their checks are the real stack either way. Selectors
  * live in `tests/_harness/ServicesHarness.ts`.
