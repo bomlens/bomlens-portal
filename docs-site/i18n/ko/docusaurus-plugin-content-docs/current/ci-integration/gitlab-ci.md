@@ -141,7 +141,7 @@ masked 플래그는 잡 로그에 Key가 그대로 노출되는 것을 막습니
 | `TRUSTEDOSS_PROJECT_ID` | yes | — | 프로젝트 UUID. |
 | `TRUSTEDOSS_SCAN_KIND` | no | `source` | `source` 또는 `container`. |
 | `TRUSTEDOSS_IMAGE_REF` | `container`일 때 | — | 포털이 받아 올 이미지입니다. 예: `registry.example.com/acme/api:1.4.0`. 잡이 실행되기 전에 푸시해 두세요. |
-| `TRUSTEDOSS_RELEASE` | 아니요 | (없음) | 스캔의 [릴리스 라벨](../admin-guide/scan-retention.md#release-label-from-ci)입니다. 영문자, 숫자, `.`, `_`, `/`, `-`만 최대 100자이며 그 밖은 `422`로 거절합니다. 라벨이 붙은 스캔은 지워지지 않으므로 릴리스 빌드에만 지정하십시오. 예: `$CI_COMMIT_TAG`. 0.32.0부터입니다. |
+| `TRUSTEDOSS_RELEASE` | 아니요 | (없음) | 스캔의 [릴리스 라벨](../admin-guide/scan-retention.md#release-label-from-ci)입니다. 영문자, 숫자, `.`, `_`, `/`, `-`만 최대 100자이며 그 밖은 `422`로 거절합니다. 라벨이 붙은 스캔은 보존 정리가 지우지 않으므로(팀 관리자는 삭제할 수 있습니다) 릴리스 빌드에만 지정하십시오. 예: `$CI_COMMIT_TAG`. 0.32.0부터입니다. |
 | `TRUSTEDOSS_FAIL_ON_GATE` | no | `true` | `false`(대소문자 무관)일 때만 권고 모드입니다. 게이트가 실패해도 잡은 계속되고 그 사실을 출력합니다. 그 밖의 값은 게이트 실패 시 1로 종료합니다. |
 | `TRUSTEDOSS_POLL_TIMEOUT` | no | `1800` | 최종 상태까지 기다리는 최대 초. |
 | `TRUSTEDOSS_POLL_INTERVAL` | no | `30` | 폴링 간격(초). |

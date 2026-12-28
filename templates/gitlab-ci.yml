@@ -295,6 +295,9 @@
             if [ -n "$TRUSTEDOSS_PIN_SHA" ] && [ "$http_code" = "422" ]; then
               echo "The scan was pinned to commit $TRUSTEDOSS_PIN_SHA. A portal without COMMIT_PINNED_SCANS_ENABLED refuses commit_sha."
             fi
+            if [ -n "${TRUSTEDOSS_RELEASE:-}" ] && [ "$http_code" = "422" ]; then
+              echo "A release label may hold letters, digits and . _ / - only, at most 100 characters."
+            fi
             exit 1
             ;;
         esac

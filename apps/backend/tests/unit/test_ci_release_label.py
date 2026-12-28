@@ -89,3 +89,23 @@ def test_attaching_to_a_running_scan_says_the_label_is_not_added(ci: str, tmp_pa
         portal.answers["trigger"] = [(409, '{"active_scan_id":"scan-0"}')]
         run = _trigger(ci, tmp_path, portal, "v1")
     assert "label is not added" in run.stdout + run.stderr
+
+
+HINT = "A release label may hold letters, digits and . _ / - only, at most 100 characters."
+
+
+@pytest.mark.parametrize("ci", CIS)
+@pytest.mark.parametrize(
+    ("release", "status", "hinted"),
+    [("v1+build.2", 422, True), (None, 422, False), ("", 422, False), ("v1+build.2", 400, False)],
+)
+def test_a_refused_trigger_names_the_label_rule_without_the_value(
+    ci: str, release: str | None, status: int, hinted: bool, tmp_path: Path
+) -> None:
+    with running_portal() as portal:
+        portal.answers["trigger"] = [(status, '{"title":"Unprocessable Entity"}')]
+        run = _trigger(ci, tmp_path, portal, release)
+    output = run.stdout + run.stderr
+    assert run.code != 0
+    assert output.count(HINT) == int(hinted), output
+    assert "v1+build.2" not in output

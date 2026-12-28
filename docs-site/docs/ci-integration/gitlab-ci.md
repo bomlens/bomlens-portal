@@ -145,7 +145,7 @@ Either way, only `TRUSTEDOSS_API_KEY` must be masked.
 | `TRUSTEDOSS_PROJECT_ID` | yes | — | Project UUID. |
 | `TRUSTEDOSS_SCAN_KIND` | no | `source` | `source` or `container`. |
 | `TRUSTEDOSS_IMAGE_REF` | when `container` | (none) | Image the portal pulls, e.g. `registry.example.com/acme/api:1.4.0`. Push it before the job runs. |
-| `TRUSTEDOSS_RELEASE` | no | (none) | [Release label](../admin-guide/scan-retention.md#release-label-from-ci) of the scan: letters, digits and `.`, `_`, `/`, `-`, at most 100 characters; anything else is refused with `422`. A labelled scan is never removed, so set it for release builds only, e.g. `$CI_COMMIT_TAG`. From 0.32.0. |
+| `TRUSTEDOSS_RELEASE` | no | (none) | [Release label](../admin-guide/scan-retention.md#release-label-from-ci) of the scan: letters, digits and `.`, `_`, `/`, `-`, at most 100 characters; anything else is refused with `422`. Retention cleanup does not remove a labelled scan (a team admin can still delete it), so set it for release builds only, e.g. `$CI_COMMIT_TAG`. From 0.32.0. |
 | `TRUSTEDOSS_FAIL_ON_GATE` | no | `true` | Only `false`, in any letter case, is advisory: the job continues with a failed gate and says so. Any other value exits 1 on gate fail. |
 | `TRUSTEDOSS_POLL_TIMEOUT` | no | `1800` | Max seconds to wait for terminal state. |
 | `TRUSTEDOSS_POLL_INTERVAL` | no | `30` | Seconds between polls. |

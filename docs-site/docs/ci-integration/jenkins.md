@@ -218,7 +218,7 @@ From 0.32.0, [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlen
 TRUSTEDOSS_RELEASE = "${env.TAG_NAME ?: ''}"
 ```
 
-The label takes letters, digits and `.`, `_`, `/`, `-`, at most 100 characters; anything else is refused with `422` and fails the build. A labelled scan is never removed, so leave it empty for branch and pull request builds.
+The label takes letters, digits and `.`, `_`, `/`, `-`, at most 100 characters; anything else is refused with `422` and fails the build. Retention cleanup does not remove a labelled scan (a team admin can still delete it), so leave it empty for branch and pull request builds.
 
 ### Post the SBOM as a build artifact
 
