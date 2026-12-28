@@ -31,10 +31,11 @@ Levels (``critical_open`` / ``kev_open``)
 These are not sums of flows — they are the standing exposure on each day,
 taken from the scan that was each project's current one at the end of that day
 (``scan_resolution.current_scans``: the latest succeeded scan of the default
-branch, or of any branch until that one has a scan). A day nobody scanned
-repeats the previous day's level rather than dropping to zero, which is why
-every point also carries ``scan_count``: the UI can then say whether a level
-was measured or inherited.
+branch, or of any branch until that one has a scan), among the scans that still
+exist and with the default branch as it is set now. A day on which no current
+scan changed repeats the previous day's level rather than dropping to zero.
+``scan_count`` counts the scans of every branch, so zero says that nothing was
+measured that day, and more than zero does not say that a level was.
 
 Anchoring uses ``Scan.created_at``, the same clock ``current_scans`` orders by,
 so the last point of the series agrees with what ``/summary`` reports for

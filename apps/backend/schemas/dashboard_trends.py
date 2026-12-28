@@ -10,11 +10,12 @@ the chart:
   because nothing was observed, not because nothing changed.
 * ``critical_open`` / ``kev_open`` are **levels** — the portfolio's standing
   exposure on that day, read from the scan that was each project's current
-  one. A day with no scan repeats the previous level rather than dropping to
-  zero.
+  one. A day on which no current scan changed repeats the previous level
+  rather than dropping to zero.
 
-``scan_count`` is what lets the UI tell those two apart honestly: it says
-whether the level on that day was measured or inherited.
+``scan_count`` counts the day's scans of every branch, as the flows do. A day
+can have scans and still repeat its levels: a scan of another branch does not
+become the current one of a project whose default branch has been scanned.
 """
 
 from __future__ import annotations
@@ -86,8 +87,9 @@ class TrendPoint(BaseModel):
     scan_count: int = Field(
         ge=0,
         description=(
-            "Succeeded scans that finished this day. Zero means the levels "
-            "above were carried forward, not re-measured."
+            "Succeeded scans of every branch that finished this day. Zero means "
+            "nothing was measured. Above zero, the levels can still repeat the "
+            "day before: only a project's current scan moves them."
         ),
     )
 

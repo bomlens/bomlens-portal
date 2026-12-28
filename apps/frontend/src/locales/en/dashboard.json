@@ -76,9 +76,9 @@
     "flow": "New vs resolved",
     "flow_value": "{{added}} new · {{resolved}} resolved",
     "flow_source": "Changes the scans observed",
-    "source": "Latest scan of each project",
+    "source": "Current scan of each project",
     "window_line": "Last {{days}} days",
-    "carry_forward": "Standing counts carry forward on days with no scan — a flat line can mean nothing changed or nobody looked.",
+    "carry_forward": "Standing counts stay the same until a project's current scan changes. A flat line can mean nothing changed or nobody scanned the default branch.",
     "no_scans": "No successful scan in this period, so there is nothing measured to chart yet.",
     "error": "Could not load the trend. An empty chart would say the portfolio is clean, which is not what this means.",
     "table_caption": "Daily portfolio risk over the last {{days}} days",
@@ -89,7 +89,7 @@
       "critical": "Open critical",
       "kev": "Open KEV"
     },
-    "box_source": "Source: the current scan of each project you can see, day by day."
+    "box_source": "Source: the current scan of each project you can see. New and resolved count the scans of every branch."
   },
   "portfolio": {
     "heading": "Portfolio by team",
@@ -99,7 +99,7 @@
     "team_projects_other": "{{count}} projects",
     "never_scanned": "Never scanned",
     "clean": "Clean",
-    "breakdown": "Critical {{critical}} · High {{high}} · Medium {{medium}} · Low {{low}} — last scan {{scanned}}",
+    "breakdown": "Critical {{critical}} · High {{high}} · Medium {{medium}} · Low {{low}} · current scan {{scanned}}",
     "team_truncated": "Showing the worst {{shown}} of {{total}}.",
     "truncated": "Showing {{shown}} of {{total}} projects, worst first (teams shown: {{shownTeams}} of {{teams}}). Open the project list for the rest.",
     "never_scanned_hint": "No scan has ever succeeded for this project, so there is nothing measured to show.",

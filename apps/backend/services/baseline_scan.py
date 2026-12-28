@@ -31,7 +31,7 @@ A bare name is taken as a branch: the CI templates pass the branch name
 apart here.
 
 The main line is ``projects.default_branch``, else ``main``, the rule
-``services.scan_resolution._on_main_line`` applies in SQL. That resolver and
+``services.scan_resolution.on_main_line`` applies in SQL. That resolver and
 ``latest_succeeded_scan_id`` still use the wider rule; moving them is a
 decision of their own (2b-09a security review, M1).
 

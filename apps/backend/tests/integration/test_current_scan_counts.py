@@ -26,6 +26,7 @@ from models import (
     License,
     LicenseFinding,
     Project,
+    Scan,
     ScanComponent,
     Vulnerability,
     VulnerabilityFinding,
@@ -137,6 +138,8 @@ async def _project(
         pytest.param([("feature/x", 3, 1), ("feature/y", 1, 2)], None, 2, id="no-default-scan"),
         pytest.param([("main", 1, 1), ("trunk", 3, 2)], "trunk", 2, id="named-default-branch"),
         pytest.param([("main", 3, 1), ("main", 1, 2)], None, 2, id="one-branch"),
+        pytest.param([("main", 3, 2), ("dev", 1, 1)], "", 2, id="empty-default-branch"),
+        pytest.param([("trunk", 3, 2), ("main", 1, 1)], " trunk ", 2, id="padded-default-branch"),
     ],
 )
 async def test_every_count_reads_the_scan_the_gate_reads(
@@ -212,3 +215,68 @@ async def test_a_window_that_opens_on_the_default_branch_keeps_to_it(
     trends = await get_dashboard_trends(db_session, actor=actor, days=7, now=NOW)
 
     assert {p.critical_open for p in trends.points} == {2}
+
+
+async def test_scans_created_at_the_same_time_are_told_apart_alike(
+    db_session: AsyncSession,
+) -> None:
+    """Rows of one transaction share ``created_at``; the later completed one
+    is current, for the gate and for each count."""
+    from services.dashboard_service import get_dashboard_summary
+    from services.dashboard_trends_service import get_dashboard_trends
+    from services.policy_gate import evaluate_gate
+
+    # The lower id completes last in one project and first in the other, so
+    # neither order of ids gives both answers.
+    for lower_is_last in (True, False):
+        actor, project = await _project(db_session, [])
+        low, high = sorted([uuid.uuid4(), uuid.uuid4()])
+        for scan_id, findings in ((low, 1), (high, 2)):
+            last = (scan_id == low) == lower_is_last
+            scan = Scan(
+                id=scan_id,
+                project_id=project.id,
+                kind="source",
+                status="succeeded",
+                progress_percent=100,
+                ref="main",
+                scan_metadata={"ref": "main"},
+                created_at=NOW - timedelta(days=1),
+                completed_at=NOW - timedelta(hours=1 if last else 2),
+            )
+            db_session.add(scan)
+            await db_session.commit()
+            await _packages(db_session, scan_id, findings)
+        expected = 1 if lower_is_last else 2
+
+        assert (await evaluate_gate(db_session, project.id)).critical_cve_count == expected
+        summary = await get_dashboard_summary(db_session, actor=actor)
+        assert summary.vulnerability_severity_counts.critical == expected
+        for now in (NOW, NOW + timedelta(days=30)):
+            trends = await get_dashboard_trends(db_session, actor=actor, days=7, now=now)
+            assert trends.points[-1].critical_open == expected
+
+
+async def test_a_day_with_several_scans_ends_on_its_current_one(
+    db_session: AsyncSession,
+) -> None:
+    from services.dashboard_trends_service import get_dashboard_trends
+
+    # Listed oldest first; all on one day, five minutes apart.
+    actor, project = await _project(db_session, [])
+    for minutes, (ref, findings) in enumerate(
+        [("dev", 7), ("main", 3), ("main", 1), ("dev", 5), (None, 6)]
+    ):
+        scan = await make_scan(
+            db_session,
+            project=project,
+            status="succeeded",
+            ref=ref,
+            created_at=NOW - timedelta(days=1) + timedelta(minutes=5 * minutes),
+        )
+        await _packages(db_session, scan.id, findings)
+
+    trends = await get_dashboard_trends(db_session, actor=actor, days=7, now=NOW)
+
+    assert [p.critical_open for p in trends.points] == [0, 0, 0, 0, 0, 1, 1]
+    assert trends.points[-2].scan_count == 5

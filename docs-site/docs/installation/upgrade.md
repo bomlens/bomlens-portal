@@ -279,17 +279,22 @@ branch took over.
   `kev_due=1`
 - the severity and license columns of the project list, with the filters and the
   sort that use them
-- *Open critical* and *Open KEV* in **Risk over time**, past days included: each
-  day is computed again with the same rule, so the line can look different from
-  before the upgrade
+- *Open critical* and *Open KEV* in **Risk over time**, past days included. Each
+  day is computed again with the same rule, from the scans that still exist and
+  the default branch as it is set now, so the line can look different from before
+  the upgrade. *New vs resolved* still counts the scans of every branch
 
 There is no setting for this. The numbers can change right after the upgrade,
 without a new scan, for a project that:
 
 - is scanned on more than its default branch, for example on pull requests; or
 - was once scanned on its default branch and since then only by scans without a
-  branch, such as scheduled scans. Its current scan is the older one of the
-  default branch. Scan the default branch again to bring it up to date.
+  branch. Its current scan is the older one of the default branch.
+
+Only a scan that names the default branch replaces it: a CI job or an API call
+that sends the branch in `metadata.ref`. The **Scan** button, scheduled scans,
+and uploads and container scans sent without a ref do not, even when they read
+the default branch.
 
 A project scanned on one branch only keeps its numbers. Alerts about findings
 past their deadline still read the latest succeeded scan of any branch, so an

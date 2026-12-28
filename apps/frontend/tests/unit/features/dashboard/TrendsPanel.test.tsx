@@ -185,11 +185,11 @@ describe("TrendsPanel", () => {
     expect(kevDelta.className).toContain("text-status-success-foreground");
     // Each row names its source and window.
     const source = screen.getByTestId("trend-critical-source");
-    expect(source).toHaveTextContent("Latest scan of each project");
+    expect(source).toHaveTextContent("Current scan of each project");
     expect(source).toHaveTextContent("Last 30 days");
   });
 
-  it("says the levels are carried forward when scans are sparse", async () => {
+  it("says what a flat line can mean", async () => {
     apiGet.mockResolvedValue({
       data: trends({
         points: [
@@ -202,7 +202,7 @@ describe("TrendsPanel", () => {
     renderPanel();
 
     const footnote = await screen.findByTestId("trends-footnote");
-    expect(footnote.textContent).toContain("carry forward");
+    expect(footnote.textContent).toContain("nobody scanned the default branch");
   });
 
   it("distinguishes 'nothing scanned' from 'nothing found'", async () => {

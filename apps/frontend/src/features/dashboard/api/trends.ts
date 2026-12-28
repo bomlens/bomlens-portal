@@ -13,11 +13,11 @@ import { api } from "@/lib/api";
  * - `new_findings` / `resolved_findings` are flows — what a scan observed
  *   changing on that day. Zero on a day with no scan because nothing was
  *   measured, not because nothing moved.
- * - `critical_open` / `kev_open` are levels — the standing exposure, carried
- *   forward from the last scan on or before that day.
+ * - `critical_open` / `kev_open` are levels: the standing exposure in each
+ *   project's current scan, repeated until that scan changes.
  *
- * `scan_count` is what separates the two honestly: zero means the levels were
- * inherited rather than re-measured.
+ * `scan_count` counts the day's scans of every branch: zero means nothing was
+ * measured, more than zero does not mean a level was.
  */
 
 /** The windows the backend accepts. Anything else is a 422, by design. */

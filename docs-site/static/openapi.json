@@ -24923,7 +24923,7 @@
             "type": "integer"
           },
           "scan_count": {
-            "description": "Succeeded scans that finished this day. Zero means the levels above were carried forward, not re-measured.",
+            "description": "Succeeded scans of every branch that finished this day. Zero means nothing was measured. Above zero, the levels can still repeat the day before: only a project's current scan moves them.",
             "minimum": 0.0,
             "title": "Scan Count",
             "type": "integer"

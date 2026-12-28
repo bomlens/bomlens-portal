@@ -37,10 +37,9 @@ import { cn } from "@/lib/utils";
  * window, and new against resolved. Each row carries its own sparkline, so
  * standing exposure and daily movement never share an axis.
  *
- * Levels are carried forward on days nobody scanned, so the line is flat
- * through a quiet week rather than dropping to zero. `scan_count` is what
- * tells the two apart, and the footnote says so in words: a flat line can
- * mean "nothing changed" or "nobody looked".
+ * A level repeats until a project's current scan changes, so the line is flat
+ * through a quiet week rather than dropping to zero. The footnote says what
+ * a flat line can mean: nothing changed, or nobody scanned the default branch.
  */
 
 type LevelKey = "critical_open" | "kev_open";
