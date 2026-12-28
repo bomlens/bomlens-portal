@@ -744,7 +744,6 @@ jobs:
     uses: ./.github/workflows/offline-install.yml
     with:
       image_tag: ${{ needs.release.outputs.version }}
-      ref: refs/tags/${{ needs.release.outputs.tag }}
 
   # ===========================================================================
   # release-gate — prove the PUBLISHED images before revealing the Release

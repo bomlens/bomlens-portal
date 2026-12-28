@@ -13,11 +13,6 @@ on:
         description: "Published IMAGE_TAG to bundle and install (e.g. 0.32.0)."
         required: true
         type: string
-      ref:
-        description: "Git ref whose scripts and compose file are used. Empty: the caller's."
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
@@ -29,9 +24,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
+        # The ref the run is on. release.yml runs only on the tag it releases.
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-        with:
-          ref: ${{ inputs.ref }}
 
       - name: Install docker-compose V1 and make room for two copies of the images
         run: |

@@ -29,11 +29,31 @@ def _jobs(name: str) -> dict[str, Any]:
 def test_the_release_checks_the_images_and_scripts_of_its_own_tag() -> None:
     job = _jobs("release.yml")["offline-install"]
     assert job["uses"] == CALL
-    assert job["with"] == {
-        "image_tag": "${{ needs.release.outputs.version }}",
-        "ref": "refs/tags/${{ needs.release.outputs.tag }}",
-    }
+    assert job["with"] == {"image_tag": "${{ needs.release.outputs.version }}"}
     assert "if" not in job
+
+
+def test_the_check_uses_the_ref_of_a_run_that_was_stopped_off_its_tag() -> None:
+    """offline-install.yml takes no ref, so it runs the scripts of the ref the
+    run is on. That is the release tag only because release.yml stops in its
+    first step anywhere else, and the check comes after that step."""
+    checkout = _jobs("offline-install.yml")["offline-install"]["steps"][0]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert "with" not in checkout
+
+    jobs = _jobs("release.yml")
+    first = jobs["tag-signature"]["steps"][0]
+    assert first["name"] == "Stop unless the run is on the release tag"
+    assert "if" not in first and "continue-on-error" not in first
+
+    def before(name: str) -> set[str]:
+        needs = jobs[name].get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        # A job `if` could start a job although what it needs had failed.
+        assert "if" not in jobs[name], name
+        return set(needs).union(*(before(need) for need in needs))
+
+    assert "tag-signature" in before("offline-install")
 
 
 def test_the_reveal_waits_for_the_offline_install() -> None:
@@ -58,7 +78,6 @@ def test_the_check_cuts_the_network_and_cannot_pass_over_a_failure() -> None:
     assert 'install.sh --no-prompt --offline "$RUNNER_TEMP/bundle.tar"' in script
     assert "continue-on-error" not in job
     assert not any(step.get("continue-on-error") for step in job["steps"])
-    assert job["steps"][0]["with"]["ref"] == "${{ inputs.ref }}"
 
 
 def test_the_weekly_install_uat_runs_the_same_check() -> None:
