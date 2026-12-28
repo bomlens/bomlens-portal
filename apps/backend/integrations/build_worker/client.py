@@ -50,6 +50,9 @@ _BUSY_POLL_SECONDS: Final = 3
 #: Tries before an address that does not answer counts as missing: a container
 #: that has just ended is started again by its restart policy.
 _MISSING_SECONDS: Final = 30
+#: How often an offer may be dropped or left without an answer before that
+#: counts as a problem of the worker rather than as a worker that is busy.
+_UNANSWERED_OFFERS: Final = 5
 #: How often one job is begun when its container ends during it.
 _ATTEMPTS: Final = 2
 _ENDED: Final = (
@@ -64,6 +67,11 @@ class BuildWorkerError(RuntimeError):
 
 class BuildWorkerUnavailable(BuildWorkerError):
     """worker-build is not there, does not answer, or refused the request."""
+
+
+class _NoAnswer(BuildWorkerUnavailable):
+    """worker-build took the connection and gave no answer: it is there, and
+    may answer later."""
 
 
 class BuildWorkerTimeout(BuildWorkerError):
@@ -126,8 +134,21 @@ def _addresses() -> list[tuple[str, int]]:
     return sorted({(str(entry[4][0]), port) for entry in found})
 
 
-def _status(address: str, port: int) -> Status | None:
+def _connect(address: str, port: int, seconds: float) -> http.client.HTTPConnection:
+    """Raises OSError when nothing takes the connection."""
     connection = http.client.HTTPConnection(address, port, timeout=_CONNECT_SECONDS)
+    connection.connect()
+    connection.sock.settimeout(seconds)
+    return connection
+
+
+def _status(address: str, port: int) -> Status | None:
+    """None when nothing takes the connection, or what does is no worker-build
+    of this release. Raises :class:`_NoAnswer`."""
+    try:
+        connection = _connect(address, port, _CONNECT_SECONDS)
+    except OSError:
+        return None
     try:
         connection.request("GET", protocol.STATUS_PATH)
         answer = connection.getresponse()
@@ -150,16 +171,32 @@ def _status(address: str, port: int) -> Status | None:
             key=key if isinstance(key, str) else None,
             preset=body.get("preset") is True,
         )
-    except (OSError, http.client.HTTPException, protocol.ProtocolError):
+    except protocol.ProtocolError:
         return None
+    except (OSError, http.client.HTTPException) as exc:
+        raise _NoAnswer(f"worker-build gave no answer: {type(exc).__name__}") from exc
     finally:
         connection.close()
 
 
+def _look() -> tuple[list[Status], bool]:
+    """Every worker-build that answers now, and whether another one took the
+    connection without an answer."""
+    found, silent = [], False
+    for address, port in _addresses():
+        try:
+            status = _status(address, port)
+        except _NoAnswer:
+            silent = True
+            continue
+        if status is not None:
+            found.append(status)
+    return found, silent
+
+
 def statuses() -> list[Status]:
     """Every worker-build that answers now."""
-    found = (_status(address, port) for address, port in _addresses())
-    return [status for status in found if status is not None]
+    return _look()[0]
 
 
 def _give_key(status: Status, *, alone: bool) -> None:
@@ -175,15 +212,18 @@ def _give_key(status: Status, *, alone: bool) -> None:
     if status.key == protocol.fingerprint(text):
         return
     if status.key is None:
-        connection = http.client.HTTPConnection(
-            status.address, status.port, timeout=_CONNECT_SECONDS
-        )
+        try:
+            connection = _connect(status.address, status.port, _CONNECT_SECONDS)
+        except OSError as exc:
+            raise BuildWorkerUnavailable(
+                f"worker-build did not take the request key: {type(exc).__name__}"
+            ) from exc
         try:
             connection.request("POST", protocol.KEY_PATH, body=text)
             if connection.getresponse().status == 200:
                 return
         except (OSError, http.client.HTTPException) as exc:
-            raise BuildWorkerUnavailable(
+            raise _NoAnswer(
                 f"worker-build did not take the request key: {type(exc).__name__}"
             ) from exc
         finally:
@@ -221,8 +261,9 @@ def _send(
     status: Status, job: str, body: Path, sha256: str, size: int
 ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse] | None:
     """Offer the job to one worker; None when it took another one first. Raises
-    :class:`BuildWorkerUnavailable` when it was refused or not answered; the
-    build has not begun then, so the caller may offer it again."""
+    :class:`BuildWorkerUnavailable` when it was refused and :class:`_NoAnswer`
+    when it was not answered; the build has not begun then, so the caller may
+    offer it again."""
     timestamp, nonce = str(int(time.time())), secrets.token_hex(16)
     message = protocol.signed_bytes(
         instance=status.instance,
@@ -242,9 +283,12 @@ def _send(
         protocol.HEADER_BODY_SHA256: sha256,
         protocol.HEADER_SIGNATURE: protocol.sign(protocol.signing_key(secret_key()), message),
     }
-    connection = http.client.HTTPConnection(
-        status.address, status.port, timeout=_SILENCE_SECONDS
-    )
+    try:
+        connection = _connect(status.address, status.port, _SILENCE_SECONDS)
+    except OSError as exc:
+        raise BuildWorkerUnavailable(
+            f"worker-build did not take the request: {type(exc).__name__}"
+        ) from exc
     try:
         with body.open("rb") as source:
             # A refusal can arrive while the body is still going out.
@@ -261,9 +305,7 @@ def _send(
             )
     except (OSError, http.client.HTTPException) as exc:
         connection.close()
-        raise BuildWorkerUnavailable(
-            f"worker-build did not take the request: {type(exc).__name__}"
-        ) from exc
+        raise _NoAnswer(f"worker-build did not take the request: {type(exc).__name__}") from exc
     except BaseException:
         connection.close()
         raise
@@ -273,12 +315,14 @@ def _send(
 def _offer(
     job: str, body: Path, sha256: str, size: int, *, wait_seconds: float, cancelled: CancelCheck
 ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
-    """Give the job to the first free worker, waiting while all are busy."""
+    """Give the job to the first free worker, waiting while all are busy. One
+    that takes a connection and does not answer counts as busy."""
     begun = time.monotonic()
     last_good = begun
+    unanswered = 0
     while True:
-        found = statuses()
-        problem = None if found else BuildWorkerUnavailable(
+        found, silent = _look()
+        problem = None if found or silent else BuildWorkerUnavailable(
             "the worker-build service does not answer. Source scans of the "
             "in-process engine need it: start the worker-build service"
         )
@@ -288,6 +332,11 @@ def _offer(
             try:
                 _give_key(status, alone=_alone(found))
                 taken = _send(status, job, body, sha256, size)
+            except _NoAnswer as exc:
+                unanswered += 1
+                if unanswered > _UNANSWERED_OFFERS:
+                    problem = exc
+                continue
             except BuildWorkerUnavailable as exc:
                 # It may have ended between the two calls; it starts again.
                 problem = exc
@@ -299,7 +348,12 @@ def _offer(
             last_good = now
         elif now - last_good >= _MISSING_SECONDS:
             raise problem
-        if found and now - begun >= wait_seconds:
+        if (found or silent) and now - begun >= wait_seconds:
+            if not found:
+                raise BuildWorkerBusy(
+                    "worker-build takes connections but did not answer for "
+                    f"{int(now - begun)} s. See its log, and replace the container if it hangs"
+                )
             raise BuildWorkerBusy(
                 f"worker-build was busy with other builds for {int(now - begun)} s. Run more "
                 "worker-build containers (Docker Compose installation guide, Tuning) or fewer "

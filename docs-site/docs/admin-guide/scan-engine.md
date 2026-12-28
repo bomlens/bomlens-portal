@@ -91,7 +91,7 @@ From 0.31.2, `worker-scan` starts no build tool itself. It sends the source of t
 - **No caches between scans.** Each scan downloads its dependencies again. An internal mirror close to the server shortens this.
 - **No history.** The build sees a repository with one empty commit, so a version that a build reads from git tags is not the real one. This affects the version of the project's own package only.
 - **When it restarts.** A build that runs then is done again once in the new container. If that fails too, the error of the scan says that `worker-build` was restarted.
-- **When it is missing.** An in-process source scan fails and names `worker-build`; reachability analysis is skipped and the scan keeps its result. There is no setting that runs the build tools in `worker-scan` in its place. **System health** shows the state of `worker-build` ([Health probes](./disk-and-health.md#health-probes)).
+- **When it is missing.** An in-process source scan fails and names `worker-build`; reachability analysis is skipped and the scan keeps its result. One that takes a connection but does not answer counts as busy, so scans wait for it as for their turn. There is no setting that runs the build tools in `worker-scan` in its place. **System health** shows the state of `worker-build` ([Health probes](./disk-and-health.md#health-probes)).
 
 `worker-build` has the outbound access of any container, so a database or Redis on another host of your network can be reached from it like from any other machine. Require a password on both, and let only the portal's host or the other services connect. Do not use an external Redis without a password. On a Linux Docker host you can also refuse addresses inside your network to builds:
 

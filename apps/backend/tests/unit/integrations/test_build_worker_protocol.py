@@ -1017,6 +1017,86 @@ def test_a_busy_worker_is_waited_for_and_named(fake: _Fake, tmp_path: Path) -> N
     assert fake.jobs == []
 
 
+@pytest.fixture(params=["silent", "closes"])
+def unanswering(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[socket.socket]:
+    """A port that takes connections and gives no answer."""
+    monkeypatch.setattr(client, "_BUSY_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(client, "_MISSING_SECONDS", 0.05)
+    monkeypatch.setattr(client, "_CONNECT_SECONDS", 0.05)
+    with socket.create_server(("127.0.0.1", 0)) as listening:
+
+        def close_each() -> None:
+            with contextlib.suppress(OSError):
+                while True:
+                    listening.accept()[0].close()
+
+        if request.param == "closes":
+            threading.Thread(target=close_each, daemon=True).start()
+        yield listening
+        listening.shutdown(socket.SHUT_RDWR)
+
+
+def test_a_worker_that_takes_a_connection_and_does_not_answer_is_waited_for(
+    unanswering: socket.socket, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    port = unanswering.getsockname()[1]
+    monkeypatch.setattr(client, "_addresses", lambda: [("127.0.0.1", port)])
+    (tmp_path / "source").mkdir()
+    begun = time.monotonic()
+    with pytest.raises(client.BuildWorkerBusy, match="did not answer for"):
+        client.analyse_go_module(
+            scan_id=str(uuid.uuid4()),
+            source_dir=tmp_path / "source",
+            module_dir=tmp_path / "source",
+            wait_seconds=0.5,
+        )
+    assert time.monotonic() - begun >= 0.5
+    assert client.usable_workers() == 0
+
+
+def test_a_worker_that_answers_later_gets_the_job(
+    unanswering: socket.socket,
+    fake: _Fake,
+    request_: SbomGenRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ports = [unanswering.getsockname()[1]] * 20 + [fake.http.server_port]
+    monkeypatch.setattr(
+        client,
+        "_addresses",
+        lambda: [("127.0.0.1", ports.pop(0) if len(ports) > 1 else ports[0])],
+    )
+    fake.answers = [b"".join(_GOOD)]
+    assert client.BuildWorkerExecutor().generate_sbom(request_).sbom["components"] == []
+
+
+def test_an_offer_without_an_answer_is_made_again_a_few_times(
+    fake: _Fake, request_: SbomGenRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dropped = 0
+    handler = fake.http.RequestHandlerClass
+
+    class Drops(handler):  # type: ignore[valid-type, misc]
+        def do_POST(self) -> None:  # noqa: N802
+            nonlocal dropped
+            if self.path == protocol.JOB_PATH and dropped < limit:
+                dropped += 1
+                return
+            super().do_POST()
+
+    fake.http.RequestHandlerClass = Drops
+    # Any other problem would end the wait at once.
+    monkeypatch.setattr(client, "_MISSING_SECONDS", 0)
+    limit = client._UNANSWERED_OFFERS
+    fake.answers = [b"".join(_GOOD)]
+    assert client.BuildWorkerExecutor().generate_sbom(request_).sbom["components"] == []
+    dropped, limit = 0, client._UNANSWERED_OFFERS + 1
+    with pytest.raises(client.BuildWorkerUnavailable, match="did not take the request"):
+        client.BuildWorkerExecutor().generate_sbom(request_)
+
+
 def test_a_worker_with_another_key_is_not_used(fake: _Fake, request_: SbomGenRequest) -> None:
     assert fake.worker.take_key(protocol.public_key_text(_OTHER))
     assert client.usable_workers() == 0
