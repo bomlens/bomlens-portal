@@ -318,6 +318,10 @@ function buildCollection(specPath) {
         folderStrategy: "Tags",
         requestParametersResolution: "Example",
         includeAuthInfoInExample: false,
+        // By default the converter cuts how deep every sample goes once the
+        // document passes a size, so an addition in one place rewrote samples
+        // everywhere else.
+        optimizeConversion: false,
       },
       (err, result) => {
         if (err) return reject(err);

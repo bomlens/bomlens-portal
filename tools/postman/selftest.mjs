@@ -89,6 +89,40 @@ const droppedInPostman = dropped.replace(/\{([^}]+)\}/g, ":$1");
 assert.notEqual(removed, base, "removing a path changed nothing");
 assert.equal(removed, without(base, droppedInPostman), "removing a path changed other entries");
 
+// Enough operations and references to pass the sizes at which the converter,
+// left to its defaults, cuts how deep every sample goes (more than 1500
+// references is the last step short of a very large file).
+const wide = {
+  type: "object",
+  properties: Object.fromEntries(
+    Array.from({ length: 40 }, (_, i) => [`p${i}`, { $ref: "#/components/schemas/SelftestLeaf" }]),
+  ),
+};
+const wideContent = { "application/json": { schema: wide } };
+const many = Object.fromEntries(
+  Array.from({ length: 40 }, (_, i) => [
+    `/selftest-large-${i}`,
+    {
+      get: {
+        tags: ["selftest"],
+        summary: `Selftest large ${i}`,
+        responses: { 200: { description: "ok", content: wideContent } },
+      },
+    },
+  ]),
+);
+const grown = generate("grown", {
+  ...spec,
+  paths: { ...spec.paths, ...many },
+  components: {
+    ...spec.components,
+    schemas: { ...spec.components.schemas, SelftestLeaf: schema },
+  },
+});
+assert.ok(grown.includes("Selftest large 39"), "the large paths did not reach the collection");
+const grownWithout = Object.keys(many).reduce((text, p) => without(text, p), grown);
+assert.ok(grownWithout === base, "a larger document changed other entries");
+
 const collection = JSON.parse(base);
 const ids = idsOf(collection.item);
 assert.ok(ids.every(Boolean), "an entry has no id");
