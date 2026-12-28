@@ -147,6 +147,19 @@ def test_a_backup_from_a_newer_schema_is_refused(install: _Install) -> None:
     assert (install.workspace / "marker").read_text() == "after-backup"
 
 
+def test_a_manifest_with_an_invalid_schema_is_refused(install: _Install) -> None:
+    from tasks.backup import RestoreTaskError
+
+    manifest = json.loads((install.backup / "manifest.json").read_text())
+    (install.backup / "manifest.json").write_text(json.dumps(manifest | {"alembic_head": 9999}))
+
+    with pytest.raises(RestoreTaskError, match="invalid alembic_head"):
+        install.restore()
+    (entry,) = install.audit.all_added
+    assert entry.diff["error"] == "manifest_invalid"
+    assert install.notes() == ["after-backup", "from-backup"]
+
+
 def test_a_whole_dump_restores_the_database_and_the_workspace(install: _Install) -> None:
     install.restore()
     assert install.notes() == ["from-backup"]

@@ -169,8 +169,9 @@ esac
 # backend, a DB-only backup would record no schema version.
 alembic_head=$(dc exec -T postgres \
   psql -U trustedoss -d trustedoss -tAc 'SELECT version_num FROM alembic_version' 2>/dev/null \
-  | tr -cd '0-9A-Za-z_') || alembic_head=""
-alembic_head=${alembic_head:-unknown}
+  | tr -d '\r') || alembic_head=""
+# Nothing, or more than one row, is not one schema.
+[[ "$alembic_head" =~ ^[0-9A-Za-z_]{1,64}$ ]] || alembic_head=unknown
 # The release the backend image was built as.
 portal_version=$(dc exec -T backend sh -c 'printf %s "${TRUSTEDOSS_VERSION:-}"' 2>/dev/null \
   | tr -cd '0-9A-Za-z_.+-') || portal_version=""

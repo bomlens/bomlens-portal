@@ -73,6 +73,7 @@ from schemas.backup import (
     BackupTriggerResponse,
 )
 from services.backup_service import (
+    BackupManifestError,
     BackupNotFoundError,
     backups_root,
     delete_backup,
@@ -526,7 +527,19 @@ async def restore_backup_endpoint(
         )
 
     # Said here, while the administrator is still looking; the task checks too.
-    newer = await run_in_threadpool(newer_schema_of, inner)
+    try:
+        backup_schema, backup_release = await run_in_threadpool(recorded_versions, inner)
+        newer = await run_in_threadpool(newer_schema_of, inner)
+    except BackupManifestError as exc:
+        shutil.rmtree(upload_dir, ignore_errors=True)
+        log.error("admin.backup.upload_invalid_manifest", error=str(exc))
+        return problem_response(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            title="Invalid Backup Archive",
+            detail=f"{exc}. Nothing was restored.",
+            instance=request.url.path,
+            type_=_TYPE_INVALID_ARCHIVE,
+        )
     if newer is not None:
         shutil.rmtree(upload_dir, ignore_errors=True)
         schema, release = newer
@@ -544,8 +557,6 @@ async def restore_backup_endpoint(
             backup_schema=schema,
             backup_release=release,
         )
-
-    backup_schema, backup_release = recorded_versions(inner)
 
     # Move the inner directory to a name the restore task accepts (must
     # match the regex). The operator-facing name reuses our ``uploaded-``

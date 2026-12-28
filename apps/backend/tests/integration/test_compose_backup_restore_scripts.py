@@ -1363,3 +1363,55 @@ def test_a_schema_list_that_cannot_be_read_stops_before_anything(
     assert result.returncode != 0
     assert "could not be read" in result.stderr
     assert not [c for c in target.calls() if c["argv"][0] in ("stop", "rm", "up")]
+
+
+@pytest.mark.parametrize(
+    "release", ["0.31.1 (custom)", "release/0.31", "9" * 70], ids=["spaces", "slash", "long"]
+)
+def test_a_release_that_is_not_one_does_not_stop_a_restore(
+    installs: tuple[Install, Install], tmp_path: Path, release: str
+) -> None:
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "one")
+    _edit_manifest(backup, alembic_head=_head_revision(), portal_version=release)
+
+    result = target.run("restore.sh", "--confirm", str(backup))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "does not record the release" in result.stdout
+    assert target.sql("SELECT note FROM restore_probe") == "from-backup"
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [9999, "01 45", "0145\n0001", "9" * 70, "-0145", ["0145"]],
+    ids=["number", "space", "two-lines", "long", "dash", "list"],
+)
+def test_a_schema_that_is_not_one_is_refused_before_anything(
+    installs: tuple[Install, Install], tmp_path: Path, schema: object
+) -> None:
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "one")
+    manifest = json.loads((backup / "manifest.json").read_text())
+    (backup / "manifest.json").write_text(json.dumps(manifest | {"alembic_head": schema}))
+
+    result = target.run("restore.sh", "--confirm", str(backup))
+
+    assert result.returncode != 0
+    assert "invalid alembic_head" in result.stderr
+    assert not [c for c in target.calls() if c["argv"][0] in ("stop", "rm", "up")]
+
+
+def test_a_database_with_two_revisions_is_recorded_as_unknown(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    source, _ = installs
+    _seed(source)
+    source.sql("CREATE TABLE alembic_version (version_num text)")
+    source.sql("INSERT INTO alembic_version VALUES ('0144'), ('0145')")
+
+    backup = _backup(source, tmp_path / "backups" / "one")
+
+    assert json.loads((backup / "manifest.json").read_text())["alembic_head"] == "unknown"

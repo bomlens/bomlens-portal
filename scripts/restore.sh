@@ -118,14 +118,17 @@ if manifest.get("has_security_checks") is True:
     recorded.add("security-checks.tar.gz")
 for name in sorted(recorded):
     print(f"recorded {name}")
-# Schema and release of the backup, for the comparison below.
-for key, kind in (("alembic_head", "schema"), ("portal_version", "release")):
-    value = manifest.get(key)
-    if value in (None, "", "unknown"):
-        continue
-    if not (isinstance(value, str) and re.fullmatch(r"[0-9A-Za-z_.+-]{1,64}", value)):
-        sys.exit(f"manifest.json holds an invalid {key}")
-    print(f"{kind} {value}")
+# Schema and release of the backup, for the comparison below. The same rules as
+# services/backup_service.py: the release is only information, so one that is
+# not a release reads as not recorded.
+schema = manifest.get("alembic_head")
+if schema not in (None, "", "unknown"):
+    if not (isinstance(schema, str) and re.fullmatch(r"[0-9A-Za-z_]{1,64}", schema)):
+        sys.exit("manifest.json holds an invalid alembic_head")
+    print(f"schema {schema}")
+release = manifest.get("portal_version")
+if isinstance(release, str) and release != "unknown" and re.fullmatch(r"[0-9A-Za-z_.+-]{1,64}", release):
+    print(f"release {release}")
 PYTHON
   ) || fail "$BACKUP_DIR/manifest.json is damaged"
 fi
@@ -280,7 +283,7 @@ for revision in ScriptDirectory.from_config(Config("alembic.ini")).walk_revision
     print(revision.revision)' | tr -d '\r')" \
     && [[ -n "$known_schemas" ]] \
     || fail "the schema versions this release knows could not be read (see above), so the backup was not compared with them. Nothing was restored."
-  grep -qxF "$backup_schema" <<<"$known_schemas" \
+  grep -qxF -- "$backup_schema" <<<"$known_schemas" \
     || fail "this backup has database schema ${backup_schema} (release ${backup_release:-not recorded}), which this portal does not know: its newest is $(sort <<<"$known_schemas" | tail -n 1). Nothing was restored. Set IMAGE_TAG in .env to the release that made the backup, or a newer one, and run the restore again."
   ok "the backup's schema ${backup_schema} is known to this release"
   [[ -n "$backup_release" ]] || echo "  It does not record the release that made it (an older backup)."

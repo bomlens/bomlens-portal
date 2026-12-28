@@ -503,6 +503,42 @@ async def test_restore_of_a_newer_schema_returns_409_and_enqueues_nothing(
     assert not list(temp_backups_root.glob("manual-*"))
 
 
+@pytest.mark.parametrize(
+    "manifest",
+    [b'{"alembic_head": "\xff"}', b"{", b'{"alembic_head": 9999}'],
+    ids=["not-utf8", "broken-json", "number"],
+)
+async def test_restore_of_a_manifest_it_cannot_trust_returns_400_and_keeps_nothing(
+    client: AsyncClient, temp_backups_root: Path, tmp_path: Path, manifest: bytes
+) -> None:
+    import tarfile
+
+    factory = await _factory(client)
+    async with factory() as session:
+        admin = await make_user(session, is_superuser=True)
+
+    src = tmp_path / "src" / "manual-20260509T120000Z"
+    src.mkdir(parents=True)
+    (src / "postgres.sql.gz").write_bytes(b"\x1f\x8bfake")
+    (src / "manifest.json").write_bytes(manifest)
+    archive = tmp_path / "upload.tar.gz"
+    with tarfile.open(archive, mode="w:gz") as tar:
+        tar.add(str(src), arcname=src.name)
+
+    with patch("api.v1.admin.backup.restore_backup_task") as mock_task:
+        response = await client.post(
+            "/v1/admin/backup/restore",
+            headers={**_bearer_for(admin), "X-Confirm-Restore": "yes"},
+            files={"archive": ("upload.tar.gz", archive.read_bytes(), "application/gzip")},
+        )
+
+    assert response.status_code == 400, response.text
+    assert response.headers["content-type"].startswith(PROBLEM_JSON)
+    assert not mock_task.delay.called
+    assert not list(temp_backups_root.glob("uploaded-*"))
+    assert not list(temp_backups_root.glob("manual-*"))
+
+
 async def test_restore_with_invalid_archive_returns_400(
     client: AsyncClient, temp_backups_root: Path
 ) -> None:

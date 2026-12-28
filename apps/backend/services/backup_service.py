@@ -66,6 +66,10 @@ class BackupServiceError(Exception):
     """Generic admin-backup service error (path resolution / IO)."""
 
 
+class BackupManifestError(BackupServiceError):
+    """A backup's ``manifest.json`` cannot be trusted for a restore."""
+
+
 # ---------------------------------------------------------------------------
 # Configuration accessors
 # ---------------------------------------------------------------------------
@@ -154,19 +158,45 @@ def _parse_manifest(path: Path) -> dict[str, object]:
     try:
         with manifest_path.open("r", encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         log.warning("admin.backup.manifest_unreadable", path=str(path), error=str(exc))
         return {}
     return data if isinstance(data, dict) else {}
 
 
+#: What a manifest may name as its schema revision and release. The restore
+#: script applies the same two, and both writers produce nothing else.
+_SCHEMA_REVISION = re.compile(r"[0-9A-Za-z_]{1,64}")
+_RELEASE_CHARACTERS = "0-9A-Za-z_.+-"
+_RELEASE = re.compile(rf"[{_RELEASE_CHARACTERS}]{{1,64}}")
+
+
+def release_for_manifest(value: str) -> str:
+    """``value`` as a writer records it: other characters dropped, as backup.sh does."""
+    return re.sub(rf"[^{_RELEASE_CHARACTERS}]", "", value) or "unknown"
+
+
 def recorded_versions(backup_path: Path) -> tuple[str | None, str | None]:
-    """``(schema, release)`` the manifest records; ``None`` for what it does not."""
-    manifest = _parse_manifest(backup_path)
-    schema, release = (
-        value if isinstance(value, str) and value not in ("", "unknown") else None
-        for value in (manifest.get("alembic_head"), manifest.get("portal_version"))
-    )
+    """``(schema, release)`` the manifest records; ``None`` for what it does not.
+
+    Raises :class:`BackupManifestError` for a manifest that cannot be read or
+    that names something other than a schema revision. The release is only
+    information, so one that is not a release reads as not recorded.
+    """
+    try:
+        manifest = json.loads((backup_path / "manifest.json").read_bytes().decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
+        raise BackupManifestError("manifest.json cannot be read") from exc
+    if not isinstance(manifest, dict):
+        raise BackupManifestError("manifest.json is not a JSON object")
+    schema = manifest.get("alembic_head")
+    if schema in (None, "", "unknown"):
+        schema = None
+    elif not (isinstance(schema, str) and _SCHEMA_REVISION.fullmatch(schema)):
+        raise BackupManifestError("manifest.json holds an invalid alembic_head")
+    release = manifest.get("portal_version")
+    if not (isinstance(release, str) and release != "unknown" and _RELEASE.fullmatch(release)):
+        release = None
     return schema, release
 
 
@@ -325,6 +355,7 @@ def prune_auto_backups(
 
 
 __all__ = [
+    "BackupManifestError",
     "BackupNotFoundError",
     "BackupServiceError",
     "backups_root",
@@ -335,4 +366,5 @@ __all__ = [
     "newer_schema_of",
     "prune_auto_backups",
     "recorded_versions",
+    "release_for_manifest",
 ]
