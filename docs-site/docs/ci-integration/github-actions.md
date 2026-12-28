@@ -392,8 +392,21 @@ higher than the number of results that left the document, because the gate also
 counts suppressed findings, which the document never lists.
 
 ```json
-"properties": { "gate": "pass", "releasedByException": 1 }
+"properties": {
+  "gate": "pass",
+  "releasedByException": 1,
+  "scanId": "5b0c0c8e-7a52-4c55-9b8e-0a5f3f1d2c11",
+  "currentResult": true
+}
 ```
+
+`scanId` is the scan the document describes, absent when there is none, and
+`currentResult` says whether it is the current result of the project or of the
+`ref` in the request. An older `scan_id` is answered with 200 and
+`"currentResult": false`: uploading a document does not judge a build. The two
+follow the SARIF 2.1.0 schema, whose property bags accept any name, and GitHub's
+documentation says it takes any valid 2.1.0 file and uses the properties it
+supports.
 
 - When the exception is revoked or expires, the finding is in the next document
   again with the same fingerprint. That is what BomLens Portal guarantees.

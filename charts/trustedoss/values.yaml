@@ -116,7 +116,8 @@ env:
   gateChecks: false
   # GATE_FIELD_REFLECTS_EXCEPTIONS: the gate field of GET gate-result (and the
   # CI exit code) leaves out critical findings an exception released, as
-  # checks does. The PR comment and the SARIF document state the same verdict.
+  # checks does. The PR comment, the SARIF document and the portal's screens
+  # state the same verdict.
   # Off by default; the 0.32.0 release turns it on.
   gateFieldReflectsExceptions: false
   # DEPENDENCY_SCOPE_EXCLUDED_ENABLED: show CycloneDX scope "excluded" and

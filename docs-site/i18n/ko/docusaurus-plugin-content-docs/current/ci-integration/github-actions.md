@@ -384,8 +384,20 @@ PR 코멘트에 적히는 건수와 같습니다. 게이트는 suppressed 결과
 싣지 않으므로, 이 수는 문서에서 빠진 결과 수보다 클 수 있습니다.
 
 ```json
-"properties": { "gate": "pass", "releasedByException": 1 }
+"properties": {
+  "gate": "pass",
+  "releasedByException": 1,
+  "scanId": "5b0c0c8e-7a52-4c55-9b8e-0a5f3f1d2c11",
+  "currentResult": true
+}
 ```
+
+`scanId`는 문서가 기술하는 스캔이며 스캔이 없으면 빠집니다. `currentResult`는 그 스캔이
+프로젝트의 현재 결과이거나 요청에 준 `ref`의 현재 결과인지를 나타냅니다. 지난 `scan_id`를
+주면 200과 `"currentResult": false`로 답합니다. 문서를 올리는 일은 빌드 판정이 아니기
+때문입니다. 두 속성은 어떤 이름이든 받는 SARIF 2.1.0 스키마의 속성 모음(property bag)에
+들어갑니다. GitHub 문서는 유효한 2.1.0 파일을 모두 받고 그중 지원하는 속성만 쓴다고
+밝힙니다.
 
 - 예외가 철회되거나 만료되면 다음 문서에 같은 지문으로 결과가 다시 들어갑니다. BomLens
   Portal이 보장하는 것은 여기까지입니다.
