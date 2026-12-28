@@ -101,6 +101,63 @@ Postgres 자체의 메모리 파라미터를 여러분의 인스턴스에 맞게
 
 Helm 차트의 번들 Postgres는 복제 없는 단일 Pod입니다. 평가용으로는 적합하지만 프로덕션 고가용성 용도는 아닙니다(`postgres.bundled: true`, [Kubernetes에 Helm으로 설치](../installation/helm.md#self-hosted-ha) 참고). 프로덕션에서는 같은 가이드가 관리형 인스턴스(Cloud SQL, RDS) 또는 클러스터 내 전용 오퍼레이터(CloudNativePG, Zalando 오퍼레이터)를 대상으로 한 `postgres.bundled: false`를 권장합니다. 이 구성에서는 메모리 튜닝, 스토리지 IOPS, 복제, 장애 조치가 이 차트가 아니라 관리형 서비스나 오퍼레이터의 몫입니다. 어느 쪽이든 BomLens Portal 몫으로 남는 것은 위의 커넥션 예산 계산입니다. 계산한 `total` 값을 여러분의 DBA(또는 관리형 인스턴스 콘솔)에 전달하고 그 값 이상, 향후 레플리카 증가분까지 감안한 여유를 두고 `max_connections`를 요청하십시오.
 
+### 외부 PostgreSQL에 TLS로 접속하기 {#database-tls}
+
+외부 PostgreSQL의 TLS 설정은 표준 환경 변수 두 개로 지정합니다. API, 작업자, 마이그레이션, 포털 안의 백업과 복원이 모두 이 값을 읽습니다.
+
+- `PGSSLMODE`: `verify-full`을 권장합니다. 연결을 암호화하고 인증서와 호스트 이름을 확인합니다. `require`는 암호화만 하고 상대를 확인하지 않습니다.
+- `PGSSLROOTCERT`: 서버 인증서에 서명한 인증 기관 파일의 컨테이너 안 경로입니다. 컨테이너는 root로 실행하지 않으므로 다른 사용자가 읽을 수 있어야 합니다.
+
+`DATABASE_URL`, `DATABASE_URL_APP`, `DATABASE_URL_OWNER`에는 `sslmode`나 인증서 옵션을 적지 마십시오. 그런 주소로는 API가 접속하지 못합니다.
+
+Docker Compose에서는 DB에 접속하는 서비스마다 변수와 파일을 넣은 뒤 `docker-compose up -d`를 실행합니다.
+
+```yaml
+# docker-compose.override.yml
+x-database-tls: &database-tls
+  environment:
+    PGSSLMODE: verify-full
+    PGSSLROOTCERT: /etc/bomlens/database-ca.crt
+  volumes:
+    - ./database-ca.crt:/etc/bomlens/database-ca.crt:ro
+
+services:
+  backend: *database-tls
+  worker-scan: *database-tls
+  worker-default: *database-tls
+  worker-security-check: *database-tls
+  beat: *database-tls
+  worker-engine: *database-tls
+```
+
+이 설정은 외부 데이터베이스에만 사용하십시오. 번들 PostgreSQL은 TLS를 제공하지 않으며, `scripts/backup.sh`와 `scripts/restore.sh`는 번들 데이터베이스용입니다. 외부 데이터베이스는 데이터베이스 서비스의 백업 기능이나 [포털 안의 백업](./backup-and-restore.md)으로 백업합니다.
+
+Helm에서는 마이그레이션 Job과 점검 Job이 릴리스를 적용하기 전에 실행되므로, 설치나 업그레이드 전에 Secret을 만들어 둡니다(`kubectl -n trustedoss create secret generic database-ca --from-file=ca.crt`). 차트 0.32.0부터 Job도 이 값을 받습니다.
+
+```yaml
+env:
+  extraEnv:
+    PGSSLMODE: verify-full
+    PGSSLROOTCERT: /etc/bomlens/database-ca.crt
+  extraVolumes:
+    - name: database-ca
+      secret:
+        secretName: database-ca
+  extraVolumeMounts:
+    - name: database-ca
+      mountPath: /etc/bomlens/database-ca.crt
+      subPath: ca.crt
+      readOnly: true
+```
+
+접속을 확인하려면 포털이 실행 중일 때 데이터베이스에서 다음을 실행합니다. 모든 행의 `ssl`이 `t`여야 합니다.
+
+```sql
+SELECT a.client_addr, a.application_name, s.ssl, s.version
+FROM pg_stat_activity a JOIN pg_stat_ssl s USING (pid)
+WHERE a.datname = current_database() AND a.client_addr IS NOT NULL;
+```
+
 ## 정상 동작 확인
 
 - `docker-compose -f docker-compose.yml logs --tail=100 backend | grep connection_budget` - 정상적으로 부팅됐다면 이 검사에서 아무것도 로깅되지 않습니다. 예산을 넘긴 배포라면 계산에 쓴 모든 입력값과 함께 `connection_budget.over_max_connections`가 로깅되므로, 어느 항목이 너무 큰지 바로 알 수 있습니다.

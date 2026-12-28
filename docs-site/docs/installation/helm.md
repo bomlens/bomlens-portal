@@ -314,6 +314,8 @@ worker:
 Both paths are explained in
 [The engine on Helm](../admin-guide/scan-engine.md#engine-helm).
 
+An external database that requires TLS is set up as in [TLS to an external PostgreSQL](../admin-guide/postgres-tuning.md#database-tls).
+
 ### Checking the database role at startup {#database-role-check}
 
 At startup the backend asks PostgreSQL what the role it connected as is able to
@@ -570,8 +572,8 @@ The values you most often set:
 | `worker.scan.replicaCount` | `2` | Prefer scaling worker pods over per-pod `concurrency`. |
 | `env.extraEnv` | `{}` | Any runtime variable the chart does not name. See below. |
 | `env.extraEnvFrom` | `[]` | `envFrom` entries, for Secrets you created yourself. See below. |
-| `env.extraVolumes` | `[]` | `volumes` entries for backend, worker and beat. A certificate for a private authority goes here. |
-| `env.extraVolumeMounts` | `[]` | `volumeMounts` entries for the same three. See [Private certificate authorities](../admin-guide/private-ca.md). |
+| `env.extraVolumes` | `[]` | `volumes` entries for backend, worker, beat and the hook Jobs. A certificate for a private authority goes here. |
+| `env.extraVolumeMounts` | `[]` | `volumeMounts` entries for the same. See [Private certificate authorities](../admin-guide/private-ca.md). |
 | `backups.persistence.storageClassName` | `""` | RWX class for the backup store. See [Backups on a Helm install](../admin-guide/backup-and-restore.md#helm). |
 | `backups.persistence.size` | `50Gi` | Backup store size; roughly (database dump + workspace) x 8. |
 | `image.backendDigest` / `workerDigest` / `frontendDigest` | `""` | Pin an image by digest. See [Image digests](#image-digests). |
@@ -785,7 +787,7 @@ registry or source host they need is outside these rules; add it to
 Most keys above are spelled out one by one, which is clear about what the chart
 supports and leaves it behind the portal at each release. `env.extraEnv` and
 `env.extraEnvFrom` cover everything else, and they reach the backend, worker and
-beat pods alike. The catalogue of what exists is
+beat pods and the check-config, sca-verdict-check and migrate Jobs. The catalogue of what exists is
 [Environment variables](../reference/env-variables.md).
 
 Non-secret settings go in `env.extraEnv`:
@@ -822,6 +824,8 @@ env:
 
 This is how a Helm install reaches OAuth sign-in, SMTP / Slack / Teams
 notifications, the vendored-code identification service and the Jira link.
+
+The hook Jobs run before the release is applied. A Secret or ConfigMap named in `env.extraEnvFrom` or `env.extraVolumes` must exist before `helm install` or `helm upgrade`, and a ReadWriteOnce volume that a running pod holds can keep a Job from starting.
 
 ## Sizing and what the chart keeps {#sizing}
 

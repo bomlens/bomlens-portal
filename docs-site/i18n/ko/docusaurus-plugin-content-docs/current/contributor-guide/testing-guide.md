@@ -301,7 +301,7 @@ def test_normalize_spdx_id(raw: str, expected: str | None) -> None:
 머지 게이트는 `.github/workflows/ci.yml`에서 강제됩니다.
 
 - **Unit + integration 합산:** 전체 line coverage ≥ 80 %, 그리고 **PR이 바꾼 라인** 기준 ≥ 80 %. 두 스위트는 별도 잡으로 돌고 `coverage-gate (backend)`가 합친 뒤에 판정합니다. 한쪽 잡만 놓고 보는 숫자는 뜻이 없기 때문입니다.
-- **E2E (Playwright):** PR 게이트에 포함되지 않습니다. 이 스위트는 나이틀리 일정과 수동 `workflow_dispatch`에서만 실행되므로 PR을 올려도 돌지 않습니다. 핵심 시나리오는 `apps/frontend/tests/e2e/`에 있고 해당 기능과 함께 추가합니다. 사용자에게 보이는 흐름을 바꿨다면 직접 실행하거나 메인테이너에게 워크플로 실행을 요청하세요.
+- **E2E (Playwright):** PR 게이트에 포함되지 않습니다. 이 스위트는 나이틀리 일정과 수동 `workflow_dispatch`에서만 실행되므로 PR을 올려도 돌지 않습니다. 핵심 시나리오는 `apps/frontend/tests/e2e/`에 있고 해당 기능과 함께 추가합니다. 사용자에게 보이는 흐름을 바꿨다면 직접 실행하거나 메인테이너에게 워크플로 실행을 요청하세요. 나머지 CI 없이 Playwright만 돌리려면 `gh workflow run e2e.yml --ref <branch>`를 실행합니다. `gh workflow run ci.yml`은 다른 작업과 함께 모두 돌립니다.
 - **디자인 토큰:** [골든 게이트와 디자인 게이트](./golden-and-ui-gates.md#design-gates)에서 설명한 `token:lint` 래칫.
 - **시각·접근성:** [골든 게이트와 디자인 게이트](./golden-and-ui-gates.md#design-gates)에서 설명한 `ui-gates.yml`.
 

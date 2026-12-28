@@ -86,10 +86,27 @@ spec:
           image: {{ include "trustedoss.image" (dict "repository" .Values.image.backendRepository "tag" .Values.image.tag "digest" .Values.image.backendDigest) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["python", "-m", "scripts.sca_verdict_cutover", "--check"]
+          {{- with .Values.env.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           env:
+            {{- /* The operator's settings first: where a name repeats the last
+                  one wins, so the owner DSN below cannot be replaced by accident. */}}
+            {{- if .Values.env.extraEnv }}
+            {{- include "trustedoss.extraEnv" . | nindent 12 }}
+            {{- end }}
             {{- include "trustedoss.migrationSecretEnv" . | nindent 12 }}
+          {{- with .Values.env.extraVolumeMounts }}
+          volumeMounts:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           resources:
             {{- toYaml .Values.migrationJob.resources | nindent 12 }}
+      {{- with .Values.env.extraVolumes }}
+      volumes:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

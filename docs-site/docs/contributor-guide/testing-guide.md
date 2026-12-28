@@ -386,7 +386,7 @@ Sections of this page moved to other pages. A link that still uses an old anchor
 The merge gate is enforced in `.github/workflows/ci.yml`:
 
 - **Unit + integration combined:** ≥ 80 % line coverage overall, and ≥ 80 % on the **lines the pull request changed**. The two suites run as separate jobs; `coverage-gate (backend)` combines them before judging, because neither leg's number means anything alone.
-- **E2E (Playwright):** NOT part of the pull-request gate. The suite runs on the nightly schedule and on a manual `workflow_dispatch`, so opening a PR does not exercise it. Core scenarios live in `apps/frontend/tests/e2e/` and are added with the relevant feature; if your change touches a user-visible flow, run them yourself or ask a maintainer to dispatch the workflow.
+- **E2E (Playwright):** NOT part of the pull-request gate. The suite runs on the nightly schedule and on a manual `workflow_dispatch`, so opening a PR does not exercise it. Core scenarios live in `apps/frontend/tests/e2e/` and are added with the relevant feature; if your change touches a user-visible flow, run them yourself or ask a maintainer to dispatch the workflow. To run the Playwright suite without the rest of CI, dispatch `gh workflow run e2e.yml --ref <branch>`; `gh workflow run ci.yml` runs it together with every other job.
 - **Design tokens:** `token:lint` ratchet, described in [Golden and design gates](./golden-and-ui-gates.md#design-gates).
 - **Visual + accessibility:** `ui-gates.yml`, described in [Golden and design gates](./golden-and-ui-gates.md#design-gates).
 
