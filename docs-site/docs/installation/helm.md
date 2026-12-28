@@ -41,7 +41,8 @@ The worker pods download the Trivy DB and refresh it from `ghcr.io/aquasecurity/
 | Workload | Kind | Notes |
 |---|---|---|
 | backend | Deployment | FastAPI API. `AUTO_MIGRATE=false` — migrations run in the Job. |
-| worker-scan | Deployment (+ optional HPA) | Celery worker for the scan pipeline (cdxgen / scancode / Trivy). |
+| worker-scan | Deployment (+ optional HPA) | Celery worker for the scan pipeline (scancode / Trivy). |
+| worker-build | Deployment (one pod), Service, NetworkPolicy | Runs the build tools of in-process source scans and Go reachability analysis for worker-scan. See [Build worker](#build-worker). |
 | worker-default | Deployment (+ optional HPA) | Celery worker for the other background work: notifications, audit export, catalog refresh. |
 | worker-engine | Deployment, plus a Role, a ServiceAccount and NetworkPolicies | The BomLens engine worker, on by default (`worker.engine.enabled`). It creates one Job per engine container. See [The engine on Helm](../admin-guide/scan-engine.md#engine-helm). |
 | beat | Deployment (replicas: 1) | Celery scheduler — singleton. |
@@ -84,7 +85,7 @@ The worker pods download the Trivy DB and refresh it from `ghcr.io/aquasecurity/
 - The address and port of the Kubernetes API server, from
   `kubectl get endpoints kubernetes`, for `networkPolicy.workerEngine.apiServerEgress`.
 
-To run the in-process engine instead, which needs none of the last three, see
+To run the in-process engine instead, which needs no access to the Kubernetes API, see
 [Keep the in-process engine](../admin-guide/scan-engine.md#engine-helm).
 
 ## Validate the chart before installing
@@ -201,7 +202,7 @@ installation turn it off with `env.extraEnv.AUTH_SELF_REGISTRATION: "false"` (se
 [Settings the chart does not name](#extra-env) and [Hardening](../admin-guide/hardening.md)).
 
 If the install is refused, the message lists every missing value at once. To
-start without the engine, use the three fallback values under
+start without the engine, use the four fallback values under
 [Keep the in-process engine](../admin-guide/scan-engine.md#engine-helm)
 and skip `values.engine.yaml`.
 
@@ -299,7 +300,7 @@ networkPolicy:
 The BomLens engine is on by default, which is why the block ends with the
 `networkPolicy` section. External datastores need both `externalDatastoreEgress`
 lists, one for worker-scan and one for the engine worker. To run the in-process
-engine instead, drop that section and set the three fallback values:
+engine instead, drop `workerEngine` from that section and set the fallback values:
 
 ```yaml
 env:
@@ -309,6 +310,8 @@ env:
 worker:
   engine:
     enabled: false
+networkPolicy:
+  enabled: true
 ```
 
 Both paths are explained in
@@ -506,7 +509,8 @@ Either add the engine values (`networkPolicy.enabled`,
 `networkPolicy.workerEngine.apiServerEgress`, and the external datastore rules if
 you use them; see [The engine on Helm](../admin-guide/scan-engine.md#engine-helm)),
 or keep the in-process engine with `env.scan.engine=inprocess`,
-`env.scan.containerEngine=inprocess` and `worker.engine.enabled=false`. Upgrade
+`env.scan.containerEngine=inprocess`, `worker.engine.enabled=false` and
+`networkPolicy.enabled=true`. Upgrade
 while no scan is running.
 
 To go back later, change the engine values first and upgrade again. Do not use
@@ -680,14 +684,47 @@ token unless that is what you want. The series and their meaning are in
 [Disk & system health](../admin-guide/disk-and-health.md#metrics), and
 [Alerting](../admin-guide/alerting.md) has rules for them.
 
+### Build worker {#build-worker}
+
+`worker-build` runs the build tools of scanned projects: build preparation and
+cdxgen for in-process source scans, and govulncheck for reachability analysis
+with either engine ([what it does and is given](../admin-guide/scan-engine.md#build-worker)).
+
+- **It needs `networkPolicy.enabled: true`** and a CNI that enforces the
+  policy, which is what keeps a build from the database, Redis and the other
+  workloads. The render fails without it. The policy lets worker-scan in on one
+  port, and lets the pod out to DNS and to the public internet on the ports
+  listed below.
+- **Private registries, proxy and certificate** go under `worker.build.extraEnv`,
+  `extraVolumes` and `extraVolumeMounts`. The pod gets none of the `env.*` values.
+  Add an internal mirror or proxy to `networkPolicy.workerBuild.extraEgress`.
+- **One pod.** `worker.build.replicaCount` is fixed at 1, and the pod builds one
+  project at a time. In-process scans beyond that wait for their turn.
+- **Turning it off.** With `env.scan.engine: bomlens` you can set
+  `worker.build.enabled: false`. Go findings then stay "not analysed",
+  and the `worker_build` row of **System health** stays `degraded`.
+
+```yaml
+networkPolicy:
+  enabled: true
+  workerBuild:
+    extraEgress:
+      - to:
+          - ipBlock:
+              cidr: 10.20.0.9/32      # package mirror
+        ports:
+          - port: 443
+            protocol: TCP
+```
+
 ### Network policy for the scan worker {#network-policy}
 
 The default BomLens engine requires `networkPolicy.enabled: true`, so on a
 default install this policy is on. The engine's own policies are described in
 [The engine on Helm](../admin-guide/scan-engine.md#engine-helm).
 
-worker-scan runs cdxgen, which runs the scanned project's own build tooling,
-so it executes code the portal did not write. `networkPolicy.enabled: true`
+worker-scan fetches and reads the source of every scanned project.
+`networkPolicy.enabled: true`
 renders a NetworkPolicy for that pod: no ingress, and egress only to
 
 - cluster DNS (kube-dns in `kube-system` by default, `networkPolicy.workerScan.dns`),
@@ -713,12 +750,13 @@ kubectl get pods -A -o wide
 kubectl get services -A
 ```
 
-For any range not covered by the list above, add it to `except` under both
-`networkPolicy.workerScan.internet.ipBlocks` and
+For any range not covered by the list above, add it to `except` under
+`networkPolicy.workerScan.internet.ipBlocks`,
+`networkPolicy.workerBuild.internet.ipBlocks` and
 `networkPolicy.engineJobs.internet.ipBlocks`. A list in your values replaces the
 chart's list, so copy the default entries along with yours.
 
-Other workloads are not covered. The policy only takes effect on a CNI that
+Workloads other than worker-scan, worker-build and the engine are not covered. The policy only takes effect on a CNI that
 enforces NetworkPolicy; on one that does not, it is accepted and does nothing.
 
 On a cluster running NodeLocal DNSCache, pods resolve through 169.254.20.10
@@ -746,8 +784,8 @@ worker:
 
 With an external Postgres or Redis, the chart cannot tell where they live, so
 you list them in `externalDatastoreEgress`; the render fails without it rather
-than cutting the worker off from its database. An internal package mirror goes
-in `extraEgress`, and on an air-gapped cluster `internet.enabled: false` drops
+than cutting the worker off from its database. An internal git host goes
+in `extraEgress` (a package mirror in `workerBuild.extraEgress`), and on an air-gapped cluster `internet.enabled: false` drops
 the internet rule:
 
 ```yaml

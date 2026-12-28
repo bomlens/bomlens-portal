@@ -10,7 +10,7 @@ sidebar_label: Scan engine
 This page describes the BomLens engine, the default scan engine of Docker Compose and Helm installs: how a scan runs on it, how to turn it on or off, and what it needs. The older `local_docker` executor is described in [Dynamic scan executor](./dynamic-scan-executor.md).
 
 :::info The BomLens engine is the default under compose and Helm
-Under `docker-compose.yml` and in the Helm chart the BomLens engine runs source and container image scans, and `inprocess` is the way back. On compose, set `SCAN_ENGINE=inprocess` and `SCAN_CONTAINER_ENGINE=inprocess` (see [Turn the engine off](#engine-turn-off)). On Helm, set three values (see [The engine on Helm](#engine-helm)). An air-gapped install keeps the in-process engine, because the engine pulls its images from ghcr.io when a scan needs them.
+Under `docker-compose.yml` and in the Helm chart the BomLens engine runs source and container image scans, and `inprocess` is the way back. On compose, set `SCAN_ENGINE=inprocess` and `SCAN_CONTAINER_ENGINE=inprocess` (see [Turn the engine off](#engine-turn-off)). On Helm, set four values (see [The engine on Helm](#engine-helm)). An air-gapped install keeps the in-process engine, because the engine pulls its images from ghcr.io when a scan needs them.
 :::
 
 `SCAN_EXECUTOR` (see [Dynamic scan executor](./dynamic-scan-executor.md)) decides where cdxgen runs. `SCAN_ENGINE` decides which engine produces the scan result at all: `inprocess` (the default in the code and the demo; `docker-compose.yml` and the Helm chart set `bomlens`) is the worker's own pipeline of build preparation, cdxgen, scancode and Trivy; `bomlens` hands SBOM generation, license detection and vulnerability matching to the BomLens image, and BomLens Portal keeps everything it does with the result (persistence, signing, license policy, approvals, the build gate, notifications). `SCAN_EXECUTOR` has no effect on a BomLens scan.
@@ -72,10 +72,26 @@ The Docker API can start a privileged container, so only one worker can reach it
 | Worker | Queues | Docker API | Runs |
 |---|---|---|---|
 | `worker-engine` (started with the stack under compose, and by the Helm chart by default) | `trustedoss.engine` only | through `docker-socket-proxy` | the BomLens source and container scan tasks and the engine-container reaper |
-| `worker-scan` | `trustedoss.scan`, `trustedoss.default` | none | in-process scans (build preparation, cdxgen, scancode, Trivy), in-process container scans, SBOM scans, reachability (govulncheck) |
+| `worker-scan` | `trustedoss.scan`, `trustedoss.default` | none | in-process scans (scancode, Trivy; the build tools run in `worker-build`), in-process container scans, SBOM scans, starting reachability analysis |
+| `worker-build` | none | none | build preparation, cdxgen and govulncheck, for `worker-scan` (see [Build worker](#build-worker)) |
 | `worker-default` | `trustedoss.default` | none | notifications, retention, catalog refreshes |
 
 The engine worker does not run the in-process pipeline: a source scan goes to it only when `SCAN_ENGINE=bomlens` was set when the scan was queued (a container scan, `SCAN_CONTAINER_ENGINE=bomlens`), and the task it receives can only run the engine. Both directions are also checked on the worker itself. A worker that can reach the Docker API (`DOCKER_HOST` set, a Docker socket at `/var/run/docker.sock` or `/run/docker.sock`, or the name `docker-socket-proxy` resolving) runs the engine's tasks only and refuses any other, and build preparation, cdxgen and govulncheck refuse to start on such a worker; the task fails with that reason instead of running. `worker-engine` also takes no Celery remote control (`CELERY_WORKER_REMOTE_CONTROL=false`), so a broadcast on the broker cannot drive it: a cancelled engine scan stops at its next stage, and the reaper removes its containers.
+
+## Build worker {#build-worker}
+
+From 0.31.2, `worker-scan` starts no build tool itself. It sends the source of the scan to `worker-build`, which runs build preparation and cdxgen for in-process source scans and govulncheck for reachability analysis with either engine, and sends back the SBOM, the lockfiles and the verdicts.
+
+- **What it is given.** The source without the version control folders, and the settings of the package managers: proxy, certificate, `GOPROXY` and [private registries](./private-registries.md). It has no database or Redis address, no signing or encryption key and no volume of another service.
+- **Its network.** Under compose it shares `trustedoss-scan-build` with `worker-scan` only. It reaches the internet from there, for the dependencies. With Helm a network policy limits it ([Build worker on Helm](../installation/helm.md#build-worker)).
+- **One build at a time.** Afterwards everything the build started is ended and its folders are emptied. If that cannot be done completely, the container ends and starts again. Other scans wait for their turn; see [how many builds run at once](../installation/docker-compose.md#build-worker-capacity).
+- **No caches between scans.** Each scan downloads its dependencies again. An internal mirror close to the server shortens this.
+- **No history.** The build sees a repository with one empty commit, so a version that a build reads from git tags is not the real one. This affects the version of the project's own package only.
+- **When it is missing.** An in-process source scan fails and names `worker-build`; reachability analysis is skipped and the scan keeps its result. There is no setting that runs the build tools in `worker-scan` in its place. **System health** shows the state of `worker-build` ([Health probes](./disk-and-health.md#health-probes)).
+
+`worker-build` has the outbound access of any container, so a database or Redis on another host of your network can be reached from it like from any other machine. Require a password on both, and let only the portal's host or the other services connect. Do not use an external Redis without a password.
+
+Because the code of a scanned project takes part in producing its own SBOM, an SBOM shows what that build reported. This holds for both engines.
 
 ## The engine under compose {#engine-turn-on}
 
@@ -189,7 +205,7 @@ networkPolicy:
     externalDatastoreEgress: *datastores
 ```
 
-Anything missing is reported in one render, for example `networkPolicy.workerEngine.apiServerEgress is required with worker.engine.enabled`, followed by `Or keep the in-process engine: set env.scan.engine=inprocess, env.scan.containerEngine=inprocess and worker.engine.enabled=false`.
+Anything missing is reported in one render, for example `networkPolicy.workerEngine.apiServerEgress is required with worker.engine.enabled`, followed by `Or keep the in-process engine: set env.scan.engine=inprocess, env.scan.containerEngine=inprocess, worker.engine.enabled=false and networkPolicy.enabled=true`.
 
 :::caution Turning on networkPolicy also restricts worker-scan
 `networkPolicy.enabled: true` switches on two sets of policies: the engine's, and the one for `worker-scan` (see [Network policy for the scan worker](../installation/helm.md#network-policy)). `worker-scan` may then reach only DNS, the datastores and the public internet on a few ports, and every private range is excluded. SMTP relays, webhook and ticket hosts, internal Git servers and internal package mirrors on private addresses are blocked until you add them to `networkPolicy.workerScan.extraEgress`. Review the egress your install depends on before you upgrade.
@@ -210,7 +226,7 @@ The engine worker does not run code from the scanned repository, which is why th
 
 ### Keep the in-process engine {#keep-the-in-process-engine}
 
-To run the in-process engine on Helm, set these three values together. Setting an engine to `bomlens` while `worker.engine.enabled` is `false` is refused, because those scans would wait for a worker that does not exist:
+To run the in-process engine on Helm, set these four values together. Setting an engine to `bomlens` while `worker.engine.enabled` is `false` is refused, because those scans would wait for a worker that does not exist:
 
 ```yaml
 env:
@@ -220,13 +236,15 @@ env:
 worker:
   engine:
     enabled: false
+networkPolicy:
+  enabled: true
 ```
 
-With them, none of the engine requirements above apply, and the `worker-engine` Deployment, its Role, ServiceAccount and NetworkPolicies are not rendered. An air-gapped install must use them, because the engine images come from ghcr.io (see [Offline install](./offline-install.md#bomlens-engine-images)).
+`networkPolicy.enabled` is required because [the build worker](../installation/helm.md#build-worker) relies on it; with an external PostgreSQL or Redis, set `networkPolicy.workerScan.externalDatastoreEgress` too. With these values, none of the engine requirements above apply, and the `worker-engine` Deployment, its Role, ServiceAccount and NetworkPolicies are not rendered. An air-gapped install must use them, because the engine images come from ghcr.io (see [Offline install](./offline-install.md#bomlens-engine-images)).
 
 ### Upgrade and rollback {#upgrade-and-rollback}
 
-`helm upgrade` on an existing release fails until you supply the values above or the three fallback values. `--reuse-values` does not avoid this: the new defaults are not in the old values, so the same checks apply. Supply the values on the upgrade, together with the `-f` files and `--set` values you installed with, and upgrade while no scan is running, because scans queued before the upgrade finish on the engine they were queued for.
+`helm upgrade` on an existing release fails until you supply the values above or the four fallback values. `--reuse-values` does not avoid this: the new defaults are not in the old values, so the same checks apply. Supply the values on the upgrade, together with the `-f` files and `--set` values you installed with, and upgrade while no scan is running, because scans queued before the upgrade finish on the engine they were queued for.
 
 To go back, change the engine values first and upgrade again: set `env.scan.engine` and `env.scan.containerEngine` to `inprocess`, let queued engine scans finish or cancel them, then set `worker.engine.enabled: false`. Do not use `helm rollback` for this. It removes the engine worker and leaves queued engine scans with no consumer, and a project with a queued scan does not start another.
 
@@ -322,7 +340,7 @@ These stay behind even when `worker-engine` has them. Except for `GITHUB_API_URL
 |---|---|
 | `PIP_EXTRA_INDEX_URL` | pip takes the highest version from either index, so a public package can take the place of an internal one with the same name. Give `PIP_INDEX_URL` one index that covers both. A project's own files can still add an index. |
 | `PIP_TRUSTED_HOST`, `GOINSECURE` | They switch TLS or checksum verification off. |
-| `MVN_ARGS`, `NPM_CONFIG_USERCONFIG`, `PIP_CONFIG_FILE` | They name files on `worker-scan` for the in-process pipeline (see [Private registries](./private-registries.md)). With Helm, set them under `worker.scan.extraEnv`, not `env.extraEnv`. |
+| `MVN_ARGS`, `NPM_CONFIG_USERCONFIG`, `PIP_CONFIG_FILE` | They name files on `worker-build` for the in-process pipeline (see [Private registries](./private-registries.md)). With Helm, set them under `worker.build.extraEnv`, not `env.extraEnv`. |
 | `GITHUB_API_URL` | BomLens Portal's own setting for the GitHub App and pull request comments has the same name and always has a value under compose. The engine keeps using `https://api.github.com`. |
 | `CARGO_REGISTRIES_…` with any other ending or a lower-case name | Cargo tokens are credentials, and the engine takes the two forms above only. |
 

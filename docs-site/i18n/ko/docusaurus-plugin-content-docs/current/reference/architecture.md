@@ -17,7 +17,7 @@ sidebar_label: 아키텍처
 
 ## 서비스와 네트워크 {#services}
 
-운영용 compose 구성은 서비스 11개를 네트워크 둘에서 실행합니다. `trustedoss`에는 소켓 프록시를 뺀 모든 서비스가 있습니다. `docker-api`는 바깥으로 나가는 경로가 없는 내부 네트워크이고, 엔진 작업자와 소켓 프록시만 여기에 있습니다. <span id="network"></span><span id="네트워크"></span>세 번째 네트워크 `trustedoss-scan-egress`는 `install.sh`와 `upgrade.sh`가 만들며, BomLens 소스 스캔의 1단계와 이미지 스캔이 씁니다. 자세한 내용은 [스캔 엔진](../admin-guide/scan-engine.md)에 있습니다.
+운영용 compose 구성은 서비스 12개를 네트워크 셋에서 실행합니다. `trustedoss`에는 소켓 프록시와 `worker-build`를 뺀 모든 서비스가 있습니다. `docker-api`는 바깥으로 나가는 경로가 없는 내부 네트워크이고, 엔진 작업자와 소켓 프록시만 여기에 있습니다. `trustedoss-scan-build`는 `worker-scan`과 `worker-build`만 연결합니다. <span id="network"></span><span id="네트워크"></span>이 밖에 `trustedoss-scan-egress`가 있습니다. 이 네트워크는 `install.sh`와 `upgrade.sh`가 만들며, BomLens 소스 스캔의 1단계와 이미지 스캔이 씁니다. 자세한 내용은 [스캔 엔진](../admin-guide/scan-engine.md)에 있습니다.
 
 | 서비스 | 이미지 | 역할 |
 |---|---|---|
@@ -26,7 +26,8 @@ sidebar_label: 아키텍처
 | `redis` | `redis:7.4-alpine` | Celery 브로커와 결과 저장소, WebSocket 발행과 구독, 게이트 재계산 요청을 잠시 합치는 데 씁니다. |
 | `backend` | `ghcr.io/bomlens/bomlens-portal-backend:<tag>` | uvicorn 위의 FastAPI. Traefik이 `/v1`, `/auth`, `/ws`, `/health`로 연결합니다. |
 | `frontend` | `ghcr.io/bomlens/bomlens-portal-frontend:<tag>` | Vite 빌드를 제공하는 nginx. Traefik이 `/`로 연결합니다. |
-| `worker-scan` | `ghcr.io/bomlens/bomlens-portal-backend-worker:<tag>` | 큐 `trustedoss.scan`, `trustedoss.default`. 내장 엔진의 소스 스캔, 컨테이너 스캔, SBOM 업로드를 처리합니다. 이미지에 `cdxgen`, scancode, Trivy, JRE가 들어 있습니다. |
+| `worker-scan` | `ghcr.io/bomlens/bomlens-portal-backend-worker:<tag>` | 큐 `trustedoss.scan`, `trustedoss.default`. 내장 엔진의 소스 스캔, 컨테이너 스캔, SBOM 업로드를 처리합니다. |
+| `worker-build` | 같은 작업자 이미지 | 큐 없음. `worker-scan`이 보낸 소스로 빌드 준비, `cdxgen`, `govulncheck`를 실행하며 포털 설정은 하나도 받지 않습니다. 한 번에 빌드 하나를 처리합니다. [빌드 작업자](../admin-guide/scan-engine.md#build-worker)를 참고하세요. |
 | `worker-default` | 같은 작업자 이미지 | 큐 `trustedoss.default`. 알림, 보존 정리, 카탈로그와 Trivy DB 갱신. |
 | `worker-security-check` | 같은 작업자 이미지 | 큐 `trustedoss.security_check`. 업로드된 보안 검사 결과, 백업과 복원. 한 번에 하나씩 처리합니다. |
 | `worker-engine` | 같은 작업자 이미지 | 큐 `trustedoss.engine`. BomLens 엔진 스캔. `docker-api`에 있는 유일한 작업자이며 내장 빌드 도구는 실행하지 않습니다. |
@@ -48,6 +49,7 @@ flowchart TB
   redis --> secw["worker-security-check"]
   redis --> engw["worker-engine"]
   beat["beat"] --> redis
+  scanw -->|"trustedoss-scan-build"| buildw["worker-build"]
   scanw --> postgres
   defw --> postgres
   secw --> postgres
@@ -107,7 +109,7 @@ flowchart LR
 
 ### 내장 엔진
 
-단계는 `worker-scan` 안에서 실행됩니다(`tasks/scan_source.py`).
+단계는 `worker-scan` 안에서 실행됩니다(`tasks/scan_source.py`). `prep`과 `cdxgen`은 소스를 `worker-build`에 보내고 SBOM을 돌려받습니다.
 
 ```
 1. bootstrap     workspace setup
@@ -136,7 +138,7 @@ flowchart LR
 
 | 연결 | 출발 | 보내는 것 | 설정 |
 |---|---|---|---|
-| 소스 호스트(git)와 패키지 레지스트리 | 스캔 작업자 또는 엔진 작업자(소스), 스캔 작업자 또는 1단계(패키지) | 저장소 주소와 빌드가 하는 패키지 요청 | 1단계는 `SCAN_BOMLENS_NETWORK`, 프록시 변수 |
+| 소스 호스트(git)와 패키지 레지스트리 | 스캔 작업자 또는 엔진 작업자(소스), `worker-build` 또는 1단계(패키지) | 저장소 주소와 빌드가 하는 패키지 요청 | 1단계는 `SCAN_BOMLENS_NETWORK`, 프록시 변수 |
 | 컨테이너 레지스트리 | 스캔 작업자 또는 엔진 컨테이너 | 이미지 참조, 내장 엔진은 저장해 둔 자격 증명도 | `CONTAINER_SCAN_ALLOWED_REGISTRIES` |
 | Trivy 데이터베이스 레지스트리 | 시작할 때의 작업자, 매주 기본 큐의 작업자 | 내려받기 요청 | `TRIVY_DB_REPOSITORY`(내부 미러 가능) |
 | CISA KEV 피드 | 기본 큐의 작업자 | 내려받기 요청, 하루 한 번 | `KEV_REFRESH_ENABLED`(기본 켜짐), `KEV_FEED_URL` |

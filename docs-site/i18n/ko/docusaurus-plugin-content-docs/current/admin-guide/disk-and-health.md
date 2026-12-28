@@ -27,7 +27,7 @@ sidebar_label: 디스크와 상태
 <!-- docs-uat: id=health-api kind=api auth=admin url=/v1/admin/health expect=status:200 tier=nightly -->
 **/admin/health** 페이지는 포털이 의존하는 모든 컴포넌트를 나열합니다. 각 행:
 
-- **컴포넌트** — `postgres`, `redis`, `celery`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch` 중 하나이며, `GATE_VERDICTS_ENABLED`가 켜져 있으면 `gate_verdict_repost`도 있습니다. Trivy DB 신선도는 같은 페이지의 **데이터 피드** 상자에 표시됩니다([취약점 데이터](vulnerability-data.md) 참고).
+- **컴포넌트** — `postgres`, `redis`, `celery`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch`, `worker_build` 중 하나이며, `GATE_VERDICTS_ENABLED`가 켜져 있으면 `gate_verdict_repost`도 있습니다. Trivy DB 신선도는 같은 페이지의 **데이터 피드** 상자에 표시됩니다([취약점 데이터](vulnerability-data.md) 참고).
 - **상태** — `ok`(녹색), `degraded`(노랑), `down`(빨강). UI 라벨은 로케일에 따라 다르나(EN 로케일은 "OK / Degraded / Down" 표시) API 계약은 위 소문자 enum을 발신합니다.
 - **상세** — `ok`가 아닐 때의 오류 메시지 또는 텔레메트리 요약.
 
@@ -48,6 +48,7 @@ sidebar_label: 디스크와 상태
 | `active_scans` | 현재 `queued` 또는 `running` 상태인 스캔 수. 정보성입니다. 50개부터 `degraded`, 200개부터 `down`입니다(`HEALTH_ACTIVE_SCANS_WARN`, `HEALTH_ACTIVE_SCANS_CRIT`). 이만큼 쌓였다면 대개 멈춘 스캔이 있는 것입니다. |
 | `last_24h_errors` | 최근 24시간 안에 종료 시각 기준으로 실패한 스캔 수. 정보성입니다. 이름은 과거 명칭이라 세는 대상과 맞지 않습니다. |
 | `vulnerability_rematch` | 소스 스캔과 업로드한 SBOM의 현재 결과를 [자동 재매칭](./vulnerability-data.md#re-detection)이 제때 처리하는지 보여 줍니다. 차례를 너무 오래 기다리는 스캔이 있으면 `degraded`입니다. 새 취약점 데이터베이스가 도착한 지 72시간이 지나도 그 데이터베이스와 비교하지 못했거나, 마지막 비교가 데이터베이스보다 오래됐고 96시간(`TRIVY_DB_BOOTSTRAP_ON_START=false`이면 72시간에 `TRIVY_DB_REFRESH_HOURS`를 더한 시간)도 지난 경우입니다. 데이터베이스가 도착한 시각을 알 수 없으면 마지막 비교 뒤 지난 시간으로만 판단합니다. 시도했지만 결과가 없는 스캔은 "재매칭하지 못함"으로 따로 보이며, 두 개 이상이면서 전체의 절반 이상일 때만 `degraded`가 됩니다. `VULN_REMATCH_INTERVAL_HOURS`가 48보다 크면 72시간 대신 그 값에 24를 더한 시간을 씁니다. [대처 방법](#cve-re-matching)을 참고하십시오. |
+| `worker_build` | 기존 방식 소스 스캔의 빌드 도구와 Go 도달 가능성 분석을 실행하는 [`worker-build`](./scan-engine.md#build-worker)에 `worker-scan`이 연결되는지 보여 줍니다. `worker-scan`이 1분마다 확인하고, 이 행은 응답한 개수를 보여 줍니다. 하나도 응답하지 않으면 `SCAN_ENGINE=inprocess`에서는 소스 스캔이 실패하므로 `down`, BomLens 엔진에서는 `degraded`입니다. 5분 동안 보고한 `worker-scan`이 없을 때도 `degraded`입니다. |
 | `gate_verdict_repost` | [게이트 판정 재게시](../reference/gate-verdicts-api.md#reevaluation) beat가 마지막으로 실행을 마친 뒤 지난 분 수로, Redis에서 읽습니다. 마지막 실행이 15분 이상 지났거나 최근 하루 동안 실행 기록이 없으면 `degraded`입니다. 그동안 제한 시간을 넘기거나 실패한 커밋 상태는 다시 게시되지 않습니다. `GATE_VERDICTS_ENABLED`가 켜져 있을 때만 보입니다. |
 
 포털은 `backend`, `worker-scan`, `worker-default`, `worker-engine`, `beat`, `frontend`, `traefik`을 별도 프로브하지 않습니다. 이들의 liveness는 암묵적입니다. 대시보드가 렌더되면 backend 가동 중, `celery` 행이 `ok`이면 작업자 하나 이상(과 그 작업자가 의존하는 broker)에 도달할 수 있습니다. `worker-engine`은 알 수 없습니다. 위 `celery` 행을 참고하십시오.

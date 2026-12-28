@@ -27,7 +27,7 @@ Compose와 Helm 설치는 소스와 컨테이너 스캔을 BomLens 엔진(`worke
 
 | | BomLens 엔진(기본) | in-process |
 |---|---|---|
-| 실행 위치 | 엔진 컨테이너, `worker-engine` | `worker-scan` |
+| 실행 위치 | 엔진 컨테이너, `worker-engine` | `worker-scan`, 빌드 도구는 `worker-build` |
 | 소스 스캔 단계 | `bootstrap`, `fetch`, `prep`, `cdxgen`, `scancode`(취약점 대조도 함께), `sign`, `approvals`, `finalize` | `bootstrap`, `fetch`, `prep`, `cdxgen`, `sign`, `scancode`, `approvals`, `scanoss`, `trivy`, `finalize` |
 | 취약점 대조 실패 | 스캔이 실패합니다 | 스캔이 실패합니다 |
 | Trivy DB가 허용 기간보다 오래됨(주간 갱신이면 16일) | 스캔이 실패합니다 | 기간을 검사하지 않습니다 |
@@ -583,7 +583,19 @@ docker-compose -f docker-compose.yml logs --tail=200 <worker>
 docker-compose -f docker-compose.yml restart <worker>
 ```
 
-큐가 포화면 표의 설정(`ENGINE_CONCURRENCY` 또는 `CELERY_CONCURRENCY`)을 `.env`에서 늘리고 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](../installation/docker-compose.md#apply-env-changes) 참고). `worker-scan`은 동시 슬롯당 ~2 GB RAM이 필요합니다.
+큐가 포화면 표의 설정(`ENGINE_CONCURRENCY` 또는 `CELERY_CONCURRENCY`)을 `.env`에서 늘리고 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](../installation/docker-compose.md#apply-env-changes) 참고). `worker-scan`은 동시 슬롯당 ~2 GB RAM이 필요합니다. in-process 소스 스캔은 한 번에 프로젝트 하나만 빌드하는 `worker-build`도 기다립니다. [동시에 실행하는 빌드 수](../installation/docker-compose.md#build-worker-capacity)를 참고하세요.
+
+### `worker-build`가 응답하지 않아 스캔이 실패함 {#worker-build-missing}
+
+in-process 소스 스캔은 프로젝트의 빌드 도구를 `worker-build`에서 실행합니다. 실행 중인지 확인하고 로그를 읽으세요.
+
+<!-- docs-uat: id=scans-worker-build-state kind=shell ctx=host tier=manual waiver=operator-docker-compose-command-not-runnable-in-ci -->
+```bash
+docker-compose ps worker-build
+docker-compose logs --tail=50 worker-build
+```
+
+메시지에 버전 두 개가 나오면 `docker-compose.yml`과 `IMAGE_TAG`의 릴리스가 다른 것입니다. 둘을 같은 릴리스로 맞추세요. 빌드가 되풀이해서 끝난다면 대개 `WORKER_BUILD_MEMORY_LIMIT`보다 많은 메모리가 필요한 경우입니다.
 
 ### `git clone` 오류로 스캔 실패
 

@@ -233,6 +233,8 @@ Compose 배포에 오케스트레이터를 얹지 않기로 했고, 그래서 �
   차지합니다.
 - **`worker-scan`** - 스캔 파이프라인의 나머지(SBOM 반입, 도달 가능성 분석)를
   실행하고, `SCAN_ENGINE=inprocess`에서는 스캔 자체도 실행합니다.
+- **`worker-build`** - `worker-scan`이 맡긴 빌드 도구(기존 방식 스캔의 빌드 준비와
+  cdxgen, 그리고 govulncheck)를 실행합니다. 한 번에 빌드 하나만 하며 큐에서 작업을 가져오지 않습니다.
 - **`worker-default`** - 그 밖의 백그라운드 작업(알림, 감사 반출, 티켓
   웹훅, 카탈로그 갱신 beat, 스캔 일정 폴링)을 실행합니다. 짧고 잦은
   작업이라 시간 단위로 도는 스캔 뒤에 절대 줄 서면 안 됩니다. 이
@@ -289,7 +291,16 @@ docker-compose rm -f
 docker-compose up -d
 ```
 
-`SCAN_ENGINE=inprocess`에서는 `.env`에 `WORKER_REPLICAS=4`를 적어 `worker-scan`을 늘리고 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](#apply-env-changes) 참고). `worker-default`를 늘려도 스캔
+`SCAN_ENGINE=inprocess`에서는 `.env`에 `WORKER_REPLICAS=4`를 적어 `worker-scan`을 늘리고 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](#apply-env-changes) 참고). <span id="build-worker-capacity"></span>기존 방식 소스 스캔은 한 번에 프로젝트 하나만 빌드하는 `worker-build`를 함께 쓰므로 이 컨테이너도 늘립니다. 스캔은 빈 컨테이너를 `SCAN_SOFT_TIME_LIMIT_SECONDS`의 절반까지 기다린 뒤 실패합니다. 개수는 덮어쓰기 파일에 적습니다. 컨테이너가 넷이면 `WORKER_BUILD_MEMORY_LIMIT`(기본 하나에 4GB)의 네 배까지 메모리를 쓸 수 있습니다.
+
+```yaml
+services:
+  worker-build:
+    deploy:
+      replicas: 4
+```
+
+`worker-default`를 늘려도 스캔
 처리량은 늘지 않습니다. `up`에 `-f docker-compose.yml`을 붙이지 마십시오.
 덮어쓰기 파일이 적용되지 않습니다. 명령줄의 `--scale`은 다음
 `docker-compose up -d`(`scripts/upgrade.sh` 안의 것 포함)까지만 유효하고, 그 뒤에는

@@ -21,16 +21,16 @@ A worker that can reach the Docker API now refuses every task but the BomLens en
 
 | Executor | What runs the build | When to use |
 |---|---|---|
-| `inprocess` (default) | The Celery worker runs cdxgen as a worker-local subprocess, exactly as before. | Everything that builds inside the worker image (npm, Maven, pip on the worker's toolchain). |
+| `inprocess` (default) | The scan worker sends the source to **`worker-build`**, a container from the same image that has none of the portal's settings, and gets the CycloneDX SBOM back. See [Build worker](./scan-engine.md#build-worker). | Everything that builds inside the worker image (npm, Maven, pip on the worker's toolchain). |
 | `local_docker` | The worker launches a per-environment **sidecar** container (currently the Android SDK image, `sbom-scanner-android-sdk<API>`) over the host Docker socket, runs build-prep + cdxgen there, and collects the resulting CycloneDX SBOM. | On-prem when a project needs a toolchain the worker image does not carry. |
 
-`local_docker` falls back to `inprocess` for any environment that has no routed image and for a worker without the Docker CLI — so turning it on never breaks the scans that already worked.
+`local_docker` sends the build to `worker-build` for any environment that has no routed image, and for a worker without the Docker CLI, Docker Engine 26 or later, `SCAN_WORKSPACE_VOLUME` or `SCAN_SIDECAR_NETWORK`. The worker log names what is missing.
 
 ### Which environments are routed {#which-environments-are-routed}
 
 By default `SCAN_LOCAL_DOCKER_ENVS=android` — **only Android** routes to a sidecar. This is deliberate. We measured the same projects through the all-in-one worker and through the dedicated cdxgen language images: for `node`, `go`, `rust`, `ruby`, `java`, `python`, `php`, and `dotnet` the component counts are **identical** (the worker already carries those toolchains, and cdxgen resolves the transitive graph the same way). Android is the one real gap — the worker has no Android SDK, so the Gradle plugin cannot resolve the dependency graph and yields **0** components, while the SDK sidecar yields the full graph.
 
-So routing those other languages buys you no detection improvement on-prem. If you want each language build to run **isolated** from the worker anyway, widen the set:
+So routing those other languages buys you no detection improvement on-prem. If you want each language build to run in a container of its own image anyway, widen the set:
 
 <!-- docs-uat: id=dynamic-scan-executor-routed-envs kind=shell ctx=host tier=manual waiver=env-config-snippet-not-a-command -->
 ```bash
@@ -44,7 +44,7 @@ Or route every environment with the `all` sentinel, rather than enumerating each
 SCAN_LOCAL_DOCKER_ENVS=all
 ```
 
-This is the setting to use when the source being scanned is not trusted (for example, a large cohort of public repositories pulled in for validation rather than a customer's own code): a hand-written list is one missed language away from an unsandboxed build running arbitrary code on the worker, and `all` also covers `cpp`, `mixed`, and `unknown`, which fall back to the all-in-one image and are easy to leave off a manual list.
+`all` also covers `cpp`, `mixed`, and `unknown`, which use the all-in-one image and are easy to leave off a manual list. An environment that is not routed builds in `worker-build`.
 
 Each routed language pulls its cdxgen image on first use (multi-GB each). The language images are pinned by the `CDXGEN_IMAGE_TAG` (`v12`) tag, so they are accepted without the unpinned-image override; only Android's `:latest` needs `SCAN_ANDROID_IMAGE_TAG` pinned.
 
@@ -56,9 +56,11 @@ Each routed language pulls its cdxgen image on first use (multi-GB each). The la
 
 These defaults are applied by the executor in code — you do not have to set them to get them. They exist because the sidecar runs untrusted build code.
 
-- **Volume scope.** The strategy is `named` by default: the sidecar mounts **only** `SCAN_WORKSPACE_VOLUME` (the scan tree) and nothing else. The alternative, `volumes_from`, re-mounts *every* worker volume — including the cosign SBOM-signing key — into the untrusted build. It is refused unless you set both `SCAN_VOLUMES_FROM_ACK=1` and `SCAN_WORKER_CONTAINER`. Leave it on `named`.
+- **Volume scope.** The sidecar mounts one folder of `SCAN_WORKSPACE_VOLUME`: a copy of the source of the scan it runs for, without the version control folders. It sees no other scan and no other volume. The strategy is `named`; no other one is supported here.
 - **Capabilities.** The sidecar runs with `--cap-drop=ALL` and only the minimal set added back (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`), plus `--security-opt no-new-privileges` so the build cannot escalate.
 - **Resource bounds.** `--memory 4g`, `--cpus 2`, and `--pids-limit 4096` are on by default. An untrusted build cannot OOM the host or fork-bomb it.
+- **Network.** The sidecar joins `SCAN_SIDECAR_NETWORK` only. Without that setting no sidecar starts and the build goes to `worker-build`.
+- **Results.** The worker takes the SBOM and a fixed list of lockfiles from the sidecar, with size limits, and ignores links and special files.
 - **Environment.** The sidecar receives only `HOME`, `FETCH_LICENSE`, and `CDXGEN_DEBUG_MODE`. Worker secrets are never passed through.
 - **Image pinning.** A `:latest` tag is refused. `docker-compose.yml` defaults `SCAN_ANDROID_IMAGE_TAG` to `latest`, so you must set it: pin it to a semver or a `sha256:<digest>`. For local development only, `SCAN_ALLOW_UNPINNED_IMAGE=1` lifts the refusal.
 - **Secret masking.** PEM private-key blocks that appear on the sidecar's stderr are masked before the line reaches the scan log.
@@ -69,7 +71,7 @@ The worker image already ships with the Docker CLI, so the only decisions are ho
 
 ### 1. Give the worker Docker access {#give-the-worker-docker-access}
 
-This step can no longer be taken on a worker that runs scans. The worker that runs `local_docker` sidecars needs the Docker API, and that same worker also runs the scanned project's build whenever an environment is not routed, plus every other scan and default-queue task. Code from a scanned repository on a worker with the Docker API can start a privileged container and take the host, so BomLens Portal now refuses it:
+This step can no longer be taken on a worker that runs scans. The worker that runs `local_docker` sidecars needs the Docker API, and that same worker also handles the source of every other scan and the default-queue tasks. The Docker API is enough to start a privileged container and take the host, so BomLens Portal refuses it on that worker:
 
 - A worker where `DOCKER_HOST` is set, a Docker socket is mounted at `/var/run/docker.sock` or `/run/docker.sock`, or the name `docker-socket-proxy` resolves runs the BomLens engine's tasks only. Every other task, the source scan task included, fails with that reason.
 - Build preparation, cdxgen and govulncheck refuse to start on such a worker.
@@ -86,7 +88,7 @@ A Gradle build needs to reach package registries (Google's Maven, Maven Central)
 SCAN_SIDECAR_NETWORK=trustedoss-scan-egress   # must exist before the workers start
 ```
 
-If you leave `SCAN_SIDECAR_NETWORK` unset, the sidecar lands on the default bridge — where it can reach internal services — and the worker logs a startup **warning**. In production, constrain egress further to only the registries you need (Google, Maven) with a firewall or egress proxy.
+`SCAN_SIDECAR_NETWORK` is required. While it is unset, builds go to `worker-build`. In production, constrain egress further to only the registries you need (Google, Maven) with a firewall or egress proxy.
 
 ### 3. Pin the workspace volume and the image {#3-pin-the-workspace-volume-and-the-image}
 
@@ -105,9 +107,9 @@ After editing `.env`, create the containers again: `docker-compose stop`, `docke
 ## Verify it worked {#verify-it-worked}
 
 <!-- docs-uat: id=dynamic-scan-executor-verify-routing kind=manual tier=manual -->
-1. Trigger a source scan against an Android project. The worker log shows the executor routing to the sidecar (the resolved image tag and `local_docker` strategy are logged at the start of the SBOM stage), not an in-process cdxgen subprocess.
+1. Trigger a source scan against an Android project. The worker log shows the executor routing to the sidecar (the resolved image tag and `local_docker` strategy are logged at the start of the SBOM stage), not to `worker-build`.
 <!-- docs-uat: id=dynamic-scan-executor-verify-sidecar kind=manual tier=manual -->
-2. While the scan runs, `docker ps --filter label=bomlens_portal.role=scan-sidecar` lists exactly one sidecar. Inspect it: `docker inspect <id>` shows `CapDrop: [ALL]`, the named workspace volume as its only mount, and the `scan-egress` network.
+2. While the scan runs, `docker ps --filter label=bomlens_portal.role=scan-sidecar` lists exactly one sidecar. Inspect it: `docker inspect <id>` shows `CapDrop: [ALL]`, one folder of the named workspace volume as its only mount, and the `scan-egress` network.
 <!-- docs-uat: id=dynamic-scan-executor-verify-sbom kind=manual tier=manual -->
 3. The scan reaches `succeeded` with a non-empty component count, and the sidecar is gone from `docker ps` after completion.
 
@@ -134,13 +136,11 @@ The settings of the BomLens engine (`SCAN_ENGINE`, `SCAN_CONTAINER_ENGINE`, `SCA
 
 | Key | Default | Description |
 |---|---|---|
-| `SCAN_EXECUTOR` | `inprocess` | `inprocess` runs cdxgen as a worker subprocess; `local_docker` launches a per-environment sidecar over the Docker socket (on-prem only). |
+| `SCAN_EXECUTOR` | `inprocess` | `inprocess` runs the build tools in `worker-build`; `local_docker` launches a per-environment sidecar over the Docker socket (on-prem only). |
 | `SCAN_LOCAL_DOCKER_ENVS` | `android` | Comma-separated environments routed to a sidecar, or `all` to route every one. Only `android` is a detection gap; widen for per-build isolation (see below). |
-| `SCAN_DOCKER_VOLUME_STRATEGY` | `named` | `named` mounts only the workspace volume into the sidecar; `volumes_from` re-mounts every worker volume (refused without the ack below, and always refused by the BomLens engine); `bind` is for the BomLens engine on a worker that runs on the Docker host itself. |
-| `SCAN_WORKSPACE_VOLUME` | none | Required for `named`: the compose-prefixed workspace volume name (e.g. `<project>_workspace`). Unset falls back to in-process. |
+| `SCAN_DOCKER_VOLUME_STRATEGY` | `named` | `named` mounts the scan's folder of the workspace volume into the sidecar; `bind` is for the BomLens engine on a worker that runs on the Docker host itself. |
+| `SCAN_WORKSPACE_VOLUME` | none | Required for `named`: the compose-prefixed workspace volume name (e.g. `<project>_workspace`). While it is unset, builds go to `worker-build`. |
 | `SCAN_WORKSPACE_MOUNT` | `/tmp/trustedoss` | Mount point of the workspace volume inside the sidecar (production: `/workspace`). |
-| `SCAN_WORKER_CONTAINER` | — | Required for `volumes_from`: explicit reference to the worker container. |
-| `SCAN_VOLUMES_FROM_ACK` | — | Set `1` to accept the `volumes_from` over-share. Not recommended — it exposes the cosign signing key to the build. |
 | `SCAN_SIDECAR_PIDS_LIMIT` | `4096` | Process limit on the sidecar (fork-bomb guard). |
 | `SCAN_SIDECAR_MEMORY` | `4g` | Memory ceiling on the sidecar (host OOM guard). |
 | `SCAN_SIDECAR_CPUS` | `2` | CPU limit on the sidecar. |

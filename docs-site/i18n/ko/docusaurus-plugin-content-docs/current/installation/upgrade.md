@@ -49,8 +49,9 @@ grep '^IMAGE_TAG=' .env
 
 | 지금 쓰는 버전 | 아래 단계 외에 읽을 곳 |
 |---|---|
-| 0.30.2 이하 | [0.31.0으로 올릴 때](#upgrade-0-31-0)와 [0.31.1로 올릴 때](#upgrade-0-31-1). 0.21.0 미만이면 [컨테이너 스캔 식별자 교정](#container-scan-identity)도 읽습니다 |
-| 0.31.0 | [0.31.1로 올릴 때](#upgrade-0-31-1) |
+| 0.30.2 이하 | [0.31.0으로 올릴 때](#upgrade-0-31-0), [0.31.1로 올릴 때](#upgrade-0-31-1), [0.31.2로 올릴 때](#upgrade-0-31-2). 0.21.0 미만이면 [컨테이너 스캔 식별자 교정](#container-scan-identity)도 읽습니다 |
+| 0.31.0 | [0.31.1로 올릴 때](#upgrade-0-31-1)와 [0.31.2로 올릴 때](#upgrade-0-31-2) |
+| 0.31.1 | [0.31.2로 올릴 때](#upgrade-0-31-2) |
 
 ## 2단계 — 업그레이드 래퍼 실행
 
@@ -173,6 +174,28 @@ docker-compose up -d
 메이저 점프는 래퍼 호출 전에 릴리스 노트의 "Migration steps" 섹션을 따르세요.
 
 건너뛸 수 없는 릴리스도 있습니다. [0.30.1](#sca-verdict-cutover-required)이 그렇고, [0.31.0이 이를 확인합니다](#sca-verdict-contract).
+
+## 0.31.2로 올릴 때 {#upgrade-0-31-2}
+
+0.31.2에는 데이터베이스 마이그레이션이 없습니다. 기존 방식 소스 스캔의 빌드 도구와 Go 도달 가능성 분석을 실행하는 컨테이너 `worker-build`([빌드 작업자](../admin-guide/scan-engine.md#build-worker))와 Docker 네트워크 `trustedoss-scan-build`가 하나씩 늘어납니다. Docker가 이 네트워크를 만들 수 없으면 `scripts/upgrade.sh`는 실행 중인 서비스를 건드리기 전에 멈춥니다.
+
+| 해당하는 경우 | 업그레이드 전에 할 일 |
+|---|---|
+| 덮어쓰기 파일에서 `worker-scan`을 바꿈(프록시, 인증서, 패키지 레지스트리 파일) | `worker-build`에도 같은 항목을 추가합니다. 추가하지 않은 덮어쓰기 파일은 `scripts/upgrade.sh`가 알려 줍니다. git clone용 `.netrc`는 `worker-scan`에 그대로 두고, 패키지용은 `worker-build`에 둡니다 |
+| `SCAN_ENGINE=inprocess` | 빌드는 한 번에 하나씩 실행됩니다. 스캔이 기다리면 [컨테이너를 늘립니다](./docker-compose.md#build-worker-capacity). 의존성은 스캔마다 다시 받습니다. 빌드 하나가 4GB까지 쓸 수 있습니다(`WORKER_BUILD_MEMORY_LIMIT`) |
+| `SCAN_EXECUTOR=local_docker` | `SCAN_WORKSPACE_VOLUME`과 `SCAN_SIDECAR_NETWORK`를 설정하고 Docker Engine 26 이상을 씁니다. 그렇지 않으면 `worker-build`에서 빌드합니다. `SCAN_VOLUMES_FROM_ACK`와 `SCAN_WORKER_CONTAINER`는 더 이상 읽지 않습니다 |
+| Helm으로 설치함 | 이제 모든 설치에 필요한 `networkPolicy.enabled=true`를 설정하고, 레지스트리 설정을 `worker.scan`에서 `worker.build`로 옮깁니다([Helm의 빌드 작업자](./helm.md#build-worker)) |
+| `SCANOSS_ENABLED=true` | 스캔 대상 저장소의 `scanoss.json`은 더 이상 적용하지 않습니다 |
+| `docker-compose.dev.yml`을 씀 | PostgreSQL과 Redis는 `127.0.0.1`에서만 연결을 받습니다. 다른 장비에서는 SSH 터널을 씁니다 |
+
+업그레이드한 뒤에는 볼륨 `worker-scan-cache`와 `worker-default-cache`를 쓰지 않습니다. 자동으로 지우지 않으므로, 목록을 확인하고 이전 버전으로 되돌릴 계획이 없을 때 지우십시오.
+
+<!-- docs-uat: id=upgrade-0-31-2-old-volumes kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+docker volume ls --filter name=worker-scan-cache --filter name=worker-default-cache
+```
+
+이전 릴리스로 되돌리려면 [롤백](#rollback)처럼 그 릴리스의 compose 파일과 `IMAGE_TAG`를 함께 쓰십시오. 0.31.2의 파일에 이전 이미지를 쓰면 `worker-build`가 시작하지 않고 그 이유를 로그에 남깁니다.
 
 ## 0.31.1로 올릴 때 {#upgrade-0-31-1}
 
@@ -911,14 +934,14 @@ docker-compose 1.29가 Docker Engine 26 이상에서 컨테이너를 재생성�
 
 <!-- docs-uat: id=upgrade-tail-logs kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-docker-compose -f docker-compose.yml logs --tail=200 backend worker-scan worker-default worker-engine worker-security-check
+docker-compose -f docker-compose.yml logs --tail=200 backend worker-scan worker-build worker-default worker-engine worker-security-check
 ```
 
 backend는 떠 있는데 worker가 떠 있지 않으면 스캔이 큐에 쌓이기만 합니다. 기본 엔진에서는 스캔이 `worker-engine`에서 실행됩니다. 워커를 수동으로 재시작:
 
 <!-- docs-uat: id=upgrade-restart-workers kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-docker-compose -f docker-compose.yml restart worker-scan worker-default worker-engine worker-security-check beat
+docker-compose -f docker-compose.yml restart worker-scan worker-build worker-default worker-engine worker-security-check beat
 ```
 
 ### 이미지 풀 거부 (403 / 401)

@@ -68,6 +68,10 @@ services:
     volumes:
       - /etc/ssl/corp/ca-bundle.pem:/etc/ssl/corp-ca.pem:ro
     environment: *corp-ca-env
+  worker-build:
+    volumes:
+      - /etc/ssl/corp/ca-bundle.pem:/etc/ssl/corp-ca.pem:ro
+    environment: *corp-ca-env
   worker-default:
     volumes:
       - /etc/ssl/corp/ca-bundle.pem:/etc/ssl/corp-ca.pem:ro
@@ -128,6 +132,28 @@ env:
 beat와 워커(`worker-default`, `worker-scan`, 기본 설정에서는 `worker-engine`)에 붙고,
 바깥으로 나가지 않는 frontend와 Redis에는 붙지 않습니다.
 
+기존 방식(in-process) 스캔의 패키지 관리자를 실행하는 `worker-build`는 `env.*` 값을 받지 않습니다.
+이 워크로드의 전용 키에 같은 이름으로 인증서를 넣으십시오.
+
+```yaml
+worker:
+  build:
+    extraVolumes:
+      - name: corp-ca
+        secret:
+          secretName: corp-ca
+    extraVolumeMounts:
+      - name: corp-ca
+        mountPath: /etc/ssl/corp-ca.pem
+        subPath: ca-bundle.pem
+        readOnly: true
+    extraEnv:
+      SSL_CERT_FILE: /etc/ssl/corp-ca.pem
+      NODE_EXTRA_CA_CERTS: /etc/ssl/corp-ca.pem
+      REQUESTS_CA_BUNDLE: /etc/ssl/corp-ca.pem
+      GIT_SSL_CAINFO: /etc/ssl/corp-ca.pem
+```
+
 엔진의 컨테이너는 따로 봐야 합니다. 엔진 워커는 Job에 프록시 변수, `GOPROXY`,
 `GOSUMDB`, [패키지 저장소 주소](./scan-engine.md#engine-registries), BomLens 빌드 설정만 넘기고, 스캔 워크스페이스와 Trivy 데이터베이스만
 마운트합니다. 따라서 인증서 파일과 위의 변수는 Job에 전달되지 않습니다. 사설
@@ -143,7 +169,7 @@ beat와 워커(`worker-default`, `worker-scan`, 기본 설정에서는 `worker-e
 Trivy 데이터베이스를 마운트합니다. 위 덮어쓰기 파일은 이 컨테이너에 닿지 않으므로, 사설
 인증기관 뒤의 패키지 소스나 레지스트리는 엔진 이미지 자체의 신뢰 저장소에 그 인증기관이
 있어야 하며 BomLens Portal은 이를 바꾸지 않습니다. `SCAN_ENGINE=inprocess`의 스캔은
-`worker-scan`에서 실행되므로 덮어쓰기 파일이 적용됩니다.
+`worker-scan`과 `worker-build`에서 실행되므로 덮어쓰기 파일이 적용됩니다.
 
 ## 도구들이 그 파일을 보게 합니다
 
@@ -226,6 +252,8 @@ services:
     environment: *proxy-env
   worker-scan:
     environment: *proxy-env
+  worker-build:
+    environment: *proxy-env
   worker-default:
     environment: *proxy-env
   worker-engine:
@@ -245,7 +273,8 @@ Compose는 이 값을 각 서비스의 기존 환경에 더하며, 기존 환경
 미러도 추가합니다. 앞에 점을 붙이면 도메인 전체가 해당됩니다.
 
 TLS를 다시 서명하는 프록시라면 그 인증기관도 필요하며, 이 문서의 나머지 부분이
-그 설정입니다. Helm에서는 같은 여섯 이름을 `env.extraEnv`에 넣습니다.
+그 설정입니다. Helm에서는 같은 여섯 이름을 `env.extraEnv`에 넣고, 기존 방식 스캔의 패키지
+관리자가 쓰도록 `worker.build.extraEnv`에도 넣습니다.
 
 ## 잘 됐는지 확인합니다
 
@@ -265,6 +294,8 @@ tls_trust.outbound  process=worker  authorities=140 bundled_authorities=120 sour
 tls_trust.outbound  process=worker  authorities=140 bundled_authorities=120 source=SSL_CERT_FILE path=/etc/ssl/corp-ca.pem
 tls_trust.outbound  process=beat    authorities=140 bundled_authorities=120 source=SSL_CERT_FILE path=/etc/ssl/corp-ca.pem
 ```
+
+`worker-build`는 이 줄을 남기지 않습니다. 변수는 `docker-compose exec worker-build env`로 확인합니다.
 
 모두 확인합니다. `process=worker` 줄은 워커마다 하나씩(`worker-scan`, `worker-default`, `worker-engine`) 나옵니다. Compose는
 서비스마다 환경을 따로 주므로 한쪽에만 설정하고 다른 쪽을 빠뜨리는 일이 흔하고,

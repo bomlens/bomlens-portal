@@ -242,6 +242,9 @@ default (`SCAN_ENGINE=bomlens`), and then:
   for up to `SCAN_HARD_TIME_LIMIT_SECONDS` (default 3900 s, 65 minutes).
 - **`worker-scan`** - runs the rest of the scan pipeline (SBOM ingest,
   reachability) and, with `SCAN_ENGINE=inprocess`, the scans themselves.
+- **`worker-build`** - runs the build tools for `worker-scan`: build
+  preparation and cdxgen of in-process scans, and govulncheck. One build at a
+  time. It takes no work from a queue.
 - **`worker-default`** - runs the other background work (notifications,
   audit export, ticket webhooks, catalog-refresh beats, the scan-schedule
   poll). Short, frequent work that must never queue behind an hour-long
@@ -300,7 +303,16 @@ docker-compose rm -f
 docker-compose up -d
 ```
 
-With `SCAN_ENGINE=inprocess`, set `WORKER_REPLICAS=4` for `worker-scan` in `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](#apply-env-changes)). Scaling `worker-default` does nothing for scan
+With `SCAN_ENGINE=inprocess`, set `WORKER_REPLICAS=4` for `worker-scan` in `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](#apply-env-changes)). <span id="build-worker-capacity"></span>In-process source scans share `worker-build`, which builds one project at a time, so give it more containers as well. A scan waits for a free one for up to half of `SCAN_SOFT_TIME_LIMIT_SECONDS` and then fails. Set the number in the override file; four containers can use four times `WORKER_BUILD_MEMORY_LIMIT` (default 4 GB each):
+
+```yaml
+services:
+  worker-build:
+    deploy:
+      replicas: 4
+```
+
+Scaling `worker-default` does nothing for scan
 throughput. Do not put `-f docker-compose.yml` on `up`: it would skip the
 override file. A `--scale` on the command line works only until the next
 `docker-compose up -d`, including the one in `scripts/upgrade.sh`, which

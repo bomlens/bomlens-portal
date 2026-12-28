@@ -120,19 +120,23 @@ cp /path/to/settings.xml ./secrets/registry/settings.xml
 cp /path/to/.npmrc ./secrets/registry/.npmrc
 ```
 
-`docker-compose.yml`은 이 디렉터리를 스캔 파이프라인 워커(프로덕션은
-`worker-scan`, dev는 `celery-worker`)에 읽기 전용으로 이미 마운트해 둡니다.
+`docker-compose.yml`은 이 디렉터리를 패키지 관리자를 실행하는 컨테이너인
+`worker-build`에만 읽기 전용으로 이미 마운트해 둡니다.
 디렉터리가 없거나 비어 있어도 문제없습니다. 이 저장소의 cosign 키 마운트와 같은
 방식입니다.
 
 `.netrc`는 가리키는 환경변수가 없는 유일한 파일이라(아래 참고) 별도의 명시적
 마운트가 한 줄 더 필요합니다. `docker-compose.yml` 옆의 `docker-compose.override.yml`에
 추가하십시오. 업그레이드가 이 파일은 건드리지 않습니다(`docker-compose.yml`의
-주석을 풀면 파일이 교체될 때 사라집니다). 파일을 먼저 만듭니다.
+주석을 풀면 파일이 교체될 때 사라집니다). `worker-build`는 패키지를 받을 때, `worker-scan`은
+같은 로그인으로 git clone을 할 때 이 파일을 씁니다. 필요 없는 쪽은 빼십시오. 파일을 먼저 만듭니다.
 
 ```yaml
 # docker-compose.override.yml
 services:
+  worker-build:
+    volumes:
+      - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}/.netrc:/home/trustedoss/.netrc:ro
   worker-scan:
     volumes:
       - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}/.netrc:/home/trustedoss/.netrc:ro
@@ -146,7 +150,7 @@ services:
 
 ### Helm
 
-Secret을 직접 만들고, 차트가 스캔 워커에만 마운트하게 합니다.
+Secret을 직접 만들고, 차트가 빌드 작업자에만 마운트하게 합니다.
 
 ```bash
 kubectl -n trustedoss create secret generic trustedoss-registry-config \
@@ -156,11 +160,11 @@ kubectl -n trustedoss create secret generic trustedoss-registry-config \
   --from-file=.netrc=./.netrc
 ```
 
-쓰는 파일만 넣고, 아래의 `worker.scan.extraEnv` 줄과 마운트도 그 파일에 해당하는 것만 남깁니다.
+쓰는 파일만 넣고, 아래의 `worker.build.extraEnv` 줄과 마운트도 그 파일에 해당하는 것만 남깁니다.
 
 ```yaml
 worker:
-  scan:
+  build:
     extraVolumes:
       - name: registry-config
         secret:
@@ -175,10 +179,12 @@ worker:
       PIP_CONFIG_FILE: /etc/bomlens-portal/registry/pip.conf
 ```
 
-`worker.scan.*`은 스캔 파이프라인 워커에만 적용됩니다.
-[사설 인증기관](./private-ca.md)에 쓰는, 백엔드·beat·워커 둘 다에 적용되는
-차트 전체용 `env.extraVolumes`/`env.extraEnv`와는 다릅니다. `cdxgen`을 실행하지
-않는 파드가 레지스트리 자격증명을 읽을 이유는 없습니다.
+`worker.build.*`는 `worker-build`에만 적용됩니다.
+[사설 인증기관](./private-ca.md)에 쓰는, 백엔드와 beat, 나머지 워커에 적용되고
+`worker-build`에는 적용되지 않는 차트 전체용 `env.extraVolumes`/`env.extraEnv`와는 다릅니다. `cdxgen`을 실행하지
+않는 파드가 레지스트리 자격증명을 읽을 이유는 없습니다. 이전 릴리스에서 이 용도로
+`worker.scan`에 넣은 값은 이제 `worker.build`에 둡니다. 그 자리에 남은 값이 있으면
+차트의 설치 안내 문구가 알려 줍니다.
 
 `.netrc`는 같은 Secret을 `subPath`를 지정해 한 번 더 마운트해서
 `/etc/bomlens-portal/registry`가 아니라 `$HOME/.netrc`(이 이미지의 `HOME`은
@@ -213,11 +219,11 @@ NPM_CONFIG_USERCONFIG=/etc/bomlens-portal/registry/.npmrc
 PIP_CONFIG_FILE=/etc/bomlens-portal/registry/pip.conf
 ```
 
-그다음 컨테이너를 다시 만듭니다. `docker-compose restart`는 `.env`를 다시 읽지 않습니다. `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행하십시오. 작업자에 파일과 값이 있는지 확인합니다.
+그다음 컨테이너를 다시 만듭니다. `docker-compose restart`는 `.env`를 다시 읽지 않습니다. `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행하십시오. `worker-build`에 파일과 값이 있는지 확인합니다.
 
 ```bash
-docker-compose exec worker-scan ls -a /etc/bomlens-portal/registry
-docker-compose exec worker-scan env | grep -E 'MVN_ARGS|NPM_CONFIG_USERCONFIG|PIP_CONFIG_FILE'
+docker-compose exec worker-build ls -a /etc/bomlens-portal/registry
+docker-compose exec worker-build env | grep -E 'MVN_ARGS|NPM_CONFIG_USERCONFIG|PIP_CONFIG_FILE'
 ```
 
 **`MAVEN_SETTINGS`라는 환경변수는 존재하지 않고, 설정해도 아무 효과가 없습니다.**
@@ -229,7 +235,7 @@ Maven 자체는 `~/.m2/settings.xml`이나 `-s`/`--settings` 명령줄 플래그
 
 `NPM_CONFIG_USERCONFIG`와 `PIP_CONFIG_FILE`은 cdxgen의 기능이 아닙니다. npm과
 pip가 각자 문서화한, 대체 설정 파일 경로를 가리키는 환경변수입니다. cdxgen은
-`npm install`·`pip install`을 호출할 때 워커의 환경을 그대로 물려줄 뿐이고, 이는
+`npm install`·`pip install`을 호출할 때 `worker-build`의 환경을 그대로 물려줄 뿐이고, 이는
 다른 서브프로세스와 다르지 않습니다.
 
 `.netrc`는 자신을 가리키는 변수가 아예 없습니다. `.netrc`를 따르는 모든 도구

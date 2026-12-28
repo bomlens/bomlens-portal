@@ -173,7 +173,9 @@ docker-compose logs --tail=200 worker-engine
 docker-compose exec worker-engine ps -ef
 # 3. SCAN_ENGINE=inprocess이면 스캔은 worker-scan에서 실행됩니다.
 docker-compose exec worker-scan celery -A tasks.celery_app inspect active
-docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|scancode|trivy'
+docker-compose exec worker-scan ps -ef | grep -E 'scancode|trivy'
+#    빌드 도구는 worker-build에서 한 번에 하나씩 실행됩니다.
+docker-compose logs --tail=100 worker-build
 ```
 
 ### 복구

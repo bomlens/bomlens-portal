@@ -40,7 +40,8 @@ Ingress, 데이터베이스 마이그레이션 Job을 포함합니다. PostgreSQ
 | 워크로드 | 종류 | 비고 |
 |---|---|---|
 | backend | Deployment | FastAPI API. `AUTO_MIGRATE=false`이며 마이그레이션은 Job이 수행합니다. |
-| worker-scan | Deployment (+ 선택적 HPA) | 스캔 파이프라인용 Celery 워커 (cdxgen / scancode / Trivy). |
+| worker-scan | Deployment (+ 선택적 HPA) | 스캔 파이프라인용 Celery 워커 (scancode / Trivy). |
+| worker-build | Deployment(파드 하나), Service, NetworkPolicy | worker-scan이 맡긴 기존 방식 소스 스캔의 빌드 도구와 Go 도달 가능성 분석을 실행합니다. [빌드 작업자](#build-worker)를 봅니다. |
 | worker-default | Deployment (+ 선택적 HPA) | 알림, 감사 반출, 카탈로그 갱신 같은 나머지 백그라운드 작업용 Celery 워커. |
 | worker-engine | Deployment, Role, ServiceAccount, NetworkPolicy | BomLens 엔진 워커이며 기본으로 켜져 있습니다(`worker.engine.enabled`). 엔진 컨테이너마다 Job을 하나씩 만듭니다. [Helm의 엔진](../admin-guide/scan-engine.md#engine-helm)을 봅니다. |
 | beat | Deployment (replicas: 1) | Celery 스케줄러. 싱글턴입니다. |
@@ -82,7 +83,7 @@ Ingress, 데이터베이스 마이그레이션 Job을 포함합니다. PostgreSQ
 - `networkPolicy.workerEngine.apiServerEgress`에 넣을 Kubernetes API 서버의 주소와
   포트. `kubectl get endpoints kubernetes`로 확인합니다.
 
-엔진 대신 기존 방식(in-process) 엔진을 쓰면 마지막 세 항목은 필요 없습니다.
+엔진 대신 기존 방식(in-process) 엔진을 쓰면 Kubernetes API에 접근할 필요가 없습니다.
 [기존 방식 엔진 유지](../admin-guide/scan-engine.md#engine-helm)를 참고하십시오.
 
 ## 설치 전 차트 검증
@@ -198,7 +199,7 @@ helm install trustedoss ./charts/trustedoss \
 
 설치가 거부되면 메시지가 빠진 값을 한꺼번에 나열합니다. 엔진 없이 시작하려면
 `values.engine.yaml` 없이 [기존 방식 엔진 유지](../admin-guide/scan-engine.md#engine-helm)의
-폴백 값 세 개를 쓰십시오.
+폴백 값 네 개를 쓰십시오.
 
 :::note 엔진을 허용하는 네임스페이스가 필요합니다
 `--create-namespace`는 Pod Security 라벨이 없는 네임스페이스를 만듭니다. 클러스터가
@@ -294,7 +295,7 @@ networkPolicy:
 BomLens 엔진이 기본으로 켜져 있어 블록 끝에 `networkPolicy` 절이 있습니다. 외부
 데이터스토어에는 `externalDatastoreEgress` 목록이 둘 다 필요합니다. 하나는
 worker-scan용, 하나는 엔진 워커용입니다. 기존 방식(in-process) 엔진을 쓰려면 이
-절을 빼고 폴백 값 세 개를 설정하십시오.
+절에서 `workerEngine`을 빼고 폴백 값을 설정하십시오.
 
 ```yaml
 env:
@@ -304,6 +305,8 @@ env:
 worker:
   engine:
     enabled: false
+networkPolicy:
+  enabled: true
 ```
 
 두 경로는 [Helm의 엔진](../admin-guide/scan-engine.md#engine-helm)에서
@@ -659,14 +662,44 @@ metrics:
 [디스크와 시스템 상태](../admin-guide/disk-and-health.md#metrics)에 있고,
 [알림](../admin-guide/alerting.md)에 이 시계열용 규칙이 있습니다.
 
+### 빌드 작업자 {#build-worker}
+
+`worker-build`는 스캔 대상 프로젝트의 빌드 도구를 실행합니다. 기존 방식 소스 스캔의 빌드 준비와
+cdxgen, 그리고 두 엔진 모두의 도달 가능성 분석에 쓰는 govulncheck입니다
+([하는 일과 받는 것](../admin-guide/scan-engine.md#build-worker)).
+
+- **`networkPolicy.enabled: true`가 필요합니다.** 정책을 적용하는 CNI도 필요합니다. 빌드가
+  데이터베이스, Redis, 다른 워크로드에 연결하지 못하게 하는 것이 이 정책이며, 없으면 렌더링이
+  실패합니다. 정책은 worker-scan의 연결을 포트 하나로만 받고, 바깥으로는 DNS와 아래에 적은
+  포트의 공용 인터넷만 허용합니다.
+- **사설 레지스트리, 프록시, 인증서**는 `worker.build.extraEnv`, `extraVolumes`,
+  `extraVolumeMounts`에 넣습니다. 이 파드는 `env.*` 값을 받지 않습니다. 사내 미러나 프록시는
+  `networkPolicy.workerBuild.extraEgress`에 추가합니다.
+- **파드는 하나입니다.** `worker.build.replicaCount`는 1로 고정되어 있고, 파드는 한 번에 프로젝트
+  하나만 빌드합니다. 나머지 기존 방식 스캔은 차례를 기다립니다.
+- **끄기.** `env.scan.engine: bomlens`이면 `worker.build.enabled: false`로 끌 수 있습니다. 그러면
+  Go 결과는 "미분석"으로 남고, **시스템 상태**의 `worker_build` 행은 `degraded`로 남습니다.
+
+```yaml
+networkPolicy:
+  enabled: true
+  workerBuild:
+    extraEgress:
+      - to:
+          - ipBlock:
+              cidr: 10.20.0.9/32      # 패키지 미러
+        ports:
+          - port: 443
+            protocol: TCP
+```
+
 ### 스캔 워커용 네트워크 정책 {#network-policy}
 
 기본 BomLens 엔진에는 `networkPolicy.enabled: true`가 필요하므로 기본 설치에서는 이
 정책이 켜져 있습니다. 엔진 자체의 정책은 [Helm의 엔진](../admin-guide/scan-engine.md#engine-helm)에서
 설명합니다.
 
-worker-scan은 cdxgen을 실행하고, cdxgen은 스캔 대상 프로젝트의 빌드 도구를
-실행합니다. 즉 포털이 작성하지 않은 코드가 이 파드에서 실행됩니다.
+worker-scan은 스캔 대상 프로젝트의 소스를 모두 가져와 읽습니다.
 `networkPolicy.enabled: true`로 설정하면 이 파드에 NetworkPolicy가 적용됩니다.
 들어오는 연결은 모두 막고, 나가는 연결은 다음으로만 허용합니다.
 
@@ -692,11 +725,11 @@ kubectl get pods -A -o wide
 kubectl get services -A
 ```
 
-위 목록에 없는 대역을 쓴다면 `networkPolicy.workerScan.internet.ipBlocks`와
-`networkPolicy.engineJobs.internet.ipBlocks` 양쪽의 `except`에 추가하십시오. values에
+위 목록에 없는 대역을 쓴다면 `networkPolicy.workerScan.internet.ipBlocks`,
+`networkPolicy.workerBuild.internet.ipBlocks`, `networkPolicy.engineJobs.internet.ipBlocks`의 `except`에 모두 추가하십시오. values에
 적은 목록은 차트의 목록을 통째로 바꾸므로 기본 항목도 함께 적어야 합니다.
 
-다른 워크로드에는 적용되지 않습니다. 이 정책은 NetworkPolicy를 적용하는 CNI에서만
+worker-scan, worker-build, 엔진 외의 워크로드에는 적용되지 않습니다. 이 정책은 NetworkPolicy를 적용하는 CNI에서만
 효과가 있습니다. 적용하지 않는 CNI에서는 정책이 받아들여지기만 하고 아무 동작도
 하지 않습니다.
 
@@ -723,8 +756,8 @@ worker:
 
 외부 Postgres나 Redis를 쓰면 차트가 그 위치를 알 수 없으므로
 `externalDatastoreEgress`에 직접 적습니다. 이 값이 없으면 워커가 데이터베이스에
-접속하지 못하게 되는 대신 렌더링이 실패합니다. 사내 패키지 미러는 `extraEgress`에
-넣고, air-gapped 클러스터에서는 `internet.enabled: false`로 인터넷 규칙을 뺍니다.
+접속하지 못하게 되는 대신 렌더링이 실패합니다. 사내 git 호스트는 `extraEgress`에
+넣고(패키지 미러는 `workerBuild.extraEgress`), air-gapped 클러스터에서는 `internet.enabled: false`로 인터넷 규칙을 뺍니다.
 
 ```yaml
 networkPolicy:

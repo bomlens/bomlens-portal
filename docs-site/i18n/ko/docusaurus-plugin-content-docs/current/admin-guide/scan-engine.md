@@ -10,7 +10,7 @@ sidebar_label: 스캔 엔진
 이 쪽은 Docker Compose와 Helm 설치의 기본 스캔 엔진인 BomLens 엔진을 설명합니다. 엔진에서 스캔이 실행되는 과정, 켜고 끄는 방법, 필요한 것이 여기에 해당합니다. 예전 `local_docker` 실행기는 [동적 스캔 실행기](./dynamic-scan-executor.md)에 있습니다.
 
 :::info compose와 Helm에서는 BomLens 엔진이 기본입니다
-`docker-compose.yml`과 Helm 차트에서는 BomLens 엔진이 소스 스캔과 컨테이너 이미지 스캔을 실행하며, 되돌리는 길은 `inprocess`입니다. compose에서는 `SCAN_ENGINE=inprocess`와 `SCAN_CONTAINER_ENGINE=inprocess`로 설정하고([엔진 끄기](#engine-turn-off) 참고), Helm에서는 값 세 개를 설정하십시오([Helm의 엔진](#engine-helm) 참고). 망 분리 설치는 기존 방식(in-process) 엔진을 유지합니다. 엔진은 스캔에 필요할 때 ghcr.io에서 이미지를 받기 때문입니다.
+`docker-compose.yml`과 Helm 차트에서는 BomLens 엔진이 소스 스캔과 컨테이너 이미지 스캔을 실행하며, 되돌리는 길은 `inprocess`입니다. compose에서는 `SCAN_ENGINE=inprocess`와 `SCAN_CONTAINER_ENGINE=inprocess`로 설정하고([엔진 끄기](#engine-turn-off) 참고), Helm에서는 값 네 개를 설정하십시오([Helm의 엔진](#engine-helm) 참고). 망 분리 설치는 기존 방식(in-process) 엔진을 유지합니다. 엔진은 스캔에 필요할 때 ghcr.io에서 이미지를 받기 때문입니다.
 :::
 
 `SCAN_EXECUTOR`([동적 스캔 실행기](./dynamic-scan-executor.md) 참고)는 cdxgen을 어디에서 실행할지를 정합니다. `SCAN_ENGINE`은 스캔 결과를 어느 엔진이 만들지를 정합니다. 코드와 데모의 기본값 `inprocess`(`docker-compose.yml`과 Helm 차트는 `bomlens`로 설정합니다)는 워커가 빌드 준비, cdxgen, scancode, Trivy를 직접 실행하는 기존 방식입니다. `bomlens`는 SBOM 생성, 라이선스 탐지, 취약점 매칭을 BomLens 이미지에 맡기고, 그 결과로 하는 일(저장, 서명, 라이선스 정책, 승인, 빌드 게이트, 알림)은 BomLens Portal이 그대로 맡습니다. BomLens 스캔에는 `SCAN_EXECUTOR`가 적용되지 않습니다.
@@ -72,10 +72,26 @@ Docker API로는 권한 있는(privileged) 컨테이너를 만들 수 있습니�
 | 워커 | 큐 | Docker API | 실행하는 작업 |
 |---|---|---|---|
 | `worker-engine`(compose에서는 스택과 함께 시작, Helm 차트에서는 기본으로 배포) | `trustedoss.engine`만 | `docker-socket-proxy` 경유 | BomLens 소스·컨테이너 스캔 작업, 엔진 컨테이너 정리 작업 |
-| `worker-scan` | `trustedoss.scan`, `trustedoss.default` | 없음 | 기존 방식 스캔(빌드 준비, cdxgen, scancode, Trivy), 기존 방식 컨테이너 스캔, SBOM 스캔, 도달 가능성 분석(govulncheck) |
+| `worker-scan` | `trustedoss.scan`, `trustedoss.default` | 없음 | 기존 방식 스캔(scancode, Trivy. 빌드 도구는 `worker-build`에서 실행), 기존 방식 컨테이너 스캔, SBOM 스캔, 도달 가능성 분석 시작 |
+| `worker-build` | 없음 | 없음 | `worker-scan`이 맡긴 빌드 준비, cdxgen, govulncheck([빌드 작업자](#build-worker) 참고) |
 | `worker-default` | `trustedoss.default` | 없음 | 알림, 보존 기간 정리, 카탈로그 갱신 |
 
 엔진 워커는 기존 방식(in-process) 파이프라인을 실행하지 않습니다. 소스 스캔은 큐에 들어갈 때 `SCAN_ENGINE=bomlens`였던 경우에만(컨테이너 스캔은 `SCAN_CONTAINER_ENGINE=bomlens`) 엔진 워커로 가고, 엔진 워커가 받는 작업은 엔진만 실행할 수 있습니다. 워커 자체에서도 양방향을 확인합니다. Docker API에 접근할 수 있는 워커(`DOCKER_HOST` 설정, `/var/run/docker.sock` 또는 `/run/docker.sock`의 Docker 소켓, `docker-socket-proxy` 이름 해석 중 하나)는 엔진 작업만 실행하고 다른 작업은 거부합니다. 이런 워커에서는 빌드 준비, cdxgen, govulncheck도 시작하지 않습니다. 이때 작업은 실행하지 않고 그 이유와 함께 실패합니다. `worker-engine`은 Celery 원격 제어도 받지 않으므로(`CELERY_WORKER_REMOTE_CONTROL=false`) 브로커에 보낸 브로드캐스트로 이 워커를 조작할 수 없습니다. 취소된 엔진 스캔은 다음 단계에서 멈추고, 정리 작업이 그 컨테이너를 제거합니다.
+
+## 빌드 작업자 {#build-worker}
+
+0.31.2부터 `worker-scan`은 빌드 도구를 직접 실행하지 않습니다. 스캔할 소스를 `worker-build`에 보내면, `worker-build`가 기존 방식 소스 스캔의 빌드 준비와 cdxgen, 그리고 두 엔진 모두의 도달 가능성 분석에 쓰는 govulncheck를 실행하고 SBOM과 잠금 파일, 판정을 돌려줍니다.
+
+- **받는 것.** 버전 관리 폴더를 뺀 소스와 패키지 관리자 설정(프록시, 인증서, `GOPROXY`, [사설 레지스트리](./private-registries.md))입니다. 데이터베이스와 Redis 주소, 서명 키, 암호화 키, 다른 서비스의 볼륨은 받지 않습니다.
+- **네트워크.** compose에서는 `worker-scan`하고만 `trustedoss-scan-build`를 함께 씁니다. 의존성을 받기 위해 이 네트워크에서 인터넷에 연결합니다. Helm에서는 네트워크 정책이 연결을 제한합니다([Helm의 빌드 작업자](../installation/helm.md#build-worker)).
+- **한 번에 빌드 하나.** 빌드가 끝나면 빌드가 시작한 프로세스를 모두 끝내고 폴더를 비웁니다. 완전히 정리하지 못하면 컨테이너를 끝내고 다시 시작합니다. 다른 스캔은 차례를 기다립니다. [동시에 실행하는 빌드 수](../installation/docker-compose.md#build-worker-capacity)를 참고하십시오.
+- **스캔 사이에 캐시가 남지 않습니다.** 스캔마다 의존성을 다시 받습니다. 서버와 가까운 사내 미러를 쓰면 시간이 줄어듭니다.
+- **이력이 없습니다.** 빌드는 빈 커밋 하나만 있는 저장소를 보므로, git 태그에서 읽는 버전은 실제 버전이 아닙니다. 프로젝트 자신의 패키지 버전에만 영향이 있습니다.
+- **없을 때.** 기존 방식 소스 스캔은 `worker-build`를 적은 오류와 함께 실패합니다. 도달 가능성 분석은 건너뛰고 스캔 결과는 그대로 남습니다. 대신 `worker-scan`에서 빌드 도구를 실행하는 설정은 없습니다. **시스템 상태** 화면에서 `worker-build`의 상태를 볼 수 있습니다([상태 점검 항목](./disk-and-health.md#health-프로브)).
+
+`worker-build`는 다른 컨테이너처럼 바깥으로 연결할 수 있으므로, 사내 네트워크의 다른 호스트에 있는 데이터베이스나 Redis에도 다른 장비와 똑같이 연결할 수 있습니다. 둘 다 비밀번호를 요구하도록 하고, 포털 호스트나 다른 서비스만 연결하도록 제한하십시오. 비밀번호가 없는 외부 Redis는 쓰지 마십시오.
+
+SBOM은 스캔 대상 프로젝트의 빌드가 참여해서 만들어지므로, 그 빌드가 알린 내용을 보여 줍니다. 두 엔진 모두 같습니다.
 
 ## compose의 엔진 {#engine-turn-on}
 
@@ -188,7 +204,7 @@ networkPolicy:
     externalDatastoreEgress: *datastores
 ```
 
-빠진 항목은 렌더 한 번에 모두 보고됩니다. 예를 들면 `networkPolicy.workerEngine.apiServerEgress is required with worker.engine.enabled`가 나오고, 뒤이어 `Or keep the in-process engine: set env.scan.engine=inprocess, env.scan.containerEngine=inprocess and worker.engine.enabled=false`가 붙습니다.
+빠진 항목은 렌더 한 번에 모두 보고됩니다. 예를 들면 `networkPolicy.workerEngine.apiServerEgress is required with worker.engine.enabled`가 나오고, 뒤이어 `Or keep the in-process engine: set env.scan.engine=inprocess, env.scan.containerEngine=inprocess, worker.engine.enabled=false and networkPolicy.enabled=true`가 붙습니다.
 
 :::caution networkPolicy를 켜면 worker-scan도 제한됩니다
 `networkPolicy.enabled: true`는 정책 두 묶음을 함께 켭니다. 엔진용 정책과 `worker-scan`용 정책입니다([스캔 워커의 네트워크 정책](../installation/helm.md#network-policy) 참고). 그러면 `worker-scan`은 DNS, 데이터스토어, 일부 포트의 공용 인터넷에만 닿을 수 있고 사설 대역은 모두 제외됩니다. 사설 주소에 있는 SMTP 릴레이, 웹훅·티켓 호스트, 사내 Git 서버, 사내 패키지 미러는 `networkPolicy.workerScan.extraEgress`에 추가하기 전까지 차단됩니다. 업그레이드하기 전에 설치본이 의존하는 송신 대상을 점검하십시오.
@@ -209,7 +225,7 @@ networkPolicy:
 
 ### 기존 방식 엔진 유지 {#keep-the-in-process-engine}
 
-Helm에서 기존 방식(in-process) 엔진을 쓰려면 값 세 개를 함께 설정하십시오. `worker.engine.enabled`가 `false`인 채로 엔진 하나를 `bomlens`로 두면, 그 스캔이 존재하지 않는 워커를 기다리게 되므로 거부됩니다.
+Helm에서 기존 방식(in-process) 엔진을 쓰려면 값 네 개를 함께 설정하십시오. `worker.engine.enabled`가 `false`인 채로 엔진 하나를 `bomlens`로 두면, 그 스캔이 존재하지 않는 워커를 기다리게 되므로 거부됩니다.
 
 ```yaml
 env:
@@ -219,13 +235,15 @@ env:
 worker:
   engine:
     enabled: false
+networkPolicy:
+  enabled: true
 ```
 
-이렇게 설정하면 위의 엔진 요구 사항이 적용되지 않고, `worker-engine` Deployment와 그 Role, ServiceAccount, NetworkPolicy도 렌더되지 않습니다. 엔진 이미지는 ghcr.io에서 받으므로 망 분리 설치에서는 이 값을 반드시 써야 합니다([오프라인 설치](./offline-install.md#bomlens-engine-images) 참고).
+`networkPolicy.enabled`는 [빌드 작업자](../installation/helm.md#build-worker)에 필요하므로 반드시 켭니다. 외부 PostgreSQL이나 Redis를 쓰면 `networkPolicy.workerScan.externalDatastoreEgress`도 설정합니다. 이렇게 설정하면 위의 엔진 요구 사항이 적용되지 않고, `worker-engine` Deployment와 그 Role, ServiceAccount, NetworkPolicy도 렌더되지 않습니다. 엔진 이미지는 ghcr.io에서 받으므로 망 분리 설치에서는 이 값을 반드시 써야 합니다([오프라인 설치](./offline-install.md#bomlens-engine-images) 참고).
 
 ### 업그레이드와 롤백 {#upgrade-and-rollback}
 
-기존 릴리스에 `helm upgrade`를 실행하면 위의 값이나 폴백 값 세 개를 제공하기 전까지 실패합니다. `--reuse-values`로도 피할 수 없습니다. 새 기본값이 이전 values에 없으므로 같은 검사가 적용됩니다. 업그레이드에는 설치할 때 쓴 `-f` 파일과 `--set` 값에 이 값을 더해 제공하고, 실행 중인 스캔이 없을 때 업그레이드하십시오. 업그레이드 전에 큐에 들어간 스캔은 큐에 들어갈 때 정해진 엔진에서 끝납니다.
+기존 릴리스에 `helm upgrade`를 실행하면 위의 값이나 폴백 값 네 개를 제공하기 전까지 실패합니다. `--reuse-values`로도 피할 수 없습니다. 새 기본값이 이전 values에 없으므로 같은 검사가 적용됩니다. 업그레이드에는 설치할 때 쓴 `-f` 파일과 `--set` 값에 이 값을 더해 제공하고, 실행 중인 스캔이 없을 때 업그레이드하십시오. 업그레이드 전에 큐에 들어간 스캔은 큐에 들어갈 때 정해진 엔진에서 끝납니다.
 
 되돌리려면 엔진 값을 먼저 바꾸고 다시 업그레이드하십시오. `env.scan.engine`과 `env.scan.containerEngine`을 `inprocess`로 바꾸고, 엔진으로 큐에 들어간 스캔이 끝나거나 취소되게 한 뒤 `worker.engine.enabled: false`로 바꿉니다. 이 용도로 `helm rollback`을 쓰지 마십시오. 엔진 워커가 사라져 큐에 남은 엔진 스캔을 처리할 소비자가 없어지고, 큐에 스캔이 있는 프로젝트는 다른 스캔을 시작하지 않습니다.
 
@@ -321,7 +339,7 @@ networkPolicy:
 |---|---|
 | `PIP_EXTRA_INDEX_URL` | pip은 두 색인 가운데 높은 버전을 고르므로, 공용 패키지가 이름이 같은 사내 패키지를 대신할 수 있습니다. 둘을 묶은 색인 하나를 `PIP_INDEX_URL`로 지정하십시오. 프로젝트에 든 설정 파일은 여전히 색인을 더할 수 있습니다. |
 | `PIP_TRUSTED_HOST`, `GOINSECURE` | TLS 검증이나 체크섬 검증을 끕니다. |
-| `MVN_ARGS`, `NPM_CONFIG_USERCONFIG`, `PIP_CONFIG_FILE` | 기존 파이프라인이 쓰는 `worker-scan`의 파일을 가리킵니다([사설 레지스트리](./private-registries.md) 참고). Helm에서는 `env.extraEnv`가 아니라 `worker.scan.extraEnv`에 설정하십시오. |
+| `MVN_ARGS`, `NPM_CONFIG_USERCONFIG`, `PIP_CONFIG_FILE` | 기존 파이프라인이 쓰는 `worker-build`의 파일을 가리킵니다([사설 레지스트리](./private-registries.md) 참고). Helm에서는 `env.extraEnv`가 아니라 `worker.build.extraEnv`에 설정하십시오. |
 | `GITHUB_API_URL` | GitHub App과 PR 댓글에 쓰는 BomLens Portal 설정과 이름이 같고, compose에서는 항상 값이 있습니다. 엔진은 계속 `https://api.github.com`을 씁니다. |
 | 끝이 다르거나 이름이 소문자인 `CARGO_REGISTRIES_…` | Cargo 토큰은 인증 정보이며, 엔진은 위의 두 형식만 받습니다. |
 

@@ -27,7 +27,7 @@ Compose and Helm installs run source and container scans on the BomLens engine (
 
 | | BomLens engine (default) | In process |
 |---|---|---|
-| Runs on | `worker-engine`, in an engine container | `worker-scan` |
+| Runs on | `worker-engine`, in an engine container | `worker-scan`; the build tools in `worker-build` |
 | Source stages shown | `bootstrap`, `fetch`, `prep`, `cdxgen`, `scancode` (also matches vulnerabilities), `sign`, `approvals`, `finalize` | `bootstrap`, `fetch`, `prep`, `cdxgen`, `sign`, `scancode`, `approvals`, `scanoss`, `trivy`, `finalize` |
 | Vulnerability matching fails | The scan fails | The scan fails |
 | The Trivy DB is older than allowed (16 days with the weekly refresh) | The scan fails | The age is not checked |
@@ -597,7 +597,19 @@ If the worker is unhealthy, restart it:
 docker-compose -f docker-compose.yml restart <worker>
 ```
 
-If the queue is saturated, increase the setting from the table (`ENGINE_CONCURRENCY` or `CELERY_CONCURRENCY`) in `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](../installation/docker-compose.md#apply-env-changes)). Each `worker-scan` slot needs ~2 GB of RAM.
+If the queue is saturated, increase the setting from the table (`ENGINE_CONCURRENCY` or `CELERY_CONCURRENCY`) in `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](../installation/docker-compose.md#apply-env-changes)). Each `worker-scan` slot needs ~2 GB of RAM. In-process source scans also wait for `worker-build`, which builds one project at a time; see [how many builds run at once](../installation/docker-compose.md#build-worker-capacity).
+
+### Scan failed because `worker-build` does not answer {#worker-build-missing}
+
+In-process source scans run the project's build tools in `worker-build`. Check that it runs, and read its log:
+
+<!-- docs-uat: id=scans-worker-build-state kind=shell ctx=host tier=manual waiver=operator-docker-compose-command-not-runnable-in-ci -->
+```bash
+docker-compose ps worker-build
+docker-compose logs --tail=50 worker-build
+```
+
+If the message names two versions, `docker-compose.yml` and `IMAGE_TAG` come from different releases; use both from one release. A build that ends again and again usually needs more memory than `WORKER_BUILD_MEMORY_LIMIT`.
 
 ### Scan failed with `git clone` error
 

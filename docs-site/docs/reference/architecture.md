@@ -15,7 +15,7 @@ Architects, platform engineers, and security reviewers. Familiarity with FastAPI
 
 ## Services and networks {#services}
 
-The production compose stack runs eleven services on two networks. `trustedoss` carries every service except the socket proxy. `docker-api` is an internal network with no route out; only the engine worker and the socket proxy are on it. <span id="network"></span>A third network, `trustedoss-scan-egress`, is created by `install.sh` and `upgrade.sh` and is used by stage 1 of a BomLens source scan and by BomLens image scans, as described in [Scan engine](../admin-guide/scan-engine.md).
+The production compose stack runs twelve services on three networks. `trustedoss` carries every service except the socket proxy and `worker-build`. `docker-api` is an internal network with no route out; only the engine worker and the socket proxy are on it. `trustedoss-scan-build` connects `worker-scan` and `worker-build`, and nothing else. <span id="network"></span>One more network, `trustedoss-scan-egress`, is created by `install.sh` and `upgrade.sh` and is used by stage 1 of a BomLens source scan and by BomLens image scans, as described in [Scan engine](../admin-guide/scan-engine.md).
 
 | Service | Image | Role |
 |---|---|---|
@@ -24,7 +24,8 @@ The production compose stack runs eleven services on two networks. `trustedoss` 
 | `redis` | `redis:7.4-alpine` | Celery broker and result backend, WebSocket publish and subscribe, and the short-lived merge of gate re-evaluation requests. |
 | `backend` | `ghcr.io/bomlens/bomlens-portal-backend:<tag>` | FastAPI on uvicorn. Reached through Traefik on `/v1`, `/auth`, `/ws` and `/health`. |
 | `frontend` | `ghcr.io/bomlens/bomlens-portal-frontend:<tag>` | nginx serving the Vite build. Reached through Traefik on `/`. |
-| `worker-scan` | `ghcr.io/bomlens/bomlens-portal-backend-worker:<tag>` | Queues `trustedoss.scan` and `trustedoss.default`. In-process source scans, container scans and SBOM uploads, with `cdxgen`, scancode, Trivy and a JRE in the image. |
+| `worker-scan` | `ghcr.io/bomlens/bomlens-portal-backend-worker:<tag>` | Queues `trustedoss.scan` and `trustedoss.default`. In-process source scans, container scans and SBOM uploads. |
+| `worker-build` | same worker image | No queue. Runs build preparation, `cdxgen` and `govulncheck` on the source `worker-scan` sends it, with none of the portal's settings. One build at a time. See [Build worker](../admin-guide/scan-engine.md#build-worker). |
 | `worker-default` | same worker image | Queue `trustedoss.default`: notifications, retention sweeps, catalog and Trivy DB refreshes. |
 | `worker-security-check` | same worker image | Queue `trustedoss.security_check`: uploaded security check results, backup and restore. One task at a time. |
 | `worker-engine` | same worker image | Queue `trustedoss.engine`: BomLens engine scans. The only worker on `docker-api`, and it never runs the in-process build tools. |
@@ -46,6 +47,7 @@ flowchart TB
   redis --> secw["worker-security-check"]
   redis --> engw["worker-engine"]
   beat["beat"] --> redis
+  scanw -->|"trustedoss-scan-build"| buildw["worker-build"]
   scanw --> postgres
   defw --> postgres
   secw --> postgres
@@ -101,7 +103,7 @@ Both engines end the same way: the results are written to PostgreSQL stage by st
 
 ### In-process engine
 
-The stages run inside `worker-scan` (`tasks/scan_source.py`):
+The stages run inside `worker-scan` (`tasks/scan_source.py`); `prep` and `cdxgen` send the source to `worker-build` and take the SBOM back:
 
 ```
 1. bootstrap     workspace setup
@@ -130,7 +132,7 @@ These are the outbound connections of the portal. Each one that names a setting 
 
 | Connection | From | Sends | Setting |
 |---|---|---|---|
-| Source host (git) and package registries | The scan worker or the engine worker (source); the scan worker or stage 1 (packages) | The repository address and package requests that the build makes | `SCAN_BOMLENS_NETWORK` for stage 1, proxy variables |
+| Source host (git) and package registries | The scan worker or the engine worker (source); `worker-build` or stage 1 (packages) | The repository address and package requests that the build makes | `SCAN_BOMLENS_NETWORK` for stage 1, proxy variables |
 | Container registry | The scan worker or the engine container | The image reference and the credential you stored, for the in-process engine | `CONTAINER_SCAN_ALLOWED_REGISTRIES` |
 | Trivy database registry | Workers at start, and a worker on the default queue every week | A download request | `TRIVY_DB_REPOSITORY` (an internal mirror is possible) |
 | CISA KEV feed | A worker on the default queue | A download request, once a day | `KEV_REFRESH_ENABLED` (on by default), `KEV_FEED_URL` |

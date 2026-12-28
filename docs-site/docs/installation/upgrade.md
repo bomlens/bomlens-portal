@@ -49,8 +49,9 @@ grep '^IMAGE_TAG=' .env
 
 | You run | Read, besides the steps below |
 |---|---|
-| 0.30.2 or older | [Upgrading to 0.31.0](#upgrade-0-31-0) and [Upgrading to 0.31.1](#upgrade-0-31-1). Before 0.21.0, also [the container-scan identity fix](#container-scan-identity) |
-| 0.31.0 | [Upgrading to 0.31.1](#upgrade-0-31-1) |
+| 0.30.2 or older | [Upgrading to 0.31.0](#upgrade-0-31-0), [to 0.31.1](#upgrade-0-31-1) and [to 0.31.2](#upgrade-0-31-2). Before 0.21.0, also [the container-scan identity fix](#container-scan-identity) |
+| 0.31.0 | [Upgrading to 0.31.1](#upgrade-0-31-1) and [to 0.31.2](#upgrade-0-31-2) |
+| 0.31.1 | [Upgrading to 0.31.2](#upgrade-0-31-2) |
 
 ## Step 2 — Run the upgrade wrapper
 
@@ -171,6 +172,28 @@ Both checks compare the running backend container's image tag against the `IMAGE
 For major-version hops, follow the release-notes "Migration steps" section before invoking the wrapper.
 
 Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verdict-cutover-required) is one, and [0.31.0 checks for it](#sca-verdict-contract).
+
+## Upgrading to 0.31.2 {#upgrade-0-31-2}
+
+0.31.2 has no database migration. It adds one container, `worker-build`, which runs the build tools of in-process source scans and Go reachability analysis ([Build worker](../admin-guide/scan-engine.md#build-worker)), and one Docker network, `trustedoss-scan-build`. `scripts/upgrade.sh` stops before it touches the running services when Docker cannot create the network.
+
+| If this applies | Before the upgrade |
+|---|---|
+| Your override file changes `worker-scan` (proxy, certificate, package registry files) | Add the same entries for `worker-build`. `scripts/upgrade.sh` names an override file that does not. A `.netrc` for git clones stays on `worker-scan`; one for packages goes on `worker-build` |
+| `SCAN_ENGINE=inprocess` | Plan for one build at a time and [add containers](./docker-compose.md#build-worker-capacity) when scans wait. Dependencies are downloaded again for every scan. A build may use up to 4 GB (`WORKER_BUILD_MEMORY_LIMIT`) |
+| `SCAN_EXECUTOR=local_docker` | Set `SCAN_WORKSPACE_VOLUME` and `SCAN_SIDECAR_NETWORK`, and use Docker Engine 26 or later. Otherwise builds run in `worker-build`. `SCAN_VOLUMES_FROM_ACK` and `SCAN_WORKER_CONTAINER` are no longer read |
+| You install with Helm | Set `networkPolicy.enabled=true`, which every install needs now, and move registry settings from `worker.scan` to `worker.build` ([Build worker on Helm](./helm.md#build-worker)) |
+| `SCANOSS_ENABLED=true` | A `scanoss.json` in a scanned repository is no longer applied |
+| You run `docker-compose.dev.yml` | PostgreSQL and Redis listen on `127.0.0.1` only. Use an SSH tunnel from another machine |
+
+After the upgrade, the volumes `worker-scan-cache` and `worker-default-cache` are not used any more. Nothing deletes them. List them, and remove them when you no longer plan to go back:
+
+<!-- docs-uat: id=upgrade-0-31-2-old-volumes kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+docker volume ls --filter name=worker-scan-cache --filter name=worker-default-cache
+```
+
+To go back to an older release, use its compose files and its `IMAGE_TAG` together, as in [Rollback](#rollback). With files of 0.31.2 and an older image, `worker-build` does not start and says so in its log.
 
 ## Upgrading to 0.31.1 {#upgrade-0-31-1}
 
@@ -965,14 +988,14 @@ The pull may have brought down a service that needs a longer warm-up (e.g. worke
 
 <!-- docs-uat: id=upgrade-tail-logs kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-docker-compose -f docker-compose.yml logs --tail=200 backend worker-scan worker-default worker-engine worker-security-check
+docker-compose -f docker-compose.yml logs --tail=200 backend worker-scan worker-build worker-default worker-engine worker-security-check
 ```
 
 If the backend is up but the worker is not, scans will queue but never run. With the default engine the scans run in `worker-engine`. Restart the workers manually:
 
 <!-- docs-uat: id=upgrade-restart-workers kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-docker-compose -f docker-compose.yml restart worker-scan worker-default worker-engine worker-security-check beat
+docker-compose -f docker-compose.yml restart worker-scan worker-build worker-default worker-engine worker-security-check beat
 ```
 
 ### Image pull rejected (403 / 401)

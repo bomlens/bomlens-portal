@@ -68,7 +68,7 @@ See [Approvals](../user-guide/approvals.md) for the human workflow around condit
 ## Reachability analysis {#reachability-detail}
 
 :::note Ships for Go; other ecosystems not yet analysed
-Reachability ships today **for Go**. After every successful source scan, the worker runs `govulncheck` as a best-effort follow-up (`govulncheck` is built into the worker image). It is on by default and can be turned off with `REACHABILITY_ENABLED=false` to shed worker load. It never fails the originating scan. If the source is not preserved, the project is not a Go module, or `govulncheck` is missing or times out, findings simply stay "not analysed".
+Reachability ships today **for Go**. After every successful source scan, [`worker-build`](../admin-guide/scan-engine.md#build-worker) runs `govulncheck` as a best-effort follow-up (`govulncheck` is built into the worker image). It is on by default and can be turned off with `REACHABILITY_ENABLED=false` to shed worker load. It never fails the originating scan. If the source is not preserved, the project is not a Go module, `worker-build` does not answer, or `govulncheck` is missing or times out, findings simply stay "not analysed".
 
 For each **Go** finding (a `pkg:golang/` component whose CVE / GHSA / GO id `govulncheck` reported), the analyser stamps a verdict: `reachable = true` (the vulnerable symbol is reachable on the call graph), `reachable = false` (the analyser ran but the symbol is not reachable), or `reachable = null` (not analysed). The signal is surfaced by the reachability badge, the `?reachable=true|false|unknown` filter, and the `sort=reachable` ranking, and it can inform the policy/build gate.
 
