@@ -25,6 +25,7 @@ import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
 import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
+import { ListPagination } from "@/components/primer/ListPagination";
 import { Skeleton } from "@/components/primer/Skeleton";
 import "@/features/admin/adminLocale";
 import { useCreateTeam } from "@/features/admin/api/useAdminTeamMutations";
@@ -355,62 +356,45 @@ export function AdminTeamsPage() {
         )}
       </div>
 
-      <footer
-        className="flex shrink-0 items-center justify-between border-t bg-card px-6 py-2 text-xs"
+      <ListPagination
+        className="shrink-0 border-t bg-card px-6 py-2"
+        page={page}
+        totalPages={totalPages}
+        summary={t("admin.users.pagination.page_label", { page, total: totalPages })}
+        onPrevious={() => setPage((p) => Math.max(1, p - 1))}
+        onNext={() => setPage((p) => Math.min(totalPages, p + 1))}
+        previousLabel={t("admin.users.pagination.previous")}
+        nextLabel={t("admin.users.pagination.next")}
         data-testid="admin-teams-pagination"
-      >
-        <div className="flex items-center gap-2">
-          <label
-            htmlFor="admin-teams-page-size"
-            className="text-muted-foreground"
-          >
-            {t("admin.users.pagination.page_size_label")}
-          </label>
-          <Select
-            id="admin-teams-page-size"
-            data-testid="admin-teams-page-size"
-            value={pageSize}
-            onChange={(e) => {
-              setPageSize(
-                Number(e.target.value) as (typeof PAGE_SIZE_OPTIONS)[number],
-              );
-            }}
-          >
-            {PAGE_SIZE_OPTIONS.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="text-muted-foreground">
-            {t("admin.users.pagination.page_label", {
-              page,
-              total: totalPages,
-            })}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            data-testid="admin-teams-page-prev"
-          >
-            {t("admin.users.pagination.previous")}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            data-testid="admin-teams-page-next"
-          >
-            {t("admin.users.pagination.next")}
-          </Button>
-        </div>
-      </footer>
+        previousTestId="admin-teams-page-prev"
+        nextTestId="admin-teams-page-next"
+        start={
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="admin-teams-page-size"
+              className="text-muted-foreground"
+            >
+              {t("admin.users.pagination.page_size_label")}
+            </label>
+            <Select
+              id="admin-teams-page-size"
+              data-testid="admin-teams-page-size"
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(
+                  Number(e.target.value) as (typeof PAGE_SIZE_OPTIONS)[number],
+                );
+              }}
+            >
+              {PAGE_SIZE_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </Select>
+          </div>
+        }
+      />
 
       <AdminTeamDrawer
         open={openTeamId !== null}

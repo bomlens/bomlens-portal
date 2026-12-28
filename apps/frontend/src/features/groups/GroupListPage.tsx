@@ -14,6 +14,7 @@ import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
 import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
+import { ListPagination } from "@/components/primer/ListPagination";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { useGroups } from "@/features/groups/api/useGroups";
 import type { GroupListItem } from "@/features/groups/api/groupsApi";
@@ -86,6 +87,7 @@ export function GroupListPage() {
 
   const items = groupsQuery.data?.items ?? [];
   const total = groupsQuery.data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const isBusy = groupsQuery.isFetching;
   const isEmpty = !groupsQuery.isLoading && !groupsQuery.isError && items.length === 0;
 
@@ -236,32 +238,19 @@ export function GroupListPage() {
       </div>
 
       {total > PAGE_SIZE ? (
-        <footer
-          className="flex shrink-0 items-center justify-end gap-2 border-t bg-card px-6 py-2 text-xs"
+        <ListPagination
+          className="shrink-0 border-t bg-card px-6 py-2"
+          page={page}
+          totalPages={totalPages}
+          summary={`${page} / ${totalPages}`}
+          onPrevious={() => setPage((p) => Math.max(1, p - 1))}
+          onNext={() => setPage((p) => p + 1)}
+          previousLabel={t("list.pagination.previous")}
+          nextLabel={t("list.pagination.next")}
           data-testid="groups-pagination"
-        >
-          <span className="text-muted-foreground">
-            {page} / {Math.max(1, Math.ceil(total / PAGE_SIZE))}
-          </span>
-          <button
-            type="button"
-            className="rounded border px-2 py-1 disabled:opacity-50"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            data-testid="groups-page-prev"
-          >
-            ‹
-          </button>
-          <button
-            type="button"
-            className="rounded border px-2 py-1 disabled:opacity-50"
-            disabled={page >= Math.ceil(total / PAGE_SIZE)}
-            onClick={() => setPage((p) => p + 1)}
-            data-testid="groups-page-next"
-          >
-            ›
-          </button>
-        </footer>
+          previousTestId="groups-page-prev"
+          nextTestId="groups-page-next"
+        />
       ) : null}
     </div>
   );

@@ -3,6 +3,10 @@
     "title": "Groups"
   },
   "list": {
+    "pagination": {
+      "previous": "Previous",
+      "next": "Next"
+    },
     "search_placeholder": "Search groups",
     "search_aria": "Search groups by name",
     "drilldown": {

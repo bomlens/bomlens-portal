@@ -10,11 +10,21 @@ import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ToastProvider } from "@/components/primer/toast";
+import { AdminAuditPage } from "@/features/admin/audit/AdminAuditPage";
+import { AdminScansPage } from "@/features/admin/scans/AdminScansPage";
+import { AdminTeamsPage } from "@/features/admin/teams/AdminTeamsPage";
 import { AdminUsersPage } from "@/features/admin/users/AdminUsersPage";
+import { AdminWebhooksPage } from "@/features/admin/webhooks/AdminWebhooksPage";
 import { ApprovalsPage } from "@/features/approvals/ApprovalsPage";
+import { GroupListPage } from "@/features/groups/GroupListPage";
+import { IntegrationsPage } from "@/features/integrations/IntegrationsPage";
+import { NotificationsPage } from "@/features/notifications/NotificationsPage";
+import { ReportsTab } from "@/features/projects/components/ReportsTab";
 import { ScansPage } from "@/features/scans/ScansPage";
 import { Deployments } from "@/features/services/Deployments";
 import { History } from "@/features/services/History";
+import { SearchPage } from "@/features/search/SearchPage";
 import { ServicesPage } from "@/features/services/ServicesPage";
 import { VerdictsView } from "@/features/verdicts/VerdictsView";
 import { api } from "@/lib/api";
@@ -26,6 +36,10 @@ interface Screen {
   url: string;
   element: ReactElement;
   item: Record<string, unknown>;
+  /** The address to open, when the screen needs one. */
+  at?: string;
+  /** The key the rows come under, when it is not `items`. */
+  rows?: string;
 }
 
 const SCREENS: Screen[] = [
@@ -71,10 +85,67 @@ const SCREENS: Screen[] = [
     element: <VerdictsView projectId="p1" available />,
     item: { id: "v1", project_id: "p1", commit_sha: "a".repeat(40), overall: "pass", failed_checks: [], is_head: true, created_at: AT },
   },
+  {
+    name: "groups",
+    url: "/v1/groups",
+    element: <GroupListPage />,
+    item: { id: "g1", name: "Platform", slug: "platform", child_group_count: 0, project_count: 0, member_count: 0, updated_at: AT },
+  },
+  {
+    name: "search results",
+    url: "/v1/search/results",
+    element: <SearchPage />,
+    at: "/search?kind=components&q=lodash",
+    rows: "items_components",
+    item: { project_id: "p1", project_name: "shop", project_slug: "shop", component_id: "c1", component_name: "lodash", version: "1.0.0", purl: "pkg:npm/lodash", package_type: "npm" },
+  },
+  {
+    name: "report history",
+    url: "/v1/projects/p1/reports/history",
+    element: <ReportsTab projectId="p1" />,
+    item: { id: "r1", project_id: "p1", scan_id: null, user: null, report_type: "sbom", format: "cyclonedx-json", size_bytes: 1, created_at: AT },
+  },
+  {
+    name: "API keys",
+    url: "/v1/api-keys",
+    element: <IntegrationsPage />,
+    item: { id: "k1", key_prefix: "tdo_ab12", name: "ci", scope: "project", permission_breadth: "full", created_at: AT, expires_at: null, last_used_at: null, revoked_at: null },
+  },
+  {
+    name: "notifications",
+    url: "/v1/notifications",
+    element: <NotificationsPage />,
+    item: { id: "n1", kind: "scan_completed", title: "Scan", body: "Done", link: null, read_at: null, created_at: AT, message_key: null, params: null },
+  },
+  {
+    name: "all scans",
+    url: "/v1/admin/scans",
+    element: <AdminScansPage />,
+    item: { id: "s1", project_id: "p1", project_name: "shop", team_id: "t1", team_name: "A", status: "failed", kind: "source", progress_percent: 0, started_at: AT, finished_at: AT, duration_seconds: 1, error_message: null, requested_by_user_id: null, created_at: AT },
+  },
+  {
+    name: "teams",
+    url: "/v1/admin/teams",
+    element: <AdminTeamsPage />,
+    item: { id: "t1", name: "A", slug: "a", description: null, member_count: 1, project_count: 1, created_at: AT, organization_id: "o1", parent_group_id: null },
+  },
+  {
+    name: "the audit log",
+    url: "/v1/admin/audit",
+    element: <AdminAuditPage />,
+    item: { id: "e1", created_at: AT, actor_user_id: null, actor_email: null, team_id: null, target_table: "users", target_id: "u1", action: "update", request_id: "r1", diff: null },
+  },
+  {
+    name: "webhook deliveries",
+    url: "/v1/admin/webhook-deliveries",
+    element: <AdminWebhooksPage />,
+    item: { id: "1", provider: "github", delivery_id: "d-1", event_type: "push", received_at: AT, outcome: "enqueued", kind: "scan", project_id: "p1", project_name: "shop", enqueued_scan_id: null, redelivery_reprocesses: false, redelivery_refused: false },
+  },
 ];
 
 let url: string;
 let item: Record<string, unknown>;
+let rows: string;
 /** The pages of the list that were asked for. */
 let asked: number[];
 /** Answers of the list wait for this. */
@@ -94,9 +165,24 @@ beforeEach(() => {
     const size = params.page_size ?? params.size ?? 1;
     asked.push(page);
     await gate;
-    return { data: { items: [item], total: size + 1, page, page_size: size, size } };
+    return { data: { [rows]: [item], facets: {}, total: size + 1, page, page_size: size, size } };
   }) as never);
 });
+
+function renderScreen(page: Screen) {
+  url = page.url;
+  item = page.item;
+  rows = page.rows ?? "items";
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ToastProvider>
+        <MemoryRouter initialEntries={[page.at ?? "/"]}>{page.element}</MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
 
 function pager() {
   const buttons = within(screen.getByRole("navigation", { name: "Pagination" })).getAllByRole(
@@ -108,15 +194,7 @@ function pager() {
 
 describe.each(SCREENS)("paging $name by keyboard", (page) => {
   it("keeps the focus while a page loads and at both ends", async () => {
-    url = page.url;
-    item = page.item;
-    render(
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
-        <MemoryRouter>{page.element}</MemoryRouter>
-      </QueryClientProvider>,
-    );
+    renderScreen(page);
     await screen.findByRole("navigation", { name: "Pagination" });
     await waitFor(() => expect(pager().next).not.toHaveAttribute("aria-disabled"));
     let open = () => {};
@@ -146,5 +224,57 @@ describe.each(SCREENS)("paging $name by keyboard", (page) => {
     await waitFor(() => expect(pager().previous).toHaveAttribute("aria-disabled", "true"));
     await waitFor(() => expect(pager().next).not.toHaveAttribute("aria-disabled"));
     expect(pager().previous).toHaveFocus();
+  });
+});
+
+describe.each([
+  {
+    screen: "API keys",
+    filter: () =>
+      userEvent.selectOptions(screen.getByTestId("integrations-unused-filter"), "180"),
+    error: "integrations-keys-error",
+  },
+  {
+    screen: "notifications",
+    filter: () => userEvent.click(screen.getByTestId("notifications-unread-only")),
+    error: "notifications-error",
+  },
+])("the pager of $screen, whose rows turn into a skeleton", ({ screen: name, filter, error }) => {
+  let fail: (reason: Error) => void;
+
+  beforeEach(async () => {
+    renderScreen(SCREENS.find((s) => s.name === name)!);
+    await screen.findByRole("navigation", { name: "Pagination" });
+    gate = new Promise((_, reject) => {
+      fail = reject;
+    });
+  });
+
+  const shown = () => screen.queryByRole("navigation", { name: "Pagination" });
+
+  it("holds the reader until the page is there", async () => {
+    await userEvent.click(pager().next);
+    await waitFor(() => expect(asked.at(-1)).toBe(2));
+    const before = asked.length;
+    expect(pager().previous).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(pager().previous);
+    expect(asked).toHaveLength(before);
+    expect(shown()).toHaveTextContent("2");
+  });
+
+  it("is not shown for another filter until its count is known", async () => {
+    const before = asked.length;
+    await filter();
+    await waitFor(() => expect(asked.length).toBeGreaterThan(before));
+    expect(shown()).toBeNull();
+  });
+
+  it("is not shown next to a load that failed", async () => {
+    await userEvent.click(pager().next);
+    await waitFor(() => expect(asked.at(-1)).toBe(2));
+    expect(shown()).not.toBeNull();
+    fail(new Error("down"));
+    await screen.findByTestId(error);
+    expect(shown()).toBeNull();
   });
 });

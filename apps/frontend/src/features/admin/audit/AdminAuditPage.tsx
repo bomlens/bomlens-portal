@@ -51,6 +51,7 @@ import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
 import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
+import { ListPagination } from "@/components/primer/ListPagination";
 import { Notice } from "@/components/primer/Notice";
 import { Skeleton } from "@/components/primer/Skeleton";
 import RelativeTime from "@/components/RelativeTime";
@@ -807,58 +808,41 @@ export function AdminAuditPage() {
       ) : null}
       </div>
 
-      <footer
-        className="flex shrink-0 items-center justify-between border-t bg-card px-6 py-2 text-xs"
+      <ListPagination
+        className="shrink-0 border-t bg-card px-6 py-2"
+        page={page}
+        totalPages={totalPages}
+        summary={t("admin.users.pagination.page_label", { page, total: totalPages })}
+        onPrevious={() => setPage(Math.max(1, page - 1))}
+        onNext={() => setPage(Math.min(totalPages, page + 1))}
+        previousLabel={t("admin.users.pagination.previous")}
+        nextLabel={t("admin.users.pagination.next")}
         data-testid="admin-audit-pagination"
-      >
-        <div className="flex items-center gap-2">
-          <label
-            htmlFor="admin-audit-page-size"
-            className="text-muted-foreground"
-          >
-            {t("admin.users.pagination.page_size_label")}
-          </label>
-          <Select
-            id="admin-audit-page-size"
-            data-testid="admin-audit-page-size"
-            value={pageSize}
-            onChange={(e) => setPageSize(Number(e.target.value))}
-          >
-            {PAGE_SIZE_OPTIONS.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="text-muted-foreground">
-            {t("admin.users.pagination.page_label", {
-              page,
-              total: totalPages,
-            })}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={page <= 1}
-            onClick={() => setPage(Math.max(1, page - 1))}
-            data-testid="admin-audit-page-prev"
-          >
-            {t("admin.users.pagination.previous")}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={page >= totalPages}
-            onClick={() => setPage(Math.min(totalPages, page + 1))}
-            data-testid="admin-audit-page-next"
-          >
-            {t("admin.users.pagination.next")}
-          </Button>
-        </div>
-      </footer>
+        previousTestId="admin-audit-page-prev"
+        nextTestId="admin-audit-page-next"
+        start={
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="admin-audit-page-size"
+              className="text-muted-foreground"
+            >
+              {t("admin.users.pagination.page_size_label")}
+            </label>
+            <Select
+              id="admin-audit-page-size"
+              data-testid="admin-audit-page-size"
+              value={pageSize}
+              onChange={(e) => setPageSize(Number(e.target.value))}
+            >
+              {PAGE_SIZE_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </Select>
+          </div>
+        }
+      />
 
       <AdminAuditDrawer
         open={openEntry !== null}
