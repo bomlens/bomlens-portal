@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+# Values of the inprocess-kind job in engine-kind.yml: the in-process engine
+# with the bundled datastores, one scan worker and worker-build. The migration
+# Job stays on, because the scan is a real one with rows in the database.
+image:
+  workerRepository: bomlens-portal-worker
+  tag: ci
+  pullPolicy: Never
+env:
+  scan:
+    engine: inprocess
+    containerEngine: inprocess
+  secret:
+    secretKey: ci-engine-kind-secret-key-0123456789abcdef
+    apiKeyHmacSecret: ci-engine-kind-hmac-key-abcdef0123456789
+    githubAppEncryptionKey: ci-engine-kind-github-key-YWJjZGVmMDEyMzQ1Njc4OQ==
+postgres:
+  auth:
+    password: ci-engine-kind
+ingress:
+  host: engine-kind.invalid
+workspace:
+  persistence:
+    accessMode: ReadWriteOnce
+trivyCache:
+  persistence:
+    accessMode: ReadWriteOnce
+networkPolicy:
+  enabled: true
+backend:
+  replicaCount: 0
+frontend:
+  replicaCount: 0
+worker:
+  engine:
+    enabled: false
+  scan:
+    replicaCount: 1
+  default:
+    replicaCount: 0
+  securityCheck:
+    replicaCount: 0
+# Runs the backend image, which this check does not build.
+configCheckJob:
+  enabled: false

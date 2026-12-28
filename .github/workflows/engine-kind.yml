@@ -20,6 +20,10 @@ name: engine-kind
 # with networkPolicy.engineJobs.extraEgress and the login in the Secret mounted
 # on the engine worker (tests/e2e/engine-registry), and the login is in no Job.
 #
+# A second job, inprocess-kind, installs the chart with the in-process engine:
+# a source scan goes through the queue, worker-scan and worker-build, and a
+# project's build sees none of the portal's settings and reaches no datastore.
+#
 # Single-node kind: the claims are ReadWriteOnce there (local-path storage); a
 # real cluster needs ReadWriteMany (the chart's default).
 
@@ -410,3 +414,133 @@ jobs:
         run: |
           kubectl -n "$NS" get pods,jobs,pvc,networkpolicy -o wide || true
           kubectl -n "$NS" logs "deployment/$RELEASE-trustedoss-worker-engine" --tail=200 || true
+
+  inprocess-kind:
+    name: in-process engine on kind
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      NS: bomlens-portal
+      RELEASE: t
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4  # v4.3.1
+
+      - name: Kind cluster without a CNI
+        uses: helm/kind-action@a1b0e391336a6ee6713a0583f8c6240d70863de3  # v1.12.0
+        with:
+          cluster_name: engine
+          config: tests/e2e/engine-kind/kind.yaml
+
+      - name: Calico, so NetworkPolicy is enforced
+        run: |
+          kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.28.2/manifests/calico.yaml
+          kubectl -n kube-system rollout status daemonset/calico-node --timeout=300s
+          kubectl wait --for=condition=Ready nodes --all --timeout=300s
+
+      - name: Build the worker image and load it into the cluster
+        run: |
+          docker build -f apps/backend/Dockerfile.worker -t bomlens-portal-worker:ci apps/backend
+          kind load docker-image bomlens-portal-worker:ci --name engine
+
+      - name: Namespace at Pod Security baseline
+        run: |
+          kubectl create namespace "$NS"
+          kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=baseline
+
+      - name: The chart without the network policy is refused
+        run: |
+          set +e
+          OUT=$(helm template "$RELEASE" charts/trustedoss -f tests/e2e/engine-kind/inprocess.yaml \
+            --set networkPolicy.enabled=false 2>&1)
+          STATUS=$?
+          set -e
+          echo "$OUT" | tail -3
+          test "$STATUS" -ne 0
+          echo "$OUT" | grep -q "networkPolicy.enabled"
+
+      - name: Install the chart with the in-process engine
+        run: |
+          helm install "$RELEASE" charts/trustedoss -n "$NS" \
+            -f tests/e2e/engine-kind/inprocess.yaml --timeout 15m
+          for name in worker-build worker-scan; do
+            kubectl -n "$NS" rollout status "deployment/$RELEASE-trustedoss-$name" --timeout=600s
+          done
+
+      - name: The scan worker reaches the datastores, worker-build only the internet
+        run: |
+          P=$RELEASE-trustedoss
+          # By address too: a policy on the Service name alone would not show.
+          PG=$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=postgres -o jsonpath='{.items[0].status.podIP}')
+          REDIS=$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=redis -o jsonpath='{.items[0].status.podIP}')
+          test -n "$PG" && test -n "$REDIS"
+          reach() {  # <deployment> <yes|no> <targets...>
+            local name=$1; shift
+            kubectl -n "$NS" exec -i "deployment/$P-$name" -- python - "$@" \
+              < tests/e2e/engine-kind/check_reach.py
+          }
+          reach worker-scan yes "$P-postgres:5432" "$P-redis:6379" "$PG:5432" "$REDIS:6379"
+          reach worker-build yes pypi.org:443
+          reach worker-build no "$P-postgres:5432" "$P-redis:6379" "$PG:5432" "$REDIS:6379" \
+            kubernetes.default.svc.cluster.local:443
+          kubectl -n "$NS" exec "deployment/$P-worker-build" -- \
+            sh -c 'test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token'
+
+      - name: The Trivy database is there
+        run: |
+          for _ in $(seq 1 90); do
+            kubectl -n "$NS" exec "deployment/$RELEASE-trustedoss-worker-scan" -- \
+              test -f /var/lib/trivy/db/metadata.json && exit 0
+            sleep 10
+          done
+          exit 1
+
+      - name: A source scan succeeds
+        run: |
+          kubectl -n "$NS" exec -i "deployment/$RELEASE-trustedoss-worker-scan" -- \
+            sh -c 'cd /app && python -' < tests/e2e/engine-kind/check_inprocess.py
+
+      - name: A project's build sees nothing of the portal
+        # The probe a build runs reports back to the scan worker, which the
+        # chart's policies do not allow. These two open that way and no other.
+        run: |
+          kubectl -n "$NS" apply -f - <<'YAML'
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: probe-report-out
+          spec:
+            podSelector: {matchLabels: {app.kubernetes.io/component: worker-build}}
+            policyTypes: [Egress]
+            egress:
+              - to: [{podSelector: {matchLabels: {app.kubernetes.io/component: worker-scan}}}]
+          ---
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: probe-report-in
+          spec:
+            podSelector: {matchLabels: {app.kubernetes.io/component: worker-scan}}
+            policyTypes: [Ingress]
+            ingress:
+              - from: [{podSelector: {matchLabels: {app.kubernetes.io/component: worker-build}}}]
+          YAML
+          sleep 10
+          kubectl -n "$NS" exec -i "deployment/$RELEASE-trustedoss-worker-scan" -- \
+            sh -c 'cd /app && python -' < scripts/ci/build_isolation.py
+
+      - name: worker-build ran without a restart
+        run: |
+          kubectl -n "$NS" get pod -l app.kubernetes.io/component=worker-build \
+            -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}' | grep -qx 0
+
+      - name: What the cluster looked like
+        if: always()
+        run: |
+          kubectl -n "$NS" get pods,pvc,networkpolicy -o wide || true
+          kubectl -n "$NS" describe pods -l app.kubernetes.io/component=worker-build || true
+          kubectl -n "$NS" logs "deployment/$RELEASE-trustedoss-worker-build" --tail=200 || true
+          kubectl -n "$NS" logs "deployment/$RELEASE-trustedoss-worker-scan" --tail=200 || true
+          kubectl -n "$NS" logs "job/$RELEASE-trustedoss-migrate" --tail=100 || true
