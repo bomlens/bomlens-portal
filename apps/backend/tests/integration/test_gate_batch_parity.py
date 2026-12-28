@@ -70,7 +70,7 @@ IDENTITY = ("project_id", "scan_id", "evaluated_at")
 
 #: Every setting the gate reads, with the values that change what it does.
 SETTINGS: dict[str, tuple[str, ...]] = {
-    "GATE_EPSS_THRESHOLD": ("0.5", "0.123456"),
+    "GATE_EPSS_THRESHOLD": ("0.5", "0.123464"),
     "GATE_EPSS_ON_MISSING_DATA": ("block",),
     "GATE_REACHABLE_CRITICAL_ONLY": ("true",),
     "GATE_MALICIOUS_ENABLED": ("false",),
@@ -174,6 +174,9 @@ async def _catalog(s: AsyncSession) -> Catalog:
             "critical-two": {"severity": "critical", "epss_score": None},
             "critical-three": {"severity": "critical", "epss_score": 0.5, "kev": True},
             "high": {"severity": "high", "epss_score": 0.7},
+            # 0.123464 in the five places a score is stored with. The gate rounds
+            # its threshold the same way, so this one counts; against the
+            # threshold as written it would not.
             "edge": {"severity": "medium", "epss_score": 0.12346},
             "low": {"severity": "low", "epss_score": 0.01},
             "kev": {"severity": "medium", "epss_score": None, "kev": True},

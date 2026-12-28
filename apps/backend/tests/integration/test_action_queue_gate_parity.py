@@ -233,17 +233,19 @@ async def test_queue_reads_the_same_scan_the_gate_does(
     project = await make_project(db_session, team=team)
 
     older = await make_scan(db_session, project=project, status="succeeded")
-    await _critical_finding(db_session, scan_id=older.id)
+    # Kept apart from the row, which a verdict may leave to be read again.
+    project_id, older_id = project.id, older.id
+    await _critical_finding(db_session, scan_id=older_id)
     # A later scan that failed carries no findings; if either side picked it
     # up, the project would read as clean.
     await make_scan(db_session, project=project, status="failed")
 
-    verdict = await evaluate_gate(db_session, project.id)
-    blocked = await _blocked_for_projects(db_session, project_ids=[project.id])
+    verdict = await evaluate_gate(db_session, project_id)
+    blocked = await _blocked_for_projects(db_session, project_ids=[project_id])
 
     assert verdict.gate == "fail"
     assert len(blocked) == 1
-    assert blocked[0].scan_id == older.id
+    assert blocked[0].scan_id == older_id
     assert blocked[0].critical_cve_count == verdict.critical_cve_count
 
 
@@ -649,15 +651,18 @@ async def test_parity_holds_when_a_waiver_lifts_a_malicious_block(
     )
     await db_session.commit()
 
+    # Read before the first verdict, which may leave the rows to be read again.
+    org_id, team_id = org.id, team.id
+    base_purl = cv.purl_with_version.rsplit("@", 1)[0]
+
     # Without a waiver both agree it blocks.
     assert (await evaluate_gate(db_session, project_id)).gate == "fail"
     assert await _blocked_for_projects(db_session, project_ids=[project_id])
 
-    base_purl = cv.purl_with_version.rsplit("@", 1)[0]
     db_session.add(
         LicensePolicy(
-            organization_id=org.id,
-            team_id=team.id,
+            organization_id=org_id,
+            team_id=team_id,
             name="waiver",
             category_overrides={},
             license_exceptions=[],

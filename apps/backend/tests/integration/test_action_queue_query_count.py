@@ -231,17 +231,17 @@ async def test_forbidden_license_axis_query_count_does_not_grow_with_project_cou
     user_many = await make_user(db_session)
     await make_membership(db_session, user=user_many, team=team_many, role="developer")
 
+    # Taken before the first call, which may end the session's transaction and
+    # leave the rows to be read again.
+    actor_one = principal_for(user_one, team_ids=[team_one.id])
+    actor_many = principal_for(user_many, team_ids=[team_many.id])
     queue_one, count_one = await _count_statements(
         db_session,
-        lambda: get_action_queue(
-            db_session, actor=principal_for(user_one, team_ids=[team_one.id])
-        ),
+        lambda: get_action_queue(db_session, actor=actor_one),
     )
     queue_many, count_many = await _count_statements(
         db_session,
-        lambda: get_action_queue(
-            db_session, actor=principal_for(user_many, team_ids=[team_many.id])
-        ),
+        lambda: get_action_queue(db_session, actor=actor_many),
     )
 
     assert len(queue_one.gate_blocked) == 1
@@ -293,17 +293,17 @@ async def test_malicious_axis_query_count_does_not_grow_with_project_count(
     user_many = await make_user(db_session)
     await make_membership(db_session, user=user_many, team=team_many, role="developer")
 
+    # Taken before the first call, which may end the session's transaction and
+    # leave the rows to be read again.
+    actor_one = principal_for(user_one, team_ids=[team_one.id])
+    actor_many = principal_for(user_many, team_ids=[team_many.id])
     queue_one, count_one = await _count_statements(
         db_session,
-        lambda: get_action_queue(
-            db_session, actor=principal_for(user_one, team_ids=[team_one.id])
-        ),
+        lambda: get_action_queue(db_session, actor=actor_one),
     )
     queue_many, count_many = await _count_statements(
         db_session,
-        lambda: get_action_queue(
-            db_session, actor=principal_for(user_many, team_ids=[team_many.id])
-        ),
+        lambda: get_action_queue(db_session, actor=actor_many),
     )
 
     assert len(queue_one.gate_blocked) == 1
