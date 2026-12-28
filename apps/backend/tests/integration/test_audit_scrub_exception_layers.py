@@ -41,7 +41,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from tests._db_required import migrate_to_head, require_database_url
+from tests._db_required import migrate_to_head, no_app_role, require_database_url
 from tests._helpers import make_user
 
 pytestmark = pytest.mark.integration
@@ -71,7 +71,7 @@ async def _require_app_role(session: AsyncSession) -> None:
         )
     ).scalar_one_or_none()
     if exists is None:
-        pytest.skip(f"{APP_ROLE} not provisioned in this database")
+        no_app_role(f"{APP_ROLE} not provisioned in this database")
 
 
 async def _audit_row(

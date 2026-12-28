@@ -1125,11 +1125,22 @@ jobs:
       # Coverage as in test-unit-shards. The data file name carries K and N
       # (`.coverage.backend-integration-K-of-N`) so coverage-gate can tell
       # whether every shard's file arrived without knowing N in advance.
+      # The service container runs no init script, so the application role a
+      # compose or Helm install gets on first boot is created here, by the same
+      # script, before the first migration grants it its privileges. No test
+      # connects as it: the suite's DATABASE_URL stays the owner.
+      - name: Create the application database role
+        run: |
+          docker exec -i -e POSTGRES_APP_PASSWORD=ci-app-role-password \
+            "${{ job.services.postgres.id }}" bash < scripts/postgres-init.sh
+
       - name: Run pytest (backend-integration, shard ${{ matrix.shard }})
         working-directory: apps/backend
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
+          # A test that needs the role fails without it instead of skipping.
+          BOMLENS_PORTAL_TESTS_REQUIRE_APP_ROLE: "1"
         run: |
           set -euo pipefail
           pytest --cov=. --cov-report= --cov-fail-under=0 \

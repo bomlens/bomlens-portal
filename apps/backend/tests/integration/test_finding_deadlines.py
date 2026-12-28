@@ -38,6 +38,7 @@ from models import FindingException, Project, SecurityFinding, Team
 from models.security_finding_deadline_outcome import SecurityFindingDeadlineOutcome
 from models.security_finding_episode import SecurityFindingEpisode
 from services import finding_deadlines as fd
+from tests._db_required import no_app_role
 from tests._helpers import make_project
 from tests._security_check_ingest import findings_of
 from tests.integration.test_finding_episodes import (  # noqa: F401 - fixtures
@@ -792,7 +793,7 @@ async def test_retention_removes_a_row_only_with_its_episode(
             )
         ).scalar()
     if not granted:
-        pytest.skip("no trustedoss_app grants in this database (single-role mode)")
+        no_app_role("no trustedoss_app grants in this database (single-role mode)")
     with sync_session_scope() as session:
         session.execute(text("SET LOCAL ROLE trustedoss_app"))
         with pytest.raises(DBAPIError, match="permission denied"):
