@@ -183,11 +183,11 @@ Do these before the upgrade, where they apply:
 |---|---|
 | The portal posts pull request or merge request comments with `GITHUB_TOKEN` or `GITLAB_TOKEN` | [List the repositories](#comment-repositories-0-31-2). Comments stop until you do |
 | A super-admin issued a `team` or `project` API key that a pipeline uses for several teams | [Issue a key per team](#scoped-keys-0-31-2) |
-| Any Docker Compose install | Have up to 4 GB of memory free for a build in `worker-build`, beside the other services. Docker needs room for one more network |
+| Any Docker Compose install | Have up to 6 GB of memory free for a build in `worker-build`, beside the other services. On a smaller host, lower the limit with `WORKER_BUILD_MEMORY_LIMIT`; a build that needs more then fails. A scan can hold up to four copies of the source on disk while it builds. Docker needs room for one more network |
 | Your override file changes `worker-scan` (proxy, certificate, package registry files) | Add the same entries for `worker-build`. `scripts/upgrade.sh` names an override file that does not. A `.netrc` for git clones stays on `worker-scan`; one for packages goes on `worker-build` |
-| `SCAN_ENGINE=inprocess` | Plan for one build at a time and [add containers](./docker-compose.md#build-worker-capacity) when scans wait. Dependencies are downloaded again for every scan. A build may use up to 4 GB (`WORKER_BUILD_MEMORY_LIMIT`) |
-| `SCAN_EXECUTOR=local_docker` | Set `SCAN_WORKSPACE_VOLUME` and `SCAN_SIDECAR_NETWORK`, and use Docker Engine 26 or later. Otherwise builds run in `worker-build`. `SCAN_VOLUMES_FROM_ACK` and `SCAN_WORKER_CONTAINER` are no longer read |
-| You install with Helm | Set `networkPolicy.enabled=true`, which every install needs now, and move registry settings from `worker.scan` to `worker.build` ([Build worker on Helm](./helm.md#build-worker)) |
+| `SCAN_ENGINE=inprocess` | Plan for one build at a time and [add containers](./docker-compose.md#build-worker-capacity) when scans wait. Dependencies are downloaded again for every scan. `.env` values that raise `SCAN_SOFT_TIME_LIMIT_SECONDS` need `WORKER_BUILD_JOB_SECONDS` (90 minutes) raised as well |
+| `SCAN_EXECUTOR=local_docker` | Set `SCAN_WORKSPACE_VOLUME` and `SCAN_SIDECAR_NETWORK`, and use Docker Engine 26 or later. Otherwise builds run in `worker-build`. `SCAN_SIDECAR_NETWORK` must not be a network of the portal's containers. `SCAN_VOLUMES_FROM_ACK` and `SCAN_WORKER_CONTAINER` are no longer read |
+| You install with Helm | [Set the network policy and give `worker-build` its settings](#helm-0-31-2) |
 | `SCANOSS_ENABLED=true` | A `scanoss.json` in a scanned repository is no longer applied |
 | You run `docker-compose.dev.yml` | PostgreSQL and Redis listen on `127.0.0.1` only. Use an SSH tunnel from another machine |
 
@@ -199,6 +199,23 @@ docker volume ls --filter name=worker-scan-cache --filter name=worker-default-ca
 ```
 
 To go back to an older release, use its compose files and its `IMAGE_TAG` together, as in [Rollback](#rollback). With files of 0.31.2 and an older image, `worker-build` does not start and says so in its log.
+
+### Helm: network policy and settings of the build worker {#helm-0-31-2}
+
+- **Values.** Upgrade with your values file or with `--reset-then-reuse-values` (Helm 3.14 or later). With `--reuse-values` the upgrade stops and changes nothing, because the older values have no `worker.build`.
+- **Network policy.** Set `networkPolicy.enabled=true` if it is off. The chart needs it while `worker.build.enabled` is on, which is the default, and the cluster needs a CNI that enforces it. With the BomLens engine it is on already.
+- **Settings for builds.** `worker-build` gets nothing from `env.extraEnv`, `env.extraEnvFrom`, `env.extraVolumes`, `worker.scan.extraEnv` or `worker.scan.extraVolumes`. Repeat what builds need:
+
+  | What | Where |
+  |---|---|
+  | Proxy (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`), certificate (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`), `GOPROXY`, `GOSUMDB`, `PIP_INDEX_URL`, `npm_config_*`, `MVN_ARGS` | `worker.build.extraEnv` |
+  | The files they name, and `.netrc`, `.npmrc`, `pip.conf`, `settings.xml` | `worker.build.extraVolumes` and `extraVolumeMounts` |
+  | An address inside your network | `networkPolicy.workerBuild.extraEgress` |
+
+  A scanned project's build can read these, so use accounts that can only read packages and do not copy the portal's own credentials. The notes that `helm upgrade` prints list the names that are set elsewhere, without their values.
+- **Memory and disk.** The limit is `worker.build.resources.limits.memory` (6 GiB). The node needs disk for the copies of the source.
+
+See [Build worker on Helm](./helm.md#build-worker).
 
 ### Repositories that get comments {#comment-repositories-0-31-2}
 

@@ -185,11 +185,11 @@ docker-compose up -d
 |---|---|
 | 포털이 `GITHUB_TOKEN`이나 `GITLAB_TOKEN`으로 풀 리퀘스트나 머지 요청에 코멘트를 게시함 | [저장소를 적습니다](#comment-repositories-0-31-2). 적기 전에는 코멘트를 게시하지 않습니다 |
 | 슈퍼 관리자가 발급한 `team`이나 `project` API 키 하나를 파이프라인이 여러 팀에 씀 | [팀마다 키를 발급합니다](#scoped-keys-0-31-2) |
-| Docker Compose로 설치함 | 다른 서비스가 쓰는 메모리 외에 `worker-build`의 빌드가 쓸 메모리를 4GB까지 확보합니다. Docker 네트워크를 하나 더 만들 수 있어야 합니다 |
+| Docker Compose로 설치함 | 다른 서비스가 쓰는 메모리 외에 `worker-build`의 빌드가 쓸 메모리를 6GB까지 확보합니다. 메모리가 적은 호스트에서는 `WORKER_BUILD_MEMORY_LIMIT`으로 상한을 낮춥니다. 이때 그보다 많이 쓰는 빌드는 실패합니다. 빌드하는 동안 소스 사본이 디스크에 네 벌까지 있을 수 있습니다. Docker 네트워크를 하나 더 만들 수 있어야 합니다 |
 | 덮어쓰기 파일에서 `worker-scan`을 바꿈(프록시, 인증서, 패키지 레지스트리 파일) | `worker-build`에도 같은 항목을 추가합니다. 추가하지 않은 덮어쓰기 파일은 `scripts/upgrade.sh`가 알려 줍니다. git clone용 `.netrc`는 `worker-scan`에 그대로 두고, 패키지용은 `worker-build`에 둡니다 |
-| `SCAN_ENGINE=inprocess` | 빌드는 한 번에 하나씩 실행됩니다. 스캔이 기다리면 [컨테이너를 늘립니다](./docker-compose.md#build-worker-capacity). 의존성은 스캔마다 다시 받습니다. 빌드 하나가 4GB까지 쓸 수 있습니다(`WORKER_BUILD_MEMORY_LIMIT`) |
-| `SCAN_EXECUTOR=local_docker` | `SCAN_WORKSPACE_VOLUME`과 `SCAN_SIDECAR_NETWORK`를 설정하고 Docker Engine 26 이상을 씁니다. 그렇지 않으면 `worker-build`에서 빌드합니다. `SCAN_VOLUMES_FROM_ACK`와 `SCAN_WORKER_CONTAINER`는 더 이상 읽지 않습니다 |
-| Helm으로 설치함 | 이제 모든 설치에 필요한 `networkPolicy.enabled=true`를 설정하고, 레지스트리 설정을 `worker.scan`에서 `worker.build`로 옮깁니다([Helm의 빌드 작업자](./helm.md#build-worker)) |
+| `SCAN_ENGINE=inprocess` | 빌드는 한 번에 하나씩 실행됩니다. 스캔이 기다리면 [컨테이너를 늘립니다](./docker-compose.md#build-worker-capacity). 의존성은 스캔마다 다시 받습니다. `.env`에서 `SCAN_SOFT_TIME_LIMIT_SECONDS`를 늘렸다면 `WORKER_BUILD_JOB_SECONDS`(90분)도 함께 늘립니다 |
+| `SCAN_EXECUTOR=local_docker` | `SCAN_WORKSPACE_VOLUME`과 `SCAN_SIDECAR_NETWORK`를 설정하고 Docker Engine 26 이상을 씁니다. 그렇지 않으면 `worker-build`에서 빌드합니다. `SCAN_SIDECAR_NETWORK`에는 포털 컨테이너가 쓰는 네트워크를 적을 수 없습니다. `SCAN_VOLUMES_FROM_ACK`와 `SCAN_WORKER_CONTAINER`는 더 이상 읽지 않습니다 |
+| Helm으로 설치함 | [네트워크 정책을 켜고 `worker-build`에 필요한 설정을 넣습니다](#helm-0-31-2) |
 | `SCANOSS_ENABLED=true` | 스캔 대상 저장소의 `scanoss.json`은 더 이상 적용하지 않습니다 |
 | `docker-compose.dev.yml`을 씀 | PostgreSQL과 Redis는 `127.0.0.1`에서만 연결을 받습니다. 다른 장비에서는 SSH 터널을 씁니다 |
 
@@ -201,6 +201,23 @@ docker volume ls --filter name=worker-scan-cache --filter name=worker-default-ca
 ```
 
 이전 릴리스로 되돌리려면 [롤백](#rollback)처럼 그 릴리스의 compose 파일과 `IMAGE_TAG`를 함께 쓰십시오. 0.31.2의 파일에 이전 이미지를 쓰면 `worker-build`가 시작하지 않고 그 이유를 로그에 남깁니다.
+
+### Helm의 네트워크 정책과 빌드 작업자 설정 {#helm-0-31-2}
+
+- **values.** values 파일이나 `--reset-then-reuse-values`(Helm 3.14 이상)로 업그레이드하십시오. `--reuse-values`를 쓰면 이전 values에 `worker.build`가 없어 업그레이드가 멈추며, 바뀌는 것은 없습니다.
+- **네트워크 정책.** `networkPolicy.enabled`가 꺼져 있으면 `true`로 설정하십시오. 기본값대로 `worker.build.enabled`가 켜져 있는 동안 필요하며, 정책을 적용하는 CNI도 있어야 합니다. BomLens 엔진을 쓰는 설치에서는 이미 켜져 있습니다.
+- **빌드에 필요한 설정.** `worker-build`는 `env.extraEnv`, `env.extraEnvFrom`, `env.extraVolumes`, `worker.scan.extraEnv`, `worker.scan.extraVolumes`의 값을 받지 않습니다. 빌드에 필요한 것은 아래 자리에 다시 적으십시오.
+
+  | 설정 | 적을 곳 |
+  |---|---|
+  | 프록시(`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`), 인증서(`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`), `GOPROXY`, `GOSUMDB`, `PIP_INDEX_URL`, `npm_config_*`, `MVN_ARGS` | `worker.build.extraEnv` |
+  | 위 설정이 가리키는 파일과 `.netrc`, `.npmrc`, `pip.conf`, `settings.xml` | `worker.build.extraVolumes`와 `extraVolumeMounts` |
+  | 사내 네트워크의 주소 | `networkPolicy.workerBuild.extraEgress` |
+
+  이 값은 스캔 대상 프로젝트의 빌드도 읽을 수 있습니다. 패키지를 읽기만 할 수 있는 계정을 쓰고 포털의 자격증명은 옮기지 마십시오. 다른 곳에만 설정된 항목은 `helm upgrade`가 출력하는 안내에 값 없이 이름으로 나옵니다.
+- **메모리와 디스크.** 상한은 `worker.build.resources.limits.memory`(6GiB)입니다. 노드에는 소스 사본을 둘 디스크 여유가 필요합니다.
+
+[Helm의 빌드 작업자](./helm.md#build-worker)를 참고하십시오.
 
 ### 코멘트를 받을 저장소 {#comment-repositories-0-31-2}
 
