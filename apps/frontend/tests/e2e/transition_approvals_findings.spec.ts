@@ -19,6 +19,7 @@ import { ApprovalsHarness, type TransitionQueueStub } from "../_harness/Approval
 import { AuthHarness } from "../_harness/auth";
 import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 import { expectThemeApplied, pinTheme, THEMES } from "../_harness/theme";
+import { waitForSettledScreen } from "../_harness/settle";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
@@ -243,6 +244,7 @@ test.describe("@transition-approvals requests of the findings workflow", () => {
       await approvals.expectTransitionSubject("a-exc", /tests\/\*\*/);
       await approvals.decideTransition("a-hold", true);
       await approvals.expectTransitionRefusal("a-hold", "target_retirer");
+      await waitForSettledScreen(page);
       const results = await new AxeBuilder({ page })
         .withTags(AXE_TAGS)
         .exclude(".tsqd-parent-container")

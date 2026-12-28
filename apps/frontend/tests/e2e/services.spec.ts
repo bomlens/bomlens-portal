@@ -13,6 +13,7 @@ import { AuthHarness } from "../_harness/auth";
 import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 import { ServicesHarness, type ServicesStub } from "../_harness/ServicesHarness";
 import { expectThemeApplied, pinTheme, THEMES } from "../_harness/theme";
+import { waitForSettledScreen } from "../_harness/settle";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
@@ -44,10 +45,7 @@ function stubFor(seed: SeedSummary, userId: string): ServicesStub {
 }
 
 async function expectNoAxeViolations(page: Page) {
-  // A page or dialog still fading in reads as low contrast.
-  await page.waitForFunction(() =>
-    document.getAnimations().every((a) => a.playState !== "running"),
-  );
+  await waitForSettledScreen(page);
   const results = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
   expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 }

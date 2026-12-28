@@ -21,6 +21,7 @@ import {
 } from "../_harness/ProjectDevSecOpsHarness";
 import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 import { expectThemeApplied, pinTheme, THEMES } from "../_harness/theme";
+import { waitForSettledScreen } from "../_harness/settle";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 const REASON = "Only reachable from the admin console behind SSO.";
@@ -196,6 +197,7 @@ function groupAdmin(seed: SeedSummary): { email: string; user_id: string } {
 }
 
 async function axe(page: Page): Promise<void> {
+  await waitForSettledScreen(page);
   const results = await new AxeBuilder({ page })
     .withTags(AXE_TAGS)
     .exclude(".tsqd-parent-container")
