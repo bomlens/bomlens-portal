@@ -7,6 +7,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- The audit log filters match what is recorded. `target_table` accepts every
+  name the portal writes (`groups`, `security_findings`, `api_keys` and others
+  were refused), and `groups` and `teams` return the same rows. New
+  `request_id` and `target_id` filters (the latter with `target_table`), with
+  links between related rows in the audit drawer. The audit page reports an
+  unknown `target_table` in its URL instead of showing every row.
+
 ## [0.31.1] - 2026-12-28
 
 ### Upgrade notes

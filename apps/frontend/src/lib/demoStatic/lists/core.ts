@@ -55,6 +55,13 @@ function decodePart(raw: string): string {
 /** Thrown for a query the server would refuse (422) or one this code cannot answer. */
 export class Unsupported extends Error {}
 
+/** A query the server refuses with a 422; `field` is the parameter at fault. */
+export class Refused extends Error {
+  constructor(readonly field: string) {
+    super(`refused ${field}`);
+  }
+}
+
 /**
  * Text order under the `C` collation: the UTF-8 bytes, which is code point
  * order. The capture database is created with `--lc-collate=C` (the musl

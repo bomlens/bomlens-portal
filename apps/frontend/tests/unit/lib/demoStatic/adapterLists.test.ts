@@ -182,6 +182,27 @@ describe("static demo adapter: lists", () => {
     );
   });
 
+  it("answers a refused audit query with the server's 422", async () => {
+    await setup({
+      ...BASE,
+      [fullListRequest("/v1/admin/audit")]: {
+        status: 200,
+        headers: JSON_HEADERS,
+        body: { items: [], total: 0, page: 1, page_size: 200 },
+      },
+    });
+    const res = await client.get("/v1/admin/audit?target_id=x", {
+      validateStatus: () => true,
+    });
+    expect(res.status).toBe(422);
+    expect(res.headers["content-type"]).toBe("application/problem+json");
+    expect(res.data).toMatchObject({
+      status: 422,
+      errors: [{ loc: ["query", "target_id"] }],
+    });
+    expect(reportMissing).not.toHaveBeenCalled();
+  });
+
   it("refuses every query on a list the role was refused", async () => {
     const err = await client
       .get("/v1/admin/users?page=2&page_size=10")

@@ -2999,7 +2999,7 @@
                 {
                   "disabled": false,
                   "key": "target_table",
-                  "value": "license_fetch_cache"
+                  "value": "vulnerability_findings"
                 },
                 {
                   "disabled": false,
@@ -3026,6 +3026,18 @@
                   "disabled": false,
                   "key": "q",
                   "value": "string"
+                },
+                {
+                  "disabled": false,
+                  "key": "target_id",
+                  "value": "string",
+                  "description": "Exact match. Requires `target_table`."
+                },
+                {
+                  "disabled": false,
+                  "key": "request_id",
+                  "value": "string",
+                  "description": "Exact match."
                 },
                 {
                   "disabled": false,
@@ -3078,7 +3090,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -3098,6 +3110,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {
@@ -3152,7 +3172,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -3172,6 +3192,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {
@@ -3226,7 +3254,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -3246,6 +3274,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {
@@ -3300,7 +3336,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -3320,6 +3356,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {
@@ -3374,7 +3418,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -3394,6 +3438,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {
@@ -3458,7 +3510,7 @@
                 {
                   "disabled": false,
                   "key": "target_table",
-                  "value": "license_fetch_cache"
+                  "value": "vulnerability_findings"
                 },
                 {
                   "disabled": false,
@@ -3485,6 +3537,18 @@
                   "disabled": false,
                   "key": "q",
                   "value": "string"
+                },
+                {
+                  "disabled": false,
+                  "key": "target_id",
+                  "value": "string",
+                  "description": "Exact match. Requires `target_table`."
+                },
+                {
+                  "disabled": false,
+                  "key": "request_id",
+                  "value": "string",
+                  "description": "Exact match."
                 },
                 {
                   "disabled": false,
@@ -3537,7 +3601,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -3557,6 +3621,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {
@@ -3611,7 +3683,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -3631,6 +3703,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {
@@ -3685,7 +3765,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -3705,6 +3785,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {
@@ -3759,7 +3847,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -3779,6 +3867,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {
@@ -3833,7 +3929,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -3853,6 +3949,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {
@@ -3918,7 +4022,7 @@
                 {
                   "disabled": false,
                   "key": "target_table",
-                  "value": "license_fetch_cache"
+                  "value": "vulnerability_findings"
                 },
                 {
                   "disabled": false,
@@ -3945,6 +4049,18 @@
                   "disabled": false,
                   "key": "q",
                   "value": "string"
+                },
+                {
+                  "disabled": false,
+                  "key": "target_id",
+                  "value": "string",
+                  "description": "Exact match. Requires `target_table`."
+                },
+                {
+                  "disabled": false,
+                  "key": "request_id",
+                  "value": "string",
+                  "description": "Exact match."
                 }
               ],
               "variable": []
@@ -3988,7 +4104,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -4008,6 +4124,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     }
                   ],
@@ -4049,7 +4173,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -4069,6 +4193,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     }
                   ],
@@ -4116,7 +4248,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -4136,6 +4268,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     }
                   ],
@@ -4183,7 +4323,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -4203,6 +4343,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     }
                   ],
@@ -4250,7 +4398,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -4270,6 +4418,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     }
                   ],
@@ -4327,7 +4483,7 @@
                 {
                   "disabled": false,
                   "key": "target_table",
-                  "value": "license_fetch_cache"
+                  "value": "vulnerability_findings"
                 },
                 {
                   "disabled": false,
@@ -4354,6 +4510,18 @@
                   "disabled": false,
                   "key": "q",
                   "value": "string"
+                },
+                {
+                  "disabled": false,
+                  "key": "target_id",
+                  "value": "string",
+                  "description": "Exact match. Requires `target_table`."
+                },
+                {
+                  "disabled": false,
+                  "key": "request_id",
+                  "value": "string",
+                  "description": "Exact match."
                 }
               ],
               "variable": []
@@ -4397,7 +4565,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -4417,6 +4585,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     }
                   ],
@@ -4458,7 +4634,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -4478,6 +4654,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     }
                   ],
@@ -4525,7 +4709,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -4545,6 +4729,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     }
                   ],
@@ -4592,7 +4784,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -4612,6 +4804,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     }
                   ],
@@ -4659,7 +4859,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -4679,6 +4879,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     }
                   ],
@@ -33630,7 +33838,7 @@
                 {
                   "disabled": false,
                   "key": "target_table",
-                  "value": "license_fetch_cache"
+                  "value": "vulnerability_findings"
                 },
                 {
                   "disabled": false,
@@ -33657,6 +33865,18 @@
                   "disabled": false,
                   "key": "q",
                   "value": "string"
+                },
+                {
+                  "disabled": false,
+                  "key": "target_id",
+                  "value": "string",
+                  "description": "Exact match. Requires `target_table`."
+                },
+                {
+                  "disabled": false,
+                  "key": "request_id",
+                  "value": "string",
+                  "description": "Exact match."
                 },
                 {
                   "disabled": false,
@@ -33708,7 +33928,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -33728,6 +33948,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {
@@ -33781,7 +34009,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -33801,6 +34029,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {
@@ -33854,7 +34090,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -33874,6 +34110,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {
@@ -33927,7 +34171,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "license_fetch_cache"
+                      "value": "vulnerability_findings"
                     },
                     {
                       "key": "action",
@@ -33947,6 +34191,14 @@
                     },
                     {
                       "key": "q",
+                      "value": "string"
+                    },
+                    {
+                      "key": "target_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "request_id",
                       "value": "string"
                     },
                     {

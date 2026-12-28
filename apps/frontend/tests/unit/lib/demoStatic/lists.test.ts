@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import registry from "@/lib/demoStatic/lists.json";
 import {
   Query,
+  Refused,
   Unsupported,
   boolParam,
   byInstant,
@@ -304,6 +305,45 @@ describe("list answers beyond the seed's samples", () => {
       total: 3,
       has_more: true,
     });
+  });
+
+  it("filters audit rows by request and target id, reading both group names", () => {
+    const row = (id: string, table: string, target: string, req: string) => ({
+      id,
+      action: "update",
+      target_table: table,
+      target_id: target,
+      request_id: req,
+      created_at: `2026-01-01T10:00:0${id.slice(1)}Z`,
+    });
+    const rows: Row[] = [
+      row("a1", "groups", "g1", "r1"),
+      row("a2", "teams", "g1", "r2"),
+      row("a3", "projects", "g1", "r1"),
+      row("a4", "groups", "g10", "r10"),
+    ];
+    const ids = (q: string) =>
+      (
+        (
+          answerList(entry("admin-audit"), { items: rows }, q, {
+            userId: null,
+          }) as Row
+        ).items as Row[]
+      ).map((r) => r.id);
+    expect(ids("target_table=teams")).toEqual(["a4", "a2", "a1"]);
+    expect(ids("target_table=groups&target_id=g1")).toEqual(["a2", "a1"]);
+    expect(ids("request_id=r1")).toEqual(["a3", "a1"]);
+    expect(ids("request_id=%20r1%20")).toEqual(["a3", "a1"]);
+    expect(ids("request_id=&target_id=")).toEqual(["a4", "a3", "a2", "a1"]);
+  });
+
+  it.each([
+    ["target_id=g1", "target_id"],
+    [`request_id=${"r".repeat(65)}`, "request_id"],
+    ["request_id=%20", "request_id"],
+    ["target_table=groups&target_id=a%0Ab", "target_id"],
+  ])("refuses the audit query ?%s as the server does", (q, field) => {
+    expect(() => answer("admin-audit", q)).toThrow(new Refused(field));
   });
 
   it("orders approvals by request time and bounds them by bare dates", () => {

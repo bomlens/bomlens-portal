@@ -310,6 +310,31 @@ def test_capture_lists_reports_a_list_the_plan_does_not_capture() -> None:
     assert problems == ["list nowhere: no capture entry for /v1/nowhere"]
 
 
+@pytest.mark.parametrize("rows", [ROWS, []], ids=["bound", "nothing_to_bind"])
+def test_capture_lists_fills_a_sample_from_its_own_source(
+    monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]]
+) -> None:
+    monkeypatch.setattr(
+        "scripts.demo_capture.capture.SOURCES",
+        {"first": Source(request="/v1/things", items="items", fields={"thing_id": "id"})},
+    )
+    server = Pager(rows)
+    problems: list[str] = []
+    plan = {"things": (Sample("name={thing_id}&page=1", source="first"),)}
+
+    records = capture_lists(session_for(server), [PAGED], "p", plan, PLAN, problems)
+
+    if rows:
+        assert problems == []
+        assert [r["query"] for r in records] == ["name=r0&page=1"]
+        # Counted under the template, whatever the value was.
+        assert [r["template_query"] for r in records] == ["name={thing_id}&page=1"]
+    else:
+        # No value: the sample is not asked, and the source says why.
+        assert records == []
+        assert problems == ["explore: id source first returned nothing"]
+
+
 def test_capture_lists_reports_a_sample_the_server_refuses() -> None:
     server = Pager()
     server.fail_from_page = 5
