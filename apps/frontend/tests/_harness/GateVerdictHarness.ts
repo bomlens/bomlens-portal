@@ -86,24 +86,6 @@ export class GateVerdictHarness extends PortalPage {
     );
   }
 
-  /** No entrance animation or transition is still running. */
-  async expectSettled(): Promise<void> {
-    await expect
-      .poll(() =>
-        this.page.evaluate(
-          () =>
-            document
-              .getAnimations()
-              .filter(
-                (a) =>
-                  a.playState === "running" &&
-                  a.effect?.getComputedTiming().iterations !== Infinity,
-              ).length,
-        ),
-      )
-      .toBe(0);
-  }
-
   async visit(path: string): Promise<void> {
     await this.page.goto(`${this.baseUrl}${path}`);
   }

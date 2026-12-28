@@ -14,6 +14,7 @@ import { AuthHarness } from "../_harness/auth";
 import { GateVerdictHarness, type VerdictsStub } from "../_harness/GateVerdictHarness";
 import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 import { expectThemeApplied, pinTheme, THEMES } from "../_harness/theme";
+import { waitForSettledScreen } from "../_harness/settle";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 const VERDICT = "11111111-1111-4111-8111-111111111111";
@@ -77,8 +78,7 @@ function acquireSeed(): SeedSummary {
 }
 
 async function axe(page: Page): Promise<void> {
-  // The page fades in; contrast is measured once it has.
-  await new GateVerdictHarness(page).expectSettled();
+  await waitForSettledScreen(page);
   const results = await new AxeBuilder({ page })
     .withTags(AXE_TAGS)
     .exclude(".tsqd-parent-container")

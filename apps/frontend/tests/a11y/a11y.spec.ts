@@ -54,6 +54,7 @@ import {
   A11Y_ONLY_SCREENS,
   AUTHENTICATED_SCREENS,
 } from "../_harness/representativeScreens";
+import { waitForSettledScreen } from "../_harness/settle";
 import {
   expectThemeApplied,
   pinTheme,
@@ -126,35 +127,11 @@ export interface ScreenScan {
   targets: Record<string, string[]>;
 }
 
-/**
- * Wait until every finite animation on the page has finished.
- *
- * The routed subtree fades in over `duration-slow` (AppShell.tsx). axe folds
- * an ancestor's opacity into the foreground colour it measures, so a scan
- * that lands inside those 250ms reads the muted grey as #7c7c84 rather than
- * #6c6c75 and reports a hundred contrast violations that do not exist once
- * the frame settles. Every screen's `visit` waits for its own content, but
- * content being mounted and the fade being over are different moments.
- *
- * It was a race, so it surfaced as a different set of screens each run —
- * which is the shape of a gate that eventually gets muted rather than
- * believed. Infinite animations (the skeleton pulse, spinners) are excluded
- * because waiting on those never returns; they are also the only animations
- * whose mid-flight frame IS the steady state, so their contrast is worth
- * measuring where it stands.
- */
-async function settle(page: Page): Promise<void> {
-  await page.waitForFunction(() =>
-    document
-      .getAnimations()
-      .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
-      .every((a) => a.playState === "finished" || a.playState === "idle"),
-  );
-}
-
 /** Violations for one screen. */
 async function scan(page: Page): Promise<ScreenScan> {
-  await settle(page);
+  // The routed subtree fades in and a button that just became enabled changes
+  // color: axe measures the frame it finds, so wait for the settled one.
+  await waitForSettledScreen(page);
 
   const results = await new AxeBuilder({ page })
     .withTags(TAGS)

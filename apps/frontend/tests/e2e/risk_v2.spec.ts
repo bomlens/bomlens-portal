@@ -14,6 +14,7 @@ import { RiskV2Harness } from "../_harness/RiskV2Harness";
 import { seedE2eUser } from "../_harness/seed";
 import { ServicesHarness } from "../_harness/ServicesHarness";
 import { expectThemeApplied, pinTheme, THEMES } from "../_harness/theme";
+import { waitForSettledScreen } from "../_harness/settle";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
@@ -30,9 +31,7 @@ const RISK: RiskV2 = {
 };
 
 async function expectNoAxeViolations(page: Page) {
-  await page.waitForFunction(() =>
-    document.getAnimations().every((a) => a.playState !== "running"),
-  );
+  await waitForSettledScreen(page);
   const results = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
   expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 }

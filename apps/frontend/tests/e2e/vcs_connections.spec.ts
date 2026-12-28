@@ -11,15 +11,14 @@ import { expect, test, type Page } from "@playwright/test";
 import { AuthHarness } from "../_harness/auth";
 import { ConnectionsHarness } from "../_harness/ConnectionsHarness";
 import { seedE2eUser } from "../_harness/seed";
+import { waitForSettledScreen } from "../_harness/settle";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 const TOKEN_A = "e2e-placeholder-token-first";
 const TOKEN_B = "e2e-placeholder-token-second";
 
 async function expectNoAxeViolations(page: Page) {
-  await page.waitForFunction(() =>
-    document.getAnimations().every((a) => a.playState !== "running"),
-  );
+  await waitForSettledScreen(page);
   const results = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
   expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 }
