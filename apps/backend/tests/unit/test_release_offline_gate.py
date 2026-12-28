@@ -23,7 +23,8 @@ CALL = "./.github/workflows/offline-install.yml"
 
 
 def _jobs(name: str) -> dict[str, Any]:
-    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))["jobs"]
+    jobs: dict[str, Any] = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))["jobs"]
+    return jobs
 
 
 def test_the_release_checks_the_images_and_scripts_of_its_own_tag() -> None:
