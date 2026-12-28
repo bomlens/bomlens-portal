@@ -441,6 +441,31 @@ async def test_same_branch_retrigger_still_conflicts(client) -> None:
     assert "main" in body["detail"]
 
 
+@pytest.mark.parametrize(("running_ref", "answer"), [("main", 202), (None, 409)])
+async def test_the_overview_names_the_branch_that_decides_whether_a_scan_can_start(
+    client, running_ref: str | None, answer: int
+) -> None:
+    """The guide: a scan running on a named branch does not disable the **Scan**
+    button, one without a branch does. The page decides by ``recent_scans[].ref``."""
+    _team, user, project = await _seed(client, role="developer")
+    headers = _bearer_for(user)
+    metadata = {} if running_ref is None else {"metadata": {"ref": running_ref}}
+    running = await client.post(
+        f"/v1/projects/{project.id}/scans", headers=headers, json={"kind": "source", **metadata}
+    )
+    assert running.status_code == 202, running.text
+
+    overview = await client.get(f"/v1/projects/{project.id}/overview", headers=headers)
+    assert overview.status_code == 200, overview.text
+    recent = overview.json()["recent_scans"]
+    assert [(scan["id"], scan["ref"]) for scan in recent] == [(running.json()["id"], running_ref)]
+
+    button = await client.post(
+        f"/v1/projects/{project.id}/scans", headers=headers, json={"kind": "source"}
+    )
+    assert button.status_code == answer, button.text
+
+
 async def test_adhoc_scans_still_serialize_with_each_other(client) -> None:
     # ref is NULL for ad-hoc triggers. Under the default NULLS DISTINCT the
     # relaxed index would stop constraining them at all, so this pins the

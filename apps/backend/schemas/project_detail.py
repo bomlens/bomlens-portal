@@ -181,8 +181,8 @@ class ScanSummary(BaseModel):
         ORM :class:`Scan` rows (``from_attributes=True``). Pydantic can read the
         scalar columns by attribute, but the release label lives one level deep
         in the JSONB ``scan_metadata`` dict. We intercept the raw ORM object,
-        copy the seven scalar fields, and hoist the metadata-nested label so
-        the wire schema stays flat.
+        read every other field of this model by its name, and hoist the
+        metadata-nested label so the wire schema stays flat.
 
         Plain ``dict`` / already-validated inputs (unit tests, JSON requests)
         pass through unchanged.
@@ -197,16 +197,10 @@ class ScanSummary(BaseModel):
         if isinstance(raw, str):
             stripped = raw.strip()
             release = stripped or None
-        return {
-            "id": data.id,
-            "kind": data.kind,
-            "status": data.status,
-            "progress_percent": data.progress_percent,
-            "started_at": data.started_at,
-            "completed_at": data.completed_at,
-            "created_at": data.created_at,
-            "release": release,
-        }
+        # By name, not listed again: a field left out of a list would answer
+        # its default.
+        fields = {name: getattr(data, name) for name in cls.model_fields if name != "release"}
+        return {**fields, "release": release}
 
 
 class ProjectOverviewResponse(BaseModel):
