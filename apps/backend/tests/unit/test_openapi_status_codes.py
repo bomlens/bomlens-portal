@@ -96,7 +96,11 @@ def test_every_declared_error_names_its_body(monkeypatch: pytest.MonkeyPatch) ->
         for path, operations in app.openapi()["paths"].items()
         for method, operation in operations.items()
         for code, response in operation.get("responses", {}).items()
-        if code[0] in "45" and "content" not in response
+        if code[0] in "45"
+        and (
+            "content" not in response
+            or any("schema" not in body for body in response["content"].values())
+        )
     }
 
     assert bodyless == set(BODYLESS_ERRORS)

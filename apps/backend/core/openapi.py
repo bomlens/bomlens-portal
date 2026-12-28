@@ -207,15 +207,18 @@ def describe_error_responses(schema: dict[str, Any]) -> dict[str, Any]:
             if has_path_param or is_admin:
                 responses.setdefault("404", problem_response_entry("Not found"))
 
-            # A route that declares an error with only a description still
-            # sends a problem body, so name it.
+            # A route that declares an error with only a description, or with
+            # a media type and no schema, still sends a problem body, so name it.
             for code, response in responses.items():
-                if (
-                    code[0] in "45"
-                    and "content" not in response
-                    and (path, method, code) not in BODYLESS_ERRORS
-                ):
-                    response["content"] = problem_response_entry("")["content"]
+                if code[0] not in "45" or (path, method, code) in BODYLESS_ERRORS:
+                    continue
+                named = problem_response_entry("")["content"]
+                if "content" not in response:
+                    response["content"] = named
+                    continue
+                problem = response["content"].get(PROBLEM_CONTENT_TYPE)
+                if problem is not None and "schema" not in problem:
+                    problem["schema"] = named[PROBLEM_CONTENT_TYPE]["schema"]
 
     return schema
 

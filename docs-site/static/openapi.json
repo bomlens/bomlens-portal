@@ -27771,6 +27771,9 @@
                   "status": 503,
                   "title": "Service Not Ready",
                   "type": "urn:trustedoss:problem:schema-not-ready"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
                 }
               }
             },
@@ -32109,7 +32112,11 @@
           },
           "409": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Not sent: the account is deactivated, or it signs in through an external provider and has no password."
           },
@@ -32125,13 +32132,21 @@
           },
           "429": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Not sent: a link was issued recently and still works."
           },
           "503": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Not sent: email is not configured, or the queue is unreachable."
           }
@@ -37018,7 +37033,11 @@
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "The group does not exist, or the caller cannot reach it (existence-hidden, both cases return the same body)."
           },
@@ -37553,7 +37572,11 @@
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "The group does not exist, or the caller cannot reach it (existence-hidden, same body as the detail endpoint's 404)."
           },
@@ -42244,7 +42267,11 @@
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Project does not exist, the caller is not a member of its owning team, or the pinned `scan_id` is not a succeeded scan of THIS project (nonexistent / another project's scan / non-succeeded — all existence-hidden behind one 404). Also returned when the project has no succeeded scan to read. RFC 7807 problem+json."
           },
@@ -42332,13 +42359,21 @@
           },
           "403": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Caller is not a member of the project's owning team (super_admin bypasses). RFC 7807 problem+json."
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Project does not exist, or one of `base`/`target` is not a succeeded scan of THIS project (existence-hidden: nonexistent / another project's scan / non-succeeded all collapse to the same 404). RFC 7807 problem+json."
           },
@@ -44864,7 +44899,11 @@
           },
           "429": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Rate limit exceeded for this client IP."
           }
@@ -45686,13 +45725,21 @@
           },
           "403": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Caller is not a member of the project's owning team (super_admin bypasses). RFC 7807 problem+json."
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Project does not exist. RFC 7807 problem+json."
           },
@@ -46179,7 +46226,11 @@
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Project does not exist, or the caller is not a member of its team (existence-hidden — same envelope either way)."
           },
@@ -46195,7 +46246,11 @@
           },
           "429": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Rate limit exceeded for this client."
           }
@@ -46414,31 +46469,51 @@
           },
           "403": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Caller (for an API key, its issuer) is not a member of the project's owning team or is below developer in it, or a project-scoped API key targets a different project. RFC 7807."
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Project not found (existence-hidden). RFC 7807."
           },
           "409": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "A scan is already queued/running for this project, or the project is archived. RFC 7807."
           },
           "413": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "SBOM exceeds the ingest size cap. RFC 7807."
           },
           "415": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Upload is not a CycloneDX or SPDX media type. RFC 7807."
           },
@@ -46454,7 +46529,11 @@
           },
           "429": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Rate limited (too many scan creations from this user) or the team's concurrent-scan cap is reached. RFC 7807 + Retry-After; the concurrency-cap variant adds `limit` and, when the deployment has queue-backlog metrics on, an `estimated_wait_seconds` extension field."
           }
@@ -47171,7 +47250,11 @@
           },
           "429": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Rate limited (too many triggers from this user) or the team's concurrent-scan cap is reached. RFC 7807 problem+json with a Retry-After header; the concurrency-cap variant adds a `limit` extension field and, when the deployment has queue-backlog metrics on, an `estimated_wait_seconds` extension field. The live per-team active-scan count is intentionally not exposed."
           }
@@ -47245,7 +47328,11 @@
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "Project not accessible (existence-hidden), or no conformance verdict exists for this scan (not an ingested SBOM scan, or still queued). RFC 7807."
           },
@@ -51120,7 +51207,11 @@
           },
           "500": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "PDF rendering failed (e.g. weasyprint unavailable)"
           }
@@ -52704,7 +52795,11 @@
           },
           "404": {
             "content": {
-              "application/problem+json": {}
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
             },
             "description": "No scan log is available for this scan id. The body is deliberately the same for every miss path (scan not found, caller has no access, log file not yet on disk, or path traversal defense triggered) so the response envelope cannot be used to enumerate scan ids across teams. Operators can distinguish branches via the ``scan_log_not_found`` structlog event's ``reason`` field."
           },
