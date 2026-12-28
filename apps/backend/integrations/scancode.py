@@ -284,7 +284,8 @@ def run_scancode(
         completed = run_with_line_streaming(
             cmd,
             timeout_seconds=timeout,
-            cwd=str(source_dir),
+            # Not the source: Python looks for modules in the folder it starts in.
+            cwd=str(result_path.parent),
             env=scrubbed_env_for_scancode(),
             line_callback=line_callback,
             stage="scancode",
