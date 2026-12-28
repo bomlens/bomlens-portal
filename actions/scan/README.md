@@ -197,7 +197,7 @@ The action does **not** require Docker.
 | `404 project ... not found` | `project-id` is wrong, or the project is hidden from the API key's owner. The portal answers 404 on some cross-team requests so that it does not reveal which projects exist. |
 | Polling times out at 30 min | The scan is taking longer than 30 min. Bump `poll-timeout-seconds`, or check the Admin → Scans dashboard for stuck workers. |
 | `jq is required but was not found` | Self-hosted runner without jq. Add `apt-get install -y jq` (Debian/Ubuntu) or `apk add jq` (Alpine) to your runner image. |
-| PR comment not appearing | `GITHUB_TOKEN` / `TRUSTEDOSS_GITHUB_TOKEN` must be configured on the portal side, with write access to the repository's pull requests. The action itself only calls the portal and does not call api.github.com. The portal's GitHub App connection is used for commit statuses, not for this comment. |
+| PR comment not appearing | `GITHUB_TOKEN` / `TRUSTEDOSS_GITHUB_TOKEN` must be configured on the portal side, with write access to the repository's pull requests, and `PR_COMMENT_REPOSITORIES` must allow the repository for the project's group. The action itself only calls the portal and does not call api.github.com. The portal's GitHub App connection is used for commit statuses, not for this comment. |
 
 ---
 

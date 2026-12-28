@@ -323,6 +323,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as _token_exc:  # noqa: BLE001 - must never fail the boot
         log.warning("vcs.deployment_default_token_check_failed", error=str(_token_exc)[:200])
 
+    # Which repositories the deployment tokens may comment on. Never fatal.
+    try:
+        from services.comment_repositories import warn_comment_repositories
+
+        async with session_factory() as _comment_session:
+            await warn_comment_repositories(_comment_session)
+    except Exception as _comment_exc:  # noqa: BLE001 - must never fail the boot
+        log.warning("pr_comment_repositories.check_failed", error=str(_comment_exc)[:200])
+
     try:
         yield
     finally:

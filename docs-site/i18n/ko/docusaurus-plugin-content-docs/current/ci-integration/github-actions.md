@@ -37,7 +37,7 @@ GitHub Actions를 사용하는 GitHub 저장소를 운영하는 엔지니어. �
 변수를 읽으므로, 마치지 않으면 빈 값으로 실행됩니다.
 
 PR 코멘트는 선택 사항입니다. 포털이 자신의 GitHub 토큰으로 코멘트를 게시하므로 포털 관리자가
-먼저 `GITHUB_TOKEN`을 설정해야 합니다([PR 코멘트는 어떻게 게시되나](#pr-코멘트는-어떻게-게시되나)).
+먼저 `GITHUB_TOKEN`과 `PR_COMMENT_REPOSITORIES`를 설정해야 합니다([PR 코멘트는 어떻게 게시되나](#pr-코멘트는-어떻게-게시되나)).
 설정하지 않아도 검사는 동작하고 코멘트만 나타나지 않습니다.
 
 ## 빠른 시작
@@ -460,7 +460,7 @@ PR 코멘트는 워크플로가 아니라 **포털이 서버 측에서** 게시�
 
 코멘트는 멱등합니다. 같은 PR에서 워크플로를 다시 실행하면 기존 코멘트가 그 자리에서 갱신됩니다. 포털은 코멘트 본문의 마커 `<!-- trustedoss-sca-bot -->`로 이를 찾습니다. 찾는 범위가 PR의 최근 코멘트 500개까지라, 그보다 긴 스레드에서는 갱신 대신 새 코멘트를 답니다.
 
-코멘트는 프로젝트의 **Git URL**에 적힌 저장소에 답니다. 다른 저장소에서 워크플로를 실행했거나 프로젝트에 Git URL이 없으면 포털은 `422`로 답합니다.
+코멘트는 프로젝트의 **Git URL**에 적힌 저장소에 답니다. 다른 저장소에서 워크플로를 실행했거나 프로젝트에 Git URL이 없으면 포털은 `422`로 답합니다. `PR_COMMENT_REPOSITORIES`에서 프로젝트의 그룹에 그 저장소를 허용하지 않은 때도 `422`이며, 목록이 비어 있으면 모두 거절합니다. [토큰으로 코멘트할 수 있는 저장소](../admin-guide/vcs-connections.md#comment-repositories)를 참고하세요.
 
 ## 브랜치 보호
 
@@ -506,12 +506,13 @@ action은 `Retry-After`를 존중해 최대 네 번까지 다시 시도한 뒤 �
 
 ### PR 코멘트가 표시되지 않음
 
-네 가지 가능성:
+다섯 가지 가능성:
 
 - 워크플로가 `pull_request`가 아닌 `push`로 트리거됨 — PR 이벤트만 코멘트를 받음.
 - 포털의 `GITHUB_TOKEN` / `TRUSTEDOSS_GITHUB_TOKEN` 환경변수가 없거나 만료됐거나, 대상 저장소의 풀 리퀘스트에 쓰기 권한이 없습니다. 코멘트는 워크플로의 `GITHUB_TOKEN`이 아니라 포털이 자기 자격 증명으로 게시하므로, 잡에 권한을 더 줘도 달라지지 않습니다. 운영자가 포털 `.env`의 토큰을 교체하거나 기간을 늘린 뒤 `docker-compose stop backend`, `docker-compose rm -f backend`, `docker-compose up -d backend`로 백엔드 컨테이너를 다시 만드세요.
 - 포털에 전달된 PR 번호가 잘못됐거나 비어 있습니다. action은 이 값을 `github.event.pull_request.number`에서 읽는데, `pull_request` 이벤트가 아니면 비어 있습니다.
 - 프로젝트의 **Git URL**이 비어 있거나, 저장소 이름이 바뀐 경우처럼 다른 저장소를 가리킵니다. 프로젝트 설정에서 고치세요.
+- 포털의 `PR_COMMENT_REPOSITORIES`가 프로젝트의 그룹에 그 저장소를 허용하지 않습니다. 작업 로그에 `Repository Not Allowed`와 그룹 id가 나오며, 포털 관리자가 [목록에 추가합니다](../admin-guide/vcs-connections.md#comment-repositories).
 
 ### chore PR에서 건너뛰고 싶음
 

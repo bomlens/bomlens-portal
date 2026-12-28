@@ -265,6 +265,7 @@ jobs:
       # The seeded project clones from GitHub, and a comment goes only to the
       # project's own repository, so the stand-in answers for that host name.
       GITLAB_HOST_ALIASES: github.com
+      PR_COMMENT_REPOSITORIES: gitlab:trustedoss-e2e/install-uat-smoke=*
       TRUSTEDOSS_GITHUB_TOKEN: upgrade-uat-github-token
     steps:
       - name: Checkout
@@ -806,7 +807,8 @@ jobs:
           for name in IMAGE_TAG APP_ENV DOMAIN TLS_EMAIL TRAEFIK_LOG_LEVEL SECRET_KEY \
             CORS_ALLOWED_ORIGINS POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB DATABASE_URL \
             TRUSTEDOSS_SCAN_BACKEND TRIVY_DB_BOOTSTRAP_ON_START GITLAB_TOKEN \
-            TRUSTEDOSS_GITHUB_TOKEN GITLAB_API_BASE GITLAB_HOST_ALIASES; do
+            TRUSTEDOSS_GITHUB_TOKEN GITLAB_API_BASE GITLAB_HOST_ALIASES \
+            PR_COMMENT_REPOSITORIES; do
             [ -n "${!name:-}" ] || continue
             sed -i "/^${name}=/d" .env
             printf '%s=%s\n' "$name" "${!name}" >> .env

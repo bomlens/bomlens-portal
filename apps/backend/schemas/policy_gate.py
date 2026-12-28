@@ -564,7 +564,8 @@ class PostPRCommentRequest(BaseModel):
             "under, such as `group/subgroup/project`. Validated per provider "
             "so the service never builds an API path out of a segment count it "
             "did not expect. It must be the repository of the project's "
-            "`git_url`, except in a dry run (422 otherwise)."
+            "`git_url`, and `PR_COMMENT_REPOSITORIES` must allow it for the "
+            "project's group, except in a dry run (422 otherwise)."
         ),
     )
     pr_number: int = Field(

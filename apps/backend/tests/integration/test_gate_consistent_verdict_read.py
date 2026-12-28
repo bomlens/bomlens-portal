@@ -287,6 +287,7 @@ async def test_the_pr_comment_snapshot_ends_before_the_forge_call(
 
     monkeypatch.setattr(gate_api, "post_pr_comment", forge)
     monkeypatch.setattr(gate_api, "_resolve_comment_token", lambda _provider: "token")
+    monkeypatch.setenv("PR_COMMENT_REPOSITORIES", "github:bomlens/portal=*")
 
     audit_isolation: list[str] = []
 

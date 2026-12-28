@@ -14733,7 +14733,7 @@
             "type": "string"
           },
           "repo_full_name": {
-            "description": "The project's full path. The name says `repo` because the whole surface speaks GitHub, down to `post-pr-comment` in the path; the format is the provider's. GitHub takes `owner/repo` and nothing longer. GitLab takes the full path including any groups it nests under, such as `group/subgroup/project`. Validated per provider so the service never builds an API path out of a segment count it did not expect. It must be the repository of the project's `git_url`, except in a dry run (422 otherwise).",
+            "description": "The project's full path. The name says `repo` because the whole surface speaks GitHub, down to `post-pr-comment` in the path; the format is the provider's. GitHub takes `owner/repo` and nothing longer. GitLab takes the full path including any groups it nests under, such as `group/subgroup/project`. Validated per provider so the service never builds an API path out of a segment count it did not expect. It must be the repository of the project's `git_url`, and `PR_COMMENT_REPOSITORIES` must allow it for the project's group, except in a dry run (422 otherwise).",
             "maxLength": 140,
             "minLength": 3,
             "title": "Repo Full Name",

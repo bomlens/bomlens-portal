@@ -481,6 +481,12 @@ def _gitlab_host_aliases() -> Any:
     return sca_comment.gitlab_host_aliases()
 
 
+def _comment_repositories() -> Any:
+    from services import comment_repositories
+
+    return comment_repositories.comment_repositories()
+
+
 def _registries() -> Any:
     from services import registry_allowlist
 
@@ -552,6 +558,7 @@ EMPTY_READS_AS_UNSET: dict[str, tuple[Callable[[], Any], str]] = {
     "TRUSTEDOSS_GITLAB_TOKEN": (_comment_token("gitlab"), "glpat_token"),
     "GITLAB_API_BASE": (_gitlab_api_base, "https://gitlab.example/api/v4"),
     "GITLAB_HOST_ALIASES": (_gitlab_host_aliases, "gitlab.example"),
+    "PR_COMMENT_REPOSITORIES": (_comment_repositories, "github:acme/app=*"),
     "PORTAL_PUBLIC_URL": (_portal_url, "https://portal.example"),
     "CONTAINER_SCAN_ALLOWED_REGISTRIES": (_registries, "registry.example"),
     "OSORI_SNAPSHOT_PATH": (_osori_path, "/data/osori.json"),

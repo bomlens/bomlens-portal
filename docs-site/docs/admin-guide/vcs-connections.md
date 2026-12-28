@@ -244,18 +244,52 @@ marker is left alone and a new note is posted.
 
 ## The deployment default connection {#deployment-default}
 
-`GITHUB_TOKEN` and `GITLAB_TOKEN` (with `GITLAB_API_BASE`) keep working as
-before. They are the deployment default connection: the pull request comment
-endpoint uses them whether `VCS_CONNECTIONS_ENABLED` is on or off, and its
-output does not change. They are not used for commit statuses, because the
+`GITHUB_TOKEN` and `GITLAB_TOKEN` (with `GITLAB_API_BASE`) are the deployment
+default connection: the pull request comment endpoint uses them whether
+`VCS_CONNECTIONS_ENABLED` is on or off. They are not used for commit statuses, because the
 portal has no recorded posting account for them.
+
+### Repositories the tokens may comment on {#comment-repositories}
+
+`PR_COMMENT_REPOSITORIES` pairs repositories with the groups whose projects may
+comment there. While it is empty, no pull request or merge request comment is
+posted.
+
+```bash
+PR_COMMENT_REPOSITORIES=github:acme/shop=11111111-2222-4333-8444-555555555555,gitlab:platform=66666666-7777-4888-9999-aaaaaaaaaaaa
+```
+
+Separate the entries with commas. Each one has three parts:
+
+- `github:` or `gitlab:`, the host the matching token belongs to.
+- A repository (`acme/shop`), or an owner or group above it (`acme`), which
+  covers every repository under it. Whole names are compared, so `acme` does not
+  cover `acme-labs/shop`. Letter case does not matter. Leave out `.git`.
+- After `=`, the id of a portal group: the project's own group or, while
+  [permission inheritance](./users-and-teams.md#nested-groups) is on, any group
+  above it. `*` allows every group. Use it only for a repository every project
+  may write to.
+
+The screens do not show group ids. A super_admin reads them from
+`GET /v1/admin/teams` (the `id` field). The `422` a refused comment gets, which
+the CI job log prints, names the id of the project's group too.
+
+After a change in `.env`, create the backend container again with
+`docker-compose stop backend`, `docker-compose rm -f backend` and
+`docker-compose up -d backend`. On Helm, set the variable in `env.extraEnv`.
+
+An entry that is written wrongly, or whose group does not exist, allows nothing.
+`install.sh`, `upgrade.sh` and the Helm configuration check print the positions
+of wrongly written entries, and a notice when a token is set and no entry is
+usable. The backend logs the same at startup as `pr_comment_repositories`, with
+the entries whose group does not exist.
 
 :::warning Deprecated from 0.32.0
 The deployment default connection is deprecated, announced with the 0.32.0
 release. A later minor release moves the pull request comment to the stored
 connections and removes `GITHUB_TOKEN`, `GITLAB_TOKEN` and their
 `TRUSTEDOSS_` spellings; its release notes will say which one. Until then
-nothing changes: the comment needs the variable, so keep it set.
+the comment needs the variable, so keep it set.
 
 To prepare, register a connection for each host the variables point at (the
 public GitHub API for `GITHUB_TOKEN`, `GITLAB_API_BASE` for `GITLAB_TOKEN`)
