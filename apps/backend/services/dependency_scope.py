@@ -31,9 +31,11 @@ queries are the ones they were.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from typing import Any
 
-from sqlalchemy import String, and_, cast, func, not_, select
+from sqlalchemy import ARRAY, String, and_, cast, func, literal, not_, select
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -113,18 +115,32 @@ async def excluded_component_version_ids(
     session: AsyncSession, scan_id: uuid.UUID
 ) -> frozenset[uuid.UUID]:
     """The component versions the gate leaves out of ``scan_id``; empty when off."""
-    if not dependency_scope_excluded_enabled():
-        return frozenset()
+    return (await excluded_component_version_ids_by_scan(session, [scan_id])).get(
+        scan_id, frozenset()
+    )
+
+
+async def excluded_component_version_ids_by_scan(
+    session: AsyncSession, scan_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, frozenset[uuid.UUID]]:
+    """:func:`excluded_component_version_ids` for several scans in one
+    statement. A scan with nothing left out is not in the answer."""
+    if not dependency_scope_excluded_enabled() or not scan_ids:
+        return {}
+    wanted = literal(list(scan_ids), ARRAY(PG_UUID(as_uuid=True)))
     rows = await session.execute(
-        select(ScanComponent.component_version_id)
+        select(ScanComponent.scan_id, ScanComponent.component_version_id)
         .join(ComponentVersion, ComponentVersion.id == ScanComponent.component_version_id)
         .join(Scan, Scan.id == ScanComponent.scan_id)
         .where(
-            ScanComponent.scan_id == scan_id,
+            ScanComponent.scan_id == func.any(wanted),
             _marked(Scan),
             ComponentVersion.purl_with_version.startswith(EXEMPT_PURL_PREFIX),
         )
-        .group_by(ScanComponent.component_version_id)
+        .group_by(ScanComponent.scan_id, ScanComponent.component_version_id)
         .having(func.bool_and(func.coalesce(ScanComponent.dependency_scope, "") == EXCLUDED_SCOPE))
     )
-    return frozenset(rows.scalars())
+    excluded: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for scan_id, component_version_id in rows:
+        excluded.setdefault(scan_id, set()).add(component_version_id)
+    return {scan_id: frozenset(ids) for scan_id, ids in excluded.items()}
