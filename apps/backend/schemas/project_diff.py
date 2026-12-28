@@ -94,12 +94,35 @@ class DiffIntDelta(BaseModel):
 
 
 class DiffGateDelta(BaseModel):
-    """The build-gate verdict compared across the two snapshots."""
+    """The build-gate verdict compared across the two snapshots.
+
+    Both sides are computed when the comparison is read, with the policies,
+    triage and exceptions of now."""
 
     model_config = ConfigDict(from_attributes=True)
 
     base: GateStatus | None = Field(default=None)
     target: GateStatus | None = Field(default=None)
+    base_released_by_exception: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Base: critical findings the verdict leaves out because an approved "
+            "exception released them. Absent where the "
+            "deployment counts excepted findings."
+        ),
+    )
+    target_released_by_exception: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Target: critical findings the verdict leaves out because an approved "
+            "exception released them. Absent where the "
+            "deployment counts excepted findings."
+        ),
+    )
 
 
 class DiffSeverityDelta(BaseModel):

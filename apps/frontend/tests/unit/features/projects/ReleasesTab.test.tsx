@@ -257,4 +257,27 @@ describe("ReleasesTab", () => {
     });
     expect(screen.getByTestId("release-row-branch").textContent).toBe("ad-hoc");
   });
+
+  it("shows what exceptions released and that the verdict is today's", async () => {
+    mockedList.mockResolvedValueOnce(
+      listResponse([
+        snapshot("scan-aaa", { gate_status: "pass", gate_released_by_exception: 2 }),
+        snapshot("scan-bbb", { gate_released_by_exception: 0 }),
+      ]),
+    );
+    renderTab();
+    const shown = await screen.findAllByTestId("release-row-gate-released");
+    expect(shown.map((el) => el.textContent)).toEqual([
+      "2 critical CVEs released by an exception",
+    ]);
+    expect(screen.getByTestId("releases-gate-basis")).toHaveTextContent(/today's policies/);
+  });
+
+  it("adds nothing when the portal does not apply exceptions", async () => {
+    mockedList.mockResolvedValueOnce(listResponse([snapshot("scan-aaa")]));
+    renderTab();
+    await screen.findByTestId("release-row");
+    expect(screen.queryByTestId("release-row-gate-released")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("releases-gate-basis")).not.toBeInTheDocument();
+  });
 });

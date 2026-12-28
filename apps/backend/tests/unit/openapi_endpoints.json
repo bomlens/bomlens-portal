@@ -529,7 +529,8 @@
     "project_id",
     "ref",
     "release",
-    "scan_id"
+    "scan_id",
+    "view"
   ],
   "GET /v1/projects/{project_id}/gate-result/sarif": [
     "project_id",

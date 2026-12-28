@@ -6431,7 +6431,7 @@
         "type": "object"
       },
       "DiffGateDelta": {
-        "description": "The build-gate verdict compared across the two snapshots.",
+        "description": "The build-gate verdict compared across the two snapshots.\n\nBoth sides are computed when the comparison is read, with the policies,\ntriage and exceptions of now.",
         "properties": {
           "base": {
             "anyOf": [
@@ -8413,7 +8413,7 @@
         "description": "A project whose latest succeeded scan trips the build gate.",
         "properties": {
           "critical_cve_count": {
-            "description": "Open critical findings. Zero when only licences block.",
+            "description": "Open critical findings the gate counts. Zero when something else blocks.",
             "minimum": 0.0,
             "title": "Critical Cve Count",
             "type": "integer"
@@ -17853,7 +17853,7 @@
                 "type": "null"
               }
             ],
-            "description": "The build-gate verdict for THIS snapshot (same evaluation the gate-result endpoint runs, pinned to this scan): 'pass' / 'fail', or null if not evaluable.",
+            "description": "The build-gate verdict for THIS snapshot (same evaluation the gate-result endpoint runs, pinned to this scan): 'pass' / 'fail', or null if not evaluable. Computed when it is read, with the policies, triage and exceptions of now; it is not a record of the verdict at release time.",
             "title": "Gate Status"
           },
           "ref": {
@@ -44402,7 +44402,7 @@
     },
     "/v1/projects/{project_id}/gate-result/sarif": {
       "get": {
-        "description": "Emit the scan's open findings in the format code-scanning tools ingest.\n\nAccess control, snapshot anchoring and ref normalisation are the gate\nendpoint's, deliberately: this is the same data in another representation,\nso a caller who may read the verdict may read this, and a caller who may\nnot gets the same existence-hiding 404.\n\nA project with no succeeded scan returns an empty-but-valid document rather\nthan a 404. That is what a CI job must be able to upload: an empty run is\nhow code scanning learns that previously-reported alerts are gone, and a\n404 here would either fail the job or leave stale alerts standing forever.\n\nWith ``GATE_FIELD_REFLECTS_EXCEPTIONS`` on, findings the gate does not\ncount because of an approved exception are left out, and the run's\n``properties`` carry the gate's verdict and how many critical findings it\ndoes not count for that reason. That can be more than the document lost:\na suppressed finding was never in it, but the gate counts it.",
+        "description": "Emit the scan's open findings in the format code-scanning tools ingest.\n\nAccess control, snapshot anchoring and ref normalisation are the gate\nendpoint's, deliberately: this is the same data in another representation,\nso a caller who may read the verdict may read this, and a caller who may\nnot gets the same existence-hiding 404.\n\nA project with no succeeded scan returns an empty-but-valid document rather\nthan a 404. That is what a CI job must be able to upload: an empty run is\nhow code scanning learns that previously-reported alerts are gone, and a\n404 here would either fail the job or leave stale alerts standing forever.\n\nWhere the gate does not count findings an approved exception released,\nthe document leaves them out too, and the run's ``properties`` carry the\ngate's verdict and how many critical findings it does not count for that\nreason. That can be more than the document lost: a suppressed finding was\nnever in it, but the gate counts it.",
         "operationId": "get_gate_result_sarif_endpoint_v1_projects__project_id__gate_result_sarif_get",
         "parameters": [
           {

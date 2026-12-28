@@ -235,5 +235,10 @@ def test_the_run_says_the_verdict_only_when_it_is_given() -> None:
         tool_version="1",
         verdict=SarifVerdict(gate="fail", released_count=3),
     )
-    assert said["runs"][0].pop("properties") == {"gate": "fail", "releasedByException": 3}
+    # No scan to name: the key is left out, not null.
+    assert said["runs"][0].pop("properties") == {
+        "gate": "fail",
+        "releasedByException": 3,
+        "currentResult": False,
+    }
     assert said == plain

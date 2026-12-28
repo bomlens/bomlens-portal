@@ -63,6 +63,11 @@ export interface ReleaseSnapshot {
   severity_summary: ReleaseSeveritySummary;
   /** Build-gate verdict for this snapshot, or `null` when not evaluated. */
   gate_status: ReleaseGateStatus | null;
+  /**
+   * Critical findings that verdict leaves out because of an approved
+   * exception. Absent while `GATE_FIELD_REFLECTS_EXCEPTIONS` is off.
+   */
+  gate_released_by_exception?: number;
   /** Distinct component versions in this snapshot's scan. */
   component_count: number;
 }

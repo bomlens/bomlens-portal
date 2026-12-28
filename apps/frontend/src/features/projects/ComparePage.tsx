@@ -32,6 +32,7 @@ import { SummaryBox } from "@/components/primer/SummaryBox";
 import type {
   DiffComponent,
   DiffComponentChange,
+  DiffGate,
   DiffGateStatus,
   DiffLicenseCategory,
   DiffSeverityBucket,
@@ -42,6 +43,7 @@ import type {
 import { useProjectDiff } from "@/features/projects/api/useProjectDiff";
 import { useReleases } from "@/features/projects/api/useReleases";
 import type { ReleaseSnapshot } from "@/features/projects/api/releasesApi";
+import { GateReleasedCount } from "@/features/projects/components/GateReleasedCount";
 import { projectErrorMessageKey } from "@/features/projects/lib/projectErrorMessage";
 import { releaseLabel } from "@/features/projects/lib/releaseLabel";
 import { SeverityBadge } from "@/features/projects/components/SeverityBadge";
@@ -440,7 +442,11 @@ function SummaryStrip({ diff }: { diff: ProjectDiff }) {
     <SummaryBox
       title={t("compare.summary.title")}
       subtitle={t("compare.summary.subtitle")}
-      source={t("compare.summary.source")}
+      source={
+        summary.gate.target_released_by_exception != null
+          ? `${t("compare.summary.source")} ${t("gate_basis")}`
+          : t("compare.summary.source")
+      }
       data-testid="compare-summary"
     >
       <DeltaRow label={t("compare.summary.risk_score")} testid="compare-summary-risk">
@@ -580,7 +586,7 @@ function NumberDelta({ pair, higherIsWorse, testid, format }: NumberDeltaProps) 
   );
 }
 
-function GateDelta({ pair }: { pair: DiffValuePair<DiffGateStatus | null> }) {
+function GateDelta({ pair }: { pair: DiffGate }) {
   const { t } = useTranslation("project_detail");
 
   // pass→fail is bad (red), fail→pass is good (green); same value = neutral.
@@ -589,12 +595,16 @@ function GateDelta({ pair }: { pair: DiffValuePair<DiffGateStatus | null> }) {
 
   return (
     <div
-      className="flex items-center gap-2"
+      className="flex flex-wrap items-center gap-2"
       data-testid="compare-gate-delta"
       data-base={pair.base ?? "none"}
       data-target={pair.target ?? "none"}
     >
       <GatePill status={pair.base} side="base" />
+      <GateReleasedCount
+        count={pair.base_released_by_exception}
+        testId="compare-gate-released-base"
+      />
       <ArrowRightIcon
         size={12}
         className={cn(
@@ -615,6 +625,10 @@ function GateDelta({ pair }: { pair: DiffValuePair<DiffGateStatus | null> }) {
         }
       />
       <GatePill status={pair.target} side="target" />
+      <GateReleasedCount
+        count={pair.target_released_by_exception}
+        testId="compare-gate-released-target"
+      />
     </div>
   );
 }

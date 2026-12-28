@@ -219,7 +219,8 @@ passes pass && ! passes pending && ! passes fail && ! passes null
 :::note 0.32.0 전까지는 설정으로 켭니다
 `GATE_FIELD_REFLECTS_EXCEPTIONS=true`(Helm은 `env.gateFieldReflectsExceptions=true`)로
 켭니다. 0.31 릴리스에서는 기본적으로 꺼져 있고, 0.32.0 릴리스에서 기본값을 켭니다.
-다른 설정은 필요 없으며 필드와 스키마는 바뀌지 않고 `gate`가 세는 대상만 바뀝니다.
+다른 설정은 필요 없습니다. `gate`가 세는 대상이 바뀌고 `released_by_exception` 필드가
+추가됩니다.
 :::
 
 설정을 켜면 `gate`의 critical 조건이 SCA 항목과 같은 대상을 셉니다. 유효한 승인 예외가
@@ -227,6 +228,8 @@ passes pass && ! passes pending && ! passes fail && ! passes null
 
 - `critical_cve_count`는 풀린 critical 결과 수만큼, `reachable_critical_cve_count`는
   그중 도달 가능으로 확인된 결과 수만큼 줄어듭니다.
+- `released_by_exception`은 풀린 critical 결과의 수이며, 없으면 `0`입니다. 설정이 꺼져
+  있으면 이 필드는 없습니다.
 - `gate`는 남은 critical 결과가 있거나 다른 차단 사유(금지 라이선스, EPSS, KEV, 지원 종료,
   불완전한 스캔, 악성 패키지)가 있을 때만 `fail`입니다. 이 사유들은 예외로 풀리지 않습니다.
 - `reason`은 critical 조건을 빼거나 새 건수로 바꾸고, 끝에
@@ -251,6 +254,28 @@ CI 템플릿과 스캔 Action은 `gate`를 읽으므로, 종료 코드 모드에
 `gate`와 같은 판정을 알립니다. 예외 때문에 `gate`가 세지 않은 critical 결과를 둘 다 빼고,
 그 건수를 적습니다. EPSS나 KEV 규칙이 여전히 막는 결과는 둘 다에 남습니다.
 설정이 꺼져 있으면 둘 다 이전과 같습니다.
+
+### 판정이 나오는 곳 {#same-verdict}
+
+설정을 켜면 다음 자리가 같은 판정과, 예외로 풀린 critical 결과의 수를 알립니다.
+
+| 자리 | 판정 | 풀린 수 |
+|---|---|---|
+| `GET /v1/projects/{id}/gate-result` | `gate` | `released_by_exception` |
+| 프로젝트 헤더, `GET .../governance` | `gate.status` | `gate.released_by_exception` |
+| 릴리스 탭, `GET .../releases` | `gate_status` | `gate_released_by_exception` |
+| 릴리스 비교, `GET .../diff` | `summary.gate.base`, `.target` | `summary.gate.base_released_by_exception`, `.target_released_by_exception` |
+| SARIF 문서 | `properties.gate` | `properties.releasedByException` |
+| PR 코멘트 | **Gate** 줄 | 별도의 한 줄 |
+
+대시보드의 차단된 빌드 목록과 `gate=blocked`로 거른 프로젝트 목록도 같은 critical
+결과를 세지 않습니다. 유일한 차단 사유가 예외로 풀린 프로젝트는 목록에 나오지 않습니다.
+설정이 꺼져 있으면 풀린 수를 담는 필드가 없고, 모든 자리가 예외가 있는 결과도 셉니다.
+
+이 표의 판정은 저장하지 않습니다([`POST gate-verdicts`](gate-verdicts-api.md)로 기록한
+커밋의 판정은 저장합니다). 지난 릴리스의 판정은 릴리스 당시가 아니라 화면을 여는 시점의
+정책, 분류, 예외로 계산합니다. 그래서 새 스캔이 없어도 바뀔 수 있습니다. 예외 때문에
+통과로 나오던 릴리스는 예외가 끝나면 다시 차단으로 나옵니다.
 
 ## 스캔 지정 {#pinning}
 
@@ -277,6 +302,27 @@ CI 템플릿과 스캔 Action은 `gate`를 읽으므로, 종료 코드 모드에
 - 설정을 켜고 `?scan_id=<지난 스캔>`만 주면 유형이 `gate-scan-not-selectable`인
   422를 받고, 커밋의 가장 새 스캔에 `&commit_sha=<그 커밋>`을 더하면 200을 받습니다.
 
+### 지난 스캔 보기 {#view-snapshot}
+
+`view=snapshot`을 주면 지난 릴리스를 보는 사람에게 이 제한을 적용하지 않습니다.
+프로젝트의 **개요** 탭이 지난 릴리스를 열 때 이 값을 씁니다. 프로젝트의 성공한 스캔이면
+무엇이든 `scan_id`나 `release`로 줄 수 있고, 응답에 두 필드가 더 들어갑니다.
+
+- `view`는 `snapshot`입니다. 이런 응답은 읽기용입니다. `view`가 있는 응답으로
+  빌드를 판정하지 마세요.
+- `current`는 그 스캔이 프로젝트의 현재 결과이거나 요청에 준 `ref`의 현재 결과이면
+  `true`, 아니면 `false`입니다.
+
+CI에는 API 키를 쓰세요. API 키로 보낸 요청에는 키의 범위와 상관없이 이 값의 효과가 없습니다.
+지난 스캔은 그대로 422이고 두 필드도 없으므로, 빌드가 이 값을 보내 지난 스캔으로 통과할 수
+없습니다. 아래 표처럼 프로젝트의 404가 모든 422보다 먼저 나옵니다. `snapshot`이 아닌
+값은 422입니다. `GATE_CHECKS_ENABLED`가 꺼져 있으면 이 매개변수를 무시합니다.
+
+지난 스캔의 [SARIF 문서](../ci-integration/github-actions.md#sarif-exceptions)는 `view`가
+있든 없든 200으로 답합니다. 문서를 올리는 일은 빌드 판정이 아니기 때문입니다.
+`GATE_FIELD_REFLECTS_EXCEPTIONS`가 켜져 있으면 문서에 어느 스캔인지와 현재 결과인지가
+적힙니다. 문서의 `properties.gate`로 빌드를 판정하지 마세요.
+
 ## 오류 {#errors}
 
 오류는 `application/problem+json`이며 다음 순서로 판정합니다.
@@ -286,6 +332,7 @@ CI 템플릿과 스캔 Action은 `gate`를 읽으므로, 종료 코드 모드에
 | 토큰이 없거나 잘못됨 | `401` | `about:blank` |
 | 없는 프로젝트, 호출자가 읽을 수 없는 프로젝트, 다른 프로젝트의 API 키 | `404`(`Project Not Found`) | `about:blank` |
 | 프로젝트를 읽을 수 있는 호출자의 잘못된 `scan_id`, 255자를 넘는 `ref`, 100자를 넘는 `release` | `422`(`Validation Error`) | `about:blank` |
+| `snapshot`이 아닌 `view` | `422`(`Invalid View`) | `about:blank` |
 | 전체 16진수 커밋 id가 아닌 `commit_sha` | `422` | `https://docs.trustedoss.io/errors/invalid-commit-sha` |
 | 프로젝트의 성공한 스캔이 아닌 `scan_id` | `404`(`Scan Snapshot Not Found`) | `about:blank` |
 | 지정할 수 없는 `scan_id`나 `release` | `422` | `https://docs.trustedoss.io/errors/gate-scan-not-selectable` |

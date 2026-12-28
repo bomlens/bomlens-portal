@@ -39,7 +39,8 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection
 
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import ARRAY, String, cast, func, literal, select
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 from sqlalchemy.sql.elements import ColumnElement
@@ -184,6 +185,33 @@ async def latest_succeeded_scan_id(
         stmt = stmt.where(Scan.ref == ref)
     result = await session.execute(stmt)
     return result.scalar_one_or_none()
+
+
+async def current_scan_ids(
+    session: AsyncSession, project_ids: Collection[uuid.UUID]
+) -> frozenset[uuid.UUID]:
+    """The current-state scan of each project, as :func:`latest_succeeded_scan_id`
+    chooses it, in one statement. The ids go as one array: a portfolio can
+    hold more projects than a statement may have parameters."""
+    if not project_ids:
+        return frozenset()
+    wanted = literal(list(project_ids), ARRAY(PG_UUID(as_uuid=True)))
+    stmt = (
+        select(Scan.id)
+        .distinct(Scan.project_id)
+        .join(Project, Project.id == Scan.project_id)
+        .where(Scan.project_id == func.any(wanted))
+        .where(cast(Scan.status, String) == "succeeded")
+        .where(current_result_candidate())
+        .order_by(
+            Scan.project_id,
+            _on_main_line().desc(),
+            Scan.created_at.desc(),
+            Scan.completed_at.desc(),
+            Scan.id.desc(),
+        )
+    )
+    return frozenset((await session.execute(stmt)).scalars())
 
 
 async def gate_fallback_scan_id(
@@ -332,6 +360,7 @@ async def resolve_snapshot_scan_id(
 
 __all__ = [
     "SnapshotScanNotFound",
+    "current_scan_ids",
     "current_scan_with_artifact_stmt",
     "gate_fallback_scan_id",
     "latest_succeeded_scan_id",

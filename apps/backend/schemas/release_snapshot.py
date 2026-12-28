@@ -109,7 +109,19 @@ class ReleaseSnapshot(BaseModel):
         description=(
             "The build-gate verdict for THIS snapshot (same evaluation the "
             "gate-result endpoint runs, pinned to this scan): 'pass' / 'fail', or "
-            "null if not evaluable."
+            "null if not evaluable. Computed when it is read, with the policies, "
+            "triage and exceptions of now; it is not a record of the verdict at "
+            "release time."
+        ),
+    )
+    gate_released_by_exception: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Critical findings the verdict leaves out because an approved exception "
+            "released them. Absent where the deployment counts excepted "
+            "findings."
         ),
     )
     component_count: int = Field(

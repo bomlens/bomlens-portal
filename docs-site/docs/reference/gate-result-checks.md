@@ -227,8 +227,8 @@ not release them. With `GATE_FIELD_REFLECTS_EXCEPTIONS` on, `gate` reads excepti
 :::note Switched by a setting until 0.32.0
 `GATE_FIELD_REFLECTS_EXCEPTIONS=true` (`env.gateFieldReflectsExceptions=true`
 for Helm) turns this on. It is off by default in the 0.31 releases, and the
-0.32.0 release turns it on by default. It needs no other setting and changes
-no field or schema, only what `gate` counts.
+0.32.0 release turns it on by default. It needs no other setting. It changes
+what `gate` counts and adds the field `released_by_exception`.
 :::
 
 With the setting on, the critical clause of `gate` counts what the SCA check
@@ -237,6 +237,8 @@ releases is left out. The other fields follow:
 
 - `critical_cve_count` drops by the critical findings released, and
   `reachable_critical_cve_count` by those of them proven reachable.
+- `released_by_exception` is the number of critical findings released, `0` when
+  there is none. With the setting off the field is absent.
 - `gate` is `fail` only while a critical finding is left or another blocker
   holds (forbidden licenses, EPSS, KEV, end of life, incomplete scans,
   malicious packages). No exception releases those.
@@ -266,6 +268,32 @@ Both leave out the critical findings `gate` does not count because of an
 exception, and both give that number. A finding the EPSS or KEV rule still
 blocks on stays in both. With the setting off, they are what they were.
 
+### Where the verdict is shown {#same-verdict}
+
+With the setting on, these places state the same verdict and the number of
+critical findings an exception released:
+
+| Place | Verdict | Released |
+|---|---|---|
+| `GET /v1/projects/{id}/gate-result` | `gate` | `released_by_exception` |
+| Project header, `GET .../governance` | `gate.status` | `gate.released_by_exception` |
+| Releases tab, `GET .../releases` | `gate_status` | `gate_released_by_exception` |
+| Release comparison, `GET .../diff` | `summary.gate.base`, `.target` | `summary.gate.base_released_by_exception`, `.target_released_by_exception` |
+| SARIF document | `properties.gate` | `properties.releasedByException` |
+| PR comment | the **Gate** line | a line of its own |
+
+The dashboard's list of blocked builds and the project list filtered by
+`gate=blocked` leave the same critical findings out, so a project whose only
+blocker was released is no longer listed. With the setting off, the fields for
+the released number are absent and every place counts excepted findings.
+
+The verdicts in this table are never stored (a verdict recorded for a commit
+with [`POST gate-verdicts`](gate-verdicts-api.md) is). The verdict of an older
+release is computed when you open it, with the policies, triage and exceptions
+of that moment, and not with those of the release date. It can therefore change
+without a new scan: a release that shows as passing because of an exception
+shows as blocked again after the exception ends.
+
 ## Pinning a scan {#pinning}
 
 With the setting on, a `scan_id` (or the scan a `release` label names) is
@@ -293,6 +321,30 @@ the project can read every scan of it through the other endpoints.
   type `gate-scan-not-selectable`, and the newest scan of a commit with
   `&commit_sha=<that commit>` answers 200.
 
+### Looking at an older scan {#view-snapshot}
+
+`view=snapshot` lifts the limit for a person who looks at an older release, as
+the project's **Overview** tab does for a release you open. Any succeeded scan
+of the project can then be given as `scan_id` or `release`, and the answer has
+two more fields:
+
+- `view` is `snapshot`. Such an answer is for reading: do not decide a build
+  with an answer that has `view`.
+- `current` is `true` when the scan is the project's current result or that of
+  the `ref` in the request, otherwise `false`.
+
+Use an API key in CI. The parameter has no effect for an API key, whatever the
+key's scope: an older scan stays a 422, and the two fields are absent, so a
+build cannot pass on an older scan by sending it. The project's 404 comes
+before every 422, as in the table below. A value other than `snapshot` is a
+422. With `GATE_CHECKS_ENABLED` off the parameter is ignored.
+
+The [SARIF document](../ci-integration/github-actions.md#sarif-exceptions) of an
+older scan is answered with 200, with or without `view`, because uploading a
+document does not judge a build. With `GATE_FIELD_REFLECTS_EXCEPTIONS` on, it
+names its scan and says whether that is the current result. Its
+`properties.gate` is there to read, not to decide a build with.
+
 ## Errors {#errors}
 
 Errors are `application/problem+json`, judged in this order:
@@ -302,6 +354,7 @@ Errors are `application/problem+json`, judged in this order:
 | No token, or an invalid one | `401` | `about:blank` |
 | Project that does not exist, that the caller may not read, or another project's API key | `404` (`Project Not Found`) | `about:blank` |
 | Malformed `scan_id`, `ref` over 255 or `release` over 100 characters, for a caller who may read the project | `422` (`Validation Error`) | `about:blank` |
+| `view` other than `snapshot` | `422` (`Invalid View`) | `about:blank` |
 | `commit_sha` that is not a full hex commit id | `422` | `https://docs.trustedoss.io/errors/invalid-commit-sha` |
 | `scan_id` that is not a succeeded scan of the project | `404` (`Scan Snapshot Not Found`) | `about:blank` |
 | `scan_id` or `release` that may not be pinned | `422` | `https://docs.trustedoss.io/errors/gate-scan-not-selectable` |

@@ -12,9 +12,9 @@ So every number arrives through the function that already owns it:
 
 * ``services.risk_score`` for the score, over the same distributions
   ``project_detail_service`` feeds it;
-* ``services.policy_gate.evaluate_gate`` for the verdict — called directly,
-  not reimplemented. The dashboard's action queue aggregates the gate's
-  *inputs* instead, because it needs a verdict for every project at once and
+* ``services.stated_gate.stated_verdict`` for the verdict: the one the gate
+  result states, not reimplemented. The dashboard's action queue aggregates
+  the gate's *inputs* instead, because it needs a verdict for every project at once and
   five to seven queries each does not scale. Here there is one project, so
   the real evaluator costs nothing and there is nothing to keep in sync;
 * ``action_queue_service._kev_sla`` for the deadline buckets, and its
@@ -30,7 +30,7 @@ sibling routes behave the same way, and the hiding contract belongs to the
 
 Cost
 ----
-Roughly a dozen queries, most of them inside ``evaluate_gate``. The
+Roughly a dozen queries, most of them inside the gate's verdict. The
 independent reads are gathered rather than awaited in series, but the band is
 not free: on a team running a licence policy the gate re-classifies the whole
 snapshot's licences in Python, and that now sits on the project page's
@@ -80,11 +80,11 @@ from schemas.project_governance import (
 )
 from services import risk_score
 from services.action_queue_service import _kev_sla, _pending_approvals
-from services.policy_gate import evaluate_gate
 from services.project_detail_service import _load_project, distributions_for_scan
 from services.project_service import ProjectForbidden
 from services.release_snapshot_service import _severity_distribution_by_scan
 from services.risk_v2 import project_risk_v2
+from services.stated_gate import stated_verdict, verdict_snapshot
 
 log = structlog.get_logger("project_governance.service")
 
@@ -103,7 +103,7 @@ async def _recent_succeeded_scans(
     Superseded snapshots are included on purpose: they are exactly the
     history a trend is made of, and the Releases tab — which excludes them —
     is answering a different question. Only the *current* posture reads the
-    live snapshot, and that comes from ``evaluate_gate`` and the overview
+    live snapshot, and that comes from the gate's verdict and the overview
     aggregation, not from here.
 
     The series is therefore at the mercy of ``scan_retention``, which hard
@@ -150,7 +150,16 @@ async def get_project_governance(
         ),
     )
 
-    gate_result = await evaluate_gate(session, project_id)
+    async with verdict_snapshot(session):
+        return await _build_governance(session, project_id=project_id)
+
+
+async def _build_governance(
+    session: AsyncSession, *, project_id: uuid.UUID
+) -> ProjectGovernance:
+    """The band, once the caller may read the project."""
+    verdict = await stated_verdict(session, project_id)
+    gate_result = verdict.result
     current_scan_id = gate_result.scan_id
 
     trend_rows = await _recent_succeeded_scans(session, project_id=project_id)
@@ -200,11 +209,12 @@ async def get_project_governance(
         risk_score=score,
         risk_v2=risk_v2,
         gate=GovernanceGate(
-            # `evaluate_gate` reports a verdict even with no scan to judge;
+            # The gate reports a verdict even with no scan to judge;
             # the band shows "never scanned" instead, so the status is only
             # carried when there is a snapshot behind it.
             status=gate_result.gate if current_scan_id else None,
             critical_cve_count=gate_result.critical_cve_count,
+            released_by_exception=verdict.released_by_exception,
             forbidden_license_count=gate_result.forbidden_license_count,
             epss_gate_count=gate_result.epss_gate_count,
             malicious_component_count=gate_result.malicious_component_count,

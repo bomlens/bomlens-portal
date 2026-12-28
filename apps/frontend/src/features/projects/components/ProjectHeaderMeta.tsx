@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 
 import { Skeleton } from "@/components/primer/Skeleton";
 import { useProjectGovernance } from "@/features/projects/api/governance";
+import { GateReleasedCount } from "@/features/projects/components/GateReleasedCount";
 import { useRiskV2Enabled } from "@/features/risk/useRiskV2Enabled";
 import { formatNumber, resolveLocale } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -65,6 +66,10 @@ export function ProjectHeaderMeta({ projectId }: ProjectHeaderMetaProps) {
       >
         {gate === null ? t("governance.gate_unknown") : t(`governance.gate_${gate}`)}
       </span>
+      <GateReleasedCount
+        count={band.gate.released_by_exception}
+        testId="project-header-gate-released"
+      />
     </Item>,
     <Item key="risk" label={t("governance.risk")} testId="project-header-risk">
       {band.scanned ? (

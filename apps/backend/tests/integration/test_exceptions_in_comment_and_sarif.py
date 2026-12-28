@@ -472,7 +472,7 @@ async def test_when_the_gate_refuses_to_subtract_nothing_is_left_out(
     criticals is not the gate's. The lists then keep the finding too."""
     import dataclasses
 
-    from api.v1 import policy_gate as route
+    from services import stated_gate
     from services.policy_gate import evaluate_gate
 
     monkeypatch.setenv(SWITCH, "true")
@@ -482,7 +482,7 @@ async def test_when_the_gate_refuses_to_subtract_nothing_is_left_out(
         result = await evaluate_gate(*args, **kwargs)
         return dataclasses.replace(result, critical_cve_count=result.critical_cve_count + 1)
 
-    monkeypatch.setattr(route, "evaluate_gate", one_more)
+    monkeypatch.setattr(stated_gate, "evaluate_gate", one_more)
     said = await ask(client, s, bodies)
     assert said.verdicts == ("fail",) * 4
     assert said.lists(world.cve(CRITICAL))
@@ -604,8 +604,7 @@ async def test_midnight_during_a_request_moves_no_surface_apart(
 ) -> None:
     """The exception's last day is today, and the day ends right before one of
     the two reads. Both judge it on the day the request read first."""
-    import api.v1.policy_gate as route
-    from services import gate_checks, security_finding_read_service
+    from services import gate_checks, security_finding_read_service, stated_gate
 
     monkeypatch.setenv(SWITCH, "true")
     s = await scene(world, db_factory, excepted=False)
@@ -624,11 +623,11 @@ async def test_midnight_during_a_request_moves_no_surface_apart(
         nonlocal passed
         passed += 1
         with monkeypatch.context() as clock:
-            for module in (route, gate_checks, security_finding_read_service):
+            for module in (stated_gate, gate_checks, security_finding_read_service):
                 clock.setattr(module, "datetime", Tomorrow)
             return await real(*args, **kwargs)
 
-    monkeypatch.setattr(route, midnight_before, after_midnight)
+    monkeypatch.setattr(stated_gate, midnight_before, after_midnight)
     said = await ask(client, s, bodies)
     assert passed == (3 if midnight_before == "reflect_exceptions" else 2)
     assert said.verdicts == ("pass",) * 4
@@ -820,7 +819,12 @@ async def test_a_scan_finishing_mid_request_cannot_release_the_older_scan(
         params = {"scan_id": str(s.current)} if pinned else {}
         response = await client.get(f"{s.url}/sarif", headers=s.api_key(), params=params)
         run = response.json()["runs"][0]
-        assert run["properties"] == {"gate": "fail", "releasedByException": 0}
+        assert run["properties"] == {
+            "gate": "fail",
+            "releasedByException": 0,
+            "scanId": str(s.current),
+            "currentResult": True,
+        }
         assert len(run["results"]) == 34
     else:
         response = await post_comment(client, s.current, s.api_key())
@@ -838,7 +842,12 @@ async def test_nothing_about_the_exception_but_the_number_is_said(
     s = await scene(world, db_factory, excepted=False)
     row = grant(world, critical_of(s))
     said = await ask(client, s, bodies)
-    assert said.run["properties"] == {"gate": "pass", "releasedByException": 1}
+    assert said.run["properties"] == {
+        "gate": "pass",
+        "releasedByException": 1,
+        "scanId": str(s.current),
+        "currentResult": True,
+    }
     texts = {"comment": said.comment, "sarif": json.dumps(said.run)}
     for name, text in texts.items():
         for secret in (
@@ -889,4 +898,8 @@ async def test_the_anchors_answer_as_the_gate_does(world, db_factory, client, mo
     empty = await client.get(f"{s.url}/sarif", headers=s.member(), params={"ref": "feature/none"})
     (run,) = empty.json()["runs"]
     assert run["results"] == []
-    assert run["properties"] == {"gate": "pass", "releasedByException": 0}
+    assert run["properties"] == {
+        "gate": "pass",
+        "releasedByException": 0,
+        "currentResult": False,
+    }

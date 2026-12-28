@@ -64,6 +64,7 @@ from core.config import (
     deployment_priority_enabled,
     deployment_records_enabled,
     gate_checks_enabled,
+    gate_field_reflects_exceptions_enabled,
     gate_verdicts_enabled,
     priority_storage_enabled,
     risk_v2_enabled,
@@ -289,6 +290,21 @@ SWITCHED_FIELDS: tuple[tuple[str, str, Any, tuple[str, ...]], ...] = (
     ),
     ("GateResultResponse", "overall", gate_checks_enabled, ()),
     ("GateResultResponse", "excepted_count", gate_checks_enabled, ()),
+    # Looking at an older scan (unit Q1-13c), part of the pin rule of 4-09.
+    ("GateResultResponse", "view", gate_checks_enabled, ()),
+    ("GateResultResponse", "current", gate_checks_enabled, ()),
+    # The number an exception released, beside each gate verdict (unit
+    # Q1-13c). The models leave the field out while there is none.
+    *(
+        (model, field, gate_field_reflects_exceptions_enabled, ())
+        for model, field in (
+            ("GateResultResponse", "released_by_exception"),
+            ("GovernanceGate", "released_by_exception"),
+            ("ReleaseSnapshot", "gate_released_by_exception"),
+            ("DiffGateDelta", "base_released_by_exception"),
+            ("DiffGateDelta", "target_released_by_exception"),
+        )
+    ),
     (
         "TransitionApprovalListOut",
         "change_requests",
@@ -346,6 +362,7 @@ SWITCHED_PARAMETERS: tuple[tuple[str, str, str, Any], ...] = (
     (*_FINDINGS_LIST, "priority_tier", priority_storage_enabled),
     (*_FINDINGS_LIST, "priority_reason", priority_storage_enabled),
     ("/v1/projects/{project_id}/gate-result", "get", "commit_sha", gate_checks_enabled),
+    ("/v1/projects/{project_id}/gate-result", "get", "view", gate_checks_enabled),
 )
 
 #: One value of a closed query parameter that exists only while a switch is
@@ -467,9 +484,9 @@ def install_openapi(app: FastAPI) -> None:
         # ``VCS_CONNECTIONS_ENABLED``, see ``api.v1.admin.vcs_connections``;
         # ``DEPLOYMENT_RECORDS_ENABLED``, see ``api.v1.deployments`` and
         # :data:`SWITCHED_QUERY_VALUES`; ``GATE_VERDICTS_ENABLED``, see
-        # ``api.v1.gate_verdicts``; ``BLOCK_PRIORITY_ENABLED``, see
-        # :data:`SWITCHED_FIELDS`), so a document built under one value is
-        # not served under the other.
+        # ``api.v1.gate_verdicts``; ``BLOCK_PRIORITY_ENABLED`` and
+        # ``GATE_FIELD_REFLECTS_EXCEPTIONS``, see :data:`SWITCHED_FIELDS`), so
+        # a document built under one value is not served under the other.
         key = (
             services_enabled(),
             change_requests_enabled(),
@@ -481,6 +498,7 @@ def install_openapi(app: FastAPI) -> None:
             gate_checks_enabled(),
             vcs_connections_enabled(),
             deployment_records_enabled(),
+            gate_field_reflects_exceptions_enabled(),
             gate_verdicts_enabled(),
             commit_status_pending_enabled(),
             block_priority_enabled(),

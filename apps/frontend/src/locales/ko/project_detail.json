@@ -1680,6 +1680,9 @@
       "render_failed": "의존성 그래프를 표시하지 못했습니다."
     }
   },
+  "gate_released": "예외로 제외한 치명 CVE {{count}}건",
+  "gate_released_other": "예외로 제외한 치명 CVE {{count}}건",
+  "gate_basis": "게이트는 릴리스 당시가 아니라 지금의 정책과 예외로 판정한 값입니다.",
   "governance": {
     "risk": "리스크 스코어",
     "gate": "빌드 게이트",

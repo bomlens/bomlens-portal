@@ -696,8 +696,8 @@ async def test_gate_and_checks_read_one_snapshot(
 ) -> None:
     """A scan finishing after the legacy fields were read is seen neither by
     them nor by ``checks``: both read the current scan of the snapshot."""
-    from api.v1 import policy_gate as route
     from services import policy_gate as gate_service
+    from services import stated_gate
 
     s = await scene(world, db_factory)
     landed: list[uuid.UUID] = []
@@ -709,7 +709,7 @@ async def test_gate_and_checks_read_one_snapshot(
         landed.append(newer)
         return result
 
-    monkeypatch.setattr(route, "evaluate_gate", then_a_scan_lands)
+    monkeypatch.setattr(stated_gate, "evaluate_gate", then_a_scan_lands)
     body = (await get(client, s)).json()
     assert landed
     assert body["scan_id"] == check(body, "sca")["scan_id"] == str(s.current)
@@ -726,8 +726,8 @@ async def test_a_pin_is_judged_in_the_snapshot_it_is_evaluated_in(
 ) -> None:
     """The pin check and the evaluation share the snapshot: a newer scan of
     the same commit landing between them changes neither."""
-    from api.v1 import policy_gate as route
     from services import policy_gate as gate_service
+    from services import stated_gate
 
     s = await scene(world, db_factory)
 
@@ -738,7 +738,7 @@ async def test_a_pin_is_judged_in_the_snapshot_it_is_evaluated_in(
         )
         return result
 
-    monkeypatch.setattr(route, "evaluate_gate", then_a_scan_lands)
+    monkeypatch.setattr(stated_gate, "evaluate_gate", then_a_scan_lands)
     response = await get(client, s, scan_id=str(s.older), commit_sha=OTHER_SHA)
     assert response.status_code == 200, response.text
     body = response.json()

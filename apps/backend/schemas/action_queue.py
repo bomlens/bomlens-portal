@@ -24,7 +24,11 @@ class GateBlockedProject(BaseModel):
         description="The scan the verdict was computed from — the latest succeeded one."
     )
     critical_cve_count: int = Field(
-        ge=0, description="Open critical findings. Zero when only licences block."
+        ge=0,
+        description=(
+            "Open critical findings the gate counts. Zero when something else "
+            "blocks."
+        ),
     )
     forbidden_license_count: int = Field(
         ge=0,

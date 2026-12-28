@@ -524,6 +524,7 @@ async def test_what_was_left_out_is_said(
 ) -> None:
     from api.v1.policy_gate import _build_response_body
     from services.sca_comment import CommentSummary, build_pr_comment_markdown
+    from services.stated_gate import StatedVerdict
 
     await _critical_on(session, scanned, scanned.excluded_cv)
     await _forbidden_license_on(session, scanned)
@@ -532,7 +533,7 @@ async def test_what_was_left_out_is_said(
         gate, _, _ = await _verdicts(session, scanned)
 
     events = [e for e in logs if e["event"] == "policy_gate.scope_excluded"]
-    body = _build_response_body(gate).model_dump(mode="json")
+    body = _build_response_body(StatedVerdict(gate)).model_dump(mode="json")
     comment = build_pr_comment_markdown(
         gate_result=gate,
         summary=CommentSummary(

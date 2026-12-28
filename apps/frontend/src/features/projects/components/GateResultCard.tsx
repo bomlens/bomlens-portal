@@ -20,6 +20,7 @@ import {
 } from "@/components/primer/card";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { useGateResult } from "@/features/projects/api/useGateResult";
+import { GateReleasedCount } from "@/features/projects/components/GateReleasedCount";
 import { projectErrorMessageKey } from "@/features/projects/lib/projectErrorMessage";
 import type { GateResultResponse } from "@/features/projects/api/projectDetailApi";
 
@@ -190,6 +191,19 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
           <>
             {!passed ? (
               <GateFailReason data={data} />
+            ) : null}
+            {data.released_by_exception != null &&
+            (scanId || data.released_by_exception > 0) ? (
+              <p
+                className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground"
+                data-testid="gate-exceptions"
+              >
+                <GateReleasedCount
+                  count={data.released_by_exception}
+                  testId="gate-released"
+                />
+                {scanId ? <span data-testid="gate-basis">{t("gate_basis")}</span> : null}
+              </p>
             ) : null}
             {emptyOutcome ? (
               /* The scan produced no components, so every count below is 0

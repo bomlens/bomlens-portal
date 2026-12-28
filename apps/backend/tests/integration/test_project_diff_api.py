@@ -393,7 +393,14 @@ async def test_diff_full_change_set(client) -> None:
     #   target 1 high  → security band 50–74,  n=1 → 54.8
     assert body["summary"]["risk_score"] == {"base": 80.0, "target": 54.8}
     # Gate: base has a critical → fail; target has no critical/forbidden → pass.
-    assert body["summary"]["gate"] == {"base": "fail", "target": "pass"}
+    # The released numbers are there only while exceptions are reflected.
+    gate = body["summary"]["gate"]
+    assert (gate["base"], gate["target"]) == ("fail", "pass")
+    released = {k: v for k, v in gate.items() if k not in ("base", "target")}
+    assert released in (
+        {},
+        {"base_released_by_exception": 0, "target_released_by_exception": 0},
+    )
     # Licenses: MIT (permissive) present in both (count 1 each); no prohibited.
     assert body["licenses"]["category_delta"]["permissive"] == {"base": 1, "target": 1}
     assert body["licenses"]["category_delta"]["prohibited"] == {"base": 0, "target": 0}

@@ -20,6 +20,7 @@ import type {
   ReleaseSeveritySummary,
   ReleaseSnapshot,
 } from "@/features/projects/api/releasesApi";
+import { GateReleasedCount } from "@/features/projects/components/GateReleasedCount";
 import { releaseLabel } from "@/features/projects/lib/releaseLabel";
 import { problemMessage } from "@/lib/problemMessage";
 import RelativeTime from "@/components/RelativeTime";
@@ -90,6 +91,8 @@ export function ReleasesTab({ projectId, onViewSnapshot }: ReleasesTabProps) {
 
   const items = releases.data?.items ?? [];
   const total = releases.data?.total ?? 0;
+  // The portal sends the count only while exceptions change the verdict.
+  const gateReflectsExceptions = items.some((r) => r.gate_released_by_exception != null);
 
   // Compare needs two snapshots. Default target = newest, base = next down,
   // matching the "Compare to the previous release" mental model. The button is
@@ -132,6 +135,9 @@ export function ReleasesTab({ projectId, onViewSnapshot }: ReleasesTabProps) {
             data-testid="releases-subtitle"
           >
             {t("releases.subtitle")}
+            {gateReflectsExceptions ? (
+              <span data-testid="releases-gate-basis"> {t("gate_basis")}</span>
+            ) : null}
           </p>
 
           {releases.isError ? (
@@ -283,7 +289,13 @@ function ReleaseRow({ release, locale, onView }: ReleaseRowProps) {
         <SeverityCounts summary={release.severity_summary} />
       </td>
       <td className="px-3 py-2" data-testid="release-row-gate">
-        <GateBadge status={release.gate_status} />
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <GateBadge status={release.gate_status} />
+          <GateReleasedCount
+            count={release.gate_released_by_exception}
+            testId="release-row-gate-released"
+          />
+        </span>
       </td>
       <td className="px-3 py-2 text-right text-muted-foreground" aria-hidden>
         <ChevronRightIcon size={16} className="ml-auto" data-testid="release-row-view" />

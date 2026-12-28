@@ -43,13 +43,13 @@ function gate(overrides: Partial<GateResultResponse> = {}): GateResultResponse {
   };
 }
 
-function renderCard() {
+function renderCard(scanId?: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <GateResultCard projectId={PROJECT_ID} />
+      <GateResultCard projectId={PROJECT_ID} scanId={scanId} />
     </QueryClientProvider>,
   );
 }
@@ -547,6 +547,32 @@ describe("GateResultCard", () => {
       renderCard();
       expect(await screen.findByTestId("gate-pass-detail")).toBeInTheDocument();
       expect(screen.queryByTestId("gate-empty-scan")).not.toBeInTheDocument();
+    },
+  );
+
+  it("says how many criticals an exception released", async () => {
+    mockedGet.mockResolvedValueOnce(gate({ released_by_exception: 1 }));
+    renderCard();
+    expect(await screen.findByTestId("gate-released")).toHaveTextContent(
+      "1 critical CVE released by an exception",
+    );
+    expect(screen.queryByTestId("gate-basis")).not.toBeInTheDocument();
+  });
+
+  it("says on an older release that the verdict is today's", async () => {
+    mockedGet.mockResolvedValueOnce(gate({ released_by_exception: 0 }));
+    renderCard("scan-old");
+    expect(await screen.findByTestId("gate-basis")).toHaveTextContent(/today's policies/);
+    expect(screen.queryByTestId("gate-released")).not.toBeInTheDocument();
+  });
+
+  it.each([undefined, "scan-old"])(
+    "adds nothing when the portal does not apply exceptions (%s)",
+    async (scanId) => {
+      mockedGet.mockResolvedValueOnce(gate());
+      renderCard(scanId);
+      await screen.findByTestId("gate-card");
+      expect(screen.queryByTestId("gate-exceptions")).not.toBeInTheDocument();
     },
   );
 });

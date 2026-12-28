@@ -223,6 +223,25 @@ approval are then refused (409 `change_requests_disabled`).
 A new installation has one super admin, who cannot approve their own request.
 See [a deployment with one administrator](../reference/change-requests-api.md#one-administrator).
 
+## Upgrading to 0.32.0: one gate verdict on every screen {#one-gate-verdict}
+
+With `GATE_FIELD_REFLECTS_EXCEPTIONS` on, the project header, the Releases tab
+and the release comparison state the same verdict as the gate result: a critical
+finding that an approved exception released does not block. Before you turn it
+on, know that:
+
+- **An older release can change from Blocked to Pass**, and back when its
+  exception ends. A release's gate is not a record of the release date. It is
+  computed when you open it, with the policies and exceptions of that moment.
+  The screens say so and show how many critical findings an exception released.
+- A project whose only blocker was released leaves the list of blocked builds,
+  so `gate_blocked_count` can drop without a new scan.
+- `GET .../gate-result`, `.../governance`, `.../releases` and `.../diff` gain a
+  field with the number released. See
+  [where the verdict is shown](../reference/gate-result-checks.md#same-verdict).
+
+With the setting off, the screens and answers stay as they were.
+
 ## Upgrading to 0.31.1 {#upgrade-0-31-1}
 
 0.31.1 has no database migration of its own. From 0.31.0, check the rows below that

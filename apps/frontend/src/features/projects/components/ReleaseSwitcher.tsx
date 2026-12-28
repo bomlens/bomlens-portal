@@ -18,6 +18,7 @@ import type {
   ReleaseSeveritySummary,
   ReleaseSnapshot,
 } from "@/features/projects/api/releasesApi";
+import { GateReleasedCount } from "@/features/projects/components/GateReleasedCount";
 import { releaseLabel } from "@/features/projects/lib/releaseLabel";
 import { cn } from "@/lib/utils";
 
@@ -304,6 +305,10 @@ function ReleaseMenuItem({
               {t("release_switcher.gate_fail")}
             </span>
           ) : null}
+          <GateReleasedCount
+            count={release.gate_released_by_exception}
+            testId="release-switcher-item-gate-released"
+          />
           {nonZero.length > 0 ? (
             <span className="flex items-center gap-1 font-mono tabular-nums">
               {nonZero.map((key) => (

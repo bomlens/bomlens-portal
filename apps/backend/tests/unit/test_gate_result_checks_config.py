@@ -25,7 +25,7 @@ from services.security_check_policy import ResolvedCheckPolicy
 REPO = Path(__file__).resolve().parents[4]
 KO = REPO / "docs-site" / "i18n" / "ko" / "docusaurus-plugin-content-docs" / "current"
 GATE_RESULT = "/v1/projects/{project_id}/gate-result"
-NEW_FIELDS = ("checks", "overall", "excepted_count")
+NEW_FIELDS = ("checks", "overall", "excepted_count", "view", "current")
 NEW_COMPONENTS = ("GateCheck", "GateCheckCounts", "GateCheckPolicy", "GateCheckPolicySource")
 
 
@@ -119,15 +119,33 @@ def test_the_document_has_neither_parameter_nor_fields_while_off(
 def test_the_document_has_both_while_on(monkeypatch: pytest.MonkeyPatch) -> None:
     doc = _document(monkeypatch, on=True)
     parameters = {p["name"] for p in doc["paths"][GATE_RESULT]["get"]["parameters"]}
-    assert "commit_sha" in parameters
+    assert {"commit_sha", "view"} <= parameters
     components = doc["components"]["schemas"]
     assert set(NEW_FIELDS) <= set(components["GateResultResponse"]["properties"])
     assert set(NEW_COMPONENTS) <= set(components)
     # The cache is keyed on the switch: turning it off again drops them.
-    assert "commit_sha" not in {
+    assert not {"commit_sha", "view"} & {
         p["name"]
         for p in _document(monkeypatch, on=False)["paths"][GATE_RESULT]["get"]["parameters"]
     }
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_the_document_has_the_released_number_only_while_the_gate_reflects_it(
+    monkeypatch: pytest.MonkeyPatch, on: bool
+) -> None:
+    from main import app
+
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", "true" if on else "false")
+    schemas = app.openapi()["components"]["schemas"]
+    for model, field in (
+        ("GateResultResponse", "released_by_exception"),
+        ("GovernanceGate", "released_by_exception"),
+        ("ReleaseSnapshot", "gate_released_by_exception"),
+        ("DiffGateDelta", "base_released_by_exception"),
+        ("DiffGateDelta", "target_released_by_exception"),
+    ):
+        assert (field in schemas[model]["properties"]) is on, (model, field)
 
 
 # ---------------------------------------------------------------------------

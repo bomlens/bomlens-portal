@@ -158,7 +158,7 @@ describe("projectDetailApi", () => {
     await getGateResult("proj-1", { scanId: "scan-old" });
     expect(mockedGet).toHaveBeenCalledWith(
       "/v1/projects/proj-1/gate-result",
-      expect.objectContaining({ params: { scan_id: "scan-old" } }),
+      expect.objectContaining({ params: { scan_id: "scan-old", view: "snapshot" } }),
     );
   });
 });

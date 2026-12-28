@@ -648,6 +648,11 @@ export interface GateResultResponse {
    * (no signal = no block).
    */
   scan_id: string | null;
+  /**
+   * Critical findings the verdict leaves out because an approved exception
+   * released them. Absent while `GATE_FIELD_REFLECTS_EXCEPTIONS` is off.
+   */
+  released_by_exception?: number;
   /** Server timestamp at which the verdict was computed (UTC, ISO-8601). */
   evaluated_at: string;
 }
@@ -659,6 +664,9 @@ export async function getGateResult(
   const params: Record<string, unknown> = {};
   if (options.scanId != null && options.scanId.length > 0) {
     params.scan_id = options.scanId;
+    // A person looking at an older release: while the per-gate checks are on
+    // the portal refuses an older scan unless the request says it is a view.
+    params.view = "snapshot";
   }
   const { data } = await api.get<GateResultResponse>(
     `/v1/projects/${projectId}/gate-result`,
