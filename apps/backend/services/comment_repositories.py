@@ -42,6 +42,8 @@ ENV_VAR = "PR_COMMENT_REPOSITORIES"
 #: and the most a path has: owner and repository on GitHub, eight on GitLab.
 _SEGMENT = re.compile(r"\A[a-z0-9][a-z0-9._-]*\Z")
 _MAX_SEGMENTS = {"github": 2, "gitlab": 8}
+#: What each host calls the request a comment is posted on.
+_REQUEST = {"github": "pull request", "gitlab": "merge request"}
 
 
 @dataclass(frozen=True)
@@ -117,12 +119,14 @@ def comment_repository_warnings() -> list[str]:
             f"{ENV_VAR}: the entry at position {places} is ignored; write each one as "
             "github:owner/repo=<group id> or gitlab:group/project=<group id>"
         )
-    token = next((n for names in TOKEN_VARIABLES.values() for n in names if os.getenv(n)), None)
-    if token is not None and not entries:
-        warnings.append(
-            f"{token} is set and {ENV_VAR} allows no repository, so no pull request or "
-            "merge request comment is posted; pair each repository with its group there"
-        )
+    for provider, names in TOKEN_VARIABLES.items():
+        token = next((name for name in names if os.getenv(name)), None)
+        if token is not None and not any(entry.provider == provider for entry in entries):
+            warnings.append(
+                f"{token} is set and {ENV_VAR} allows no {provider}: repository, so no "
+                f"{_REQUEST[provider]} comment is posted; pair each repository with its "
+                "group there"
+            )
     return warnings
 
 

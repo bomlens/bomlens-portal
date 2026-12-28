@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 import httpx
 import pytest
 import pytest_asyncio
+import structlog
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import update
 
@@ -269,3 +270,19 @@ async def test_startup_names_the_entries_whose_group_is_not_there(
     assert "position 3 is ignored" in warnings[0]
     assert "position 2, 5" in warnings[1]
     assert str(missing) not in json.dumps(warnings)
+
+
+async def test_the_application_logs_the_warnings_when_it_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import main
+
+    missing = uuid.uuid4()
+    monkeypatch.setenv(ENV_VAR, f"nonsense,github:acme={missing}")
+    with structlog.testing.capture_logs() as logs:
+        async with main.lifespan(main.app):
+            pass
+    details = [entry["detail"] for entry in logs if entry["event"] == "pr_comment_repositories"]
+    assert any("position 1 is ignored" in detail for detail in details), details
+    assert any("no group has the id" in detail for detail in details), details
+    assert str(missing) not in json.dumps(details)

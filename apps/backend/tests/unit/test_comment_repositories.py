@@ -162,7 +162,24 @@ def test_a_token_without_an_entry_is_pointed_out(
     (warning,) = comment_repository_warnings()
     assert name in warning and ENV_VAR in warning
     assert "hunter2" not in warning
+    own, other = ("github", "gitlab") if "GITHUB" in name else ("gitlab", "github")
+    assert f"no {own}: repository" in warning
+    monkeypatch.setenv(ENV_VAR, f"{own}:acme=*")
+    assert comment_repository_warnings() == []
+    # Entries of the other host do not serve this token.
+    monkeypatch.setenv(ENV_VAR, f"{other}:acme=*")
+    assert comment_repository_warnings() == [warning]
+
+
+def test_each_token_is_judged_on_the_entries_of_its_own_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "hunter2")
+    monkeypatch.setenv("GITLAB_TOKEN", "hunter3")
+    assert [w.split()[0] for w in comment_repository_warnings()] == ["GITHUB_TOKEN", "GITLAB_TOKEN"]
     monkeypatch.setenv(ENV_VAR, "github:acme=*")
+    assert [w.split()[0] for w in comment_repository_warnings()] == ["GITLAB_TOKEN"]
+    monkeypatch.setenv(ENV_VAR, "github:acme=*,gitlab:platform=*")
     assert comment_repository_warnings() == []
 
 
@@ -186,7 +203,7 @@ def test_the_preflight_of_install_and_upgrade_says_so_and_passes(quiet: list[str
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"warning: {ENV_VAR}: the entry at position 1 is ignored" in result.stderr
-    assert f"warning: GITLAB_TOKEN is set and {ENV_VAR} allows no repository" in result.stderr
+    assert f"GITLAB_TOKEN is set and {ENV_VAR} allows no gitlab: repository" in result.stderr
     assert "hunter" not in result.stdout + result.stderr
     for script in ("install.sh", "upgrade.sh"):
         text = (root.parents[1] / "scripts" / script).read_text()
