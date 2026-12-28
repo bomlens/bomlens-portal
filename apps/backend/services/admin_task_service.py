@@ -475,9 +475,14 @@ async def unknown_filter_value(
     return None
 
 
-def encode_cursor(row: TaskRunOut) -> str:
-    raw = f"{row.started_at.isoformat()}|{row.id}"
+def encode_position(at: datetime, row_id: uuid.UUID) -> str:
+    """The cursor for the row at ``(at, row_id)``; read by :func:`decode_cursor`."""
+    raw = f"{at.isoformat()}|{row_id}"
     return base64.urlsafe_b64encode(raw.encode()).decode()
+
+
+def encode_cursor(row: TaskRunOut) -> str:
+    return encode_position(row.started_at, row.id)
 
 
 def decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
@@ -560,6 +565,7 @@ __all__ = [
     "current_beat_status",
     "decode_cursor",
     "encode_cursor",
+    "encode_position",
     "list_runs",
     "list_schedules",
     "run_out",

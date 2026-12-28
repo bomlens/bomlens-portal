@@ -104,7 +104,8 @@
       "health": "System health",
       "backup": "Backups",
       "tasks": "Scheduled tasks",
-      "notifications": "Notification delivery"
+      "notifications": "Notification delivery",
+      "downloads": "Download history"
     },
     "group": {
       "portfolio": "Portfolio",

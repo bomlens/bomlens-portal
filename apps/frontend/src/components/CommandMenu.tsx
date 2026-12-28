@@ -208,6 +208,12 @@ const ADMIN_ROUTES: RouteEntry[] = [
     adminOnly: true,
   },
   {
+    to: "/admin/downloads",
+    labelKey: "common:nav.admin.downloads",
+    icon: NAV_ICON["/admin/downloads"],
+    adminOnly: true,
+  },
+  {
     to: "/admin/audit",
     labelKey: "common:nav.admin.audit",
     icon: NAV_ICON["/admin/audit"],

@@ -109,9 +109,10 @@ SELECT count(*)
 - API 키 폐기 명시 이벤트(`api_key.revoked`; 기저 `api_keys.update`
   ORM 행은 `audit_logs`에 들어갑니다)
 
-"누가 언제 무엇을 다운로드했나" 컴플라이언스 감사 시
-`docker-compose logs backend | grep sbom_exported`와 Loki / journald
-집계기를 확인하세요. SBOM과 NOTICE 다운로드는 프로젝트의 보고서 이력(**보고서** 탭의 최근 활동)에도 남습니다.
+누가 언제 무엇을 내려받았는지 확인할 때는
+[내려받기 기록](./download-history.md)을 사용합니다. 모든 프로젝트의 SBOM, NOTICE,
+취약점 보고서, VEX 내려받기가 나옵니다. 프로젝트 하나의 기록은 그 프로젝트
+**보고서** 탭의 **최근 활동**에도 있습니다.
 :::
 
 백그라운드 작업(Celery)은 다릅니다. 자동 기록기는 API 프로세스에만 붙어 있으므로, 작업자는 코드가 명시적으로 기록하는 경우(백업, 익명화, 승인 자동 등록 등. 아래 표)에만 행을 남깁니다.

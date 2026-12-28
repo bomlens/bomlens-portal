@@ -336,7 +336,7 @@ SBOM·NOTICE 본문은 구조적 세부(컴포넌트 이름·버전)를 노출�
 | 감사관 질문 | 답변 소스 | 한계 |
 |------------|----------------|------|
 | "릴리스 X 시점의 SBOM을 보여달라" | 릴리스 라벨이 붙은 스캔의 `/sbom?release=X` | 라벨을 붙인 스캔만 보존 |
-| "지난 분기에 누가 SBOM / NOTICE를 다운로드했나?" | 프로젝트 **보고서** 탭의 **최근 활동** 표, 또는 `GET /v1/projects/{id}/reports/history`(`report_downloads` 테이블) | `REPORT_DOWNLOAD_RETENTION_DAYS`(기본 365일) 동안 보관 |
+| "지난 분기에 누가 SBOM / NOTICE를 다운로드했나?" | 프로젝트 **보고서** 탭의 **최근 활동** 표, 또는 `GET /v1/projects/{id}/reports/history`(`report_downloads` 테이블). 슈퍼 관리자는 [내려받기 기록](../admin-guide/download-history.md)에서 모든 프로젝트를 확인 | `REPORT_DOWNLOAD_RETENTION_DAYS`(기본 365일) 동안 보관 |
 | "프로젝트 X에서 GPL이 처음 탐지된 시점은?" | `audit_logs`에는 없음. 남아 있는 스캔을 오래된 것부터 `GET /v1/projects/{id}/licenses?scan_id=<id>`로 확인 | 보관 정책이 지운 스캔은 확인할 수 없음 |
 | "2026 Q1의 모든 승인 결정을 보여달라" | `component_approvals.update`의 `audit_logs` + `decision_note` | 가능 — 전체 증거 체인 보유 |
 | "감사 행이 변조되지 않았음을 증명하라" | append-only 트리거(마이그레이션 0012) | [감사 로그](../admin-guide/audit-log.md#schema) 참고 |

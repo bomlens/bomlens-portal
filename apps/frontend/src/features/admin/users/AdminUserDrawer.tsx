@@ -21,6 +21,7 @@
 import { Select } from "@primer/react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 
 import { Spinner } from "@/components/primer/Spinner";
 import { Alert, AlertDescription } from "@/components/primer/alert";
@@ -311,6 +312,13 @@ export function AdminUserDrawer({
             <p className="text-xs text-muted-foreground">
               {t("admin.users.activity.hint")}
             </p>
+            <Link
+              className="text-xs text-brand hover:underline"
+              to={`/admin/downloads?user=${detail.data.id}`}
+              data-testid="admin-user-downloads-link"
+            >
+              {t("admin.users.drawer.downloads_link")}
+            </Link>
 
             <section className="space-y-2" data-testid="admin-user-memberships">
               <h3 className="text-sm font-semibold">

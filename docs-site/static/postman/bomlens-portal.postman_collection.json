@@ -9040,6 +9040,439 @@
           }
         },
         {
+          "id": "d476209d-85db-501a-b0a6-00f6113e687a",
+          "name": "SBOM and report download history (admin) - newest first, no total",
+          "request": {
+            "name": "SBOM and report download history (admin) - newest first, no total",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "report-downloads"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [
+                {
+                  "disabled": false,
+                  "key": "user_id",
+                  "value": "88888888-8888-8888-8888-888888888888"
+                },
+                {
+                  "disabled": false,
+                  "key": "project_id",
+                  "value": "88888888-8888-8888-8888-888888888888"
+                },
+                {
+                  "disabled": false,
+                  "key": "team_id",
+                  "value": "88888888-8888-8888-8888-888888888888"
+                },
+                {
+                  "disabled": false,
+                  "key": "type",
+                  "value": "vuln_pdf"
+                },
+                {
+                  "disabled": false,
+                  "key": "from",
+                  "value": "1986-01-01T00:00:00.500Z"
+                },
+                {
+                  "disabled": false,
+                  "key": "to",
+                  "value": "1986-01-01T00:00:00.500Z"
+                },
+                {
+                  "disabled": false,
+                  "key": "cursor",
+                  "value": "string"
+                },
+                {
+                  "disabled": false,
+                  "key": "limit",
+                  "value": "50"
+                }
+              ],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "748d8e0d-179a-59b0-a9e9-60b79b1440d0",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "report-downloads"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "user_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "project_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "team_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "type",
+                      "value": "vuln_pdf"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"items\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"project\": {\n        \"id\": \"88888888-8888-8888-8888-888888888888\",\n        \"name\": \"string\"\n      },\n      \"team\": {\n        \"id\": \"88888888-8888-8888-8888-888888888888\",\n        \"name\": \"string\"\n      },\n      \"report_type\": \"vuln_pdf\",\n      \"format\": \"string\",\n      \"scan_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"size_bytes\": 5000,\n      \"user\": {\n        \"id\": \"88888888-8888-8888-8888-888888888888\",\n        \"email\": \"string\"\n      }\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"project\": {\n        \"id\": \"88888888-8888-8888-8888-888888888888\",\n        \"name\": \"string\"\n      },\n      \"team\": {\n        \"id\": \"88888888-8888-8888-8888-888888888888\",\n        \"name\": \"string\"\n      },\n      \"report_type\": \"vuln_pdf\",\n      \"format\": \"string\",\n      \"scan_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"size_bytes\": 5000,\n      \"user\": {\n        \"id\": \"88888888-8888-8888-8888-888888888888\",\n        \"email\": \"string\"\n      }\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "ad89c80b-723b-594b-ab19-77287adb0828",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "report-downloads"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "user_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "project_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "team_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "type",
+                      "value": "vuln_pdf"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "8769aed9-0ea0-5c98-a4d5-75e2c38762e8",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "report-downloads"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "user_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "project_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "team_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "type",
+                      "value": "vuln_pdf"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "0f1540e3-5756-57dc-a51b-b8fc6dd28899",
+              "name": "Not found",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "report-downloads"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "user_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "project_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "team_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "type",
+                      "value": "vuln_pdf"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "74b46950-af8d-54c2-8593-6c9d9f3859e6",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "report-downloads"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "user_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "project_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "team_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "type",
+                      "value": "vuln_pdf"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
           "id": "48b3a537-e018-584c-aa1f-b0a4e01c3eb0",
           "name": "SCA verdict cutover status (admin): pairs by state, default branch needed",
           "request": {

@@ -31,7 +31,7 @@ sidebar_label: Data retention
 
 [Anonymising a user](./user-anonymisation.md) does not wait for these sweeps: it deletes that user's tokens and notifications, and clears the client address and browser from their `report_downloads` rows, which stay until their own retention.
 
-The notification, webhook, report, pending-status and task run sweeps need no schema change. The token predicates above run against an index the table already has (`ix_refresh_tokens_expires_at`, `ix_password_reset_tokens_expires_at`, `ix_webhook_deliveries_received_at`). `notifications` and `report_downloads` only have composite indexes led by `user_id` / `project_id` / `team_id`, so their daily sweep falls back to a sequential scan on the plain `created_at` predicate, acceptable once a day at today's scale; see the `tasks/operational_retention.py` module docstring in the source if a deployment's table size ever makes that scan worth indexing.
+The notification, webhook, pending-status and task run sweeps need no schema change. The token predicates above run against an index the table already has (`ix_refresh_tokens_expires_at`, `ix_password_reset_tokens_expires_at`, `ix_webhook_deliveries_received_at`). The `report_downloads` sweep uses the index on `created_at` added for [Download history](./download-history.md). `notifications` only has composite indexes led by `user_id`, so its daily sweep falls back to a sequential scan on the plain `created_at` predicate, acceptable once a day at today's scale; see the `tasks/operational_retention.py` module docstring in the source if a deployment's table size ever makes that scan worth indexing.
 
 ## Configuration
 

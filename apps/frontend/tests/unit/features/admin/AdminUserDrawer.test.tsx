@@ -8,6 +8,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -70,12 +71,14 @@ function renderDrawer(notify = vi.fn()) {
     notify,
     ...render(
       <QueryClientProvider client={client}>
-        <AdminUserDrawer
-          open
-          userId="u1"
-          onOpenChange={() => {}}
-          notify={notify}
-        />
+        <MemoryRouter>
+          <AdminUserDrawer
+            open
+            userId="u1"
+            onOpenChange={() => {}}
+            notify={notify}
+          />
+        </MemoryRouter>
       </QueryClientProvider>,
     ),
   };
@@ -92,6 +95,15 @@ describe("AdminUserDrawer", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("links to what this user downloaded", async () => {
+    mockedGet.mockResolvedValue(detail());
+    renderDrawer();
+    expect(await screen.findByTestId("admin-user-downloads-link")).toHaveAttribute(
+      "href",
+      "/admin/downloads?user=u1",
+    );
   });
 
   it("renders the user detail once it loads", async () => {

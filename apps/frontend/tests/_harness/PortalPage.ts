@@ -22,6 +22,7 @@ import { AdminDiskHarness } from "./AdminDiskHarness";
 import { AdminDatabaseHarness } from "./AdminDatabaseHarness";
 import { AdminHealthHarness } from "./AdminHealthHarness";
 import { AdminScansHarness } from "./AdminScansHarness";
+import { AdminDownloadsHarness } from "./AdminDownloadsHarness";
 import { AdminNotificationsHarness } from "./AdminNotificationsHarness";
 import { AdminTasksHarness } from "./AdminTasksHarness";
 import { AdminTeamsHarness } from "./AdminTeamsHarness";
@@ -2436,6 +2437,13 @@ export class PortalPage {
   async gotoAdminUsage(): Promise<AdminUsageHarness> {
     const harness = new AdminUsageHarness(this.page, this.baseUrl);
     await harness.goto();
+    return harness;
+  }
+
+  /** Navigate to ``/admin/downloads`` and return its harness. */
+  async gotoAdminDownloads(query = ""): Promise<AdminDownloadsHarness> {
+    const harness = new AdminDownloadsHarness(this.page, this.baseUrl);
+    await harness.goto(query);
     return harness;
   }
 

@@ -360,7 +360,7 @@ workarounds.
 | Auditor question | Answer source | Limitation |
 |------------------|----------------------|------------|
 | "Show me the SBOM as of release X" | `/sbom?release=X`, for a scan that carries a release label | Only labeled scans are kept |
-| "Who downloaded the SBOM / NOTICE in the last quarter?" | The **Recent activity** table of the project's **Reports** tab, or `GET /v1/projects/{id}/reports/history` (the `report_downloads` table) | Kept for `REPORT_DOWNLOAD_RETENTION_DAYS` (default 365 days) |
+| "Who downloaded the SBOM / NOTICE in the last quarter?" | The **Recent activity** table of the project's **Reports** tab, or `GET /v1/projects/{id}/reports/history` (the `report_downloads` table). A super admin sees every project under [Download history](../admin-guide/download-history.md) | Kept for `REPORT_DOWNLOAD_RETENTION_DAYS` (default 365 days) |
 | "Show me when GPL was first detected on project X" | Not in `audit_logs`. Read the remaining scans from the oldest with `GET /v1/projects/{id}/licenses?scan_id=<id>` | A scan the retention policy removed cannot be checked |
 | "Show me every approval verdict in 2026 Q1" | `audit_logs` on `component_approvals.update` + `decision_note` | Yes — full evidence chain |
 | "Prove no audit row was tampered with" | Append-only trigger (migration 0012) | See [audit log](../admin-guide/audit-log.md#schema) |

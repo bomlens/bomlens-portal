@@ -211,6 +211,11 @@
     },
     {
       "method": "GET",
+      "path": "/v1/admin/report-downloads",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "GET",
       "path": "/v1/admin/organizations",
       "gate": "super_admin_404"
     },

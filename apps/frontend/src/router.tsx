@@ -75,6 +75,11 @@ const AdminScansPage = lazy(() =>
     default: m.AdminScansPage,
   })),
 );
+const AdminDownloadsPage = lazy(() =>
+  import("@/features/admin/downloads/AdminDownloadsPage").then((m) => ({
+    default: m.AdminDownloadsPage,
+  })),
+);
 const AdminNotificationsPage = lazy(() =>
   import("@/features/admin/notifications/AdminNotificationsPage").then((m) => ({
     default: m.AdminNotificationsPage,
@@ -342,6 +347,7 @@ export function AppRoutes() {
             <Route path="scans" element={<AdminScansPage />} />
             <Route path="tasks" element={<AdminTasksPage />} />
             <Route path="notifications" element={<AdminNotificationsPage />} />
+            <Route path="downloads" element={<AdminDownloadsPage />} />
             <Route path="connections" element={<AdminConnectionsPage />} />
             <Route path="disk" element={<AdminDiskPage />} />
             <Route path="usage" element={<AdminUsagePage />} />
