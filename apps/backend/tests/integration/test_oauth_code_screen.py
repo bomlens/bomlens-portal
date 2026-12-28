@@ -22,12 +22,18 @@ from sqlalchemy import update
 
 from core.db import sync_session_scope
 from core.security import TOKEN_TYPE_MFA_PENDING, decode_token
+from tests._db_required import migrate_to_head
 
 pytestmark = pytest.mark.integration
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "auth" / "provider_code_screen.json"
 SPA = "http://localhost:5173"
 SCA = {"PORTAL_PUBLIC_URL": "https://a.example/sca"}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _migrate_once() -> None:
+    migrate_to_head()
 
 
 @pytest.fixture

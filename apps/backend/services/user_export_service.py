@@ -147,6 +147,7 @@ async def build_self_export(
             "updated_at": _iso(user.updated_at),
             "last_login_at": _iso(user.last_login_at),
             "password_changed_at": _iso(user.password_changed_at),
+            "sessions_revoked_at": _iso(user.sessions_revoked_at),
         },
         # Named one by one rather than dumped from ``__table__.columns``.
         # A whole-table dump is correct today, when every column is a boolean

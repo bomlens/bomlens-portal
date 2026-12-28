@@ -465,6 +465,9 @@ PATCH  /v1/admin/users/{id}/role
 PATCH  /v1/admin/users/{id}/deactivate
 PATCH  /v1/admin/users/{id}/activate
 POST   /v1/admin/users/{id}/password-reset
+POST   /v1/admin/users/{id}/clear-mfa
+GET    /v1/admin/users/{id}/sessions         sign-ins that have not expired
+POST   /v1/admin/users/{id}/sessions/revoke  sign out everywhere
 GET    /v1/admin/teams
 POST   /v1/admin/teams
 GET    /v1/admin/teams/{id}
@@ -576,13 +579,16 @@ Every close the server sends, and what it means. The source is `apps/backend/api
 | 1001 | `newer_connection` | Per-user connection cap (`WEBSOCKET_MAX_CONNECTIONS_PER_USER`, default 8) exceeded; the oldest socket is evicted. The count is kept in a Redis-backed registry shared by every backend process, so it is exact regardless of worker or pod count, the pre-W4 per-process count, and the "which worker a socket lands on decides" behavior it produced, are gone. One open scan page holds two connections, so a second tab can still evict a first tab's socket once the two tabs' four connections push the same user over the cap; it just no longer depends on luck. |
 | 1008 | `auth_timeout` | No first frame within `WEBSOCKET_AUTH_TIMEOUT_SECONDS`. |
 | 1008 | `auth_invalid` | The token did not decode, was not an access token, or its subject is not a user id. |
-| 1008 | `auth_inactive` | The account is deactivated or gone. |
+| 1008 | `auth_inactive` | The account is deactivated or gone, or the token was issued before the account's sessions were ended. |
+| 1008 | `session_ended` | The sign-in ended while the connection was open: the account was deactivated or signed out everywhere, its password changed, or its second factor was cleared by an administrator. The server checks every 30 seconds, also while messages keep arriving. An access token that merely expires does not close the connection. |
 | 1008 | `origin_rejected` | The `Origin` header is not in `CORS_ALLOWED_ORIGINS`. See the caveat below: a client never observes this code. |
 | 1011 | `internal` | An error inside the event forward loop. The ASGI server also closes with 1011 and reason `keepalive ping timeout` when a client stops answering pings, so this code has two producers. |
 | 4400 | `bad_message` | The first frame was not a valid `auth` message. |
-| 4403 | `forbidden` | The caller is not in the team that owns the scan. |
-| 4404 | `scan_not_found` | The id in the URL is not a UUID, **or** no such scan exists. Both close the same way. |
-| 4429 | `capacity_at_limit` | Global connection cap (`WEBSOCKET_MAX_CONNECTIONS_GLOBAL`, default 500) reached. The new connection is refused outright; no existing connection (this user's or anyone else's) is evicted to make room for it. Deliberately not 1008, the client treats 1008 as an expired session and signs the reader out, which would be wrong for a capacity refusal. |
+| 4403 | `forbidden` | The caller is not in the team that owns the scan. Checked on connecting and every 30 seconds after that, so it also closes the open connection of somebody who has left the team. |
+| 4404 | `scan_not_found` | The id in the URL is not a UUID, **or** no such scan exists. Both close the same way. A scan deleted while the connection is open closes it within 30 seconds. |
+| 4429 | `capacity_at_limit` | Global connection cap (`WEBSOCKET_MAX_CONNECTIONS_GLOBAL`, default 500) reached. The new connection is refused outright; no existing connection (this user's or anyone else's) is evicted to make room for it. Deliberately not 1008, the client treats 1008 as an expired session and signs the reader out unless it can renew it, which would be wrong for a capacity refusal. |
+
+After 1008, a client can renew its session once and connect again with the new token. If the renewal is refused, the person has to sign in.
 
 Two things a client cannot learn from that table alone:
 

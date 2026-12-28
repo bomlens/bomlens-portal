@@ -12,7 +12,29 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useScanWebSocket } from "@/hooks/useScanWebSocket";
+import { api } from "@/lib/api";
 import { useAuthStore } from "@/stores/authStore";
+
+/** Runs with a refresh cookie the server refuses, so a renewal signs out. */
+async function withEndedSession(run: (expired: () => void) => Promise<void>) {
+  const adapter = api.defaults.adapter;
+  const expired = vi.fn();
+  api.defaults.adapter = (config) =>
+    Promise.reject(
+      Object.assign(new Error("401"), {
+        isAxiosError: true,
+        config,
+        response: { status: 401, statusText: "", headers: {}, config, data: {} },
+      }),
+    );
+  window.addEventListener("auth:expired", expired);
+  try {
+    await run(expired);
+  } finally {
+    window.removeEventListener("auth:expired", expired);
+    api.defaults.adapter = adapter;
+  }
+}
 
 class FakeSocket {
   static instances: FakeSocket[] = [];
@@ -232,18 +254,22 @@ describe("useScanWebSocket give-up", () => {
   });
 
   it("does not call an expired session a give-up", async () => {
-    // 1008 signs the reader out. A Reconnect button there would offer to
-    // retry something that is about to navigate away.
-    const onAuthExpired = vi.fn();
-    const { result } = renderHook(() =>
-      useScanWebSocket("scan-1", { socketFactory: factory, onAuthExpired }),
-    );
-    act(() => FakeSocket.instances[0].__open());
+    // 1008 with no session to renew signs the reader out. A Reconnect button
+    // there would offer to retry something that is about to navigate away.
+    await withEndedSession(async (expired) => {
+      const { result } = renderHook(() =>
+        useScanWebSocket("scan-1", { socketFactory: factory }),
+      );
+      act(() => FakeSocket.instances[0].__open());
 
-    act(() => FakeSocket.instances[0].__closeFromServer(1008, "auth_invalid"));
+      await act(async () => {
+        FakeSocket.instances[0].__closeFromServer(1008, "auth_invalid");
+        await vi.advanceTimersByTimeAsync(0);
+      });
 
-    expect(onAuthExpired).toHaveBeenCalledOnce();
-    expect(result.current.gaveUp).toBe(false);
+      expect(expired).toHaveBeenCalledOnce();
+      expect(result.current.gaveUp).toBe(false);
+    });
   });
 
   it("does not call a close we sent ourselves a give-up", async () => {

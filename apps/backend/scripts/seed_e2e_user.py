@@ -1392,6 +1392,7 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                     token_hash=hash_refresh_token(token_str),
                     parent_jti=None,
                     expires_at=expires_at,
+                    session_started_at=datetime.now(tz=UTC),
                 )
                 session.add(token_row)
                 await session.commit()

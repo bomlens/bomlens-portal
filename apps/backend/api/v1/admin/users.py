@@ -10,6 +10,8 @@ Endpoints under ``/v1/admin/users``:
   - PATCH  /v1/admin/users/{user_id}/deactivate            — deactivate + revoke refresh
   - PATCH  /v1/admin/users/{user_id}/activate              — re-activate
   - POST   /v1/admin/users/{user_id}/password-reset        email a reset link (204)
+  - GET    /v1/admin/users/{user_id}/sessions              live sign-ins
+  - POST   /v1/admin/users/{user_id}/sessions/revoke       sign out everywhere
   - POST   /v1/admin/users                                 add one person
   - POST   /v1/admin/users/bulk                            add many, row by row
   - POST   /v1/admin/users/bulk-deactivate                 deactivate many
@@ -44,6 +46,8 @@ from schemas.admin import (
     AdminUserDetail,
     AdminUserListPage,
     AdminUserRoleUpdate,
+    AdminUserSessionList,
+    AdminUserSessionsRevoked,
     BulkDeactivateIn,
     BulkResultOut,
     BulkUserCreateIn,
@@ -66,6 +70,7 @@ from services.admin_user_service import (
 from services.csv_export import CSV_MEDIA_TYPE
 from services.mfa_service import clear_for_user as clear_mfa_for_user
 from services.notification_service import create_notification
+from services.user_session_service import list_user_sessions, revoke_user_sessions
 
 router = APIRouter(prefix="/users", tags=["admin"])
 log = structlog.get_logger("admin.users.api")
@@ -565,6 +570,58 @@ async def unlock_sign_in_endpoint(
         target_user_id=str(user_id),
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/{user_id}/sessions",
+    response_model=AdminUserSessionList,
+    summary="List a person's live sign-ins",
+)
+async def list_user_sessions_endpoint(
+    request: Request,
+    user_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_super_admin_or_404()),  # noqa: ARG001
+) -> AdminUserSessionList | Response:
+    """
+    The sign-ins that have not expired or been ended, the most recently renewed
+    first. At most 100 are returned; `total` counts all of them.
+
+    Each one is three times. The address and the browser of a sign-in are not
+    recorded, and the response carries no token, hash or token id.
+    """
+    try:
+        return await list_user_sessions(session, user_id=user_id)
+    except AdminUserError as exc:
+        return _problem_for_admin_user_error(request, exc)
+
+
+@router.post(
+    "/{user_id}/sessions/revoke",
+    response_model=AdminUserSessionsRevoked,
+    summary="Sign a person out everywhere",
+)
+async def revoke_user_sessions_endpoint(
+    request: Request,
+    user_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_super_admin_or_404()),
+) -> AdminUserSessionsRevoked | Response:
+    """
+    Ends every sign-in of the account. The access tokens it already has are
+    refused as well, at the latest `ends_within_seconds` after the answer.
+
+    It does not stop somebody who knows the password from signing in again, and
+    it leaves API keys, reset links already sent and sessions at an external
+    sign-in provider as they are.
+
+    Calling it again is safe. It works on a deactivated account and on the
+    caller's own, which signs the caller out.
+    """
+    try:
+        return await revoke_user_sessions(session, actor=actor, user_id=user_id)
+    except AdminUserError as exc:
+        return _problem_for_admin_user_error(request, exc)
 
 
 __all__ = ["router"]

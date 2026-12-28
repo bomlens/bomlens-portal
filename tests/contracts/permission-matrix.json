@@ -375,6 +375,16 @@
       "gate": "super_admin_404"
     },
     {
+      "method": "GET",
+      "path": "/v1/admin/users/{user_id}/sessions",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/users/{user_id}/sessions/revoke",
+      "gate": "super_admin_404"
+    },
+    {
       "method": "PATCH",
       "path": "/v1/admin/users/{user_id}/role",
       "gate": "super_admin_404"

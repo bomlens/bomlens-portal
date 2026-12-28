@@ -7,6 +7,7 @@
  *   - Header: email, role badge, active/inactive badge.
  *   - Meta: created_at, last_login_at, scan_count.
  *   - Memberships: per-team role list.
+ *   - Sign-in sessions: `UserSessionsSection`.
  *   - Actions: change role (inline form), deactivate/activate, reset password,
  *     unlock sign-in, clear the second factor.
  *
@@ -46,6 +47,7 @@ import {
   adminErrorExtension,
   adminErrorMessageKey,
 } from "@/features/admin/lib/adminErrorMessage";
+import { UserSessionsSection } from "@/features/admin/users/UserSessionsSection";
 import RelativeTime from "@/components/RelativeTime";
 import { cn } from "@/lib/utils";
 
@@ -348,6 +350,13 @@ export function AdminUserDrawer({
                 </ul>
               )}
             </section>
+
+            <UserSessionsSection
+              key={detail.data.id}
+              userId={detail.data.id}
+              notify={notify}
+              onResetPassword={() => setConfirm("reset_password")}
+            />
 
             <section
               className="flex flex-wrap items-center gap-2 border-t pt-4"

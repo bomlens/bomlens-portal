@@ -1873,6 +1873,117 @@
         "title": "AdminUserRoleUpdate",
         "type": "object"
       },
+      "AdminUserSession": {
+        "description": "One sign-in that can still be renewed.\n\nTimes only. The token, its hash and its id stay on the server, and nothing\nhere can be used to act on a single session.",
+        "properties": {
+          "expires_at": {
+            "description": "When it ends unless it is renewed first.",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "last_renewed_at": {
+            "description": "When the session was last renewed, or opened if it never was.",
+            "format": "date-time",
+            "title": "Last Renewed At",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the person signed in. Null for a sign-in from before the portal recorded it.",
+            "title": "Started At"
+          }
+        },
+        "required": [
+          "last_renewed_at",
+          "expires_at"
+        ],
+        "title": "AdminUserSession",
+        "type": "object"
+      },
+      "AdminUserSessionList": {
+        "description": "The sign-ins of one account that have not expired or been ended.",
+        "properties": {
+          "ends_within_seconds": {
+            "description": "How long access that is already open can go on after a sign-out everywhere, at most.",
+            "title": "Ends Within Seconds",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminUserSession"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "sessions_revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When an administrator last signed this account out everywhere.",
+            "title": "Sessions Revoked At"
+          },
+          "total": {
+            "description": "How many there are, also when `items` is cut off.",
+            "title": "Total",
+            "type": "integer"
+          },
+          "truncated": {
+            "description": "Whether `items` holds only the most recently renewed ones.",
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "truncated",
+          "ends_within_seconds"
+        ],
+        "title": "AdminUserSessionList",
+        "type": "object"
+      },
+      "AdminUserSessionsRevoked": {
+        "description": "What signing an account out everywhere did.",
+        "properties": {
+          "ends_within_seconds": {
+            "description": "How long access that was already open can go on, at most: the longer of `PERMISSION_CACHE_TTL_SECONDS` and the interval at which an open scan stream checks its sign-in (30 seconds).",
+            "title": "Ends Within Seconds",
+            "type": "integer"
+          },
+          "revoked": {
+            "description": "How many sign-ins were ended. Zero is a success too.",
+            "title": "Revoked",
+            "type": "integer"
+          },
+          "sessions_revoked_at": {
+            "format": "date-time",
+            "title": "Sessions Revoked At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revoked",
+          "sessions_revoked_at",
+          "ends_within_seconds"
+        ],
+        "title": "AdminUserSessionsRevoked",
+        "type": "object"
+      },
       "AffectedComponent": {
         "description": "A component_version affected by the same CVE in the same scan.",
         "properties": {
@@ -34472,6 +34583,166 @@
           }
         ],
         "summary": "Change a user's role (admin)",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/users/{user_id}/sessions": {
+      "get": {
+        "description": "The sign-ins that have not expired or been ended, the most recently renewed\nfirst. At most 100 are returned; `total` counts all of them.\n\nEach one is three times. The address and the browser of a sign-in are not\nrecorded, and the response carries no token, hash or token id.",
+        "operationId": "list_user_sessions_endpoint_v1_admin_users__user_id__sessions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserSessionList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List a person's live sign-ins",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/users/{user_id}/sessions/revoke": {
+      "post": {
+        "description": "Ends every sign-in of the account. The access tokens it already has are\nrefused as well, at the latest `ends_within_seconds` after the answer.\n\nIt does not stop somebody who knows the password from signing in again, and\nit leaves API keys, reset links already sent and sessions at an external\nsign-in provider as they are.\n\nCalling it again is safe. It works on a deactivated account and on the\ncaller's own, which signs the caller out.",
+        "operationId": "revoke_user_sessions_endpoint_v1_admin_users__user_id__sessions_revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserSessionsRevoked"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Sign a person out everywhere",
         "tags": [
           "admin",
           "admin"

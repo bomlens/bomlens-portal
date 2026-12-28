@@ -457,6 +457,9 @@ PATCH  /v1/admin/users/{id}/role
 PATCH  /v1/admin/users/{id}/deactivate
 PATCH  /v1/admin/users/{id}/activate
 POST   /v1/admin/users/{id}/password-reset
+POST   /v1/admin/users/{id}/clear-mfa
+GET    /v1/admin/users/{id}/sessions         만료되지 않은 로그인
+POST   /v1/admin/users/{id}/sessions/revoke  모든 세션 로그아웃
 GET    /v1/admin/teams
 POST   /v1/admin/teams
 GET    /v1/admin/teams/{id}
@@ -568,13 +571,16 @@ WSS  /ws/scans/{scan_id}
 | 1001 | `newer_connection` | 사용자별 연결 수 상한(`WEBSOCKET_MAX_CONNECTIONS_PER_USER`, 기본 8)을 넘어 가장 오래된 소켓이 밀려났습니다. 이 수는 모든 백엔드 프로세스가 공유하는 Redis 기반 레지스트리로 세므로, 워커나 파드 수와 무관하게 정확합니다. W4 이전에는 프로세스마다 따로 셌고 그래서 소켓이 어느 워커에 붙느냐에 따라 결과가 갈렸는데, 그 성질은 사라졌습니다. 스캔 화면 하나가 연결 두 개를 쓰므로, 탭 둘이 만드는 연결 네 개가 상한을 넘기면 여전히 먼저 연 탭이 밀려날 수 있습니다. 다만 이제는 그 여부가 운이 아니라 상한 값 하나로 결정됩니다. |
 | 1008 | `auth_timeout` | `WEBSOCKET_AUTH_TIMEOUT_SECONDS` 안에 첫 프레임이 오지 않았습니다. |
 | 1008 | `auth_invalid` | 토큰을 해독하지 못했거나, access 토큰이 아니거나, subject가 사용자 아이디가 아닙니다. |
-| 1008 | `auth_inactive` | 계정이 비활성이거나 없습니다. |
+| 1008 | `auth_inactive` | 계정이 비활성이거나 없습니다. 또는 계정의 세션을 종료하기 전에 발급한 토큰입니다. |
+| 1008 | `session_ended` | 연결이 열려 있는 동안 로그인이 종료되었습니다. 계정을 비활성화했거나, 모든 세션을 로그아웃했거나, 비밀번호가 바뀌었거나, 관리자가 2단계 인증을 해제한 경우입니다. 서버는 메시지가 계속 오가는 중에도 30초마다 확인합니다. access 토큰이 만료되기만 한 경우에는 연결을 닫지 않습니다. |
 | 1008 | `origin_rejected` | `Origin` 헤더가 `CORS_ALLOWED_ORIGINS`에 없습니다. 아래 단서를 보세요. 클라이언트는 이 코드를 보지 못합니다. |
 | 1011 | `internal` | 이벤트 전달 루프에서 오류가 났습니다. 클라이언트가 ping에 응답하지 않으면 ASGI 서버도 사유 `keepalive ping timeout`으로 같은 코드를 보내므로, 이 코드는 발신자가 둘입니다. |
 | 4400 | `bad_message` | 첫 프레임이 올바른 `auth` 메시지가 아닙니다. |
-| 4403 | `forbidden` | 호출자가 그 스캔을 가진 팀에 속해 있지 않습니다. |
-| 4404 | `scan_not_found` | URL의 아이디가 UUID가 아니거나, 그런 스캔이 없습니다. 둘 다 같은 코드로 닫힙니다. |
-| 4429 | `capacity_at_limit` | 전역 연결 상한(`WEBSOCKET_MAX_CONNECTIONS_GLOBAL`, 기본 500)에 닿았습니다. 새 연결을 그대로 거부할 뿐, 이 사용자든 다른 사용자든 기존 연결을 밀어내 자리를 만들지 않습니다. 일부러 1008을 쓰지 않았습니다. 클라이언트가 1008을 세션 만료로 보고 로그아웃시키는데, 용량 거부에는 맞지 않기 때문입니다. |
+| 4403 | `forbidden` | 호출자가 그 스캔을 가진 팀에 속해 있지 않습니다. 연결할 때와 그 뒤 30초마다 확인하므로, 팀에서 빠진 사람의 열린 연결도 닫습니다. |
+| 4404 | `scan_not_found` | URL의 아이디가 UUID가 아니거나, 그런 스캔이 없습니다. 둘 다 같은 코드로 닫힙니다. 연결이 열려 있는 동안 스캔을 삭제하면 30초 안에 닫습니다. |
+| 4429 | `capacity_at_limit` | 전역 연결 상한(`WEBSOCKET_MAX_CONNECTIONS_GLOBAL`, 기본 500)에 닿았습니다. 새 연결을 그대로 거부할 뿐, 이 사용자든 다른 사용자든 기존 연결을 밀어내 자리를 만들지 않습니다. 일부러 1008을 쓰지 않았습니다. 클라이언트는 1008을 세션 만료로 보고 갱신하지 못하면 로그아웃시키는데, 용량 거부에는 맞지 않기 때문입니다. |
+
+1008을 받은 클라이언트는 세션을 한 번 갱신한 뒤 새 토큰으로 다시 연결할 수 있습니다. 갱신이 거부되면 다시 로그인해야 합니다.
 
 이 표만으로는 알 수 없는 것이 둘 있습니다.
 

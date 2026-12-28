@@ -245,6 +245,60 @@ class AdminUserDetail(BaseModel):
     memberships: list[TeamMembershipPublic] = Field(default_factory=list)
 
 
+class AdminUserSession(BaseModel):
+    """One sign-in that can still be renewed.
+
+    Times only. The token, its hash and its id stay on the server, and nothing
+    here can be used to act on a single session.
+    """
+
+    started_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When the person signed in. Null for a sign-in from before the "
+            "portal recorded it."
+        ),
+    )
+    last_renewed_at: datetime = Field(
+        description="When the session was last renewed, or opened if it never was."
+    )
+    expires_at: datetime = Field(description="When it ends unless it is renewed first.")
+
+
+class AdminUserSessionList(BaseModel):
+    """The sign-ins of one account that have not expired or been ended."""
+
+    items: list[AdminUserSession]
+    total: int = Field(description="How many there are, also when `items` is cut off.")
+    truncated: bool = Field(
+        description="Whether `items` holds only the most recently renewed ones."
+    )
+    sessions_revoked_at: datetime | None = Field(
+        default=None,
+        description="When an administrator last signed this account out everywhere.",
+    )
+    ends_within_seconds: int = Field(
+        description=(
+            "How long access that is already open can go on after a sign-out "
+            "everywhere, at most."
+        )
+    )
+
+
+class AdminUserSessionsRevoked(BaseModel):
+    """What signing an account out everywhere did."""
+
+    revoked: int = Field(description="How many sign-ins were ended. Zero is a success too.")
+    sessions_revoked_at: datetime
+    ends_within_seconds: int = Field(
+        description=(
+            "How long access that was already open can go on, at most: the longer "
+            "of `PERMISSION_CACHE_TTL_SECONDS` and the interval at which an open "
+            "scan stream checks its sign-in (30 seconds)."
+        )
+    )
+
+
 class AdminUserListPage(BaseModel):
     """Paginated list envelope."""
 

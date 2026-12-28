@@ -15,8 +15,10 @@ graph is created end-to-end.
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable
+from importlib import import_module
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -1005,6 +1007,7 @@ async def test_the_callback_stops_for_a_second_factor_and_leaves_no_session(
     db_factory: async_sessionmaker[Any],
     seed_organization: None,
     patch_async_client: Callable[[Callable[[httpx.Request], httpx.Response]], None],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A provider proves the provider account, not the second factor.
 
@@ -1059,9 +1062,20 @@ async def test_the_callback_stops_for_a_second_factor_and_leaves_no_session(
             avatar_url="https://cdn.test/another.png",
         )
     )
+    state = await _mint_state(client, "github", "/dashboard")
+    # The exchange takes a while: the token below counts from before it.
+    oauth_routes: Any = import_module("api.v1.oauth")
+    complete = oauth_routes.complete_oauth
+
+    async def slow_exchange(*args: Any, **kwargs: Any) -> Any:
+        result = await complete(*args, **kwargs)
+        await asyncio.sleep(2.1)
+        return result
+
+    monkeypatch.setattr(oauth_routes, "complete_oauth", slow_exchange)
+    asked_at = time.time()
     second = await client.get(
-        "/auth/oauth/github/callback",
-        params={"code": "abc", "state": await _mint_state(client, "github", "/dashboard")},
+        "/auth/oauth/github/callback", params={"code": "abc", "state": state}
     )
 
     assert second.status_code == 302
@@ -1078,6 +1092,7 @@ async def test_the_callback_stops_for_a_second_factor_and_leaves_no_session(
     # What rode along proves the provider account and nothing else.
     claims = decode_token(token, expected_type=TOKEN_TYPE_MFA_PENDING)
     assert claims["sub"] == str(user.id)
+    assert int(asked_at) <= claims["iat"] <= asked_at + 1
     with pytest.raises(TokenError):
         decode_token(token, expected_type="access")
 

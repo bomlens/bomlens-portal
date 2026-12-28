@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -59,7 +60,8 @@ def test_sign_in_declares_the_second_factor_answer() -> None:
     ref = declared["content"]["application/json"]["schema"]["$ref"]
     model = app.openapi()["components"]["schemas"][ref.rsplit("/", 1)[-1]]
 
-    sent = _mfa_required_response(SimpleNamespace(id=uuid.uuid4()))  # type: ignore[arg-type]
+    person: Any = SimpleNamespace(id=uuid.uuid4())
+    sent = _mfa_required_response(person, proven_since=datetime.now(UTC))
     assert sent.status_code == 202
     body = json.loads(bytes(sent.body))
     assert set(body) == set(model["properties"]) == set(model["required"])

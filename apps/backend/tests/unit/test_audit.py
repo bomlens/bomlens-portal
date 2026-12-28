@@ -42,6 +42,18 @@ def test_audit_context_defaults_when_unbound():
     assert snapshot.get("request_id") is None
 
 
+def test_both_token_ids_of_a_renewed_session_are_masked():
+    """``refresh_tokens`` rows are audited, and a renewal carries two ids."""
+    from core.audit import mask_sensitive_columns
+    from models import RefreshToken
+
+    ids = {column.name for column in RefreshToken.__table__.columns if "jti" in column.name}
+    assert ids == {"jti", "parent_jti"}
+    assert mask_sensitive_columns(dict.fromkeys(ids, "example-token-id")) == dict.fromkeys(
+        ids, "***"
+    )
+
+
 def test_mask_sensitive_columns_removes_password_hash():
     from core.audit import mask_sensitive_columns
 

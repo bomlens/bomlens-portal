@@ -21,6 +21,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -126,6 +127,9 @@ async def user(factory: Factory) -> AsyncIterator[User]:
     async with factory() as session:
         made = await make_user(session, email=f"actor-{uuid.uuid4().hex[:12]}@example.com")
         set_password(made, PASSWORD)
+        # Backdated: a sign-in started in the same second as a password change
+        # is refused, and these tests sign in at once.
+        made.password_changed_at = datetime.now(UTC) - timedelta(seconds=5)
         await session.commit()
     yield made
 

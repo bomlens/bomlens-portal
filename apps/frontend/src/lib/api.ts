@@ -111,6 +111,47 @@ export function accessTokenSubject(token: string): string | null {
   }
 }
 
+/** Ends a renewal nobody answers, so that it does not keep the lock below. */
+const RENEWAL_TIMEOUT_MS = 30_000;
+/**
+ * How long a renewal waits for the ones in other tabs before it goes ahead.
+ * Longer than one that is never answered, so the tabs waiting behind that one
+ * still go one after the other.
+ */
+const RENEWAL_WAIT_MS = 2 * RENEWAL_TIMEOUT_MS;
+
+/**
+ * Run `renew` while no other tab of this browser renews.
+ *
+ * The tabs share one refresh cookie, which each renewal replaces, so a second
+ * one has to start after the first one's cookie has arrived. Browsers offer
+ * the lock over HTTPS and on localhost only; elsewhere `renew` just runs.
+ */
+async function oneTabAtATime<T>(renew: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (!locks) return renew();
+
+  const waiting = new AbortController();
+  const timer = setTimeout(() => waiting.abort(), RENEWAL_WAIT_MS);
+  let started = false;
+  try {
+    return await locks.request(
+      "bomlens-portal.session-renewal",
+      { signal: waiting.signal },
+      () => {
+        started = true;
+        clearTimeout(timer);
+        return renew();
+      },
+    );
+  } catch (error) {
+    if (started) throw error;
+    return renew();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * POST /auth/refresh once, even if N concurrent requests get a 401 in the
  * same tick. Returns the new access token on success.
@@ -119,22 +160,39 @@ export function accessTokenSubject(token: string): string | null {
  * second use of the same refresh token as compromise → the user is logged
  * out. Without singleflight, two parallel 401s would fire two refreshes; the
  * second would arrive with the just-rotated cookie and trip RefreshReuseDetected.
+ *
+ * A failure signs this tab out before it rejects: the store is reset and
+ * `auth:expired` dispatched, so a caller has nothing left to do. The exception
+ * is a tab whose user changed meanwhile: the renewal was for the one before, so
+ * it is dropped and the tab stays as it is.
  */
-function refreshOnce(): Promise<string> {
+export function refreshOnce(): Promise<string> {
   if (inflightRefresh) {
     return inflightRefresh;
   }
+  const userId = () => useAuthStore.getState().user?.id ?? null;
+  const renewedFor = userId();
+  const assertSameUser = () => {
+    if (userId() !== renewedFor) {
+      throw new Error("the signed-in user changed during the renewal");
+    }
+  };
   inflightRefresh = (async () => {
     try {
-      const response = await api.post<{ access_token: string }>(
-        "/auth/refresh",
-        null,
-        // _skipAuthRefresh prevents the response interceptor from looping
-        // on a /auth/refresh that itself returns 401.
-        { _skipAuthRefresh: true } as AxiosRequestConfig & {
-          _skipAuthRefresh?: boolean;
-        },
-      );
+      const response = await oneTabAtATime(() => {
+        assertSameUser();
+        return api.post<{ access_token: string }>(
+          "/auth/refresh",
+          null,
+          // _skipAuthRefresh prevents the response interceptor from looping
+          // on a /auth/refresh that itself returns 401.
+          {
+            _skipAuthRefresh: true,
+            timeout: RENEWAL_TIMEOUT_MS,
+          } as AxiosRequestConfig & { _skipAuthRefresh?: boolean },
+        );
+      });
+      assertSameUser();
       const next = response.data?.access_token;
       if (typeof next !== "string" || next.length === 0) {
         throw new Error("refresh response missing access_token");
@@ -150,6 +208,7 @@ function refreshOnce(): Promise<string> {
       useAuthStore.getState().setAccessToken(next);
       return next;
     } catch (refreshErr) {
+      if (userId() !== renewedFor) throw refreshErr;
       // L-2 (PR #6 follow-up): emit reset + auth:expired EXACTLY ONCE per
       // singleflight refresh, not once per concurrent awaiter. Two simultaneous
       // 401s share the same `inflightRefresh` promise, so each awaiter would
@@ -199,6 +258,14 @@ api.interceptors.response.use(
       try {
         const nextToken = await refreshOnce();
         config.headers = config.headers ?? {};
+        const sentAs = (config.headers as Record<string, unknown>).Authorization;
+        const sender =
+          typeof sentAs === "string" ? accessTokenSubject(sentAs) : null;
+        if (sender !== null && sender !== accessTokenSubject(nextToken)) {
+          // The browser's session is another person's by now. This request
+          // was not theirs to make.
+          throw new Error("the session belongs to another user");
+        }
         (config.headers as Record<string, string>).Authorization =
           `Bearer ${nextToken}`;
         return api.request(config);

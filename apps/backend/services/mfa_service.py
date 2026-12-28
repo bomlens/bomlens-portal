@@ -262,6 +262,10 @@ async def clear_for_user(session: AsyncSession, *, user: User) -> None:
     account re-enable with the same one, and the reason somebody asks for this
     is usually that the device or the secret is gone.
     """
+    # The user row first (LOCK ORDER in ``services.auth_service``), and the time
+    # only once it is held: a renewal that had the row before us minted its
+    # access token while we waited, and the moment has to be later than that.
+    await session.refresh(user, with_for_update={"key_share": True})
     now = datetime.now(UTC)
     user.mfa_enabled = False
     user.mfa_secret_encrypted = None

@@ -134,6 +134,7 @@ Besides the verbs `create`, `update` and `delete`, these actions are written:
 | `service.moved_in` | A project is moved into a service | `services` |
 | `source_archive.uploaded` | A source `.zip` is uploaded | `projects` |
 | `user.mfa_cleared` | A second factor is cleared by an administrator | `users` |
+| `user.sessions_revoked` | An administrator signs a user out everywhere; `diff` holds the number of sessions | `users` |
 | `user.sign_in_unlocked` | A locked sign-in is unlocked | `users` |
 
 Examples of query strings:

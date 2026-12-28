@@ -26,6 +26,8 @@
  *      "two-super-admins → demote one → demote the other → 422" path is
  *      covered by the backend integration tests in
  *      ``apps/backend/tests/integration/test_admin_users_*.py``.
+ *   5. super_admin ends every session of another signed-in user, whose browser
+ *      then lands on the sign-in page, and afterwards their own.
  *
  * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
@@ -200,5 +202,48 @@ test.describe("@critical admin users & teams", () => {
     // ``cannot_modify_self = true``. The harness verifies the toast.
     await users.changeRoleTo("developer", { teamId: seed.team_id });
     await users.expectErrorAlert("cannot_modify_self");
+  });
+
+  test("5) super_admin signs a user out everywhere, then themselves", async ({
+    page,
+    browser,
+  }) => {
+    const seed = seedE2eUser({
+      projectNames: ["admin-e2e-sessions"],
+      superAdmin: true,
+      extraMembers: 1,
+    });
+    const member = seed.extra_members![0];
+
+    const memberContext = await browser.newContext();
+    try {
+      const memberPage = await memberContext.newPage();
+      const memberAuth = new AuthHarness(memberPage);
+      await memberAuth.gotoLogin();
+      await memberAuth.login(member.email, seed.password);
+
+      const auth = new AuthHarness(page);
+      await auth.gotoLogin();
+      await auth.login(seed.email, seed.password);
+      const users = await new PortalPage(page).gotoAdminUsers();
+      await users.openUserDrawer(member.email);
+      await users.expectSessionCount(1);
+      await users.signOutAllSessions();
+      await users.expectSuccessToast("sessions_revoked");
+      await users.expectSessionCount(0);
+
+      await memberPage.goto("/projects");
+      await expect(memberPage).toHaveURL(/\/login$/);
+
+      await users.closeUserDrawer();
+      await users.openUserDrawer(seed.email);
+      await users.expectSessionCount(1);
+      await users.signOutAllSessions();
+      await expect(page).toHaveURL(/\/login$/);
+      await page.goto("/admin/users");
+      await expect(page).toHaveURL(/\/login$/);
+    } finally {
+      await memberContext.close();
+    }
   });
 });

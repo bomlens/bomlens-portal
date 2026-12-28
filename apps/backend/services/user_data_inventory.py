@@ -110,12 +110,14 @@ INVENTORY: dict[str, dict[str, Entry]] = {
         "mfa_secret_encrypted": _CLEARED_REPEATABLE,
         "mfa_last_counter": _CLEARED_REPEATABLE,
         "mfa_changed_at": _kept("A time, and it keeps older access tokens refused."),
+        "sessions_revoked_at": _kept("A time, and it keeps older access tokens refused."),
         "last_login_at": _kept("A time without an address. The audit log keeps the same sign-in."),
         "managed_by_user_id": _kept(
             "Says who answers for a service account. That account is not the person's: it "
             "keeps its own full_name and address, also when somebody named it after them."
         ),
     },
+    # ``session_started_at`` included: the time goes with the row.
     "refresh_tokens": {ROW: _DELETED},
     "password_reset_tokens": {ROW: _DELETED},
     "oauth_identities": {ROW: _DELETED},

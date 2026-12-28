@@ -66,6 +66,8 @@ _SENSITIVE_COLUMNS = frozenset(
         "refresh_token",
         "refresh_token_hash",
         "jti",
+        # On a renewed session, the ``jti`` of the token it replaced.
+        "parent_jti",
         # Phase 5 PR #16 — API Key + Webhook secret columns. ``key_hash`` is
         # the bcrypt hash of an API key plaintext (never the plaintext, but
         # masking in audit diff is defence-in-depth: a future code path that

@@ -19,11 +19,13 @@ function that is also run on a broken input, so each can be seen failing.
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import pytest
 
+from core.middleware import _is_demo_admin_read_allowed
 from scripts.demo_capture import plan
 from scripts.demo_capture.plan import CAPTURES, EXCLUDED, SOURCES, Capture, is_forbidden
 
@@ -576,3 +578,18 @@ def test_the_fetch_count_sees_a_call(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert direct_fetch_calls(tmp_path) == {"a.ts": 1}
+
+
+def test_admin_captures_agree_with_the_demo_read_allow_list() -> None:
+    """The capture asks a read-only demo, whose middleware refuses an admin
+    read it does not list. A screen planned as answered and not listed there
+    fails the capture, minutes later and in another job."""
+    checked = 0
+    for capture in CAPTURES:
+        if not capture.path.startswith("/v1/admin/") or "explore" not in capture.expect:
+            continue
+        path = re.sub(r"\{[^}]+\}", str(uuid.UUID(int=1)), capture.path)
+        allowed = _is_demo_admin_read_allowed("GET", path)
+        assert allowed == (capture.expect["explore"] == 200), capture.path
+        checked += 1
+    assert checked > 10

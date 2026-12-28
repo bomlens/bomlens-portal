@@ -50,10 +50,13 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import delete, func, update
 from starlette.websockets import WebSocketDisconnect
 
 from core.security import (
@@ -912,3 +915,138 @@ def test_ws_first_message_with_wrong_type_closes_4400(client: TestClient) -> Non
         disconnect = _expect_disconnect(ws)
     assert disconnect.code == 4400
     assert disconnect.reason == "bad_message"
+
+
+# ---------------------------------------------------------------------------
+# 11. A sign-in that ends
+# ---------------------------------------------------------------------------
+
+
+def _write(statement: Any) -> None:
+    """Commit one statement on a connection of its own."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from core.config import database_url
+
+    async def _run() -> None:
+        engine = create_async_engine(database_url())
+        async with engine.begin() as connection:
+            await connection.execute(statement)
+        await engine.dispose()
+
+    asyncio.run(_run())
+
+
+def _sign_out(user_id: uuid.UUID, _scan_id: uuid.UUID) -> None:
+    from models import User
+
+    _write(update(User).where(User.id == user_id).values(sessions_revoked_at=func.now()))
+
+
+def _deactivate(user_id: uuid.UUID, _scan_id: uuid.UUID) -> None:
+    from models import User
+
+    _write(update(User).where(User.id == user_id).values(is_active=False))
+
+
+def _leave_team(user_id: uuid.UUID, _scan_id: uuid.UUID) -> None:
+    from models import Membership
+
+    _write(delete(Membership).where(Membership.user_id == user_id))
+
+
+def _delete_scan(_user_id: uuid.UUID, scan_id: uuid.UUID) -> None:
+    from models import Scan
+
+    _write(delete(Scan).where(Scan.id == scan_id))
+
+
+def test_ws_refuses_a_token_from_before_a_sign_out(client: TestClient) -> None:
+    user_id, _team_id, scan_id = _seed_user_with_team_scan()
+    token = _bearer_token(user_id)
+    _sign_out(user_id, scan_id)
+
+    with client.websocket_connect(f"/ws/scans/{scan_id}") as ws:
+        _send_auth(ws, token)
+        # Not even the first frame.
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_text()
+
+    assert (closed.value.code, closed.value.reason) == (1008, "auth_inactive")
+
+
+@pytest.mark.parametrize("busy", [True, False], ids=["busy", "quiet"])
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        pytest.param(_sign_out, (1008, "session_ended"), id="signed-out"),
+        pytest.param(_deactivate, (1008, "session_ended"), id="deactivated"),
+        # As a new connection would be refused, and not as an ended sign-in.
+        pytest.param(_leave_team, (4403, "forbidden"), id="left-team"),
+        pytest.param(_delete_scan, (4404, "scan_not_found"), id="scan-deleted"),
+    ],
+)
+def test_ws_open_connection_ends_with_the_access(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    busy: bool,
+    change: Callable[[uuid.UUID, uuid.UUID], None],
+    expected: tuple[int, str],
+) -> None:
+    """Also while frames never stop: a check made only between frames would
+    never run for a scan that logs without a pause."""
+    from api.v1 import ws as ws_module
+    from tasks._progress import publish_progress, reset_publisher_for_tests
+
+    # The test client cancels an endpoint that is still cleaning up after its
+    # close, which surfaces as a CancelledError here. So wait for the last step.
+    cleaned_up = threading.Event()
+    subscribe = ws_module._redis_pubsub
+
+    @asynccontextmanager
+    async def _subscribe(channels: tuple[str, ...]) -> AsyncIterator[Any]:
+        async with subscribe(channels) as subscription:
+            yield subscription
+        cleaned_up.set()
+
+    monkeypatch.setattr(ws_module, "_redis_pubsub", _subscribe)
+    monkeypatch.setattr(ws_module, "WEBSOCKET_SESSION_RECHECK_SECONDS", 0.5)
+    reset_publisher_for_tests()
+    user_id, _team_id, scan_id = _seed_user_with_team_scan()
+    token = _bearer_token(user_id)
+    stop = threading.Event()
+
+    def _publish() -> None:
+        while not stop.wait(0.01):
+            publish_progress(scan_id, step="cdxgen", percent=42)
+
+    publisher = threading.Thread(target=_publish)
+    late = threading.Timer(
+        3, publish_progress, args=(scan_id,), kwargs={"step": "still-open", "percent": 99}
+    )
+    with client.websocket_connect(f"/ws/scans/{scan_id}") as ws:
+        _send_auth(ws, token)
+        assert json.loads(ws.receive_text())["step"] == "fetch"
+        if busy:
+            publisher.start()
+        try:
+            # Past the first check with the sign-in intact.
+            deadline = time.monotonic() + 1.2
+            while busy and time.monotonic() < deadline:
+                assert json.loads(ws.receive_text())["percent"] == 42
+            change(user_id, scan_id)
+            # Seen only on a connection that is still open well after a check.
+            late.start()
+            with pytest.raises(WebSocketDisconnect) as closed:
+                while True:
+                    assert json.loads(ws.receive_text())["step"] != "still-open"
+            assert cleaned_up.wait(10)
+        finally:
+            stop.set()
+            late.cancel()
+            if busy:
+                publisher.join(timeout=2.0)
+
+    assert (closed.value.code, closed.value.reason) == expected

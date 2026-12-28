@@ -40,6 +40,12 @@ Lifecycle:
        Polls with a timeout rather than blocking forever so a quiet
        connection (scan finished, no more progress frames) still re-touches
        its presence entry on `WEBSOCKET_PRESENCE_HEARTBEAT_SECONDS`.
+       Every `WEBSOCKET_SESSION_RECHECK_SECONDS` steps 3 and 4 run again on
+       the stored user: a connection whose sign-in has ended is closed 1008,
+       and one whose reader lost access to the scan is closed 4403 or 4404 as
+       in step 4. The token's own expiry is not part of that check: a scan can
+       outlast an access token, and a reader who is still signed in keeps
+       watching.
     8. Disconnect: natural close, self-eviction, or `WebSocketDisconnect`.
        The registry entry and the Redis client/pubsub are always cleaned up
        in `finally`.
@@ -47,9 +53,11 @@ Lifecycle:
 Close codes (single source of truth):
     1000   Normal closure
     1001   Going away (oldest evicted by per-user connection cap)
-    1008   Policy violation (auth timeout, bad token, origin rejected). The
-           frontend treats this code specifically as an expired session and
-           signs the reader out, so nothing else may use it.
+    1008   Policy violation (auth timeout, bad token, origin rejected, or a
+           sign-in that ended while the connection was open). The
+           frontend treats this code specifically as an expired session: it
+           tries once to renew the session, and signs the reader out when that
+           fails. So nothing else may use it.
     1011   Internal error (Redis connect failure, etc.)
     4400   Bad message format (first frame not parseable JSON)
     4403   IDOR / RBAC denial
@@ -87,8 +95,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
@@ -103,6 +112,7 @@ from sqlalchemy.orm import selectinload
 from core.config import (
     WEBSOCKET_PRESENCE_HEARTBEAT_SECONDS,
     WEBSOCKET_PRESENCE_TTL_SECONDS,
+    WEBSOCKET_SESSION_RECHECK_SECONDS,
     app_env,
     cors_allowed_origins,
     redis_url,
@@ -158,6 +168,7 @@ WS_CLOSE_CAPACITY: int = 4429
 REASON_AUTH_TIMEOUT = "auth_timeout"
 REASON_AUTH_INVALID = "auth_invalid"
 REASON_AUTH_INACTIVE = "auth_inactive"
+REASON_SESSION_ENDED = "session_ended"
 REASON_BAD_MESSAGE = "bad_message"
 REASON_ORIGIN_REJECTED = "origin_rejected"
 REASON_FORBIDDEN = "forbidden"
@@ -314,7 +325,8 @@ async def _resolve_user(
 
     Because it is a copy, it does not inherit the checks added to the
     original. ``issued_at`` is the token's ``iat``, refused when it predates
-    the user's last password change: without it a stolen token kept streaming
+    the user's last password change (or the other two moments that end every
+    session): without it a stolen token kept streaming
     scan progress and log lines after the victim reset their password, while
     the same token was correctly refused on every HTTP route.
     """
@@ -330,6 +342,7 @@ async def _resolve_user(
         issued_at,
         password_changed_at=user.password_changed_at,
         mfa_changed_at=user.mfa_changed_at,
+        sessions_revoked_at=user.sessions_revoked_at,
     ):
         return None
 
@@ -356,6 +369,7 @@ async def _resolve_user(
         is_superuser=bool(user.is_superuser),
         password_changed_at=user.password_changed_at,
         mfa_changed_at=user.mfa_changed_at,
+        sessions_revoked_at=user.sessions_revoked_at,
     )
 
 
@@ -414,8 +428,9 @@ async def _forward_loop(
     progress_channel: str,
     evict_channel_name: str,
     connection_id: str,
+    refusal: Callable[[], Awaitable[tuple[int, str] | None]],
 ) -> tuple[int, str]:
-    """Forward progress/log frames until disconnect, self-eviction, or error.
+    """Forward frames until disconnect, self-eviction, lost access, or error.
 
     W4: polls `pubsub.get_message(timeout=...)` rather than iterating
     `pubsub.listen()` (the pre-W4 shape). A scan detail tab can sit open and
@@ -430,14 +445,35 @@ async def _forward_loop(
     oldest: we close ourselves (nobody else ever calls `.close()` on a
     socket it did not open) and return.
 
+    `refusal` answers with the close code and reason when the reader may no
+    longer watch this scan. It is asked every `WEBSOCKET_SESSION_RECHECK_SECONDS`, on a
+    deadline rather than after a quiet interval: a scan that logs without a
+    pause never has a quiet interval. If it raises, the connection ends with
+    1011 and the client's reconnect goes through the full check.
+
     `WebSocketDisconnect` from `websocket.send_text` is deliberately NOT
     caught here: it propagates to the caller, same as the pre-W4 shape,
     which maps it to close_reason="client_disconnect" without an explicit
     close (the peer is already gone).
     """
+    recheck_at = time.monotonic() + WEBSOCKET_SESSION_RECHECK_SECONDS
     while True:
+        until_recheck = recheck_at - time.monotonic()
+        if until_recheck <= 0:
+            refused = await refusal()
+            if refused is not None:
+                code, reason = refused
+                try:
+                    await websocket.close(code=code, reason=reason)
+                except Exception:  # noqa: BLE001 (already-closed is fine)
+                    log.debug("ws_recheck_close_failed", exc_info=True)
+                return refused
+            recheck_at = time.monotonic() + WEBSOCKET_SESSION_RECHECK_SECONDS
+            continue
+
         message = await pubsub.get_message(
-            ignore_subscribe_messages=True, timeout=WEBSOCKET_PRESENCE_HEARTBEAT_SECONDS
+            ignore_subscribe_messages=True,
+            timeout=min(WEBSOCKET_PRESENCE_HEARTBEAT_SECONDS, until_recheck),
         )
 
         if message is None:
@@ -606,6 +642,20 @@ async def scan_progress_endpoint(websocket: WebSocket, scan_id: str) -> None:
             step=initial_step,
         )
 
+    async def _refusal() -> tuple[int, str] | None:
+        """Steps 3 and 4 again: the sign-in, then access to this scan."""
+        async with session_factory() as recheck:
+            user = await _resolve_user(recheck, user_id, issued_at=claims.get("iat"))
+            if user is None or not user.is_active:
+                return WS_CLOSE_POLICY_VIOLATION, REASON_SESSION_ENDED
+            try:
+                await get_scan(recheck, scan_id=scan_uuid, actor=user)
+            except ScanNotFound:
+                return WS_CLOSE_NOT_FOUND, REASON_SCAN_NOT_FOUND
+            except ScanForbidden:
+                return WS_CLOSE_FORBIDDEN, REASON_FORBIDDEN
+        return None
+
     # ---- 5-7. Admission (W4), initial sync push, subscribe + forward ---
     # A single Redis client backs both the connection-cap registry and the
     # progress/eviction pub/sub for this connection's whole lifetime.
@@ -663,6 +713,7 @@ async def scan_progress_endpoint(websocket: WebSocket, scan_id: str) -> None:
                     progress_channel=progress_channel,
                     evict_channel_name=my_evict_channel,
                     connection_id=connection_id,
+                    refusal=_refusal,
                 )
             finally:
                 await unregister_connection(
@@ -722,6 +773,7 @@ __all__ = [
     "REASON_NEWER_CONNECTION",
     "REASON_ORIGIN_REJECTED",
     "REASON_SCAN_NOT_FOUND",
+    "REASON_SESSION_ENDED",
     "WS_CLOSE_BAD_MESSAGE",
     "WS_CLOSE_CAPACITY",
     "WS_CLOSE_FORBIDDEN",

@@ -431,6 +431,86 @@ async def test_concurrent_demote_last_super_admin_blocks_at_least_one(
     )
 
 
+async def test_the_second_of_two_overlapping_changes_sees_the_first(
+    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last two administrators, one demoted while the other is deactivated.
+
+    Arranged rather than gathered: the first change holds its lock until the
+    second is seen waiting for it, so the two do overlap.
+    """
+    from models import User
+    from schemas.admin import AdminUserRoleUpdate
+    from services import admin_user_service
+
+    async with session_factory() as setup:
+        team = await make_team(setup, organization=await make_organization(setup))
+        first = await make_user(setup, is_superuser=True)
+        second = await make_user(setup, is_superuser=True)
+        operator = await make_user(setup)
+        actor = principal_for(operator, role="super_admin")
+        others = (
+            await setup.execute(
+                select(User).where(
+                    User.is_active.is_(True),
+                    User.is_superuser.is_(True),
+                    User.id.not_in([first.id, second.id]),
+                )
+            )
+        ).scalars()
+        for other in others:
+            other.is_active = False
+        await setup.commit()
+        assert await _count_active_super_admins(setup) == 2
+
+    locked = asyncio.Event()
+    release = asyncio.Event()
+    take = admin_user_service._lock_and_count_active_super_admins
+
+    async def held(session: AsyncSession) -> int:
+        count = await take(session)
+        locked.set()
+        await release.wait()
+        return count
+
+    monkeypatch.setattr(admin_user_service, "_lock_and_count_active_super_admins", held)
+
+    async with session_factory() as demoting, session_factory() as deactivating:
+        demoted = asyncio.create_task(
+            admin_user_service.update_user_role(
+                demoting,
+                actor=actor,
+                user_id=first.id,
+                payload=AdminUserRoleUpdate(role="developer", team_id=team.id),
+            )
+        )
+        await asyncio.wait_for(locked.wait(), 10)
+        deactivated = asyncio.create_task(
+            admin_user_service.deactivate_user(deactivating, actor=actor, user_id=second.id)
+        )
+        waiting = 0
+        async with session_factory() as watching:
+            for _ in range(100):
+                waiting = await watching.scalar(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                    )
+                )
+                await watching.rollback()
+                if waiting:
+                    break
+                await asyncio.sleep(0.05)
+        release.set()
+        await asyncio.wait_for(demoted, 10)
+        with pytest.raises(admin_user_service.LastSuperAdminProtected):
+            await asyncio.wait_for(deactivated, 10)
+    assert waiting, "the second change did not wait, so nothing was raced"
+
+    async with session_factory() as check:
+        assert await _count_active_super_admins(check) == 1
+
+
 async def test_concurrent_remove_last_team_admin_blocks_at_least_one(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:

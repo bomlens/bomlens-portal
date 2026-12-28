@@ -186,6 +186,22 @@ describe("the code screen after a provider sign-in", () => {
     await waitFor(() => expect(address()).toBe(contract.redirect_after));
   });
 
+  it("goes back to the first step on request, for the same page", async () => {
+    openFromCallback();
+    const user = userEvent.setup();
+    await user.type(await screen.findByTestId("login-mfa-code"), "12");
+    await user.click(screen.getByTestId("login-mfa-start-over"));
+
+    expect(screen.queryByTestId("login-mfa-form")).not.toBeInTheDocument();
+    expectTokenNowhere();
+    await user.type(screen.getByTestId("login-email"), "alice@example.com");
+    await user.type(screen.getByTestId("login-password"), "correct-horse-1");
+    await user.click(screen.getByTestId("login-submit"));
+    expect(await screen.findByTestId("login-mfa-code")).toHaveValue("");
+    await submitCode(RIGHT_CODE);
+    await waitFor(() => expect(address()).toBe(contract.redirect_after));
+  });
+
   it("prefers the page the app itself recorded over the one in the address", async () => {
     openFromCallback({ usr: { from: "/profile?view=recorded" }, key: "example" });
     await submitCode(RIGHT_CODE);
