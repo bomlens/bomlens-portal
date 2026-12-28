@@ -119,6 +119,47 @@ same lines are added to the step summary.
 The text is written in `HOST_TEXT_LANGUAGE` (`en` or `ko`), as are the commit
 status description and the merge request comment.
 
+## Approved exceptions {#exceptions}
+
+With [`GATE_FIELD_REFLECTS_EXCEPTIONS`](../reference/gate-result-checks.md#exceptions-in-gate)
+on, `gate`, the pull request or merge request comment and the
+[SARIF document](./github-actions.md#sarif-exceptions) state one verdict. A
+critical finding that `gate` does not count because of an approved exception
+leaves the comment's critical count and its upgrade list, and the comment says
+how many there are:
+
+```text
+- Released by an approved exception, not counted above: 1
+```
+
+- The comment gives only the number. The reason and the approver are in
+  BomLens Portal, because everyone who can read the pull request reads the
+  comment.
+- Other blockers (forbidden licences, EPSS, KEV, end of life, incomplete scans,
+  malicious packages) still fail the gate. A critical finding the EPSS or KEV
+  rule blocks on is not released: it stays in the counts and the document, and
+  the reason says `1 critical CVE has an exception but EPSS or KEV still blocks it`.
+- An excepted finding below critical stays counted: `gate` never blocked on it.
+- After an exception is revoked or its last day has passed, the next request
+  counts the finding again. A comment already posted changes when the pipeline
+  runs again.
+- The comment and the document can show more critical findings than `gate`
+  counts, with the setting on or off. `gate` leaves out a critical finding
+  proven unreachable when `GATE_REACHABLE_CRITICAL_ONLY` is on, and one in a Go
+  module the engine marked `scope: excluded` when
+  `DEPENDENCY_SCOPE_EXCLUDED_ENABLED` is on. Both stay in the comment's critical
+  count and in the document, and are not counted as released.
+- A pull request and the default branch can differ on the same finding. An
+  exception by path pattern (`path_pattern`) releases findings only on the
+  project's current scan, which is the newest one of the default branch once
+  that branch has been scanned. The finding is then missing from the default
+  branch's document, while on the pull request `gate` still counts it and the
+  comment and the document still list it. The code host can show it there as a
+  new alert. An exception for the finding itself applies to both.
+
+The setting is off by default until 0.32.0. While it is off, the comment and
+the document count released findings as before.
+
 ## Which commit {#which-commit}
 
 The status is posted on the commit the pipeline built, because that is where

@@ -14,6 +14,10 @@ step with the templates for GitHub Actions, GitLab CI and Jenkins.
 
 The upload API and these templates require BomLens Portal 0.25.0 or later.
 
+This page is about results you send to BomLens Portal. For the SARIF document
+BomLens Portal writes from its own scan, and how approved exceptions change it, see
+[Publish findings to code scanning](./github-actions.md#sarif-exceptions).
+
 ## What your scanners write {#result-files}
 
 Each scanner writes one file into `trustedoss-sarif/`, named after the check:
