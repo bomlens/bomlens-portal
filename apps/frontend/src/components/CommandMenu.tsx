@@ -177,6 +177,12 @@ const ADMIN_ROUTES: RouteEntry[] = [
     adminOnly: true,
   },
   {
+    to: "/admin/tasks",
+    labelKey: "common:nav.admin.tasks",
+    icon: NAV_ICON["/admin/tasks"],
+    adminOnly: true,
+  },
+  {
     to: "/admin/connections",
     labelKey: "common:nav.admin.connections",
     icon: NAV_ICON["/admin/connections"],

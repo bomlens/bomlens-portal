@@ -9461,6 +9461,640 @@
           }
         },
         {
+          "id": "74643e64-d561-5e84-bd52-dddb91796a09",
+          "name": "Background task run history (admin) - newest first, no total",
+          "request": {
+            "name": "Background task run history (admin) - newest first, no total",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "tasks",
+                "runs"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [
+                {
+                  "disabled": false,
+                  "key": "schedule",
+                  "value": "string"
+                },
+                {
+                  "disabled": false,
+                  "key": "task",
+                  "value": "string"
+                },
+                {
+                  "disabled": false,
+                  "key": "celery_task_id",
+                  "value": "string"
+                },
+                {
+                  "disabled": false,
+                  "key": "outcome",
+                  "value": "skipped"
+                },
+                {
+                  "disabled": false,
+                  "key": "from",
+                  "value": "1986-01-01T00:00:00.500Z"
+                },
+                {
+                  "disabled": false,
+                  "key": "to",
+                  "value": "1986-01-01T00:00:00.500Z"
+                },
+                {
+                  "disabled": false,
+                  "key": "cursor",
+                  "value": "string"
+                },
+                {
+                  "disabled": false,
+                  "key": "limit",
+                  "value": "50"
+                }
+              ],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "210bdba0-65de-5b28-acd0-57aa3a0f43fe",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "tasks",
+                    "runs"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "schedule",
+                      "value": "string"
+                    },
+                    {
+                      "key": "task",
+                      "value": "string"
+                    },
+                    {
+                      "key": "celery_task_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "outcome",
+                      "value": "skipped"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"items\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"schedule_name\": \"string\",\n      \"task_name\": \"string\",\n      \"celery_task_id\": \"string\",\n      \"attempt\": 5000,\n      \"started_at\": \"1986-01-01T00:00:00.500Z\",\n      \"finished_at\": \"1986-01-01T00:00:00.500Z\",\n      \"outcome\": \"skipped\",\n      \"duration_seconds\": 5000,\n      \"detail_code\": \"string\",\n      \"detail_params\": {\n        \"key_0\": 5000,\n        \"key_1\": 5000\n      },\n      \"error\": \"string\",\n      \"past_time_limit\": false,\n      \"skipped_needs_attention\": false,\n      \"skipped_reason\": \"string\"\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"schedule_name\": \"string\",\n      \"task_name\": \"string\",\n      \"celery_task_id\": \"string\",\n      \"attempt\": 5000,\n      \"started_at\": \"1986-01-01T00:00:00.500Z\",\n      \"finished_at\": \"1986-01-01T00:00:00.500Z\",\n      \"outcome\": \"skipped\",\n      \"duration_seconds\": 5000,\n      \"detail_code\": \"string\",\n      \"detail_params\": {\n        \"key_0\": 5000,\n        \"key_1\": 5000\n      },\n      \"error\": \"string\",\n      \"past_time_limit\": false,\n      \"skipped_needs_attention\": false,\n      \"skipped_reason\": \"string\"\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "75bef9a6-fbdc-52da-9fa5-8aab398288f0",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "tasks",
+                    "runs"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "schedule",
+                      "value": "string"
+                    },
+                    {
+                      "key": "task",
+                      "value": "string"
+                    },
+                    {
+                      "key": "celery_task_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "outcome",
+                      "value": "skipped"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "cbe29979-496f-5668-89cb-57da3f41d57d",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "tasks",
+                    "runs"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "schedule",
+                      "value": "string"
+                    },
+                    {
+                      "key": "task",
+                      "value": "string"
+                    },
+                    {
+                      "key": "celery_task_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "outcome",
+                      "value": "skipped"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "024d36d1-9686-5af8-8616-51c82068b42e",
+              "name": "Not found",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "tasks",
+                    "runs"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "schedule",
+                      "value": "string"
+                    },
+                    {
+                      "key": "task",
+                      "value": "string"
+                    },
+                    {
+                      "key": "celery_task_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "outcome",
+                      "value": "skipped"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "87852dcc-13a6-5fa2-b104-0624825a6f06",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "tasks",
+                    "runs"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "schedule",
+                      "value": "string"
+                    },
+                    {
+                      "key": "task",
+                      "value": "string"
+                    },
+                    {
+                      "key": "celery_task_id",
+                      "value": "string"
+                    },
+                    {
+                      "key": "outcome",
+                      "value": "skipped"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "766df9ce-f100-5989-948d-f64914f26214",
+          "name": "Scheduled background tasks and their state (admin)",
+          "request": {
+            "name": "Scheduled background tasks and their state (admin)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "tasks",
+                "schedules"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "ad058aff-dae3-5556-bd1f-f67d60757987",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "tasks",
+                    "schedules"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"generated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"beat\": {\n    \"state\": \"stale\",\n    \"last_published_at\": \"1986-01-01T00:00:00.500Z\",\n    \"started_at\": \"1986-01-01T00:00:00.500Z\",\n    \"stale_after_seconds\": 5000\n  },\n  \"retention_days\": 5000,\n  \"items\": [\n    {\n      \"name\": \"string\",\n      \"task_name\": \"string\",\n      \"queue\": \"string\",\n      \"schedule\": {\n        \"kind\": \"interval\",\n        \"day_of_month\": \"string\",\n        \"day_of_week\": \"string\",\n        \"every_seconds\": 5000,\n        \"hour\": \"string\",\n        \"minute\": \"string\",\n        \"month_of_year\": \"string\"\n      },\n      \"next_run_at\": \"1986-01-01T00:00:00.500Z\",\n      \"time_limit_seconds\": 5000,\n      \"state\": \"retrying\",\n      \"needs_attention\": false,\n      \"due_at\": \"1986-01-01T00:00:00.500Z\",\n      \"last_run\": {\n        \"id\": \"88888888-8888-8888-8888-888888888888\",\n        \"schedule_name\": \"string\",\n        \"task_name\": \"string\",\n        \"celery_task_id\": \"string\",\n        \"attempt\": 5000,\n        \"started_at\": \"1986-01-01T00:00:00.500Z\",\n        \"finished_at\": \"1986-01-01T00:00:00.500Z\",\n        \"outcome\": \"skipped\",\n        \"duration_seconds\": 5000,\n        \"detail_code\": \"string\",\n        \"detail_params\": {\n          \"key_0\": {\n            \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n          },\n          \"key_1\": {\n            \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n          }\n        },\n        \"error\": \"string\",\n        \"past_time_limit\": false,\n        \"skipped_needs_attention\": false,\n        \"skipped_reason\": \"string\"\n      },\n      \"last_success_at\": \"1986-01-01T00:00:00.500Z\",\n      \"late_cause\": \"no_worker\",\n      \"previous_failed\": false\n    },\n    {\n      \"name\": \"string\",\n      \"task_name\": \"string\",\n      \"queue\": \"string\",\n      \"schedule\": {\n        \"kind\": \"interval\",\n        \"day_of_month\": \"string\",\n        \"day_of_week\": \"string\",\n        \"every_seconds\": 5000,\n        \"hour\": \"string\",\n        \"minute\": \"string\",\n        \"month_of_year\": \"string\"\n      },\n      \"next_run_at\": \"1986-01-01T00:00:00.500Z\",\n      \"time_limit_seconds\": 5000,\n      \"state\": \"retrying\",\n      \"needs_attention\": false,\n      \"due_at\": \"1986-01-01T00:00:00.500Z\",\n      \"last_run\": {\n        \"id\": \"88888888-8888-8888-8888-888888888888\",\n        \"schedule_name\": \"string\",\n        \"task_name\": \"string\",\n        \"celery_task_id\": \"string\",\n        \"attempt\": 5000,\n        \"started_at\": \"1986-01-01T00:00:00.500Z\",\n        \"finished_at\": \"1986-01-01T00:00:00.500Z\",\n        \"outcome\": \"skipped\",\n        \"duration_seconds\": 5000,\n        \"detail_code\": \"string\",\n        \"detail_params\": {\n          \"key_0\": {\n            \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n          },\n          \"key_1\": {\n            \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n          }\n        },\n        \"error\": \"string\",\n        \"past_time_limit\": false,\n        \"skipped_needs_attention\": false,\n        \"skipped_reason\": \"string\"\n      },\n      \"last_success_at\": \"1986-01-01T00:00:00.500Z\",\n      \"late_cause\": \"no_worker\",\n      \"previous_failed\": false\n    }\n  ]\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "4e32fbc8-5d98-5bef-bd96-42b44c08bcf9",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "tasks",
+                    "schedules"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "84298b1f-b2b1-5a29-b7bd-71517ef85d6e",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "tasks",
+                    "schedules"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "faa8301c-55e6-51fc-a0d3-db27733dc128",
+              "name": "Not found",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "tasks",
+                    "schedules"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
           "id": "9ae2f29c-5e08-54d8-889f-ac38ac6d8f8b",
           "name": "List teams (admin) — paginated, name search",
           "request": {

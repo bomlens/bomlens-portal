@@ -172,6 +172,9 @@ _TASK_INCLUDES = [
     # Worker boot hook, NOT a task: the engine worker says that it has
     # registry settings files, which every scanned project can read.
     "tasks.engine_registry_boot",
+    # Beat hooks, NOT tasks: when beat started and what it published, for the
+    # scheduled-tasks screen. Listed so the beat process connects them.
+    "tasks.beat_state_boot",
     # ER61: worker boot hook, NOT a task. Stops a worker that registered none
     # of our tasks, which can otherwise consume and discard the work it cannot
     # run. Listed here for the same reason as the hooks above, and this one

@@ -40,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import kev_feed_url, kev_refresh_enabled
 from models import KevSyncState, Vulnerability
 from schemas.admin_ops import KevFeedStatusOut, KevSyncResult
+from services.beat_schedule import next_fire_of_entry
 
 log = structlog.get_logger("admin.kev_health.service")
 
@@ -74,15 +75,9 @@ def compute_next_refresh_at(now: datetime | None = None) -> datetime | None:
     try:
         # Imported lazily so a broken Celery bootstrap (e.g. mis-set REDIS_URL
         # shape) degrades this one field instead of breaking module import.
-        from tasks.celery_app import KEV_BEAT_ENTRY_NAME, celery_app
+        from tasks.celery_app import KEV_BEAT_ENTRY_NAME
 
-        entry = celery_app.conf.beat_schedule.get(KEV_BEAT_ENTRY_NAME)
-        if not entry:
-            return None
-        schedule = entry["schedule"]
-        reference = now if now is not None else _now()
-        start, delta, _ = schedule.remaining_delta(reference)
-        return cast(datetime, start + delta)
+        return next_fire_of_entry(KEV_BEAT_ENTRY_NAME, now if now is not None else _now())
     except Exception as exc:  # noqa: BLE001 — panel field, never worth a 500
         log.warning("kev_next_refresh_derivation_failed", error=str(exc)[:300])
         return None

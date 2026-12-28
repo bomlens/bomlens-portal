@@ -30,7 +30,7 @@ from celery import Celery
 
 from core.config import database_url_sync
 from models.task_run import TaskRun
-from services import beat_signal
+from services import beat_signal, beat_state
 from tests._celery_worker import celery_command
 from tests._db_required import migrate_to_head
 
@@ -395,4 +395,9 @@ def test_beat_names_its_runs_and_notes_its_publishing(probe: Probe) -> None:
         # Nothing the worker published counts as beat's.
         assert beat_signal.last_beat_publish() == stopped
     finally:
-        probe.redis.delete(beat_signal.REDIS_KEY)
+        probe.redis.delete(
+            beat_signal.REDIS_KEY,
+            beat_state.STARTED_KEY,
+            beat_state.PUBLISHED_KEY,
+            beat_state.ANCHORS_KEY,
+        )

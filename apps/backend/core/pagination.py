@@ -19,9 +19,10 @@ failure mode becomes a 422 naming the parameter instead of a server error.
 Deep offsets are also slow, which is a second reason not to leave this open.
 
 ``PageParams`` and ``Page`` below are the second half: one query-parameter and
-one response shape for endpoints written from here on, so the three spellings
-already in the API stop multiplying. See the API overview's pagination section
-for what those three are and why the existing ones are left alone.
+one response shape for endpoints written from here on, so the spellings already
+in the API stop multiplying. A history that only grows pages with ``cursor`` and
+``limit`` instead. See the API overview's pagination section for the spellings
+and why the existing ones are left alone.
 """
 
 from collections.abc import Sequence
@@ -48,13 +49,13 @@ MAX_PAGE_SIZE = 200
 class PageParams:
     """The pagination query parameters new list endpoints take.
 
-    Three spellings are in the API today: ``limit``/``offset`` on eight
+    Three numbered spellings are in the API today: ``limit``/``offset`` on eight
     endpoints, ``page``/``page_size`` on fifteen, and ``page``/``size`` on six,
     with the page-size default and maximum varying inside each group. Nothing
     made a new endpoint match an existing one, so each author picked something
     locally reasonable and a client ended up needing a branch per shape.
 
-    This is the one shape from here on. It is deliberately not a compatibility
+    This is the shape for numbered pages from here on. It is deliberately not a compatibility
     layer over the other two: accepting both spellings everywhere would promise
     more API stability than a pre-1.0 project offers (``SECURITY.md`` says a
     minor release may change the HTTP API) and leave two code paths to keep

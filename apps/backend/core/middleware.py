@@ -393,6 +393,11 @@ _DEMO_ADMIN_READ_ALLOWLIST: tuple[re.Pattern[str], ...] = tuple(
         rf"^/v1/admin/users/{_UUID_SEGMENT}$",
         r"^/v1/admin/audit$",
         r"^/v1/admin/webhook-deliveries$",
+        # The schedule and how its runs ended. In demo mode the run list is
+        # limited to runs a schedule entry sent (api/v1/admin/tasks.py), so it
+        # shows no scan or other run that carries somebody's ids.
+        r"^/v1/admin/tasks/schedules$",
+        r"^/v1/admin/tasks/runs$",
     )
 )
 

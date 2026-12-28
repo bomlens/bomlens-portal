@@ -102,7 +102,8 @@
       "audit": "감사 로그",
       "webhooks": "수신 웹훅",
       "health": "시스템 상태",
-      "backup": "백업"
+      "backup": "백업",
+      "tasks": "예약 작업"
     },
     "group": {
       "portfolio": "포트폴리오",
