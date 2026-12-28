@@ -113,9 +113,9 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 
 ### CI에서 태그를 푸시할 때 {#release-label-from-ci}
 
-라벨은 태그 push에서만 도는 잡에서 붙이십시오. 그래야 평소의 브랜치·PR 스캔은 회수할 수 있는 상태로 남습니다. [GitHub Action](../ci-integration/github-actions.md)과 [GitLab 템플릿](../ci-integration/gitlab-ci.md)에는 라벨 입력이 없으므로, 아래 예시는 API로 별도의 스캔을 시작합니다. 잡은 스캔을 시작하기만 하니, 성공했는지는 포털에서 확인하거나, [이 반복문](../user-guide/scans.md#start-from-the-api)으로 잡이 끝까지 기다리게 하십시오.
+라벨은 태그 push에서만 도는 잡에서 붙이십시오. 그래야 평소의 브랜치·PR 스캔은 회수할 수 있는 상태로 남습니다. 0.32.0부터 [GitHub Action](../ci-integration/github-actions.md)에는 `release` 입력이 있고, [GitLab 템플릿](../ci-integration/gitlab-ci.md)과 [Jenkinsfile](../ci-integration/jenkins.md)은 `TRUSTEDOSS_RELEASE`를 읽습니다. 그보다 앞선 Action과 템플릿은 이 설정을 무시해 라벨이 붙은 스캔이 남지 않으니, 그런 파이프라인은 위의 API 호출로 스캔을 시작하십시오.
 
-포털은 `refs/tags/v1.0.0`과 `v1.0.0`을 같은 ref로 보고, 한 ref의 스캔은 한 번에 하나만 실행합니다. 같은 태그에서 Action이나 템플릿을 함께 실행하지 마십시오. 나중에 시작한 쪽이 `409`를 받고, 그것이 이 호출이면 라벨이 붙은 스캔이 남지 않습니다.
+포털은 `refs/tags/v1.0.0`과 `v1.0.0`을 같은 ref로 보고, 한 ref의 스캔은 한 번에 하나만 실행합니다. 이미 실행 중인 스캔이 있으면 잡은 그 스캔을 기다리고, 라벨은 붙지 않는다고 경고합니다.
 
 GitHub Actions, `.github/workflows/release-scan.yml`:
 
@@ -129,42 +129,26 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - name: 태그를 라벨로 붙여 스캔 시작
-        env:
-          TRUSTEDOSS_API_URL: https://<your-host>
-          TRUSTEDOSS_API_KEY: ${{ secrets.TRUSTEDOSS_API_KEY }}
-          TRUSTEDOSS_PROJECT_ID: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
-        run: |
-          jq -nc --arg ref "$GITHUB_REF" --arg release "$GITHUB_REF_NAME" \
-            '{kind: "source", metadata: {ref: $ref, release: $release}}' > body.json
-          printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
-            curl -q -K - --fail-with-body -sS -X POST \
-              -H "Content-Type: application/json" -d @body.json \
-              "$TRUSTEDOSS_API_URL/v1/projects/$TRUSTEDOSS_PROJECT_ID/scans"
+      - uses: bomlens/bomlens-portal/actions/scan@<tag>   # 0.32.0 or later
+        with:
+          api-url: https://<your-host>
+          api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
+          project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
+          release: ${{ github.ref_name }}
 ```
 
-GitLab CI, `.gitlab-ci.yml`. [템플릿](../ci-integration/gitlab-ci.md)이 쓰는 변수를 그대로 씁니다.
+GitLab CI, `.gitlab-ci.yml`. [템플릿](../ci-integration/gitlab-ci.md)이 쓰는 변수를 그대로 씁니다. 템플릿의 기본 규칙은 태그 파이프라인을 실행하지 않으므로 잡에서 정합니다.
 
 ```yaml
+include:
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/<tag>/templates/gitlab-ci.yml'   # 0.32.0 or later
+
 release-scan:
-  stage: test
-  image: alpine:3.20
+  extends: .trustedoss-sca
   rules:
     - if: $CI_COMMIT_TAG
-  # TRUSTEDOSS_API_KEY의 범위를 이 환경으로 제한했다면 필요합니다.
-  environment:
-    name: trusca-upload
-    action: access
-  script:
-    - apk add --no-cache curl jq
-    - >
-      jq -nc --arg ref "refs/tags/$CI_COMMIT_TAG" --arg release "$CI_COMMIT_TAG"
-      '{kind: "source", metadata: {ref: $ref, release: $release}}' > body.json
-    - >
-      printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
-      curl -q -K - --fail-with-body -sS -X POST
-      -H "Content-Type: application/json" -d @body.json
-      "$TRUSTEDOSS_API_URL/v1/projects/$TRUSTEDOSS_PROJECT_ID/scans"
+  variables:
+    TRUSTEDOSS_RELEASE: '$CI_COMMIT_TAG'
 ```
 
 :::note 브랜치 트래픽은 릴리스를 밀어내지 않습니다

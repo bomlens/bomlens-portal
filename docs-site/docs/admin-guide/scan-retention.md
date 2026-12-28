@@ -115,9 +115,9 @@ The `release` value is a label such as a version string: letters, digits and `.`
 
 ### From CI, on a tag push {#release-label-from-ci}
 
-Set the label only in a job that runs on a tag push, so that everyday branch and pull request scans stay reclaimable. The [GitHub Action](../ci-integration/github-actions.md) and the [GitLab template](../ci-integration/gitlab-ci.md) have no input for it, so these examples start a scan of their own with the API. The job only starts the scan; check in the portal that it succeeds, or make the job wait with [this loop](../user-guide/scans.md#start-from-the-api).
+Set the label only in a job that runs on a tag push, so that everyday branch and pull request scans stay reclaimable. From 0.32.0 the [GitHub Action](../ci-integration/github-actions.md) has a `release` input, and the [GitLab template](../ci-integration/gitlab-ci.md) and the [Jenkinsfile](../ci-integration/jenkins.md) read `TRUSTEDOSS_RELEASE`. An older Action or template ignores the setting, so no scan carries the label: start the scan of such a pipeline with the API call above.
 
-The portal treats `refs/tags/v1.0.0` and `v1.0.0` as the same ref and runs one scan of a ref at a time. Do not run the action or the template on the same tag: whichever starts second gets `409`, and if that is this call, no scan carries the label.
+The portal treats `refs/tags/v1.0.0` and `v1.0.0` as the same ref and runs one scan of a ref at a time. If one is already running, the job waits for it and warns that the label is not added.
 
 GitHub Actions, in `.github/workflows/release-scan.yml`:
 
@@ -131,42 +131,26 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - name: Start a scan labelled with the tag
-        env:
-          TRUSTEDOSS_API_URL: https://<your-host>
-          TRUSTEDOSS_API_KEY: ${{ secrets.TRUSTEDOSS_API_KEY }}
-          TRUSTEDOSS_PROJECT_ID: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
-        run: |
-          jq -nc --arg ref "$GITHUB_REF" --arg release "$GITHUB_REF_NAME" \
-            '{kind: "source", metadata: {ref: $ref, release: $release}}' > body.json
-          printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
-            curl -q -K - --fail-with-body -sS -X POST \
-              -H "Content-Type: application/json" -d @body.json \
-              "$TRUSTEDOSS_API_URL/v1/projects/$TRUSTEDOSS_PROJECT_ID/scans"
+      - uses: bomlens/bomlens-portal/actions/scan@<tag>   # 0.32.0 or later
+        with:
+          api-url: https://<your-host>
+          api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
+          project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
+          release: ${{ github.ref_name }}
 ```
 
-GitLab CI, in `.gitlab-ci.yml`, with the variables the [template](../ci-integration/gitlab-ci.md) uses:
+GitLab CI, in `.gitlab-ci.yml`, with the variables the [template](../ci-integration/gitlab-ci.md) uses. The template's own rules run no tag pipeline, so the job sets one:
 
 ```yaml
+include:
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/<tag>/templates/gitlab-ci.yml'   # 0.32.0 or later
+
 release-scan:
-  stage: test
-  image: alpine:3.20
+  extends: .trustedoss-sca
   rules:
     - if: $CI_COMMIT_TAG
-  # Needed when TRUSTEDOSS_API_KEY is scoped to this environment.
-  environment:
-    name: trusca-upload
-    action: access
-  script:
-    - apk add --no-cache curl jq
-    - >
-      jq -nc --arg ref "refs/tags/$CI_COMMIT_TAG" --arg release "$CI_COMMIT_TAG"
-      '{kind: "source", metadata: {ref: $ref, release: $release}}' > body.json
-    - >
-      printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
-      curl -q -K - --fail-with-body -sS -X POST
-      -H "Content-Type: application/json" -d @body.json
-      "$TRUSTEDOSS_API_URL/v1/projects/$TRUSTEDOSS_PROJECT_ID/scans"
+  variables:
+    TRUSTEDOSS_RELEASE: '$CI_COMMIT_TAG'
 ```
 
 :::note Branch traffic never supersedes a release

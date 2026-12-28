@@ -105197,7 +105197,7 @@
   "variable": [
     {
       "key": "baseUrl",
-      "value": "https://trustedoss.example.com",
+      "value": "https://portal.example.com",
       "type": "string",
       "description": "Your BomLens Portal deployment's base URL, no trailing slash."
     },

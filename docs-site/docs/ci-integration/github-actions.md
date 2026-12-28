@@ -159,6 +159,7 @@ Drop `.github/workflows/sca.yml` (above) into the repo. On the next PR, the SCA 
 | `project-id` | yes | — | Project UUID. |
 | `scan-kind` | no | `source` | `source` (cdxgen + scancode + Trivy) or `container` (Trivy image scan). |
 | `image-ref` | when `scan-kind: container` | — | Image the portal pulls, e.g. `ghcr.io/acme/api:1.4.0`. Push it before this step runs. |
+| `release` | no | - | [Release label](../admin-guide/scan-retention.md#release-label-from-ci) of the scan, e.g. `v1.4.0`: letters, digits and `.`, `_`, `/`, `-`, at most 100 characters; anything else is refused with `422`. A labelled scan is never removed, so set it for release builds only. From 0.32.0. |
 | `fail-on-gate` | no | `true` | Only `false`, in any letter case, is advisory: the job continues with a failed gate and says so. Any other value exits 1 when the verdict is `fail`. A verdict other than `pass` or `fail` always fails the job. |
 | `post-pr-comment` | no | `true` | If `true` (and the workflow was triggered by `pull_request`), posts the SCA report as a PR comment. |
 | `sarif-file` | no | - | Path to write the scan's open findings to as a SARIF 2.1.0 document, for upload to the repository's Code scanning tab. Empty writes nothing. Written in exit code mode only: status mode skips this step. See [Publish findings to code scanning](#publish-findings-to-code-scanning). |
@@ -489,7 +490,7 @@ The portal checks it out. The worker fetches the ref you sent and scans that tre
 
 It is also the retention key. The portal normalizes the ref — `refs/heads/main` → `main`, `refs/pull/12/merge` → `pr-12` — and uses `(project, normalized ref)` to group scans: the latest successful scan for a key stays live and supersedes the previous one.
 
-You do not configure anything for this — running the action on `push` and `pull_request` gives correct per-branch and per-PR grouping out of the box. To keep a scan permanently (for a tagged release), trigger it with a `metadata.release` label; the [Scan retention](../admin-guide/scan-retention.md) page covers the full model and the release exemption.
+You do not configure anything for this: running the action on `push` and `pull_request` gives correct per-branch and per-PR grouping out of the box. To keep a scan permanently (for a tagged release), set the `release` input; the [Scan retention](../admin-guide/scan-retention.md) page covers the full model and the release exemption.
 
 ## How the PR comment is posted
 

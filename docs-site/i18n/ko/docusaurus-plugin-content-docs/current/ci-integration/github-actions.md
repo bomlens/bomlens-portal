@@ -157,6 +157,7 @@ GitHub에서 상태를 필수로 지정하기 전까지는 아무것도 병합�
 | `project-id` | yes | — | 프로젝트 UUID. |
 | `scan-kind` | no | `source` | `source`(cdxgen + scancode + Trivy) 또는 `container`(Trivy 이미지 스캔). |
 | `image-ref` | `scan-kind: container`일 때 필수 | — | 포털이 받아 올 이미지. 예: `ghcr.io/acme/api:1.4.0`. 이 스텝 전에 푸시해 두세요. |
+| `release` | 아니요 | - | 스캔의 [릴리스 라벨](../admin-guide/scan-retention.md#release-label-from-ci)입니다. 예: `v1.4.0`. 영문자, 숫자, `.`, `_`, `/`, `-`만 최대 100자이며 그 밖은 `422`로 거절합니다. 라벨이 붙은 스캔은 지워지지 않으므로 릴리스 빌드에만 지정하십시오. 0.32.0부터입니다. |
 | `fail-on-gate` | no | `true` | `false`(대소문자 무관)일 때만 권고 모드입니다. 게이트가 실패해도 잡은 계속되고 그 사실을 출력합니다. 그 밖의 값은 verdict가 `fail`이면 1로 종료합니다. verdict가 `pass`도 `fail`도 아니면 항상 잡이 실패합니다. |
 | `post-pr-comment` | no | `true` | `true`이고 `pull_request` 이벤트로 트리거되면 SCA 보고서를 PR 코멘트로 게시. |
 | `sarif-file` | no | - | 스캔의 미해결 결과를 SARIF 2.1.0 문서로 쓸 경로입니다. 저장소의 Code scanning 탭에 올리는 데 씁니다. 비워 두면 아무것도 쓰지 않습니다. exit-code 모드에서만 기록하며, status 모드는 이 단계를 건너뜁니다. [코드 스캐닝에 결과 게시](#코드-스캐닝에-결과-게시)를 보세요. |
@@ -474,7 +475,7 @@ git ls-remote https://github.com/bomlens/bomlens-portal 'refs/tags/<tag>^{}'
 
 보존 키이기도 합니다. 포털은 ref를 정규화하고(`refs/heads/main` → `main`, `refs/pull/12/merge` → `pr-12`) `(project, 정규화된 ref)`로 스캔을 묶습니다. 키별로 가장 최근 성공 스캔이 살아 있고 이전 것을 대체합니다.
 
-이를 위해 설정할 것은 없습니다 — `push`·`pull_request`에서 액션을 실행하면 브랜치별·PR별 그룹화가 즉시 올바르게 동작합니다. 스캔을 영구 보존하려면(태그 릴리스용) `metadata.release` 라벨과 함께 트리거하십시오. 전체 모델과 release 면제는 [스캔 보존](../admin-guide/scan-retention.md) 페이지에서 다룹니다.
+이를 위해 설정할 것은 없습니다. `push`·`pull_request`에서 액션을 실행하면 브랜치별·PR별 그룹화가 즉시 올바르게 동작합니다. 스캔을 영구 보존하려면(태그 릴리스용) `release` 입력을 지정하십시오. 전체 모델과 release 면제는 [스캔 보존](../admin-guide/scan-retention.md) 페이지에서 다룹니다.
 
 ## PR 코멘트는 어떻게 게시되나
 
