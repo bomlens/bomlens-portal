@@ -9,6 +9,7 @@ import http.client
 import io
 import json
 import os
+import re
 import runpy
 import socket
 import subprocess
@@ -309,6 +310,20 @@ def test_the_portals_settings_stop_the_start(name: str, monkeypatch: pytest.Monk
     monkeypatch.setenv(name, "value")
     with pytest.raises(server.Unsafe, match=name):
         server.check_conditions()
+
+
+def test_every_credential_of_the_env_example_stops_the_start() -> None:
+    example = (Path(__file__).resolve().parents[5] / ".env.example").read_text()
+    names = set(re.findall(r"^#? ?([A-Z][A-Z0-9_]*)=", example, re.M))
+    credentials = {
+        name
+        for name in names
+        if re.search(r"(SECRET|PASSWORD|TOKEN|_KEY|WEBHOOK_URL)$|^(DATABASE|REDIS)_URL", name)
+    }
+    # The one key made for worker-build, which is public.
+    credentials.remove("WORKER_BUILD_PUBLIC_KEY")
+    assert len(credentials) > 20
+    assert credentials <= set(server.FORBIDDEN_SETTINGS)
 
 
 def test_the_termination_log_is_emptied(
