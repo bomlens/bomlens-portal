@@ -399,6 +399,26 @@ jobs:
           docker-compose -f docker-compose.yml logs --tail=200 backend
           exit 1
 
+      # The steps above run docker-compose.dev.yml. This starts the two workers
+      # of the production file, with the image built above, and builds in them.
+      - name: The same check on the production compose file
+        env:
+          IMAGE_TAG: from-this-checkout
+          TRIVY_DB_BOOTSTRAP_ON_START: "false"
+        run: |
+          set -euo pipefail
+          image="$(docker inspect -f '{{.Image}}' "$(docker-compose ps -q worker-build)")"
+          docker tag "$image" "ghcr.io/bomlens/bomlens-portal-backend-worker:${IMAGE_TAG}"
+          docker-compose stop -t 30
+          production=(docker-compose -p production-file -f docker-compose.yml.bak)
+          trap '"${production[@]}" logs --tail=50 worker-build; "${production[@]}" down -v -t 10' EXIT
+          "${production[@]}" up -d --no-deps postgres redis worker-build worker-scan
+          for _ in $(seq 1 30); do
+            if "${production[@]}" exec -T postgres pg_isready -q; then break; fi
+            sleep 2
+          done
+          "${production[@]}" exec -T worker-scan python - npm python < scripts/ci/build_isolation.py
+
       - name: Dump compose logs on failure
         if: failure()
         run: |

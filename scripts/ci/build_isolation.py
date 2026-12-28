@@ -5,8 +5,8 @@
 Builds a small project per ecosystem through the running worker-build. Each
 build runs a probe that sends home what it can read and reach; this script
 compares that with the settings of the container it runs in, a scan worker. The
-probe runs in the scan worker first: there it must find those settings, or the
-comparison says nothing.
+probe is started by hand in the scan worker first, to see that it works: what it
+cannot find there it could not report from a build either.
 
     docker-compose exec -T worker-scan python - [npm python maven gradle go] \
         < scripts/ci/build_isolation.py
@@ -221,12 +221,12 @@ def main(kinds: list[str]) -> int:
         subprocess.run(["python3", str(root / "probe.py"), "--look-only"], check=True)
     here = reports.pop()
     if not secrets or not all(v in here["environ"] for v in secrets.values()):
-        print("FAIL the probe does not find this container's own settings")
+        print("FAIL the probe does not work: it does not find this container's own settings")
         return 1
     if len(here["reached"]) < len(targets):
-        print("FAIL the probe does not reach the database and Redis from this container")
+        print("FAIL the probe does not work: it does not reach the data stores from here")
         return 1
-    print(f"ok   the probe finds {len(secrets)} settings and the data stores in this container")
+    print(f"ok   the probe works: {len(secrets)} settings and the data stores to look for")
 
     for kind in kinds:
         folder = Path(tempfile.mkdtemp())
