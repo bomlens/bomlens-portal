@@ -111,7 +111,7 @@ from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 import structlog
-from sqlalchemy import String, and_, case, cast, false, func, or_, select
+from sqlalchemy import String, and_, bindparam, case, cast, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -625,7 +625,7 @@ async def _sca_exception_ids(
     return tuple(sorted((r for r in rows if r is not None), key=str))
 
 
-def _sca_open_rows(stmt: Any, scan_id: uuid.UUID, identity: Any, relax: bool) -> Any:
+def _sca_open_rows(stmt: Any, scan_id: Any, identity: Any, relax: bool) -> Any:
     """The rows the check counts: :func:`_sca_gate_rows` without the
     scope-excluded components."""
     finding = VulnerabilityFinding
@@ -634,7 +634,7 @@ def _sca_open_rows(stmt: Any, scan_id: uuid.UUID, identity: Any, relax: bool) ->
     )
 
 
-def _sca_gate_rows(stmt: Any, scan_id: uuid.UUID, identity: Any, relax: bool) -> Any:
+def _sca_gate_rows(stmt: Any, scan_id: Any, identity: Any, relax: bool) -> Any:
     """The scan's open rows by the gate's verdict, joined to their identity."""
     verdict = gate_verdict_view()
     finding = VulnerabilityFinding
@@ -789,25 +789,74 @@ async def _sca_check(
     )
 
 
-def _excepted_and_held(
-    identity: Any, result: GateResult, *, path_patterns: bool, today: date | None
+def excepted_and_held(
+    identity: Any,
+    *,
+    epss_threshold: float | None,
+    kev: bool,
+    path_patterns: bool,
+    today: date | None,
 ) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
-    """For an open row of ``result``'s scan: whether an exception in force
+    """For an open row of a scan, ``identity`` the finding it is linked to
+    and the vulnerability joined: whether an exception in force
     covers it, and whether the EPSS or KEV rule fails the gate on it all the
     same. No exception releases those rules, so a finding is released when
     the first holds and the second does not."""
     held: list[ColumnElement[bool]] = []
-    if result.epss_threshold is not None:
-        above = VulnerabilityModel.epss_score >= result.epss_threshold
+    if epss_threshold is not None:
+        above = VulnerabilityModel.epss_score >= epss_threshold
         held.append(func.coalesce(above, False))
-    if result.kev_gate_enabled:
+    if kev:
         held.append(VulnerabilityModel.kev.is_(True))
     excepted = gate_exception_in_force(identity, today=today, path_patterns=path_patterns)
     return excepted, or_(false(), *held)
 
 
+@dataclass(frozen=True)
+class CurrentScan:
+    """The project's current scan, looked up by the caller in the snapshot
+    it judges several scans in. Give the same object for each of them: it
+    also keeps the statement :func:`reflect_exceptions` runs per scan, whose
+    construction costs several times its execution."""
+
+    scan_id: uuid.UUID | None
+    statements: dict[tuple[Any, ...], Any] = field(default_factory=dict, compare=False, repr=False)
+
+
+def _reflection_stmt(result: GateResult, *, path_patterns: bool, today: date) -> Any:
+    """The open critical rows of the scan bound as ``scan_id``: all of them,
+    the released, the released and reachable, and the ones that have an
+    exception but stay blocked."""
+    identity = aliased(SecurityFinding, name="sca_identity")
+    severity = cast(VulnerabilityModel.severity, String)
+    excepted, held = excepted_and_held(
+        identity,
+        epss_threshold=result.epss_threshold,
+        kev=result.kev_gate_enabled,
+        path_patterns=path_patterns,
+        today=today,
+    )
+    released_row = and_(excepted, ~held)
+    return _sca_open_rows(
+        select(
+            func.count(),
+            func.count().filter(released_row),
+            func.count().filter(and_(released_row, VulnerabilityFinding.reachable.is_(True))),
+            func.count().filter(and_(excepted, held)),
+        ),
+        bindparam("scan_id", type_=VulnerabilityFinding.scan_id.type),
+        identity,
+        result.reachable_relaxation_applied,
+    ).where(severity == "critical")
+
+
 async def reflect_exceptions(
-    session: AsyncSession, project_id: uuid.UUID, result: GateResult, *, today: date | None = None
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    result: GateResult,
+    *,
+    today: date | None = None,
+    current: CurrentScan | None = None,
 ) -> GateResult:
     """``result`` with its critical clause counted as the SCA check counts it
     (unit 4-24, D4-10, behind ``GATE_FIELD_REFLECTS_EXCEPTIONS``).
@@ -824,7 +873,7 @@ async def reflect_exceptions(
     as it is.
 
     An excepted critical the EPSS or KEV rule still fails the gate on is not
-    released (:func:`_excepted_and_held`): it stays in the counts, as it stays
+    released (:func:`excepted_and_held`): it stays in the counts, as it stays
     in the PR comment and the SARIF document, and ``reason`` says so. The
     verdict is ``fail`` either way. The SCA check, which counts severity
     apart from those rules, leaves it out of its counts.
@@ -841,28 +890,26 @@ async def reflect_exceptions(
     made ``result``: a scan finishing in between could otherwise renew a
     ``path_pattern`` exception for a finding of ``result``'s older scan.
     ``today`` is the UTC date exceptions are judged on; give the same one to
-    :func:`released_finding_ids`."""
+    :func:`released_finding_ids`. ``current`` is looked up when not given."""
     if result.scan_id is None or result.critical_cve_count == 0:
         return result
-    current = await latest_succeeded_scan_id(session, project_id)
-    identity = aliased(SecurityFinding, name="sca_identity")
-    severity = cast(VulnerabilityModel.severity, String)
-    excepted, held = _excepted_and_held(
-        identity, result, path_patterns=result.scan_id == current, today=today
-    )
-    released_row = and_(excepted, ~held)
-    stmt = _sca_open_rows(
-        select(
-            func.count(),
-            func.count().filter(released_row),
-            func.count().filter(and_(released_row, VulnerabilityFinding.reachable.is_(True))),
-            func.count().filter(and_(excepted, held)),
-        ),
-        result.scan_id,
-        identity,
+    if current is None:
+        current = CurrentScan(await latest_succeeded_scan_id(session, project_id))
+    path_patterns = result.scan_id == current.scan_id
+    day = today if today is not None else datetime.now(tz=UTC).date()
+    # Everything the statement is built from except the scan, which is bound.
+    key = (
+        result.epss_threshold,
+        result.kev_gate_enabled,
         result.reachable_relaxation_applied,
-    ).where(severity == "critical")
-    row = (await session.execute(stmt)).one()
+        path_patterns,
+        day,
+    )
+    stmt = current.statements.get(key)
+    if stmt is None:
+        stmt = _reflection_stmt(result, path_patterns=path_patterns, today=day)
+        current.statements[key] = stmt
+    row = (await session.execute(stmt, {"scan_id": result.scan_id})).one()
     counted, released, released_reachable, still_held = (int(v) for v in row)
     if counted != result.critical_cve_count:
         log.warning(
@@ -929,8 +976,12 @@ async def released_finding_ids(
         return frozenset()
     current = await latest_succeeded_scan_id(session, project_id)
     identity = aliased(SecurityFinding, name="sca_identity")
-    excepted, held = _excepted_and_held(
-        identity, result, path_patterns=result.scan_id == current, today=today
+    excepted, held = excepted_and_held(
+        identity,
+        epss_threshold=result.epss_threshold,
+        kev=result.kev_gate_enabled,
+        path_patterns=result.scan_id == current,
+        today=today,
     )
     stmt = _sca_open_rows(
         select(VulnerabilityFinding.id),
@@ -1641,6 +1692,7 @@ __all__ = [
     "CheckResult",
     "CheckState",
     "ChecksEvaluation",
+    "CurrentScan",
     "Overall",
     "ChecksScanNotFound",
     "SeverityCounts",
@@ -1651,6 +1703,7 @@ __all__ = [
     "counts_against",
     "evaluate_checks",
     "evaluate_checks_in_snapshot",
+    "excepted_and_held",
     "newest_scan_of_commit",
     "normalize_commit_sha",
     "overall_verdict",

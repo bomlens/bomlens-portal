@@ -323,7 +323,7 @@ async def test_rematch_picks_the_current_result_not_an_older_pin(
 #: retire older-commit pins.
 CALL_SITES = {
     "services/baseline_scan.py": 1,
-    "services/scan_resolution.py": 2,
+    "services/scan_resolution.py": 3,
     "services/project_list_enrichment.py": 1,
     "services/dashboard_service.py": 1,
     "services/dashboard_trends_service.py": 4,

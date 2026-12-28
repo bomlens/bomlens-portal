@@ -70,11 +70,14 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 
 import structlog
-from sqlalchemy import Select, String, cast, func, select
+from sqlalchemy import ARRAY, Select, String, and_, cast, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Subquery
 
+from core.config import gate_field_reflects_exceptions_enabled
 from core.security import CurrentUser
 from models import (
     ComponentApproval,
@@ -84,6 +87,7 @@ from models import (
     Project,
     Scan,
     ScanComponent,
+    SecurityFinding,
     Vulnerability,
     VulnerabilityFinding,
 )
@@ -101,16 +105,19 @@ from services.dashboard_service import (
     _latest_succeeded_scan_ids,
 )
 from services.dependency_scope import not_excluded
+from services.gate_checks import excepted_and_held
 from services.license_policy_service import get_effective_policy
 from services.malicious import malicious_catalog
 from services.policy_gate import (
     _active_malicious_waivers,
     _categorize_license_rows,
+    _resolve_axis_enabled,
     _resolve_epss_threshold,
     load_flagged_purls_batch,
     load_scan_license_rows_batch,
 )
 from services.sca_verdict import package_open_condition, verdict_select
+from services.scan_resolution import current_scan_ids
 
 logger = structlog.get_logger("action_queue.service")
 
@@ -162,6 +169,7 @@ async def _gate_input_counts(
     session: AsyncSession,
     *,
     scan_ids: list[uuid.UUID],
+    project_ids: list[uuid.UUID],
 ) -> tuple[dict[uuid.UUID, int], dict[uuid.UUID, int]]:
     """Open critical findings and forbidden-licence components, per scan.
 
@@ -174,6 +182,11 @@ async def _gate_input_counts(
     complement of the gate's ``_CLOSED_FINDING_STATUSES``
     (``tests/unit/test_sca_verdict_contract.py``), so what counts as closed
     cannot change on one side only.
+
+    With ``GATE_FIELD_REFLECTS_EXCEPTIONS`` on, a critical finding an approved
+    exception released is not counted, by the gate's own condition
+    (:func:`_not_released`), so the panel does not keep listing a build the
+    gate result says passes.
     """
     if not scan_ids:
         return {}, {}
@@ -191,6 +204,10 @@ async def _gate_input_counts(
         .where(package_open_condition(verdict))
         .group_by(verdict.c.scan_id)
     )
+    if gate_field_reflects_exceptions_enabled():
+        critical_stmt = await _not_released(
+            session, critical_stmt, verdict, project_ids=project_ids
+        )
     critical = {
         row[0]: int(row[1]) for row in (await session.execute(critical_stmt)).all()
     }
@@ -214,6 +231,48 @@ async def _gate_input_counts(
     }
 
     return critical, forbidden
+
+
+async def _not_released(
+    session: AsyncSession,
+    stmt: Select[Any],
+    verdict: Subquery,
+    *,
+    project_ids: list[uuid.UUID],
+) -> Select[Any]:
+    """``stmt`` over ``verdict`` and its vulnerability, without the findings
+    the gate leaves out because of an exception.
+
+    The condition is ``gate_checks.excepted_and_held``, the one the gate
+    result reads: a finding EPSS or KEV still blocks on stays, and a
+    ``path_pattern`` exception releases only on the project's current scan,
+    which the statement before this one looks up for every project at once.
+    """
+    identity = aliased(SecurityFinding, name="queue_identity")
+    epss_threshold = _resolve_epss_threshold()
+    kev = _resolve_axis_enabled("GATE_KEV_ENABLED")
+    today = datetime.now(tz=UTC).date()
+
+    def released(*, path_patterns: bool) -> ColumnElement[bool]:
+        excepted, held = excepted_and_held(
+            identity,
+            epss_threshold=epss_threshold,
+            kev=kev,
+            path_patterns=path_patterns,
+            today=today,
+        )
+        return and_(excepted, ~held)
+
+    # One array, not one parameter per project.
+    current = literal(
+        list(await current_scan_ids(session, project_ids)), ARRAY(PG_UUID(as_uuid=True))
+    )
+    return stmt.outerjoin(identity, identity.id == verdict.c.security_finding_id).where(
+        ~or_(
+            released(path_patterns=False),
+            and_(verdict.c.scan_id == func.any(current), released(path_patterns=True)),
+        )
+    )
 
 
 async def _malicious_counts(
@@ -438,8 +497,6 @@ async def _gate_verdicts(
     if not scan_ids:
         return {}
 
-    critical, forbidden = await _gate_input_counts(session, scan_ids=scan_ids)
-
     scan_by_project = {
         project_id: scan_id
         for scan_id, project_id in (
@@ -448,6 +505,9 @@ async def _gate_verdicts(
             )
         ).all()
     }
+    critical, forbidden = await _gate_input_counts(
+        session, scan_ids=scan_ids, project_ids=list(scan_by_project)
+    )
     forbidden = await _forbidden_counts_under_policy(
         session, scan_by_project=scan_by_project, static_counts=forbidden
     )

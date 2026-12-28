@@ -225,7 +225,7 @@ GATE_READER_CALLERS: dict[str, dict[str, frozenset[str]]] = {
         # field's critical count (``reflect_exceptions``, unit 4-24) and the
         # findings the comment and SARIF leave out (``released_finding_ids``,
         # unit Q1-13a).
-        "_excepted_and_held": frozenset({"gate_exception_in_force"}),
+        "excepted_and_held": frozenset({"gate_exception_in_force"}),
     },
 }
 

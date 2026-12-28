@@ -161,7 +161,9 @@ def test_self_scan_count_is_one_statement(world: World) -> None:
 
 async def _queue(session: AsyncSession, state: State) -> dict[str, Any]:
     today = datetime.now(tz=UTC).date()
-    critical, _ = await action_queue_service._gate_input_counts(session, scan_ids=[state.scan_id])
+    critical, _ = await action_queue_service._gate_input_counts(
+        session, scan_ids=[state.scan_id], project_ids=[state.world.project.id]
+    )
     epss = await action_queue_service._epss_counts(session, scan_ids=[state.scan_id])
     kev = await action_queue_service._kev_sla(session, scan_ids=[state.scan_id], today=today)
     due = await action_queue_service._kev_due_projects(
