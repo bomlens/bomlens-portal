@@ -396,9 +396,8 @@ async def test_upgrade_clusters_api_refuses_in_order(
 async def test_diff_api_refuses_in_order(
     world: World, client: AsyncClient, who: str, base: str
 ) -> None:
-    """The diff validates both anchors first (404, the same for a stranger,
-    so a probe learns nothing), then membership (403). The diff has no state
-    answer (409)."""
+    """The diff judges membership first (403 for a stranger, whatever the scan
+    ids), then both anchors (404). The diff has no state answer (409)."""
     v1, v2 = _release_pair(world, (after_cutover))
     user = world.member if who == "member" else world.stranger
     base_id = v1.scan_id if base == "v1" else uuid.uuid4()
@@ -407,10 +406,10 @@ async def test_diff_api_refuses_in_order(
         params={"base": str(base_id), "target": str(v2)},
         headers=_bearer(user),
     )
-    if base == "unknown":
-        assert response.status_code == 404, response.text
-    elif who == "stranger":
+    if who == "stranger":
         assert response.status_code == 403, response.text
+    elif base == "unknown":
+        assert response.status_code == 404, response.text
     else:
         assert response.status_code == 200, response.text
         resolved = {e["cve_id"] for e in response.json()["vulnerabilities"]["resolved"]}

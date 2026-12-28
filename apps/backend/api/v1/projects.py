@@ -104,7 +104,7 @@ from services.project_service import (
 from services.release_snapshot_service import list_release_snapshots
 from services.risk_v2 import project_risk_v2
 from services.sca_verdict_cutover import DEFAULT_BRANCH_STATES, project_pair_states
-from services.scan_resolution import SnapshotScanNotFound, resolve_snapshot_scan_id
+from services.scan_resolution import SnapshotScanNotFound
 from services.scan_service import (
     ConcurrentScanLimitExceeded,
     ScanError,
@@ -1081,32 +1081,19 @@ async def diff_project_releases_endpoint(
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response:
-    # Validate BOTH anchors are succeeded snapshots of THIS project before running
-    # any aggregation. resolve_snapshot_scan_id is the single source of truth for
-    # the "belongs-to-project AND succeeded" rule and existence-hides the three
-    # failure modes (nonexistent / cross-project / non-succeeded) behind one 404.
-    # RBAC (team membership) is enforced inside diff_release_snapshots, mirroring
-    # the other detail endpoints. We validate the anchors first so a cross-project
-    # base/target probe is rejected uniformly regardless of membership outcome.
-    try:
-        resolved_base = await resolve_snapshot_scan_id(session, project_id, base)
-        resolved_target = await resolve_snapshot_scan_id(session, project_id, target)
-    except SnapshotScanNotFound:
-        return _problem_for_snapshot_not_found(request)
-
-    # resolve_snapshot_scan_id returns None only when the input id is None; both
-    # inputs are required path/query params here, so a None result is impossible.
-    # The assertion documents the invariant for the type checker.
-    assert resolved_base is not None and resolved_target is not None
-
+    # Project access, then both anchors, are judged inside the service, in that
+    # order (as in get_dependency_graph): the answer to a caller who cannot read
+    # the project does not depend on the scan ids.
     try:
         payload = await diff_release_snapshots(
             session,
             project_id=project_id,
             actor=actor,
-            base_scan_id=resolved_base,
-            target_scan_id=resolved_target,
+            base_scan_id=base,
+            target_scan_id=target,
         )
+    except SnapshotScanNotFound:
+        return _problem_for_snapshot_not_found(request)
     except ProjectError as exc:
         return _problem_for_project_error(request, exc)
 

@@ -95,6 +95,7 @@ from services.release_snapshot_service import (
     _severity_distribution_by_scan,
 )
 from services.sca_verdict import verdict_view
+from services.scan_resolution import resolve_snapshot_scan_id
 
 log = structlog.get_logger("project_diff.service")
 
@@ -485,11 +486,10 @@ async def diff_release_snapshots(
 ) -> dict[str, Any]:
     """Compute the diff between two succeeded-scan snapshots of one project.
 
-    ``base_scan_id`` / ``target_scan_id`` MUST already be validated as succeeded
-    snapshots of ``project_id`` (the router does so via
-    :func:`services.scan_resolution.resolve_snapshot_scan_id` before calling, so
-    an invalid pin is a 404 BEFORE we run any aggregation). This function then
-    only enforces project-team access and computes the diff.
+    Order: the project and the caller's access to it first, then both anchors.
+    Each anchor must be a succeeded scan of this project, judged by
+    :func:`services.scan_resolution.resolve_snapshot_scan_id`; otherwise
+    :class:`services.scan_resolution.SnapshotScanNotFound` (404).
 
     Returns a plain dict shaped to :class:`schemas.project_diff.ProjectDiff`.
 
@@ -516,8 +516,11 @@ async def diff_release_snapshots(
         ),
     )
 
+    for anchor in (base_scan_id, target_scan_id):
+        await resolve_snapshot_scan_id(session, project_id, anchor)
+
     # Load the two scan rows so we can surface the release label + created_at for
-    # each anchor (both are known-succeeded by the router's resolver).
+    # each anchor (both are known-succeeded by the resolver).
     scan_rows = (
         await session.execute(
             select(Scan).where(Scan.id.in_({base_scan_id, target_scan_id}))

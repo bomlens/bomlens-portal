@@ -235,6 +235,9 @@ reach a state-derived 409:
                                           403 (viewer, a read-only key of the
                                           project) (not the 409 or 422 a
                                           developer or the project's key gets)
+  - release diff × base or target failed, of another project, missing
+                                       → ProjectForbidden (not the scan 404 a
+                                          member gets)
   - policy change request cancel (4-03) × decided, expired
                                        → ChangeRequestNotFound (other subtree,
                                           other organization) /
@@ -4865,3 +4868,55 @@ async def test_an_address_change_hides_the_stored_credential(
             db_session, project_id=project_id, payload=payload, actor=actor
         )
         assert changed.git_url == "https://1.1.1.1/o/r"
+
+
+@pytest.mark.parametrize("position", ["base", "target"])
+async def test_release_diff_answers_an_outsider_before_reading_the_scans(
+    db_session: AsyncSession, position: str
+) -> None:
+    """The answer to a caller outside the project's group is the same whatever
+    the scan ids name. The control: a member's answer does differ."""
+    from httpx import ASGITransport, AsyncClient
+
+    from core.security import create_access_token
+    from main import app
+
+    org = await make_organization(db_session)
+    owning, other = (
+        await make_team(db_session, organization=org),
+        await make_team(db_session, organization=org),
+    )
+    project = await make_project(db_session, team=owning)
+    elsewhere = await make_project(db_session, team=other)
+    good = await make_scan(db_session, project=project, status="succeeded")
+    scans = {
+        "succeeded": good.id,
+        "failed": (await make_scan(db_session, project=project, status="failed")).id,
+        "other project": (
+            await make_scan(db_session, project=elsewhere, status="succeeded")
+        ).id,
+        "missing": uuid.uuid4(),
+    }
+    headers = {}
+    for who, team in (("outsider", other), ("member", owning)):
+        user = await make_user(db_session)
+        await make_membership(db_session, user=user, team=team, role="viewer")
+        token = create_access_token(subject=str(user.id))
+        headers[who] = {"Authorization": f"Bearer {token}"}
+
+    async def ask(who: str, scan_id: uuid.UUID) -> tuple[int, dict[str, Any]]:
+        params = {"base": str(good.id), "target": str(good.id), position: str(scan_id)}
+        response = await client.get(
+            f"/v1/projects/{project.id}/diff", params=params, headers=headers[who]
+        )
+        return response.status_code, response.json()
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        outsider = {state: await ask("outsider", scan) for state, scan in scans.items()}
+        member = {state: (await ask("member", scan))[0] for state, scan in scans.items()}
+
+    assert member == {"succeeded": 200, "failed": 404, "other project": 404, "missing": 404}
+    assert outsider["succeeded"][0] == 403
+    assert all(answer == outsider["succeeded"] for answer in outsider.values()), outsider
