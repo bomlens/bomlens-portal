@@ -137,6 +137,24 @@ describe("MaliciousPanel", () => {
     );
   });
 
+  it("badges a run that fetched the snapshot and then failed", async () => {
+    mockedGet.mockResolvedValue(
+      statusFixture({
+        refresh_enabled: true,
+        last_result: "synced",
+        skipped_reason: "unexpected:ProgrammingError",
+      }),
+    );
+    renderPanel();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("malicious-panel")).toHaveAttribute(
+        "data-status",
+        "skipped",
+      ),
+    );
+  });
+
   it("lets disabled outrank a stale snapshot", async () => {
     // Nothing is evaluating packages, so the snapshot's age is not the story.
     mockedGet.mockResolvedValue(
