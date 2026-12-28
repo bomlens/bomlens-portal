@@ -225,6 +225,9 @@
   "GET /v1/admin/users/{user_id}": [
     "user_id"
   ],
+  "GET /v1/admin/users/{user_id}/sessions": [
+    "user_id"
+  ],
   "GET /v1/admin/webhook-deliveries": [
     "delivery_id",
     "event_type",
@@ -972,6 +975,9 @@
     "user_id"
   ],
   "POST /v1/admin/users/{user_id}/password-reset": [
+    "user_id"
+  ],
+  "POST /v1/admin/users/{user_id}/sessions/revoke": [
     "user_id"
   ],
   "POST /v1/admin/users/{user_id}/unlock-sign-in": [

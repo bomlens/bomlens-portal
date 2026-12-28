@@ -25,10 +25,11 @@ sidebar_label: 하드닝
 - <strong>`API_KEY_HMAC_SECRET`</strong>은 모든 API 키의 해시를 만드는 키입니다(`install.sh`로 설치했다면 생성되어 있습니다). 이 값을 잃거나 바꾸면 발급된 모든 API 키가 `401`로 실패하므로 다시 발급해야 합니다. 데이터베이스 백업과 따로 다른 비밀과 함께 보관하십시오. <strong>`AUDIT_HASH_KEY`</strong>를 설정했다면(16자 이상) 감사 로그가 로그인 연결에 대해 기록하는 외부 인증 공급자 사용자 id의 해시를 만드는 키로 쓰입니다. 값이 달라지면 새 감사 행이 이전 행의 해시와 맞지 않습니다.
 - <strong>`SECRET_KEY`</strong>는 모든 JWT에 서명합니다. 필수 키이며, `dev` 외 환경에서 32자 미만이면 부팅을 거부합니다. `openssl rand -hex 32`로 생성하고 배포마다 다른 값을 쓰십시오 - 교체하면 발급된 모든 리프레시 토큰이 무효화되므로, 교체는 일상적인 작업이 아니라 미리 알리는 의도적인 이벤트로 다루십시오.
 - **`ACCESS_TOKEN_EXPIRE_MINUTES`**(기본 30)와 **`REFRESH_TOKEN_EXPIRE_DAYS`**(기본 7)는 탈취된 토큰이 쓸모 있는 기간을 정합니다. 리프레시 토큰은 사용할 때마다 회전하고 재사용 탐지가 이미 내장돼 있습니다. 기본값을 줄이면 편의를 노출 구간과 맞바꾸는 것일 뿐, 없던 취약점을 메우는 것이 아닙니다.
+- **세션 종료.** `super_admin`은 비밀번호를 바꾸지 않고도 [사용자의 모든 세션을 로그아웃](./users-and-teams.md#sign-out-everywhere)할 수 있습니다. 비밀번호를 바꿀 때와 마찬가지로 종료 시각을 토큰의 발급 시각과 비교하므로, 모든 백엔드 호스트의 시계를 NTP(시각 동기화)로 맞추십시오.
 - **MFA**(TOTP + 복구 코드)는 모든 사용자가 본인 계정에서 직접 켤 수 있습니다. 이번 릴리스에는 조직 전체에 강제하는 토글이 없습니다. `super_admin`을 비롯한 권한이 높은 계정이 스스로 등록하도록 권장하십시오.
 - <strong>`AUTH_SELF_REGISTRATION`</strong>은 기본값이 `true`입니다(공개 가입 폼이 열려 있습니다). 내부 배포라면 이를 끄고 대신 ID 공급자나 일괄 등록으로 계정을 발급하십시오 - 자체 가입과 SSO를 동시에 열어 두면 누군가 회사 주소로 가입한 뒤 나중에 SSO로 그 계정을 연결할 수 있습니다. `OIDC_GROUP_ROLE_MAP`이 `super_admin` 부여를 거부하는 이유와 issuer가 반드시 `https`여야 하는 이유를 포함한 전체 그림은 [환경 변수 참조의 SSO 절](../reference/env-variables.md#single-sign-on-generic-openid-connect)을 참고하십시오.
 - **`LOGIN_THROTTLE_ENABLED`**(기본 켜짐)는 IP당 레이트 리밋 위에 주소별로 점점 길어지는 잠금을 추가로 겁니다. 여러 출발지에 걸쳐 흩어진 추측 시도도 한 계정을 노리면 걸립니다. 돌아오는 길은 비밀번호 재설정이나 관리자의 잠금 해제 엔드포인트뿐입니다 - [환경 변수 참조의 `LOGIN_THROTTLE_WINDOWS`](../reference/env-variables.md#password-reset)를 참고하십시오.
-- <strong>`PERMISSION_CACHE_TTL_SECONDS`</strong>는 기본값이 `0`(꺼짐)입니다. 모든 요청이 호출자의 역할과 멤버십을 매번 다시 읽습니다. 값을 올리면 그 보장을 DB 부하 감소와 맞바꾸는 것이며, 설정한 값만큼이 강등이나 비활성화가 반영되지 않을 수 있는 최대 시간이 됩니다. [Postgres 크기 산정과 커넥션 튜닝](./postgres-tuning.md)의 커넥션 예산이 실제로 여유가 필요할 때만 올리십시오.
+- <strong>`PERMISSION_CACHE_TTL_SECONDS`</strong>는 기본값이 `0`(꺼짐)입니다. 모든 요청이 호출자의 역할과 멤버십을 매번 다시 읽습니다. 값을 올리면 그 보장을 DB 부하 감소와 맞바꾸는 것이며, 설정한 값만큼이 강등, 비활성화, 로그아웃이 반영되지 않을 수 있는 최대 시간이 됩니다. [Postgres 크기 산정과 커넥션 튜닝](./postgres-tuning.md)의 커넥션 예산이 실제로 여유가 필요할 때만 올리십시오.
 
 ## 레이트 리밋과 남용 방지
 

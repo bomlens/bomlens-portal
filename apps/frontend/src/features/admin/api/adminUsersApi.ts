@@ -176,6 +176,51 @@ export async function clearMfa(userId: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Sign-ins
+// ---------------------------------------------------------------------------
+
+export interface AdminUserSession {
+  /** Null for a session opened before the start was recorded. */
+  started_at: string | null;
+  last_renewed_at: string;
+  expires_at: string;
+}
+
+export interface AdminUserSessionList {
+  /** The most recently renewed first; cut short when `truncated`. */
+  items: AdminUserSession[];
+  total: number;
+  truncated: boolean;
+  sessions_revoked_at: string | null;
+  ends_within_seconds: number;
+}
+
+export interface AdminUserSessionsRevoked {
+  revoked: number;
+  sessions_revoked_at: string;
+  /** The longest an ended session can still get an answer. */
+  ends_within_seconds: number;
+}
+
+export async function listAdminUserSessions(
+  userId: string,
+): Promise<AdminUserSessionList> {
+  const { data } = await api.get<AdminUserSessionList>(
+    `/v1/admin/users/${userId}/sessions`,
+  );
+  return data;
+}
+
+export async function revokeAdminUserSessions(
+  userId: string,
+): Promise<AdminUserSessionsRevoked> {
+  const { data } = await api.post<AdminUserSessionsRevoked>(
+    `/v1/admin/users/${userId}/sessions/revoke`,
+  );
+  return data;
+}
+
+// ---------------------------------------------------------------------------
 // Adding and removing people in batches (N4)
 // ---------------------------------------------------------------------------
 

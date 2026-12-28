@@ -33,6 +33,7 @@ The 302 paths cannot use Problem Details by definition; the failure URL +
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
@@ -522,6 +523,7 @@ async def _finish_sign_in(
         log.warning("oauth_callback_missing_params", provider=provider)
         return _failure_redirect("oauth_missing_params")
 
+    started_at = datetime.now(UTC)
     try:
         callback_uri = _redirect_uri_for(request, provider)
         user, _access_token, refresh_token, redirect_after = await complete_oauth(
@@ -592,7 +594,9 @@ async def _finish_sign_in(
         # servers at all -- so it stays out of Referer headers, proxy logs and
         # access logs. It lives five minutes and is spent on first use.
         pending = create_mfa_pending_token(
-            subject=str(user.id), token_type=TOKEN_TYPE_MFA_PENDING
+            subject=str(user.id),
+            token_type=TOKEN_TYPE_MFA_PENDING,
+            proven_since=started_at,
         )
         response = RedirectResponse(
             _code_screen_address(redirect_after, pending_token=pending),

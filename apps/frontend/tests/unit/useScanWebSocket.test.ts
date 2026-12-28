@@ -13,7 +13,29 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useScanWebSocket } from "@/hooks/useScanWebSocket";
+import { api } from "@/lib/api";
 import { useAuthStore } from "@/stores/authStore";
+
+/** Runs with a refresh cookie the server refuses, so a renewal signs out. */
+async function withEndedSession(run: (expired: () => void) => Promise<void>) {
+  const adapter = api.defaults.adapter;
+  const expired = vi.fn();
+  api.defaults.adapter = (config) =>
+    Promise.reject(
+      Object.assign(new Error("401"), {
+        isAxiosError: true,
+        config,
+        response: { status: 401, statusText: "", headers: {}, config, data: {} },
+      }),
+    );
+  window.addEventListener("auth:expired", expired);
+  try {
+    await run(expired);
+  } finally {
+    window.removeEventListener("auth:expired", expired);
+    api.defaults.adapter = adapter;
+  }
+}
 
 class FakeSocket {
   static instances: FakeSocket[] = [];
@@ -232,44 +254,39 @@ describe("useScanWebSocket", () => {
 
   it("does NOT fire onNonTerminalClose on an auth bounce (1008) (BUG-007)", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const onNonTerminalClose = vi.fn();
-    const onAuthExpired = vi.fn();
-    renderHook(() =>
-      useScanWebSocket("scan-1", {
-        socketFactory: factory,
-        onNonTerminalClose,
-        onAuthExpired,
-      }),
-    );
-    act(() => FakeSocket.instances[0].__open());
-    act(() => FakeSocket.instances[0].__closeFromServer(1008, "auth_invalid"));
-    await waitFor(() => {
-      expect(onAuthExpired).toHaveBeenCalledTimes(1);
+    await withEndedSession(async (expired) => {
+      const onNonTerminalClose = vi.fn();
+      renderHook(() =>
+        useScanWebSocket("scan-1", { socketFactory: factory, onNonTerminalClose }),
+      );
+      act(() => FakeSocket.instances[0].__open());
+      act(() => FakeSocket.instances[0].__closeFromServer(1008, "auth_invalid"));
+      await waitFor(() => {
+        expect(expired).toHaveBeenCalledTimes(1);
+      });
+      // Auth bounce → refetch would 401, so the fallback must stay quiet.
+      expect(onNonTerminalClose).not.toHaveBeenCalled();
     });
-    // Auth bounce → refetch would 401, so the fallback must stay quiet.
-    expect(onNonTerminalClose).not.toHaveBeenCalled();
   });
 
   it("dispatches auth:expired and stops reconnecting on close 1008", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const onAuthExpired = vi.fn();
-    const { result } = renderHook(() =>
-      useScanWebSocket("scan-1", {
-        socketFactory: factory,
-        onAuthExpired,
-      }),
-    );
-    act(() => FakeSocket.instances[0].__open());
-    act(() => FakeSocket.instances[0].__closeFromServer(1008, "auth_invalid"));
-    await waitFor(() => {
-      expect(onAuthExpired).toHaveBeenCalledTimes(1);
+    await withEndedSession(async (expired) => {
+      const { result } = renderHook(() =>
+        useScanWebSocket("scan-1", { socketFactory: factory }),
+      );
+      act(() => FakeSocket.instances[0].__open());
+      act(() => FakeSocket.instances[0].__closeFromServer(1008, "auth_invalid"));
+      await waitFor(() => {
+        expect(expired).toHaveBeenCalledTimes(1);
+      });
+      // Advance well beyond the longest backoff to ensure no reconnect.
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(FakeSocket.instances).toHaveLength(1);
+      expect(result.current.closeCode).toBe(1008);
     });
-    // Advance well beyond the longest backoff to ensure no reconnect.
-    act(() => {
-      vi.advanceTimersByTime(60_000);
-    });
-    expect(FakeSocket.instances).toHaveLength(1);
-    expect(result.current.closeCode).toBe(1008);
   });
 
   it("schedules reconnect with exponential backoff on close 1011", async () => {

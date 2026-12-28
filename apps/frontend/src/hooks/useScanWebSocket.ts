@@ -17,7 +17,15 @@
  *
  * Reconnect policy (close codes — see ws.py):
  *   - 1000 (normal) / 1001 (newer_connection) → no reconnect.
- *   - 1008 (auth_*)                            → dispatch `auth:expired`,
+ *   - 1008                                     → renew the session once. On
+ *                                                success connect again with the
+ *                                                new token: the old one may
+ *                                                have expired, or another tab
+ *                                                may have signed in since. On
+ *                                                failure the renewal signs the
+ *                                                reader out, unless the tab's
+ *                                                user changed meanwhile.
+ *   - 1008 right after a renewal               → dispatch `auth:expired`,
  *                                                stop reconnecting.
  *   - 4400 (bad_message) / 4403 / 4404         → no reconnect (client bug
  *                                                or server-rejected access).
@@ -39,6 +47,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { refreshOnce } from "@/lib/api";
 import { isStaticDemo } from "@/lib/staticDemo";
 import { buildScanProgressUrl } from "@/lib/wsBase";
 import { useAuthStore } from "@/stores/authStore";
@@ -139,7 +148,7 @@ export interface UseScanWebSocketResult {
    * Two ways to get here: the five-minute reconnect budget ran out, or the
    * server closed with a code this hook does not retry (an eviction by a
    * newer connection, a rejected request, a scan that is not there). An
-   * expired session is deliberately NOT one of them: that path dispatches
+   * expired session is deliberately NOT one of them: that path ends in
    * `auth:expired` and the app signs the reader out, so a Reconnect button
    * would be offering to retry something that is about to navigate away.
    */
@@ -182,7 +191,8 @@ interface UseScanWebSocketOptions {
    */
   urlBuilder?: (scanId: string) => string;
   /**
-   * Override the dispatcher for `auth:expired`. Tests use this to assert.
+   * Override the dispatcher for `auth:expired`. Tests use this to assert. A
+   * failed renewal dispatches the event by itself and does not come here.
    */
   onAuthExpired?: () => void;
   /**
@@ -305,6 +315,34 @@ export function useScanWebSocket(
       return () => {
         // No-op — nothing was opened.
       };
+    }
+
+    // This run of the effect only: `cancelledRef` is cleared again by the next
+    // one, which a renewal still under way must not mistake for its own.
+    let disposed = false;
+    // Nothing else may open a socket meanwhile; it would use the old token.
+    let renewing = false;
+    // One renewal per stream that worked. A renewed session whose connection
+    // ends before its first frame is not renewed again.
+    let mayRenew = true;
+
+    function renewSession(attempt: number) {
+      mayRenew = false;
+      renewing = true;
+      setState("connecting");
+      refreshOnce().then(
+        () => {
+          renewing = false;
+          if (!disposed) open(attempt);
+        },
+        () => {
+          // The renewal has signed the reader out already, or the tab's user
+          // changed meanwhile and it stays signed in as the new one. Either
+          // way this stream is over.
+          renewing = false;
+          if (!disposed) setState("closed");
+        },
+      );
     }
 
     function clearReconnectTimer() {
@@ -455,6 +493,7 @@ export function useScanWebSocket(
         // reconnect budget BEFORE we decide what to do with the payload.
         if (parsedProgress != null || parsedLog != null) {
           setState("open");
+          mayRenew = true;
           reconnectStartedAtRef.current = null;
           lastAttemptRef.current = 0;
           setReconnectAttempt(0);
@@ -519,8 +558,16 @@ export function useScanWebSocket(
           return;
         }
 
+        // The token this stream was opened with is no longer accepted, which
+        // says nothing about the browser's session: the token may only have
+        // expired, or another tab may have signed in since.
+        if (event.code === 1008 && mayRenew) {
+          renewSession(attempt);
+          return;
+        }
+
         // 1008 → auth: bounce to login, no reconnect. NOT a candidate for the
-        // BUG-007 status refetch — the session is gone, a refetch would 401.
+        // BUG-007 status refetch: the session is gone, a refetch would 401.
         if (event.code === 1008) {
           setState("closed");
           dispatchAuthExpired();
@@ -619,7 +666,7 @@ export function useScanWebSocket(
       // the panel flickered out of its "stopped" state and back into it on
       // the next failure. Having said "stopped", the only thing that starts
       // it is the reader pressing the button.
-      if (gaveUpRef.current) return;
+      if (gaveUpRef.current || renewing) return;
       const sock = socketRef.current;
       const isWaiting = reconnectTimerRef.current !== null;
       // readyState: 0=CONNECTING, 1=OPEN, 2=CLOSING, 3=CLOSED.
@@ -644,7 +691,7 @@ export function useScanWebSocket(
      * the button look broken.
      */
     reopenRef.current = () => {
-      if (cancelledRef.current) return;
+      if (cancelledRef.current || renewing) return;
       const sock = socketRef.current;
       if (sock != null && (sock.readyState === 0 || sock.readyState === 1)) {
         return;
@@ -665,6 +712,7 @@ export function useScanWebSocket(
     open(0);
 
     return () => {
+      disposed = true;
       cancelledRef.current = true;
       reopenRef.current = null;
       clearReconnectTimer();

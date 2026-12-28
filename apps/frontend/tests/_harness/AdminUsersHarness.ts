@@ -27,7 +27,8 @@ export type AdminUserSuccessKey =
   | "role_updated"
   | "deactivated"
   | "activated"
-  | "password_reset_sent";
+  | "password_reset_sent"
+  | "sessions_revoked";
 export type AdminUserErrorExtension =
   | "last_super_admin_protected"
   | "cannot_modify_self"
@@ -238,6 +239,27 @@ export class AdminUsersHarness {
       timeout: DEFAULT_TIMEOUT_MS,
     });
     await this.page.getByTestId("admin-user-confirm-ok").click();
+  }
+
+  // ───── sign-in sessions ────────────────────────────────────────────────
+  async expectSessionCount(total: number): Promise<void> {
+    await expect(
+      this.page.locator(
+        `[data-testid="admin-user-sessions"][data-total="${total}"]`,
+      ),
+    ).toBeVisible({ timeout: DEFAULT_TIMEOUT_MS });
+    await expect(this.page.getByTestId("admin-user-session-row")).toHaveCount(
+      total,
+    );
+  }
+
+  /** Ends every session of the open user, through the confirmation. */
+  async signOutAllSessions(): Promise<void> {
+    await this.page.getByTestId("admin-user-sessions-revoke").click();
+    await expect(
+      this.page.getByTestId("admin-user-sessions-confirm"),
+    ).toBeVisible({ timeout: DEFAULT_TIMEOUT_MS });
+    await this.page.getByTestId("admin-user-sessions-confirm-ok").click();
   }
 
   // ───── toast / error assertions ────────────────────────────────────────

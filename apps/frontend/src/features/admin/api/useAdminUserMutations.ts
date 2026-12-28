@@ -22,9 +22,11 @@ import {
   deactivateUser,
   clearMfa,
   requestPasswordReset,
+  revokeAdminUserSessions,
   unlockSignIn,
   updateUserRole,
   type AdminUserDetail,
+  type AdminUserSessionsRevoked,
   type RoleUpdatePayload,
 } from "@/features/admin/api/adminUsersApi";
 
@@ -98,6 +100,25 @@ export function useClearMfa() {
       // the account stops requiring a second factor. Without the refetch the
       // panel still offers to clear a factor that is already gone.
       invalidateAll(queryClient);
+    },
+  });
+}
+
+/**
+ * Ends every session of an account. With `isSelf` nothing is refetched: the
+ * caller's own token stopped working with the answer.
+ */
+export function useRevokeUserSessions() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    AdminUserSessionsRevoked,
+    Error,
+    { userId: string; isSelf: boolean }
+  >({
+    mutationFn: ({ userId }) => revokeAdminUserSessions(userId),
+    meta: { errorToast: false },
+    onSuccess: (_data, { isSelf }) => {
+      if (!isSelf) invalidateAll(queryClient);
     },
   });
 }

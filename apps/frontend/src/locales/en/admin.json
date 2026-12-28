@@ -138,6 +138,30 @@
         "note": "Estimated from records, which can be incomplete: older session refreshes may be missing, and purging the audit log removes older activity.",
         "empty_unused": "No account has been unused for {{days}} days or more.",
         "empty_never": "Every account has some activity on record."
+      },
+      "sessions": {
+        "title": "Sign-in sessions",
+        "description": "Sign-ins that have not expired yet. A session renews itself while it is in use.",
+        "revoke": "Sign out all sessions",
+        "empty": "No sign-in is live. You can still sign out all sessions: an access token can outlast a sign-out.",
+        "load_failed": "Could not load the sign-ins. You can still sign out all sessions.",
+        "retry": "Try again",
+        "start_unknown": "Not recorded",
+        "truncated": "Showing the {{shown}} most recently renewed of {{total}}.",
+        "last_ended": "All sessions last ended:",
+        "ended": "All sessions ended ({{count}}). An open screen can keep working for up to {{seconds}} seconds.",
+        "column": {
+          "started": "Started",
+          "renewed": "Last renewed",
+          "expires": "Expires"
+        },
+        "confirm": {
+          "question": "Sign this user out everywhere?",
+          "self": "This is your own account. You are signed out too, and go to the sign-in page.",
+          "password": "Anybody who knows the password can sign in again. If the password may be known, reset it too.",
+          "api_keys": "API keys keep working, including keys issued during these sessions. Revoke them separately.",
+          "not_ended": "Reset links already sent (valid for 1 hour), sessions at an external sign-in provider and downloads in progress are not ended."
+        }
       }
     },
     "teams": {

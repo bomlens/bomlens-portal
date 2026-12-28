@@ -219,10 +219,15 @@ async def _lock_and_count_active_super_admins(session: AsyncSession) -> int:
     and then both commit, dropping the active super_admin count to zero.
 
     The locking SELECT pulls every (is_active, is_superuser) row with
-    ``FOR UPDATE``. Postgres holds those row locks until the calling
+    ``FOR NO KEY UPDATE``, in id order. Postgres holds those row locks until the calling
     transaction commits or rolls back — so a second concurrent call against
     any of the same rows blocks until the first finishes, at which point
     the second sees the post-commit count and the guard fires correctly.
+
+    ``NO KEY`` because the lock covers accounts this change is not about. An
+    audit row references its actor, and an administrator doing something else
+    must be able to write one while the lock is held. Two calls still exclude
+    each other, and the id order has them take the rows in the same sequence.
 
     Lock order convention (also documented in admin_team_service):
       ``users (is_superuser=true AND is_active=true)`` is always locked
@@ -234,7 +239,7 @@ async def _lock_and_count_active_super_admins(session: AsyncSession) -> int:
     matches ``vulnerability_service.py:309`` (``with_for_update`` on the
     finding row before the optimistic-concurrency compare-and-swap).
     """
-    # Pull the rows with FOR UPDATE so Postgres takes the row locks. We
+    # Pull the rows themselves so Postgres takes the row locks. We
     # then count from the materialized list — using a separate
     # ``SELECT count()`` would emit a second statement that does NOT take
     # the same locks. ``scalars().all()`` consumes the result and forces
@@ -244,7 +249,8 @@ async def _lock_and_count_active_super_admins(session: AsyncSession) -> int:
             await session.execute(
                 select(User)
                 .where(User.is_active.is_(True), User.is_superuser.is_(True))
-                .with_for_update()
+                .order_by(User.id)
+                .with_for_update(key_share=True)
             )
         )
         .scalars()
@@ -519,21 +525,27 @@ async def list_users(
 # ---------------------------------------------------------------------------
 
 
+async def refuse_outside_demo(session: AsyncSession, user_id: uuid.UUID) -> None:
+    """404 for an account a visitor of the public demo must not see."""
+    demo_scope = demo_user_predicate()
+    if demo_scope is None:
+        return
+    # Same 404 as an unknown id: outside the demo organisation the account
+    # does not exist as far as a demo visitor can tell.
+    in_demo = (
+        await session.execute(select(User.id).where(User.id == user_id, demo_scope))
+    ).scalar_one_or_none()
+    if in_demo is None:
+        raise AdminUserNotFound(f"user {user_id} not found")
+
+
 async def get_user_detail(
     session: AsyncSession,
     *,
     actor: CurrentUser,  # noqa: ARG001
     user_id: uuid.UUID,
 ) -> AdminUserDetail:
-    demo_scope = demo_user_predicate()
-    if demo_scope is not None:
-        # Same 404 as an unknown id: outside the demo organisation the account
-        # does not exist as far as a demo visitor can tell.
-        in_demo = (
-            await session.execute(select(User.id).where(User.id == user_id, demo_scope))
-        ).scalar_one_or_none()
-        if in_demo is None:
-            raise AdminUserNotFound(f"user {user_id} not found")
+    await refuse_outside_demo(session, user_id)
 
     user = await _load_user_with_memberships(session, user_id)
 

@@ -262,27 +262,31 @@ def credential_change_invalidates(
     *,
     password_changed_at: datetime | None,
     mfa_changed_at: datetime | None,
+    sessions_revoked_at: datetime | None,
 ) -> bool:
-    """Whether a token predates either credential moving.
+    """Whether a token predates a change that ended the account's sessions.
 
-    Two timestamps, one boundary. A token minted before the password changed
-    is refused, and so is one minted before the second factor was turned on,
-    turned off, or cleared by an administrator.
+    Three timestamps, one boundary. A token minted before the password changed
+    is refused, and so is one minted before the second factor was cleared by an
+    administrator, or before an administrator signed the account out everywhere.
 
-    The second half is what makes the admin action mean what the guide says it
+    The second one is what makes the admin action mean what the guide says it
     means. Clearing somebody's factor is what an operator reaches for when the
     account is believed compromised, and without this the tokens the attacker
     already holds keep working: the column was written and read by nothing,
     which is the same as not having it.
 
-    Written as one call rather than two at each site because there are three
-    sites (the cached principal, the loaded row, and the WebSocket resolver)
-    and the one that gets forgotten is the one that matters. A guard test
-    pins each of them.
+    Written as one call rather than three at each site because there are five
+    sites (the cached principal, the loaded row, the WebSocket resolver, and
+    the pending token that finishes a sign-in with a second factor, when it
+    arrives and again as the session is written) and the one that gets
+    forgotten is the one that matters. No argument has a default, so
+    a site cannot leave one out, and a guard test pins each of them.
     """
-    return password_change_invalidates(
-        issued_at, password_changed_at
-    ) or password_change_invalidates(issued_at, mfa_changed_at)
+    return any(
+        password_change_invalidates(issued_at, moment)
+        for moment in (password_changed_at, mfa_changed_at, sessions_revoked_at)
+    )
 
 
 def verify_password(plain: str, hashed: str) -> bool:
@@ -448,7 +452,9 @@ def create_access_token(
     return str(jwt.encode(claims, secret_key(), algorithm=JWT_ALGORITHM))
 
 
-def create_mfa_pending_token(*, subject: str, token_type: str) -> str:
+def create_mfa_pending_token(
+    *, subject: str, token_type: str, proven_since: datetime | None = None
+) -> str:
     """Mint a short-lived token that proves one factor and grants nothing.
 
     ``token_type`` is one of :data:`TOKEN_TYPE_MFA_PENDING` (a sign-in awaiting
@@ -460,6 +466,10 @@ def create_mfa_pending_token(*, subject: str, token_type: str) -> str:
     before the second factor is verified would leave a complete session behind
     the screen that asks for the code, and a client that ignores the screen and
     calls the refresh endpoint would be signed in without ever supplying it.
+
+    ``proven_since`` is a moment before the account was read to check the first
+    factor, and becomes the token's ``iat``. Whatever ends the account's
+    sessions after it ends this token too. It does not shorten the token's life.
     """
     if token_type not in (TOKEN_TYPE_MFA_PENDING, TOKEN_TYPE_MFA_ENROLLING):
         raise ValueError(f"not an MFA token type: {token_type!r}")
@@ -468,7 +478,7 @@ def create_mfa_pending_token(*, subject: str, token_type: str) -> str:
     claims: dict[str, Any] = {
         "sub": subject,
         "type": token_type,
-        "iat": int(now.timestamp()),
+        "iat": int((proven_since or now).timestamp()),
         "exp": int(expires.timestamp()),
         "jti": uuid.uuid4().hex,
     }
@@ -610,6 +620,8 @@ class CurrentUser:
     # judged by the same boundary. ``None`` for API-key principals and for a
     # user who has never enrolled.
     mfa_changed_at: datetime | None = None
+    # When an administrator last ended every session, for the same reason.
+    sessions_revoked_at: datetime | None = None
 
 
 def highest_role(roles: list[str], *, is_superuser: bool) -> str:
@@ -812,6 +824,7 @@ async def _load_current_user(
             claims.get("iat"),
             password_changed_at=cached.password_changed_at,
             mfa_changed_at=cached.mfa_changed_at,
+            sessions_revoked_at=cached.sessions_revoked_at,
         ):
             return None
         _bind_audit_actor(cached)
@@ -846,6 +859,7 @@ async def _load_current_user(
         claims.get("iat"),
         password_changed_at=user.password_changed_at,
         mfa_changed_at=user.mfa_changed_at,
+        sessions_revoked_at=user.sessions_revoked_at,
     ):
         return None
 
@@ -869,6 +883,7 @@ async def _load_current_user(
         # re-reading the row.
         password_changed_at=user.password_changed_at,
         mfa_changed_at=user.mfa_changed_at,
+        sessions_revoked_at=user.sessions_revoked_at,
     )
 
     # Not cached: an inactive principal is one every caller refuses anyway,

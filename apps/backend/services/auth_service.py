@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import uuid
 from datetime import UTC, datetime
+from typing import NamedTuple
 
 import structlog
 from sqlalchemy import select, update
@@ -36,6 +37,7 @@ from core.security import (
     TokenError,
     create_access_token,
     create_refresh_token,
+    credential_change_invalidates,
     decode_token,
     hash_password,
     hash_password_async,
@@ -286,7 +288,8 @@ async def authenticate(
 #   creator first  - the change waits, and when its sweep finally runs the new
 #                    row is committed and in range.
 #   change first   - the creator waits, and on the far side finds the credential
-#                    it acted on replaced, so it refuses instead of inserting.
+#                    it acted on replaced, or the account's sessions ended since,
+#                    so it refuses instead of inserting.
 #
 # LOCK ORDER: user row first, refresh rows second. Anything touching both must
 # keep that order or the two will deadlock, which is why creators go through
@@ -294,15 +297,23 @@ async def authenticate(
 # ---------------------------------------------------------------------------
 
 
-async def _lock_user_row(session: AsyncSession, user_id: uuid.UUID) -> tuple[bool, str | None]:
-    """Take the per-user session-write lock. Returns (row exists, stored hash).
+class _LockedUser(NamedTuple):
+    """What a session creator compares, as stored once the lock is held."""
+
+    hashed_password: str | None
+    password_changed_at: datetime | None
+    mfa_changed_at: datetime | None
+    sessions_revoked_at: datetime | None
+
+
+async def _lock_user_row(session: AsyncSession, user_id: uuid.UUID) -> _LockedUser | None:
+    """Take the per-user session-write lock. None when there is no such user.
 
     The read happens under the lock, so it reflects whatever a password change
-    committed before the lock was granted rather than whatever the caller saw
-    earlier.
+    or a sign-out committed before the lock was granted rather than whatever the
+    caller saw earlier.
 
-    The id comes back alongside the hash so the two ways of getting nothing stay
-    apart: no such user, and a user whose hash is NULL. ``hashed_password`` is
+    No such user and a user whose hash is NULL stay apart. ``hashed_password`` is
     NOT NULL today and every signup path fills it (an account made by a provider
     sign-in stores ``NO_PASSWORD``), so the
     second case does not arise. It is distinguished anyway because if the column
@@ -311,15 +322,22 @@ async def _lock_user_row(session: AsyncSession, user_id: uuid.UUID) -> tuple[boo
     """
     row = (
         await session.execute(
-            select(User.id, User.hashed_password).where(User.id == user_id).with_for_update()
+            select(
+                User.hashed_password,
+                User.password_changed_at,
+                User.mfa_changed_at,
+                User.sessions_revoked_at,
+            )
+            .where(User.id == user_id)
+            .with_for_update()
         )
     ).one_or_none()
-    if row is None:
-        return False, None
-    return True, row[1]
+    return None if row is None else _LockedUser(*row)
 
 
-async def lock_user_for_session_write(session: AsyncSession, user: User) -> None:
+async def lock_user_for_session_write(
+    session: AsyncSession, user: User, *, proof_issued_at: int | None = None
+) -> None:
     """Take the lock, then confirm the credential the caller acted on still holds.
 
     Raises :class:`StaleCredential` if the password was rotated between the
@@ -327,14 +345,35 @@ async def lock_user_for_session_write(session: AsyncSession, user: User) -> None
     the stored hash rather than on a timestamp: no clock is involved, and a
     rotation even to the same password still yields a different bcrypt hash,
     so it cannot miss a change the way comparing times within one second can.
+
+    Also raises it if the account's sessions were ended since the credential was
+    checked. A caller finishing a sign-in from a token passes that token's
+    ``iat`` as ``proof_issued_at``, and the rule for every other token applies.
+    Without one, the check was made against ``user`` as the caller loaded it, so
+    the two moments must be the ones it was loaded with.
     """
     held_hash = user.hashed_password
-    exists, current = await _lock_user_row(session, user.id)
+    held_moments = (user.mfa_changed_at, user.sessions_revoked_at)
+    locked = await _lock_user_row(session, user.id)
 
-    if not exists:
+    if locked is None:
         # Deleted while we were reading it. Nothing to open a session for.
         raise StaleCredential("user no longer exists")
 
+    if proof_issued_at is None:
+        ended = (locked.mfa_changed_at, locked.sessions_revoked_at) != held_moments
+    else:
+        ended = credential_change_invalidates(
+            proof_issued_at,
+            password_changed_at=locked.password_changed_at,
+            mfa_changed_at=locked.mfa_changed_at,
+            sessions_revoked_at=locked.sessions_revoked_at,
+        )
+    if ended:
+        log.warning("session_creation_refused_sessions_ended", user_id=str(user.id))
+        raise StaleCredential("the account's sessions ended while this request was in flight")
+
+    current = locked.hashed_password
     if current is None or held_hash is None:
         # Only reachable if the column stops being NOT NULL. Refuse rather than
         # let two absent values compare equal and count as "nothing changed".
@@ -382,6 +421,7 @@ async def issue_token_pair(
     *,
     user: User,
     second_factor_satisfied: bool,
+    proof_issued_at: int | None = None,
 ) -> tuple[str, str, datetime]:
     """
     Mint an access + refresh pair, persist the refresh row, and return
@@ -390,15 +430,19 @@ async def issue_token_pair(
     ``second_factor_satisfied`` says whether this exchange supplied the code.
     Required rather than defaulted: a default is a claim every future caller
     makes without noticing.
+
+    ``proof_issued_at`` is for a sign-in finished from a token; see
+    :func:`lock_user_for_session_write`.
     """
     refuse_session_without_second_factor(user, second_factor_satisfied)
-    await lock_user_for_session_write(session, user)
+    await lock_user_for_session_write(session, user, proof_issued_at=proof_issued_at)
 
     access_token = create_access_token(
         subject=str(user.id),
         role="super_admin" if user.is_superuser else None,
     )
     refresh_token, jti, expires_at = create_refresh_token(subject=str(user.id))
+    now = datetime.now(tz=UTC)
 
     session.add(
         RefreshToken(
@@ -407,11 +451,12 @@ async def issue_token_pair(
             token_hash=hash_refresh_token(refresh_token),
             parent_jti=None,
             expires_at=expires_at,
+            session_started_at=now,
         )
     )
 
     # Update last_login_at — also gives the audit listener something to record.
-    user.last_login_at = datetime.now(tz=UTC)
+    user.last_login_at = now
 
     await session.commit()
     return access_token, refresh_token, expires_at
@@ -487,8 +532,7 @@ async def rotate_refresh(
         subject_id = uuid.UUID(str(sub))
     except (ValueError, AttributeError) as exc:
         raise InvalidRefreshToken("malformed refresh token") from exc
-    subject_exists, _ = await _lock_user_row(session, subject_id)
-    if not subject_exists:
+    if await _lock_user_row(session, subject_id) is None:
         raise InvalidRefreshToken("unknown user")
 
     result = await session.execute(select(RefreshToken).where(RefreshToken.jti == jti))
@@ -552,6 +596,8 @@ async def rotate_refresh(
             token_hash=hash_refresh_token(new_refresh),
             parent_jti=jti,
             expires_at=new_expires,
+            # The same sign-in. Unknown stays unknown: a renewal is not a start.
+            session_started_at=row.session_started_at,
         )
     )
 
@@ -585,6 +631,13 @@ async def revoke_refresh(
     jti = claims.get("jti")
     if not jti:
         return
+    try:
+        subject_id = uuid.UUID(str(claims.get("sub")))
+    except ValueError:
+        return
+    # The user first, as everywhere (LOCK ORDER above): signing the account out
+    # everywhere deletes this row, and the write below needs it to exist.
+    await _lock_user_row(session, subject_id)
     result = await session.execute(select(RefreshToken).where(RefreshToken.jti == jti))
     row = result.scalar_one_or_none()
     if row is None or row.revoked_at is not None:

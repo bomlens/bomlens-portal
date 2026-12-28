@@ -22,6 +22,7 @@ works against `localhost` browsers.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 import structlog
 from fastapi import APIRouter, Cookie, Depends, Request, Response, status
@@ -56,6 +57,7 @@ from core.security import (
     CurrentUser,
     TokenError,
     create_mfa_pending_token,
+    credential_change_invalidates,
     decode_token,
     get_current_user,
 )
@@ -105,7 +107,7 @@ _TOO_MANY_ATTEMPTS = problem_response_entry(
 )
 
 
-def _mfa_required_response(user: User) -> Response:
+def _mfa_required_response(user: User, *, proven_since: datetime) -> Response:
     """202 with a pending token: the password was right, a code is owed.
 
     Not 200, because nothing was signed in; not 401, because nothing was
@@ -115,7 +117,9 @@ def _mfa_required_response(user: User) -> Response:
     body = MfaRequiredResponse(
         mfa_required=True,
         mfa_token=create_mfa_pending_token(
-            subject=str(user.id), token_type=TOKEN_TYPE_MFA_PENDING
+            subject=str(user.id),
+            token_type=TOKEN_TYPE_MFA_PENDING,
+            proven_since=proven_since,
         ),
         expires_in=MFA_PENDING_EXPIRE_MINUTES * 60,
     )
@@ -284,6 +288,7 @@ async def login(
     if retry_after > 0:
         return _throttled_response(request, retry_after)
 
+    started_at = datetime.now(UTC)
     user = await authenticate(session, email=str(payload.email), password=payload.password)
     if user is None:
         # Counted for addresses that exist and addresses that do not, for the
@@ -299,7 +304,7 @@ async def login(
         # No session yet. What goes back proves the password and nothing else,
         # and the type check refuses it on every other route, so a client that
         # ignores the code screen has nothing to ignore it with.
-        return _mfa_required_response(user)
+        return _mfa_required_response(user, proven_since=started_at)
 
     # The sign-in is complete, so the rows it writes name the person.
     bind_audit_actor(user.id)
@@ -312,11 +317,11 @@ async def login(
             session, user=user, second_factor_satisfied=True
         )
     except StaleCredential as exc:
-        # A password change committed between the bcrypt check above and the
-        # session being written. Refusing is the point: the reset's sweep has
-        # already run, so a session opened here would be one it could not have
-        # revoked. 401 sends the caller back to the form, where the new
-        # password works.
+        # A password change, or something else that ends every session,
+        # committed between the bcrypt check above and the session being
+        # written. Refusing is the point: the sweep has already run, so a
+        # session opened here would be one it could not have revoked. 401 sends
+        # the caller back to the form, where the current password works.
         return _problem_for_auth_error(request, exc)
 
     # Cleared here, not after the password check, because this is where the
@@ -437,6 +442,17 @@ async def mfa_verify(
     if user is None or not user.is_active:
         return _problem_for_auth_error(request, InvalidCredentials("invalid or expired"))
 
+    # The pending token stands for a password check, so it ends with the
+    # sessions: a sign-in started before then has to start again.
+    if credential_change_invalidates(
+        claims.get("iat"),
+        password_changed_at=user.password_changed_at,
+        mfa_changed_at=user.mfa_changed_at,
+        sessions_revoked_at=user.sessions_revoked_at,
+    ):
+        log.warning("auth.mfa_token_outdated", user_id=str(user.id))
+        return _problem_for_auth_error(request, InvalidCredentials("invalid or expired"))
+
     jti = str(claims["jti"])
     window = MFA_PENDING_EXPIRE_MINUTES * 60
 
@@ -495,7 +511,10 @@ async def mfa_verify(
     try:
         # ``verify_second_factor`` returned without raising, a few lines up.
         access_token, refresh_token, _ = await issue_token_pair(
-            session, user=user, second_factor_satisfied=True
+            session,
+            user=user,
+            second_factor_satisfied=True,
+            proof_issued_at=claims.get("iat"),
         )
     except StaleCredential as exc:
         return _problem_for_auth_error(request, exc)

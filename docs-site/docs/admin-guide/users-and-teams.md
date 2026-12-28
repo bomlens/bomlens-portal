@@ -157,9 +157,12 @@ account on first sign-in, which is what a signup is.
 
 ## When a change to somebody's access takes effect {#permission-cache}
 
-Immediately, unless you have asked otherwise. Every authenticated request
+On the next request, unless you have asked otherwise. Every authenticated request
 reads the user and their team memberships, so a demotion, a deactivation or a
-removal from a team is in force on the next request.
+removal from a team is in force on the next one. A scan progress connection that
+is already open is checked every 30 seconds, so it closes within 30 seconds of
+the account being deactivated or signed out, or losing access to the project the
+scan belongs to. The permission cache below does not delay this check.
 
 `PERMISSION_CACHE_TTL_SECONDS` trades some of that for fewer database reads. It
 is off by default. Whatever you set it to is the longest a revocation can go
@@ -396,7 +399,7 @@ Nothing is deactivated automatically.
 
 ## Deactivating a user
 
-Deactivation revokes all sessions and refresh tokens. The user cannot sign in. Their audit-log entries persist (rows are append-only).
+Deactivation revokes all refresh tokens and refuses the access tokens that are left (see [when a change takes effect](#permission-cache)). The user cannot sign in. Their audit-log entries persist (rows are append-only).
 
 1. **/admin/users** → user → **Deactivate**.
 2. Confirm.
@@ -404,6 +407,67 @@ Deactivation revokes all sessions and refresh tokens. The user cannot sign in. T
 Reactivation is a single click on the same screen.
 
 Deactivation is the off-boarding action; erasing personal data is a separate, two-person [anonymisation](./user-anonymisation.md). To handle an erasure request, deactivate the user and follow the anonymisation procedure.
+
+## Signing a user out everywhere {#sign-out-everywhere}
+
+A user's drawer on **/admin/users** has a **Sign-in sessions** section
+(`super_admin` only). It lists the sign-ins that have not expired yet: when each
+started, when it was last renewed and when it expires. A session in use renews
+itself, and each renewal moves the expiry. A session opened before the start was
+recorded shows **Not recorded**. The list holds the 100 most recently renewed,
+and says so when there are more. It has no address or browser, because the
+portal does not store them with a session.
+
+**Sign out all sessions** ends every one of them. It works on your own account,
+on a deactivated one and when the list is empty: an access token stays valid for
+up to `ACCESS_TOKEN_EXPIRE_MINUTES` after its session was signed out, and this
+ends that too. A sign-in that is waiting for its second factor has to start
+again.
+
+| What | Ends |
+|---|---|
+| Requests with a token issued before the sign-out | On the next request. With `PERMISSION_CACHE_TTL_SECONDS` set, up to that many seconds later on the other workers (300 at most). |
+| An open scan progress connection | Within 30 seconds. |
+| Renewing a session | At once. |
+
+The screen names the longer of the two delays after you confirm. Keep the clocks
+of the backend hosts synchronised (NTP). The sign-out compares its own time with
+the time in each token, so a token issued by a host whose clock runs ahead can
+outlast the sign-out by that difference, or until it expires.
+
+These are not ended:
+
+- API keys, including the ones issued during one of these sessions. Revoke them
+  on the [Integrations page](../user-guide/integrations.md).
+- Password reset links already sent. They work for one hour.
+- The user's session at an external sign-in provider.
+- A download that has already started.
+
+Somebody who knows the password, or can sign in at the external provider, can
+sign in again. Signing in within the same second as the sign-out needs one
+renewal, which the browser does by itself.
+
+Over the API, `GET /v1/admin/users/{user_id}/sessions` returns the list and
+`POST /v1/admin/users/{user_id}/sessions/revoke` ends the sessions and returns
+how many were live. Repeating it succeeds. The audit log records it as
+`user.sessions_revoked`, with the administrator as the actor.
+
+### When an account may be stolen {#suspected-account-theft}
+
+1. Deactivate the user if you need time to look into it. Nobody can then sign
+   in, and the API keys they issued stop working, except those of a
+   [service account](./api-keys.md). Activate the user again before step 3: a
+   password reset email needs an active account.
+2. **Sign out all sessions**.
+3. **Reset password**. The email goes to the account's own address, so make sure
+   first that the mailbox is not taken over too. Finishing the reset ends the
+   sessions opened in the meantime. For somebody who signs in through an external
+   provider, end the sessions and change the password there, then sign out all
+   sessions here again.
+4. If the second factor may be known as well, **Clear second factor** and have
+   the user set it up again.
+5. Revoke the API keys the user issued.
+6. Read the [audit log](./audit-log.md) with the user as the actor.
 
 ## Creating a team
 

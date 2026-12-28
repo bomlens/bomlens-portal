@@ -62,7 +62,7 @@ If the page says it was opened without the token, the mail program may have cut 
 2. Confirm it in the second field.
 3. Submit.
 
-On success you are redirected to `/login`. The new password is bcrypt-hashed and the reset token is consumed. Every other session ends immediately: refresh tokens are revoked, access tokens issued before the change are refused rather than being allowed to run out their remaining lifetime, and a sign-in or token renewal running alongside the reset cannot leave a session behind it. Somebody who resets because they think a credential leaked does not have to wait for the stolen session to expire.
+On success you are redirected to `/login`. The new password is bcrypt-hashed and the reset token is consumed. Every other session ends: refresh tokens are revoked, access tokens issued before the change are refused on their next request rather than being allowed to run out their remaining lifetime, and a sign-in or token renewal running alongside the reset cannot leave a session behind it. Somebody who resets because they think a credential leaked does not have to wait for the stolen session to expire. An open scan progress screen closes within 30 seconds, and if your administrator has turned the permission cache on, a request can still be answered for up to that cache's lifetime, five minutes at most.
 
 API keys are not affected. They are a separate credential with their own lifecycle, so a build that authenticates with one keeps working. If you are resetting because of a suspected compromise, review your keys on the Integrations page as well.
 
@@ -93,7 +93,7 @@ closing the tab halfway leaves you signed in exactly as before.
 Turning it on protects the sign-ins that come after it. It does not end
 sessions that are already open, and it is not the thing to reach for if you
 think somebody else is signed in as you: reset your password, which ends every
-other session immediately.
+other session. An administrator can also sign you out everywhere.
 
 When it succeeds the portal shows **ten recovery codes**. This is the only time
 they are readable: they are stored as hashes, so nobody, including an
@@ -105,8 +105,9 @@ phone holding the authenticator.
 1. Enter your email and password as before.
 2. The page then asks for the code. Enter the six digits.
 
-You have five minutes between the two steps. If you take longer, start again
-from the password: nothing was signed in yet, so nothing is lost.
+You have five minutes between the two steps. If you take longer, or if a code
+you are sure of is refused, choose **Start sign-in over** and begin again:
+nothing was signed in yet, so nothing is lost.
 
 Each code works once. A code you have already used is refused even inside the
 30 seconds it is still displayed, which is what stops somebody who watched you

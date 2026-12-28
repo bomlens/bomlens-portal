@@ -955,6 +955,7 @@ async def _issue_token_pair_in_session(
             token_hash=hash_refresh_token(refresh_token),
             parent_jti=None,
             expires_at=expires_at,
+            session_started_at=_now(),
         )
     )
     await session.commit()

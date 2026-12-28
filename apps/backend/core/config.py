@@ -4328,6 +4328,10 @@ def websocket_max_connections_global() -> int:
 # margin, not an operator-facing policy value.
 WEBSOCKET_PRESENCE_HEARTBEAT_SECONDS = 30
 WEBSOCKET_PRESENCE_TTL_SECONDS = 90
+#: How often an open connection checks that its sign-in still counts. Also the
+#: longest a connection outlives the end of that sign-in, which is what the
+#: session screen and the user guide state.
+WEBSOCKET_SESSION_RECHECK_SECONDS = 30
 
 
 def websocket_auth_timeout_seconds() -> float:

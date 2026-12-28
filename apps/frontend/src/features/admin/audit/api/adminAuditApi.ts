@@ -139,6 +139,7 @@ export const AUDIT_ACTIONS = [
   "service.moved_in",
   "source_archive.uploaded",
   "user.mfa_cleared",
+  "user.sessions_revoked",
   "user.sign_in_unlocked",
 ] as const;
 

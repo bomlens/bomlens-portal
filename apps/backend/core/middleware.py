@@ -391,6 +391,9 @@ _DEMO_ADMIN_READ_ALLOWLIST: tuple[re.Pattern[str], ...] = tuple(
         r"^/v1/admin/organizations$",
         r"^/v1/admin/users$",
         rf"^/v1/admin/users/{_UUID_SEGMENT}$",
+        # Times and a count; services/user_session_service.py answers only for
+        # an account of the demo organization.
+        rf"^/v1/admin/users/{_UUID_SEGMENT}/sessions$",
         r"^/v1/admin/audit$",
         r"^/v1/admin/webhook-deliveries$",
         # The schedule and how its runs ended. In demo mode the run list is

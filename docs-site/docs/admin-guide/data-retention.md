@@ -17,7 +17,7 @@ sidebar_label: Data retention
 
 | Table | Deletes | Keeps | Cadence |
 |---|---|---|---|
-| `refresh_tokens` | Rows past `expires_at + REFRESH_TOKEN_RETENTION_GRACE_DAYS` (default 1 day past the 7-day TTL). | Every live and recently-expired token; a rotated/revoked row survives until its original expiry, so [reuse detection](../reference/env-variables.md#authentication) still has the row to compare against. | Daily, 03:15 UTC |
+| `refresh_tokens` | Rows past `expires_at + REFRESH_TOKEN_RETENTION_GRACE_DAYS` (default 1 day past the 7-day TTL). | Every live and recently-expired token; a rotated or revoked row survives until its original expiry (signing a user out everywhere deletes the account's rows at once), so [reuse detection](../reference/env-variables.md#authentication) still has the row to compare against. | Daily, 03:15 UTC |
 | `password_reset_tokens` | Rows past `expires_at + PASSWORD_RESET_TOKEN_RETENTION_GRACE_DAYS` (default 1 day past the 1-hour TTL). | Every unexpired token, used or not. | Daily, 03:15 UTC |
 | `notifications` | Rows older than `NOTIFICATION_RETENTION_DAYS` (default 180), read or unread. | Six months of in-app notification history. | Daily, 03:30 UTC |
 | `webhook_deliveries` | Rows older than `WEBHOOK_DELIVERY_RETENTION_DAYS` (default 90). | Three months of inbound GitHub/GitLab webhook history, for CI debugging. | Daily, 03:30 UTC |

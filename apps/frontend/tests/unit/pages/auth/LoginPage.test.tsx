@@ -390,6 +390,75 @@ describe("LoginPage", () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
 
+  it("goes back to the first step with nothing kept", async () => {
+    mockedPostLogin
+      .mockResolvedValueOnce({ mfa_required: true, mfa_token: "first-token", expires_in: 300 })
+      .mockResolvedValueOnce({ mfa_required: true, mfa_token: "second-token", expires_in: 300 });
+    mockedPostMfaVerify.mockReset();
+    mockedPostMfaVerify.mockRejectedValue(
+      new ProblemError("refused", { status: 401, title: "Invalid Credentials", detail: "refused", problem: null }),
+    );
+
+    const user = userEvent.setup();
+    renderLogin();
+    const signIn = async () => {
+      await user.type(screen.getByTestId("login-email"), "alice@example.com");
+      await user.type(screen.getByTestId("login-password"), "right-password-12");
+      await user.click(screen.getByTestId("login-submit"));
+      await screen.findByTestId("login-mfa-form");
+    };
+    await signIn();
+    await user.type(screen.getByTestId("login-mfa-code"), "000000");
+    await user.click(screen.getByTestId("login-mfa-submit"));
+    await screen.findByTestId("login-error");
+    await user.type(screen.getByTestId("login-mfa-code"), "12");
+    await user.click(screen.getByTestId("login-mfa-start-over"));
+
+    expect(screen.queryByTestId("login-mfa-form")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("login-error")).not.toBeInTheDocument();
+    expect(screen.getByTestId("login-email")).toHaveValue("");
+    expect(screen.getByTestId("login-email")).toHaveFocus();
+    expect(screen.getByTestId("login-password")).toHaveValue("");
+
+    await signIn();
+    expect(screen.getByTestId("login-mfa-code")).toHaveValue("");
+    await user.type(screen.getByTestId("login-mfa-code"), "123456");
+    await user.click(screen.getByTestId("login-mfa-submit"));
+    await waitFor(() =>
+      expect(mockedPostMfaVerify).toHaveBeenLastCalledWith({
+        mfa_token: "second-token",
+        code: "123456",
+      }),
+    );
+  });
+
+  it("says the same for a refused token and a wrong code", async () => {
+    mockedPostLogin.mockResolvedValueOnce({
+      mfa_required: true,
+      mfa_token: "pending-token",
+      expires_in: 300,
+    });
+    mockedPostMfaVerify.mockReset();
+    const user = userEvent.setup();
+    renderLogin();
+    await user.type(screen.getByTestId("login-email"), "alice@example.com");
+    await user.type(screen.getByTestId("login-password"), "right-password-12");
+    await user.click(screen.getByTestId("login-submit"));
+
+    const shown: (string | null)[] = [];
+    for (const detail of ["invalid code", "invalid or expired"]) {
+      mockedPostMfaVerify.mockRejectedValueOnce(
+        new ProblemError(detail, { status: 401, title: "Invalid Credentials", detail, problem: null }),
+      );
+      await user.type(await screen.findByTestId("login-mfa-code"), "000000");
+      await user.click(screen.getByTestId("login-mfa-submit"));
+      await waitFor(() => expect(screen.getByTestId("login-mfa-code")).toHaveValue(""));
+      shown.push((await screen.findByTestId("login-error")).textContent);
+      expect(screen.getByTestId("login-mfa-start-over")).toBeEnabled();
+    }
+    expect(shown[1]).toBe(shown[0]);
+  });
+
   it("falls back to a generic network message on transport failure", async () => {
     mockedPostLogin.mockRejectedValueOnce(
       new ProblemError("Failed to fetch", {

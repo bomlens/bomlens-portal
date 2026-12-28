@@ -16,6 +16,8 @@ without a code ever being entered.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from core.security import (
@@ -94,6 +96,20 @@ def test_it_expires_in_minutes_not_hours() -> None:
     lifetime_seconds = claims["exp"] - claims["iat"]
 
     assert lifetime_seconds == MFA_PENDING_EXPIRE_MINUTES * 60
+
+
+def test_the_moment_it_counts_from_does_not_shorten_it() -> None:
+    from core.security import MFA_PENDING_EXPIRE_MINUTES
+
+    now = datetime.now(UTC)
+    since = now - timedelta(minutes=2)
+    token = create_mfa_pending_token(
+        subject=_SUBJECT, token_type=TOKEN_TYPE_MFA_PENDING, proven_since=since
+    )
+    claims = decode_token(token, expected_type=TOKEN_TYPE_MFA_PENDING)
+
+    assert claims["iat"] == int(since.timestamp())
+    assert claims["exp"] >= int(now.timestamp()) + MFA_PENDING_EXPIRE_MINUTES * 60
 
 
 def test_minting_refuses_a_type_that_is_not_a_pending_one() -> None:

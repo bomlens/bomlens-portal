@@ -134,6 +134,7 @@ SELECT count(*)
 | `service.moved_in` | 프로젝트가 서비스로 이동 | `services` |
 | `source_archive.uploaded` | 소스 `.zip` 업로드 | `projects` |
 | `user.mfa_cleared` | 관리자가 2단계 인증 해제 | `users` |
+| `user.sessions_revoked` | 관리자가 사용자의 모든 세션을 로그아웃. `diff`에 세션 수를 기록 | `users` |
 | `user.sign_in_unlocked` | 잠긴 로그인 해제 | `users` |
 
 조회 문자열 예시:

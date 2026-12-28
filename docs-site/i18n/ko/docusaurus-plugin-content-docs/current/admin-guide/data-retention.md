@@ -17,7 +17,7 @@ sidebar_label: 데이터 보존
 
 | 테이블 | 지우는 것 | 남기는 것 | 주기 |
 |---|---|---|---|
-| `refresh_tokens` | `expires_at + REFRESH_TOKEN_RETENTION_GRACE_DAYS`(기본값은 7일 TTL에 1일을 더한 시점)를 지난 행. | 아직 살아 있거나 최근에 만료된 토큰 전부. 회전·폐기된 행도 원래의 만료 시각까지는 남아 있으므로, 재사용 탐지가 비교할 대상을 그대로 갖습니다. | 매일 03:15 UTC |
+| `refresh_tokens` | `expires_at + REFRESH_TOKEN_RETENTION_GRACE_DAYS`(기본값은 7일 TTL에 1일을 더한 시점)를 지난 행. | 아직 살아 있거나 최근에 만료된 토큰 전부. 회전·폐기된 행도 원래의 만료 시각까지는 남아 있으므로(모든 세션을 로그아웃하면 그 계정의 행은 바로 삭제됩니다), 재사용 탐지가 비교할 대상을 그대로 갖습니다. | 매일 03:15 UTC |
 | `password_reset_tokens` | `expires_at + PASSWORD_RESET_TOKEN_RETENTION_GRACE_DAYS`(기본값은 1시간 TTL에 1일을 더한 시점)를 지난 행. | 사용 여부와 무관하게 아직 만료되지 않은 토큰 전부. | 매일 03:15 UTC |
 | `notifications` | `NOTIFICATION_RETENTION_DAYS`(기본 180일)보다 오래된 행. 읽음·안 읽음 무관. | 6개월 치 앱 내 알림 이력. | 매일 03:30 UTC |
 | `webhook_deliveries` | `WEBHOOK_DELIVERY_RETENTION_DAYS`(기본 90일)보다 오래된 행. | CI 디버깅용으로 3개월 치 GitHub·GitLab 웹훅 수신 이력. | 매일 03:30 UTC |

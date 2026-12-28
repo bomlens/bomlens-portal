@@ -670,6 +670,7 @@ CAPTURES: tuple[Capture, ...] = (
     Capture("/v1/admin/teams/{team_id}", {"explore": 200}, source="admin_team"),
     Capture("/v1/admin/users", ADMIN, queries=("page=1&page_size=50",)),
     Capture("/v1/admin/users/{user_id}", {"explore": 200}, source="admin_user"),
+    Capture("/v1/admin/users/{user_id}/sessions", {"explore": 200}, source="admin_user"),
     Capture("/v1/admin/audit", ADMIN, queries=("page=1&page_size=50",)),
     Capture("/v1/admin/webhook-deliveries", ADMIN, queries=("page=1&page_size=50",)),
     Capture("/v1/admin/tasks/schedules", ADMIN),

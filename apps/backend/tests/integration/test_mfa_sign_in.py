@@ -15,8 +15,12 @@ advisory: a client that skips it is already signed in.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from importlib import import_module
+from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -62,6 +66,9 @@ async def _enrolled_user(factory, password: str = "a long enough password 7"):
     async with factory() as session:
         user = await make_user(session, email=f"mfa-{unique_suffix()}@example.com")
         set_password(user, password)
+        # Backdated: a sign-in started in the same second as a password change
+        # is refused, and this fixture signs in at once.
+        user.password_changed_at = datetime.now(UTC) - timedelta(seconds=5)
         user.mfa_enabled = True
         user.mfa_secret_encrypted = encrypt_secret(secret, purpose=ENCRYPTION_PURPOSE)
         user.mfa_last_counter = None
@@ -135,6 +142,48 @@ async def test_a_correct_code_completes_the_sign_in(client, factory) -> None:
             )
         ).scalars()
         assert {"refresh_tokens", "users"} <= set(written)
+
+
+@pytest.mark.parametrize("ending", ["password_changed_at", "sessions_revoked_at", "mfa_changed_at"])
+async def test_what_ends_sessions_during_the_password_check_ends_the_sign_in(
+    client, factory, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """The ending commits after the account was read, before the token is made.
+
+    More than a second later, so the token's own second cannot refuse it.
+    """
+    from models import User
+
+    auth_routes: Any = import_module("api.v1.auth")
+    user_id, email, secret = await _enrolled_user(factory)
+    check = auth_routes.authenticate
+
+    async def checked_then_ended(session, **credentials):
+        user = await check(session, **credentials)
+        await asyncio.sleep(1.1)
+        async with factory() as other:
+            row = await other.get(User, user_id)
+            setattr(row, ending, datetime.now(UTC))
+            await other.commit()
+        await asyncio.sleep(1.1)
+        return user
+
+    monkeypatch.setattr(auth_routes, "authenticate", checked_then_ended)
+    started = await client.post(
+        "/auth/login", json={"email": email, "password": "a long enough password 7"}
+    )
+    assert started.status_code == 202, started.text
+
+    done = await client.post(
+        "/auth/mfa/verify",
+        json={
+            "mfa_token": started.json()["mfa_token"],
+            "code": totp.code_at(secret, counter=_now_counter()),
+        },
+    )
+
+    assert done.status_code == 401, done.text
+    assert "set-cookie" not in {k.lower() for k in done.headers}
 
 
 async def test_the_same_code_cannot_be_presented_twice(client, factory) -> None:
@@ -306,6 +355,7 @@ async def test_signing_in_right_after_enrolling_is_not_told_its_own_code_was_rep
     async with factory() as session:
         user = await make_user(session, email=f"mfa-{unique_suffix()}@example.com")
         set_password(user, "a long enough password 7")
+        user.password_changed_at = datetime.now(UTC) - timedelta(seconds=5)
         user.mfa_secret_encrypted = encrypt_secret(secret, purpose=ENCRYPTION_PURPOSE)
         await session.commit()
         user_id = user.id

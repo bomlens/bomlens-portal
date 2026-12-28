@@ -63,7 +63,7 @@ async def test_login_answers_401_when_the_credential_moved_mid_request(
 
     from services import auth_service
 
-    async def _moved(session, user):
+    async def _moved(session, user, *, proof_issued_at=None):
         raise auth_service.StaleCredential("the password changed while this request was in flight")
 
     monkeypatch.setattr(auth_service, "lock_user_for_session_write", _moved)

@@ -27,6 +27,8 @@ vi.mock("@/features/admin/api/adminUsersApi", async () => {
     requestPasswordReset: vi.fn(),
     unlockSignIn: vi.fn(),
     clearMfa: vi.fn(),
+    listAdminUserSessions: vi.fn(),
+    revokeAdminUserSessions: vi.fn(),
   };
 });
 
@@ -34,6 +36,7 @@ import {
   clearMfa,
   deactivateUser,
   getAdminUser,
+  listAdminUserSessions,
   requestPasswordReset,
   unlockSignIn,
   updateUserRole,
@@ -45,6 +48,7 @@ const mockedDeactivate = vi.mocked(deactivateUser);
 const mockedReset = vi.mocked(requestPasswordReset);
 const mockedUnlock = vi.mocked(unlockSignIn);
 const mockedClearMfa = vi.mocked(clearMfa);
+const mockedSessions = vi.mocked(listAdminUserSessions);
 
 function detail(overrides: Partial<AdminUserDetail> = {}): AdminUserDetail {
   return {
@@ -92,6 +96,14 @@ describe("AdminUserDrawer", () => {
     mockedReset.mockReset();
     mockedUnlock.mockReset();
     mockedClearMfa.mockReset();
+    mockedSessions.mockReset();
+    mockedSessions.mockResolvedValue({
+      items: [],
+      total: 0,
+      truncated: false,
+      sessions_revoked_at: null,
+      ends_within_seconds: 30,
+    });
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -245,6 +257,22 @@ describe("AdminUserDrawer", () => {
     // a neighbour, this is what would show it.
     expect(mockedReset).not.toHaveBeenCalled();
     expect(mockedClearMfa).not.toHaveBeenCalled();
+  });
+
+  it("opens its password reset question from the sessions section", async () => {
+    mockedGet.mockResolvedValue(detail());
+    renderDrawer();
+    await userEvent.click(
+      await screen.findByTestId("admin-user-sessions-revoke"),
+    );
+    await userEvent.click(
+      screen.getByTestId("admin-user-sessions-reset-password"),
+    );
+    expect(screen.getByTestId("admin-user-confirm-strip")).toHaveAttribute(
+      "data-kind",
+      "reset_password",
+    );
+    expect(mockedSessions).toHaveBeenCalledWith("u1");
   });
 
   it("offers to clear a second factor only when there is one", async () => {

@@ -89,6 +89,7 @@ export function LoginPage() {
   // behind after a tab closes mid-sign-in, and it is worth five minutes.
   const [pendingToken, setPendingToken] = useState<string | null>(null);
   const [code, setCode] = useState("");
+  const [startedOver, setStartedOver] = useState(false);
   // L-1 (PR #6 follow-up): RegisterPage redirects here with ?registered=1 when
   // auto-login after a successful POST /auth/register fails (e.g. /auth/login
   // rate-limited the same IP). We surface a non-destructive success alert so
@@ -293,6 +294,17 @@ export function LoginPage() {
     }
   }
 
+  // A pending token that has run out is refused like a wrong code, so the way
+  // back to the first step is always there and the page says nothing of which
+  // one it was.
+  function startOver() {
+    setPendingToken(null);
+    setCode("");
+    setApiError(null);
+    form.reset();
+    setStartedOver(true);
+  }
+
   function startOAuth(provider: "github" | "google" | "oidc") {
     const apiBase = getApiBase();
     const url =
@@ -397,6 +409,16 @@ export function LoginPage() {
           >
             {submitting ? t("login.mfa.submitting") : t("login.mfa.submit")}
           </Button>
+          <Button
+            type="button"
+            variant="invisible"
+            block
+            disabled={submitting}
+            onClick={startOver}
+            data-testid="login-mfa-start-over"
+          >
+            {t("login.mfa.start_over")}
+          </Button>
         </form>
       ) : (
       <Form {...form}>
@@ -416,6 +438,8 @@ export function LoginPage() {
                   <TextInput block
                     type="email"
                     autoComplete="email"
+                    // The button that had the focus is gone.
+                    autoFocus={startedOver}
                     data-testid="login-email"
                     {...field}
                   />

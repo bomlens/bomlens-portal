@@ -245,6 +245,49 @@ def test_the_websocket_resolver_calls_the_password_change_check() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("source", "function", "calls_expected"),
+    [
+        ("core/security.py", "_load_current_user", 2),  # cached principal, loaded row
+        ("api/v1/ws.py", "_resolve_user", 1),
+        ("api/v1/auth.py", "mfa_verify", 1),
+        ("services/auth_service.py", "lock_user_for_session_write", 1),
+    ],
+)
+def test_every_place_a_token_is_accepted_passes_every_moment(
+    source: str, function: str, calls_expected: int
+) -> None:
+    """The five checks, each with all three moments that end a session.
+
+    The values are compared with the argument's name: passing one user's
+    ``mfa_changed_at`` as ``sessions_revoked_at`` type-checks and refuses
+    nothing.
+    """
+    tree = ast.parse((_backend_root() / source).read_text(encoding="utf-8"))
+    bodies = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == function
+    ]
+    assert len(bodies) == 1, f"{function} not found in {source}"
+    checks = [
+        node
+        for node in ast.walk(bodies[0])
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "credential_change_invalidates"
+    ]
+    assert len(checks) == calls_expected, f"{source}::{function}"
+    for check in checks:
+        passed = {
+            keyword.arg: getattr(keyword.value, "attr", None) for keyword in check.keywords
+        }
+        assert passed == {
+            name: name
+            for name in ("password_changed_at", "mfa_changed_at", "sessions_revoked_at")
+        }
+
+
 def _sync_bcrypt_calls_inside_async(path: Path) -> list[tuple[int, str]]:
     """Every synchronous bcrypt call made from inside an ``async def``.
 
