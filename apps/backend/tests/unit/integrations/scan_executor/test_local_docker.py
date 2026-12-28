@@ -386,15 +386,43 @@ def test_command_never_emits_dangerous_flags(
     assert not any(t.startswith("/:") or ":/host" in t for t in tokens)
 
 
-@pytest.mark.parametrize("network", ["", "host", "bridge", "container:postgres", "a b"])
+@pytest.mark.parametrize("network", [
+        "", "host", "none", "bridge", "container:postgres", "a b", "TrustedOSS",
+        "trustedoss-docker-api", "trustedoss-scan-build", "0123456789ab", "the-workers-own",
+    ])
 def test_without_a_network_of_its_own_no_sidecar_starts(
     monkeypatch: pytest.MonkeyPatch, _docker_present: None, tmp_path: Path, network: str
 ) -> None:
     captured = _stub_sidecar(monkeypatch)
     monkeypatch.setenv("SCAN_SIDECAR_NETWORK", network)
+    monkeypatch.setattr(local_docker, "_own_networks", lambda: {"the-workers-own"})
     res = LocalDockerExecutor().generate_sbom(_request(tmp_path, detected_env="android"))
     assert res.executor == "worker_build"
     assert "cmd" not in captured
+
+
+@pytest.mark.parametrize(
+    ("answer", "names"),
+    [
+        (b'{"portal_scan": {"NetworkID": "f00d"}}', {"portal_scan", "f00d"}),
+        (b"null", None),
+        (b"", None),
+    ],
+)
+def test_the_workers_own_networks_are_read_or_nothing_starts(
+    answer: bytes, names: set[str] | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(f"{_MOD}.os.path.exists", lambda path: path == "/.dockerenv")
+    monkeypatch.setattr(f"{_MOD}.socket.gethostname", lambda: "0123456789ab")
+    monkeypatch.setattr(
+        f"{_MOD}.subprocess.run",
+        lambda argv, **_k: subprocess.CompletedProcess(argv, 0, answer, b""),
+    )
+    if names is None:
+        with pytest.raises(_docker_volume.DockerVolumeError):
+            local_docker._own_networks()
+    else:
+        assert local_docker._own_networks() == names
 
 
 def test_the_sidecar_works_on_a_copy(

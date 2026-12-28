@@ -29,9 +29,11 @@ Constraints handled here:
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 
@@ -214,6 +216,47 @@ def _security_run_args() -> list[str]:
     args += _cap_flag_args("SCAN_SIDECAR_CAP_DROP", _DEFAULT_CAP_DROP, "--cap-drop")
     args += _cap_flag_args("SCAN_SIDECAR_CAP_ADD", _DEFAULT_CAP_ADD, "--cap-add")
     return args
+
+
+#: What reading an answer of another shape raises.
+_NOT_NETWORKS = (ValueError, TypeError, AttributeError)
+
+
+def _own_networks() -> set[str]:
+    """Names and ids of the networks this worker is on; none outside a container."""
+    if not os.path.exists("/.dockerenv") and not os.path.exists("/run/.containerenv"):
+        return set()
+    asked = ["docker", "container", "inspect", "--format", "{{json .NetworkSettings.Networks}}"]
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed arguments
+            [*asked, _safe_token("the host name", socket.gethostname())],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        joined = json.loads(done.stdout)
+        return {*joined, *(network["NetworkID"] for network in joined.values())}
+    except (OSError, subprocess.SubprocessError, LookupError, *_NOT_NETWORKS) as exc:
+        raise DockerVolumeError("the networks of this worker could not be read") from exc
+
+
+def _refuse_a_shared_network(network: str) -> None:
+    """The names the BomLens engine refuses for its own containers, and the
+    network of worker-build."""
+    # Imported here: the engine imports this package's base classes.
+    from integrations.bomlens.engine import REFUSED_NETWORKS
+
+    refused = {"host", "none", "bridge", "default", "trustedoss-scan-build", *REFUSED_NETWORKS}
+    if (
+        network.lower() in refused
+        or ":" in network
+        # An id would name a refused network without its name.
+        or re.fullmatch(r"[0-9a-f]{12,64}", network)
+        or network in _own_networks()
+    ):
+        raise DockerVolumeError(
+            f"SCAN_SIDECAR_NETWORK={network!r} is not a network of its own",
+        )
 
 
 class LocalDockerExecutor(ScanExecutor):
@@ -472,10 +515,7 @@ class LocalDockerExecutor(ScanExecutor):
         # The build needs package registries, so it gets a network, but only one
         # chosen for it: the default bridge and the host's reach other services.
         network = _safe_token("SCAN_SIDECAR_NETWORK", os.getenv("SCAN_SIDECAR_NETWORK", ""))
-        if network in ("host", "bridge", "default") or network.startswith("container:"):
-            raise DockerVolumeError(
-                f"SCAN_SIDECAR_NETWORK={network!r} is not a network of its own",
-            )
+        _refuse_a_shared_network(network)
         cmd += ["--network", network]
 
         cmd += folder_run_args(copy, request.source_dir.parent)
