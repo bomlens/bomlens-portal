@@ -53,6 +53,15 @@ jobs:
           cp .env.example .env
           mkdir -p workspace
 
+      # The disk-and-health spec states its environment: WORKSPACE_HOST_PATH is
+      # not set, so the disk row reports a missing workspace. The dev stack sets
+      # it, so this checkout drops the line; no line to drop is a failure.
+      - name: Leave the workspace path unset (spec environment)
+        run: |
+          line='^  WORKSPACE_HOST_PATH: '
+          [ "$(grep -c "$line" docker-compose.dev.yml)" = 1 ]
+          sed -i "/$line/d" docker-compose.dev.yml
+
       # Order matters (first branch run failed on it): the dev image has no
       # AUTO_MIGRATE entrypoint and the backend healthcheck needs the schema,
       # so migrate BEFORE bringing the backend up — same sequence as the
