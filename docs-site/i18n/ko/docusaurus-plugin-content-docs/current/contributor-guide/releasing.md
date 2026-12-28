@@ -14,7 +14,7 @@ BomLens Portal 릴리스는 `vX.Y.Z` 형식의 git 태그를 push하면 시작�
 
 ## 게이트 개요
 
-워크플로는 먼저 `tag-signature`와 `release-refs` 두 검사를 나란히 실행하고, `build`는 둘이 끝나기를 기다립니다. 그 뒤 다음 잡을 순서대로 실행하며 각 잡은 앞 잡에 의존합니다. `image-scan-release`는 발행한 이미지를 검사하고, `release-gate`는 `release`뿐 아니라 이 잡도 기다립니다.
+워크플로는 먼저 `tag-signature`와 `release-refs` 두 검사를 나란히 실행하고, `build`는 둘이 끝나기를 기다립니다. 그 뒤 다음 잡을 순서대로 실행하며 각 잡은 앞 잡에 의존합니다. `image-scan-release`는 발행한 이미지를 검사하고 `offline-install`은 그 이미지를 네트워크 없이 설치합니다. `release-gate`는 `release`뿐 아니라 이 두 잡도 기다립니다.
 
 1. **`build`**: 각 이미지(`bomlens-portal-backend`, `bomlens-portal-backend-worker`,
    `bomlens-portal-frontend`)를 amd64와 arm64 네이티브 러너에서 빌드하고 GitHub
@@ -30,7 +30,11 @@ BomLens Portal 릴리스는 `vX.Y.Z` 형식의 git 태그를 push하면 시작�
    `trusca-X.Y.Z.cdx.json`), 생성한 Python SDK 패키지도 첨부합니다. 이미지에는 빌드 출처
    증명(attestation)이 붙습니다([릴리스 검증](../ci-integration/release-verification.md) 참고).
    SCA 제품은 자기 SBOM을 함께 내놓습니다.
-4. **`release-gate`** — 방금 발행한 `X.Y.Z` 이미지를 pull해서 **프로덕션**
+4. **`offline-install`**: `release` 다음에 `image-scan-release`와 나란히 실행합니다.
+   태그의 `scripts/bundle-offline.sh`로 번들을 만들고, Docker의 네트워크를 끊은 뒤
+   번들로 `scripts/install.sh --offline`을 실행합니다. 매주 설치 UAT가 실행하는 것과
+   같은 확인(`.github/workflows/offline-install.yml`)이며 7~15분쯤 걸립니다.
+5. **`release-gate`**: 방금 발행한 `X.Y.Z` 이미지를 pull해서 **프로덕션**
    `docker-compose.yml`을 기동합니다. 이때 작은 오버레이
    [`docker-compose.smoke.yml`](https://github.com/bomlens/bomlens-portal/blob/main/docker-compose.smoke.yml)이
    backend와 frontend 포트를 노출해 Traefik/DNS/TLS 없이도 스모크를 돌릴 수
@@ -41,9 +45,9 @@ BomLens Portal 릴리스는 `vX.Y.Z` 형식의 git 태그를 push하면 시작�
    데모](#the-static-demo) 참고).
 
 ```
-build ──▶ merge ──▶ release (draft) ──▶ release-gate ──▶ 공개 (draft=false)
-다이제스트   버전       GitHub Release       발행 이미지 pull    스모크 통과 시에만
-push       태그        아직 숨김            + first-scan 스모크  공개 + latest
+build ──▶ merge ──▶ release (draft) ──▶ offline-install ──▶ release-gate ──▶ 공개 (draft=false)
+다이제스트   버전       GitHub Release                           발행 이미지 pull    스모크 통과 시에만
+push       태그        아직 숨김                                + first-scan 스모크  공개 + latest
 ```
 
 :::note 옛 `trusca-*` 패키지의 `latest` 태그
@@ -66,8 +70,10 @@ pull해서 실행해봐야만 설치 가능 여부를 증명할 수 있기 때�
 
 ## 실패 시 동작
 
-`release-gate`의 어느 단계든 실패하면 공개 단계는 건너뜁니다. 이 단계에는
-`if: always()` 가드가 없어 성공 경로에서만 실행되기 때문입니다. 결과는 이렇습니다.
+`offline-install`이나 `image-scan-release`가 실패하면 `release-gate`는 실행되지
+않습니다. `release-gate`의 단계가 실패하면 공개 단계를 건너뜁니다. 이 단계에는
+`if: always()` 가드가 없어 성공 경로에서만 실행되기 때문입니다. 어느 쪽이든
+결과는 이렇습니다.
 
 - **이미지 태그는 발행된 채로 남아 pull할 수 있습니다.** `X.Y.Z`와 `X.Y`는
   `merge` 단계에서 push되었고 되돌리지 않습니다. 운영자는 그대로 pull할 수 있고,

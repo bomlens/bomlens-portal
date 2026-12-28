@@ -718,6 +718,21 @@ jobs:
           gh release upload "$TAG" tools/python-sdk/dist/*.whl tools/python-sdk/dist/*.tar.gz --clobber
 
   # ===========================================================================
+  # offline-install: the tag's own bundle script and installer, on the images
+  # just published, with Docker cut off from the network. release-gate waits for
+  # it, so a failure leaves the Release a draft.
+  # ===========================================================================
+  offline-install:
+    name: offline-install (published images)
+    needs: release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/offline-install.yml
+    with:
+      image_tag: ${{ needs.release.outputs.version }}
+      ref: ${{ needs.release.outputs.tag }}
+
+  # ===========================================================================
   # release-gate — prove the PUBLISHED images before revealing the Release
   # (Phase I / P3-12, steps I2 + I3). Pulls the three multi-arch images at the
   # release version, boots the REAL production docker-compose.yml (published
@@ -739,7 +754,7 @@ jobs:
     # `image-scan-release` alongside `release` (not `merge`): the images are
     # already published by the time either runs, so a failed scan leaves the
     # Release a draft rather than blocking the publish itself.
-    needs: [release, image-scan-release]
+    needs: [release, image-scan-release, offline-install]
     timeout-minutes: 40
     # contents:write to reveal the Release; packages:read to pull the images.
     permissions:
