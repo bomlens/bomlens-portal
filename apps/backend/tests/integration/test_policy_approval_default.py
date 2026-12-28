@@ -31,10 +31,19 @@ from sqlalchemy import select
 from sqlalchemy.engine import make_url
 
 from core.security import create_access_token
-from models import Membership, Organization, Team, User
-from tests._check_policies import assert_default_mode, put_row, seed_policy_world, stored_row
+from models import ChangeRequest, Membership, Organization, Team, User
+from models.security_check_vocab import CHECK_TYPE_VALUES
+from tests._check_policies import (
+    assert_default_mode,
+    put_row,
+    seed_policy_world,
+    set_mode,
+    stored_row,
+)
 from tests._db_required import migrate_to_head
+from tests._existing_policy_writes import designate
 from tests._helpers import make_organization, make_team, make_user, unique_suffix
+from tests._security_check_upload import issue_key
 
 pytestmark = pytest.mark.integration
 
@@ -248,6 +257,46 @@ async def test_one_super_admin_waits_for_a_second_made_with_the_documented_comma
     async with _factory(client)() as session:
         row = await stored_row(session, org.id, group.id, "sast")
     assert row is not None and row["enforcement_mode"] == "observe"
+
+
+@pytest.mark.parametrize("check_type", CHECK_TYPE_VALUES)
+async def test_a_first_baseline_key_waits_only_where_the_gate_blocks_by_default(
+    client: AsyncClient, check_type: str
+) -> None:
+    """No policy is written anywhere: ``sca`` blocks by itself, so its first
+    key needs a second person, and the other checks take theirs at once."""
+    factory = _factory(client)
+    async with factory() as session:
+        world = await seed_policy_world(session)
+        only = await make_user(session, is_superuser=True)
+        await assert_default_mode(session, world.org.id)
+    key, _ = await issue_key(factory, issuer=world.child_admin, project_id=world.p_grand.id)
+    first = await designate(client, only, world.p_grand, check_type, key)
+    assert first.status_code == (202 if check_type == "sca" else 201), first.text
+    if check_type == "sca":
+        own = await _decide(client, only, first.json()["change_request_id"])
+        assert (own.status_code, own.json()["reason"]) == (403, "self_decision")
+
+
+@pytest.mark.parametrize("mode", ["loosening_only", "all"])
+async def test_choosing_the_baseline_source_never_waits(client: AsyncClient, mode: str) -> None:
+    async with _factory(client)() as session:
+        world = await seed_policy_world(session)
+        await set_mode(session, world.org.id, mode)
+        await put_row(session, world.org.id, None, "container", **BLOCK)
+    url = f"/v1/projects/{world.p_grand.id}/security-checks/container/baseline-source"
+    body = {"baseline_source": "sarif_upload", "reason": "CI uploads are triaged"}
+    changed = await client.put(url, json=body, headers=_bearer(world.child_admin))
+    assert changed.status_code == 200, changed.text
+    async with _factory(client)() as session:
+        waiting = await session.scalar(
+            select(sa.func.count())
+            .select_from(ChangeRequest)
+            .where(ChangeRequest.organization_id == world.org.id)
+        )
+    assert waiting == 0
+    read = await client.get(url, headers=_bearer(world.child_admin))
+    assert (read.json()["baseline_source"], read.json()["origin"]) == ("sarif_upload", "pinned")
 
 
 async def test_a_sign_ups_own_organization_is_decided_by_a_super_admin(

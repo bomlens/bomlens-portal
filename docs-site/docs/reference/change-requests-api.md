@@ -70,7 +70,9 @@ These apply at once, whatever the setting says:
 - moving a group under another parent. The audit entry of the move counts the
   projects whose build gate policy or per-gate check policy it loosens and names
   at most 100 of them. It does not count a license policy that changes with the
-  move. A move that would lower a service tier is refused instead.
+  move. A move that would lower a service tier is refused instead;
+- choosing the [baseline source](../admin-guide/security-check-uploads.md#baseline-source)
+  of the `sca` or `container` check. The project's Team Admins are notified of it.
 
 ## What a request records {#fields}
 
@@ -119,8 +121,9 @@ person decide:
   admin.
 - For the organization's policy or its approval setting, add a second super
   admin: promote somebody under **/admin/users**, or run
-  [`create_super_admin`](../installation/docker-compose.md) again with another
-  person's `ADMIN_EMAIL`.
+  [`create_super_admin`](../admin-guide/users-and-teams.md#recovering-a-deactivated-super-admin)
+  ([on Helm](../installation/helm.md#first-admin)) again with another person's
+  `ADMIN_EMAIL`.
 
 The request waits 14 days, so the second person can be added after it was
 opened. If another policy of the organization changes in the meantime, approving
@@ -128,6 +131,12 @@ it answers 409 `revision_conflict` and the change has to be requested again. The
 requester can also withdraw it. Turning approval off (`policy_change_approval`
 `off`) is a loosening too: it needs the same second super admin, and both
 `CHANGE_REQUESTS_ENABLED` and `CHECK_POLICIES_WRITE_ENABLED` on.
+
+The first [baseline upload key](../admin-guide/security-check-uploads.md#baseline-keys)
+of a project's `sca` check needs the second person as well. That gate blocks
+unless a policy says otherwise, and designating a key on a blocking gate waits for
+approval. The other checks observe until a policy makes them block, so a first
+key there applies at once.
 
 ## Deciding {#decide}
 

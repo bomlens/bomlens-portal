@@ -60,6 +60,8 @@ POST  /v1/change-requests/{change_request_id}/cancel
 - 그룹을 다른 상위 그룹 아래로 옮기는 것. 이동의 감사 기록에는 빌드 게이트 정책이나
   검사별 정책이 약해지는 프로젝트의 전체 수와 ID(최대 100개)가 남습니다. 이동으로 달라지는
   라이선스 정책은 세지 않습니다. 서비스 등급을 낮추는 이동은 거절됩니다.
+- `sca`나 `container` 점검의 [기준 출처](../admin-guide/security-check-uploads.md#baseline-source)를
+  고르는 것. 프로젝트의 팀 관리자에게 알림이 갑니다.
 
 ## 요청에 기록되는 내용 {#fields}
 
@@ -104,13 +106,19 @@ POST  /v1/change-requests/{change_request_id}/cancel
 - 그룹 정책이면 그룹에 팀 관리자를 한 명 더 두거나 슈퍼 관리자를 한 명 더 둡니다.
 - 조직 정책이나 조직의 승인 설정이면 슈퍼 관리자를 한 명 더 둡니다. **/admin/users**에서
   승격하거나, 다른 사람의 `ADMIN_EMAIL`로
-  [`create_super_admin`](../installation/docker-compose.md)을 다시 실행합니다.
+  [`create_super_admin`](../admin-guide/users-and-teams.md#recovering-a-deactivated-super-admin)을
+  다시 실행합니다([Helm](../installation/helm.md#first-admin)).
 
 요청은 14일 동안 기다리므로 요청을 연 뒤에 두 번째 사람을 추가해도 됩니다. 그사이 조직의
 다른 정책이 바뀌면 승인은 409 `revision_conflict`로 응답하며, 변경을 다시 요청해야 합니다.
 요청자가 철회할 수도 있습니다. 승인을 끄는 것(`policy_change_approval`을 `off`로 변경)도
 완화이므로 마찬가지로 두 번째 슈퍼 관리자가 필요하고, `CHANGE_REQUESTS_ENABLED`와
 `CHECK_POLICIES_WRITE_ENABLED`가 모두 켜져 있어야 합니다.
+
+프로젝트의 `sca` 점검에 첫 [근거 업로드 키](../admin-guide/security-check-uploads.md#baseline-keys)를
+지정할 때도 두 번째 사람이 필요합니다. 이 게이트는 따로 정책을 두지 않으면 차단하고, 차단하는
+게이트에 키를 지정하면 승인을 기다리기 때문입니다. 다른 점검은 정책으로 차단하게 하기 전까지
+관찰만 하므로 첫 키가 바로 적용됩니다.
 
 ## 결정하기 {#decide}
 

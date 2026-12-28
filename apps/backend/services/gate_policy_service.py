@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -637,8 +637,15 @@ async def _request_if_asked(
 
 def _content(row: GatePolicy | None) -> tuple[str | None, GateRowValues]:
     """What a row says: its name and its values. No row says what a row that
-    names nothing and inherits everything says."""
-    return (row.name, GateRowValues.of(row)) if row is not None else (None, GateRowValues())
+    names nothing and inherits everything says. The approval statuses are a
+    set: a row stored in another order than a save writes says the same."""
+    if row is None:
+        return None, GateRowValues()
+    values = GateRowValues.of(row)
+    if values.approval_required_statuses is not None:
+        ordered = tuple(sorted(set(values.approval_required_statuses)))
+        values = replace(values, approval_required_statuses=ordered)
+    return row.name, values
 
 
 def _write_values(row: GatePolicy, name: str | None, values: GateRowValues) -> None:

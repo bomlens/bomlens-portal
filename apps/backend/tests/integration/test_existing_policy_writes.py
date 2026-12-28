@@ -524,6 +524,31 @@ async def test_a_gate_policy_write_that_changes_nothing_leaves_the_revision(
         assert await org_revision(client, x) == start + count, change
 
 
+@pytest.mark.parametrize(
+    "stored", [["not_affected", "false_positive"], ["not_affected", "false_positive"] * 2], ids=str
+)
+async def test_a_gate_policy_save_that_only_reorders_leaves_the_revision(
+    client: AsyncClient, requests_on: None, stored: list[str]
+) -> None:
+    """A save writes the statuses sorted and once each. A row stored in
+    another order, which only a write outside the API leaves, says the same."""
+    x = await seed_writes_world(client)
+    group = x.w.child
+    await put_gate_row(client, x.w.org.id, group.id, approval_required_statuses=stored)
+    start = await org_revision(client, x)
+    for order in (sorted(set(stored)), sorted(set(stored), reverse=True)):
+        saved = await gate_put(client, x.w.child_admin, group, approval_required_statuses=order)
+        assert saved.status_code == 200, saved.text
+        row = await gate_row(client, x.w.org.id, group.id)
+        assert row[3] == ["false_positive", "not_affected"]
+        assert await org_revision(client, x) == start
+    # One status more is a change.
+    more = [*stored, "suppressed"]
+    saved = await gate_put(client, x.w.child_admin, group, approval_required_statuses=more)
+    assert saved.status_code == 200, saved.text
+    assert await org_revision(client, x) == start + 1
+
+
 async def test_an_empty_gate_policy_row_made_and_removed_leaves_the_revision(
     client: AsyncClient, requests_on: None
 ) -> None:
