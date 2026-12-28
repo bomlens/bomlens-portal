@@ -232,6 +232,9 @@ and `total` counts the whole queue instead of the rows returned.
 - A script that calls it without parameters and expects every row must read the
   next pages while `page * page_size` is below `total`, or ask for up to 200
   rows with `page_size`.
+- A script that decides requests while it reads must read the same page again
+  after deciding. A decided request leaves the queue and the ones behind it move
+  up, so going on to the next page skips some.
 - With fewer than 51 requests waiting, the rows are the ones you got before.
 - It is the only call whose answer without parameters changes. `GET
   /v1/change-requests` answers in pages too, but it is first on by default in

@@ -131,7 +131,12 @@ export function TransitionApprovalsPanel({
 
       <ul className="divide-y rounded-md border" aria-busy={query.isPlaceholderData}>
         {items.map((item) => (
-          <ApprovalRow key={item.id} item={item} currentUserId={currentUserId} />
+          <ApprovalRow
+            key={item.id}
+            item={item}
+            currentUserId={currentUserId}
+            leaving={query.isPlaceholderData}
+          />
         ))}
       </ul>
       <QueuePager
@@ -172,9 +177,12 @@ function TargetBadge({ item }: { item: TransitionApprovalOut }) {
 function ApprovalRow({
   item,
   currentUserId,
+  leaving,
 }: {
   item: TransitionApprovalOut;
   currentUserId: string | null;
+  /** The row is of the page before, shown while the asked one loads. */
+  leaving: boolean;
 }) {
   const { t } = useTranslation("approvals");
   const decide = useDecideTransition();
@@ -329,7 +337,7 @@ function ApprovalRow({
               <Button
                 type="button"
                 size="sm"
-                disabled={decide.isPending}
+                disabled={leaving || decide.isPending}
                 onClick={() => onDecide(true)}
                 data-testid={`transition-approve-${item.id}`}
               >
@@ -339,7 +347,7 @@ function ApprovalRow({
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={decide.isPending || rejectNeedsNote}
+                disabled={leaving || decide.isPending || rejectNeedsNote}
                 onClick={() => onDecide(false)}
                 data-testid={`transition-reject-${item.id}`}
               >

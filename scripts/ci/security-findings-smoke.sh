@@ -152,7 +152,8 @@ expires="$(python3 -c 'import datetime; print(datetime.date.today() + datetime.t
   "${BASE_URL}/v1/projects/${project}/finding-exceptions" "${AUTH[@]}" \
   -H "Content-Type: application/json" \
   -d "{\"scope_kind\":\"finding\",\"security_finding_id\":\"${finding}\",\"justification\":\"Upgrade smoke: an exception request reads back.\",\"decision_kind\":\"accept\",\"expires_on\":\"${expires}\",\"pauses_sla\":false}"
-"${CURL[@]}" -f -o "$WORK_DIR/queue.json" "${BASE_URL}/v1/transition-approvals" "${AUTH[@]}"
+# The queue is paged, oldest first, so the new request is at its end.
+"${CURL[@]}" -f -o "$WORK_DIR/queue.json" "${BASE_URL}/v1/transition-approvals?page_size=200" "${AUTH[@]}"
 python3 - "$WORK_DIR/exception.json" "$WORK_DIR/queue.json" <<'PY'
 import json, sys
 

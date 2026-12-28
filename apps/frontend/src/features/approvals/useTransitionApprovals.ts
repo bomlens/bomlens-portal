@@ -67,7 +67,9 @@ export function useDecideTransition() {
     mutationKey: DECIDE_KEY,
     mutationFn: ({ approvalId, approve, note }) =>
       decideTransition(approvalId, { approve, note }),
-    onSuccess: () => {
+    // After a refusal too: somebody else may have decided the request, and
+    // then its row has to go.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: pendingTransitionsQueryKey() });
       // The finding moved on approval, so its caches are stale too. Invalidated
       // on a rejection as well: cheap, and it keeps the two paths identical

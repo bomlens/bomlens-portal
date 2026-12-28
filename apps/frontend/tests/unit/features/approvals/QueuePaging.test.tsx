@@ -239,6 +239,45 @@ describe("the status changes of /approvals", () => {
     await row("r27");
     expect(screen.queryByTestId("transition-approval-r26")).not.toBeInTheDocument();
   });
+
+  it("offers no decision on the rows of the page being left", async () => {
+    requests = ids("r", 60);
+    renderAt("/approvals");
+    await row("r1");
+    await screen.findByTestId("approvals-tab-changes");
+    let open = () => {};
+    gate = new Promise((resolve) => {
+      open = resolve;
+    });
+    expect(screen.getByTestId("transition-approve-r1")).toBeEnabled();
+    await userEvent.click(screen.getByTestId("transition-approvals-pagination-next"));
+    // The rows of page 1 stay on screen until page 2 is there.
+    const approve = await screen.findByTestId("transition-approve-r1");
+    await waitFor(() => expect(approve).toBeDisabled());
+    expect(screen.getByTestId("transition-reject-r1")).toBeDisabled();
+    await userEvent.click(approve);
+    expect(api.post).not.toHaveBeenCalled();
+
+    open();
+    await row("r26");
+    expect(screen.getByTestId("transition-approve-r26")).toBeEnabled();
+    expect(screen.getByTestId("transition-reject-r26")).toBeEnabled();
+  });
+
+  it("reads the queue again after a refusal, so a row decided elsewhere goes", async () => {
+    requests = ids("r", 3);
+    vi.mocked(api.post).mockImplementation((async () => {
+      requests = requests.filter((id) => id !== "r2");
+      throw new Error("already decided");
+    }) as never);
+    renderAt("/approvals");
+    await row("r2");
+    await userEvent.click(screen.getByTestId("transition-approve-r2"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("transition-approval-r2")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("transition-approvals-panel")).toHaveTextContent("2 waiting");
+  });
 });
 
 describe("the change requests of /approvals", () => {

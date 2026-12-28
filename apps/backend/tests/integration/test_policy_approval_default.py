@@ -328,10 +328,10 @@ async def test_a_sign_ups_own_organization_is_decided_by_a_super_admin(
     assert held.status_code == 202, held.text
     request_id = held.json()["change_request_id"]
     assert (await _decide(client, user, request_id)).json()["reason"] == "self_decision"
-    # The request is in the super admin's queue, and the super admin is no
-    # member of that organization.
-    queue = await client.get("/v1/transition-approvals", headers=_bearer(super_admin))
-    assert request_id in {row["id"] for row in queue.json()["change_requests"]}
+    # The super admin can see the request without being a member of that
+    # organization. Read by id: the queue answers in pages.
+    seen = await client.get(f"/v1/change-requests/{request_id}", headers=_bearer(super_admin))
+    assert seen.status_code == 200, seen.text
     assert (await _decide(client, super_admin, request_id)).status_code == 200
 
 
