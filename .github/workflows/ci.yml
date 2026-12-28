@@ -1041,7 +1041,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    # Room for a slow runner and for new files the weights do not know yet.
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
