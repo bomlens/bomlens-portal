@@ -7,6 +7,55 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.31.2] - 2027-01-05
+
+### Upgrade notes
+
+- **Pull request and merge request comments need a list of repositories.** Set
+  `PR_COMMENT_REPOSITORIES` before the upgrade if `GITHUB_TOKEN` or `GITLAB_TOKEN`
+  is set. No comment is posted until it is.
+- **A team or project API key issued by a super admin** works inside its scope. A
+  pipeline that uses one for several teams needs a key per team, or an `org` key.
+- **A new service, `worker-build`,** needs up to 4 GB of memory for a build and one
+  more Docker network. Use the compose files of this release together with its
+  images. An override file that changes `worker-scan` may need the same entries for
+  `worker-build`.
+- **Helm:** set `networkPolicy.enabled=true`.
+- There is no database migration. See
+  [Upgrade](docs-site/docs/installation/upgrade.md#upgrade-0-31-2).
+
+### Added
+
+- System health shows whether `worker-build` answers. `WORKER_BUILD_MEMORY_LIMIT`
+  sets its memory limit.
+- The configuration check and the startup log name entries of
+  `PR_COMMENT_REPOSITORIES` that cannot be used, and a token that has no entry for
+  its host.
+
+### Changed
+
+- The in-process engine runs a source scan's build tools (build preparation and
+  cdxgen) in `worker-build`, a container that has none of the portal's settings. Go
+  reachability analysis runs there with either engine. Dependencies are downloaded
+  again for every scan.
+- Pull request and merge request comments are posted only to repositories that
+  `PR_COMMENT_REPOSITORIES` allows for the project's group. The list is empty by
+  default.
+- A team- or project-scoped API key issued by a super admin acts as a Team Admin
+  (read-only: a viewer) inside its scope and has no rights outside it. Deployments
+  of a service that a parent group owns are reported with a team key of that group
+  or an org-scoped key.
+- The release diff judges project access before it looks up the scans.
+- Helm: `networkPolicy.enabled` is required while `worker.build.enabled` is on, the
+  default.
+- `SCAN_EXECUTOR=local_docker` needs Docker Engine 26 or later and
+  `SCAN_SIDECAR_NETWORK`. Without them the build runs in `worker-build`.
+  `SCAN_VOLUMES_FROM_ACK` and `SCAN_WORKER_CONTAINER` are not read.
+- The home volumes of the workers have new names. The earlier volumes are kept and
+  not used.
+- The snippet scan does not apply a `scanoss.json` file of the scanned source.
+- The development compose file publishes PostgreSQL and Redis on 127.0.0.1.
+
 ## [0.31.1] - 2026-12-28
 
 ### Upgrade notes

@@ -193,7 +193,7 @@ connections before alembic runs.
 | `image.backendRepository` | `ghcr.io/bomlens/bomlens-portal-backend` | API image. |
 | `image.workerRepository` | `ghcr.io/bomlens/bomlens-portal-backend-worker` | Worker/beat/migrate image (ships alembic). |
 | `image.frontendRepository` | `ghcr.io/bomlens/bomlens-portal-frontend` | SPA image. |
-| `image.tag` | `0.31.1` | Tag for all three (lock-step with `appVersion`). Never `:latest`. |
+| `image.tag` | `0.31.2` | Tag for all three (lock-step with `appVersion`). Never `:latest`. |
 | `image.backendDigest` / `image.workerDigest` / `image.frontendDigest` | `""` | Optional `sha256:` digest per image. When set the image renders as `repository@digest` and the tag is not used for it; empty keeps `repository:tag`. The worker digest also covers beat and the migration Job. A malformed digest fails the render. |
 | `postgres.image.digest` / `redis.image.digest` | `""` | Same, for the bundled datastores. |
 | `image.pullPolicy` | `IfNotPresent` | |

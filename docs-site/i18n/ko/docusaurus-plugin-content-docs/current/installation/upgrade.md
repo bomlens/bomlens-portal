@@ -179,8 +179,13 @@ docker-compose up -d
 
 0.31.2에는 데이터베이스 마이그레이션이 없습니다. 기존 방식 소스 스캔의 빌드 도구와 Go 도달 가능성 분석을 실행하는 컨테이너 `worker-build`([빌드 작업자](../admin-guide/scan-engine.md#build-worker))와 Docker 네트워크 `trustedoss-scan-build`가 하나씩 늘어납니다. Docker가 이 네트워크를 만들 수 없으면 `scripts/upgrade.sh`는 실행 중인 서비스를 건드리기 전에 멈춥니다.
 
+해당하는 항목을 업그레이드 전에 처리하십시오.
+
 | 해당하는 경우 | 업그레이드 전에 할 일 |
 |---|---|
+| 포털이 `GITHUB_TOKEN`이나 `GITLAB_TOKEN`으로 풀 리퀘스트나 머지 요청에 코멘트를 게시함 | [저장소를 적습니다](#comment-repositories-0-31-2). 적기 전에는 코멘트를 게시하지 않습니다 |
+| 슈퍼 관리자가 발급한 `team`이나 `project` API 키 하나를 파이프라인이 여러 팀에 씀 | [팀마다 키를 발급합니다](#scoped-keys-0-31-2) |
+| Docker Compose로 설치함 | 다른 서비스가 쓰는 메모리 외에 `worker-build`의 빌드가 쓸 메모리를 4GB까지 확보합니다. Docker 네트워크를 하나 더 만들 수 있어야 합니다 |
 | 덮어쓰기 파일에서 `worker-scan`을 바꿈(프록시, 인증서, 패키지 레지스트리 파일) | `worker-build`에도 같은 항목을 추가합니다. 추가하지 않은 덮어쓰기 파일은 `scripts/upgrade.sh`가 알려 줍니다. git clone용 `.netrc`는 `worker-scan`에 그대로 두고, 패키지용은 `worker-build`에 둡니다 |
 | `SCAN_ENGINE=inprocess` | 빌드는 한 번에 하나씩 실행됩니다. 스캔이 기다리면 [컨테이너를 늘립니다](./docker-compose.md#build-worker-capacity). 의존성은 스캔마다 다시 받습니다. 빌드 하나가 4GB까지 쓸 수 있습니다(`WORKER_BUILD_MEMORY_LIMIT`) |
 | `SCAN_EXECUTOR=local_docker` | `SCAN_WORKSPACE_VOLUME`과 `SCAN_SIDECAR_NETWORK`를 설정하고 Docker Engine 26 이상을 씁니다. 그렇지 않으면 `worker-build`에서 빌드합니다. `SCAN_VOLUMES_FROM_ACK`와 `SCAN_WORKER_CONTAINER`는 더 이상 읽지 않습니다 |
@@ -196,6 +201,22 @@ docker volume ls --filter name=worker-scan-cache --filter name=worker-default-ca
 ```
 
 이전 릴리스로 되돌리려면 [롤백](#rollback)처럼 그 릴리스의 compose 파일과 `IMAGE_TAG`를 함께 쓰십시오. 0.31.2의 파일에 이전 이미지를 쓰면 `worker-build`가 시작하지 않고 그 이유를 로그에 남깁니다.
+
+### 코멘트를 받을 저장소 {#comment-repositories-0-31-2}
+
+`PR_COMMENT_REPOSITORIES`에는 포털이 자체 토큰으로 코멘트할 수 있는 저장소와 프로젝트가 속한 그룹을 짝지어 적습니다. 기본값은 비어 있으며, 이때 포털은 코멘트를 게시하지 않습니다. `GITHUB_TOKEN`, `GITLAB_TOKEN`이나 `TRUSTEDOSS_`로 시작하는 같은 변수를 설정한 설치에 해당합니다. `.env`(Helm은 `env.extraEnv`)에 추가하십시오.
+
+```bash
+PR_COMMENT_REPOSITORIES=github:acme/shop=<그룹 id>,gitlab:platform=<그룹 id>
+```
+
+그룹 id는 super_admin이 `GET /v1/admin/teams?search=<그룹 이름>`으로 확인합니다. 토큰마다 그 호스트의 항목을 적고, 경로에 호스트 이름은 넣지 마십시오. 설정하기 전에도 CI 작업은 실패하지 않고 이유를 출력합니다. [토큰으로 코멘트할 수 있는 저장소](../admin-guide/vcs-connections.md#comment-repositories)를 참고하십시오.
+
+### 슈퍼 관리자가 발급한 team, project 키 {#scoped-keys-0-31-2}
+
+이 키는 자기 범위 안에서 팀 관리자(읽기 전용 키는 viewer) 권한으로 동작합니다. 키 하나를 여러 팀에 쓰는 파이프라인이 있으면 업그레이드 전에 팀이나 프로젝트마다 키를 발급하거나 `org` 키로 바꾸십시오.
+
+상위 그룹이 소유한 서비스의 배포를 보고할 때는 그 그룹의 `team` 키나 `org` 키를 쓰십시오. 하위 그룹의 키와 그 그룹에 속한 프로젝트의 키는 404를 받습니다. [API 키](../admin-guide/api-keys.md)를 참고하십시오.
 
 ## 0.31.1로 올릴 때 {#upgrade-0-31-1}
 

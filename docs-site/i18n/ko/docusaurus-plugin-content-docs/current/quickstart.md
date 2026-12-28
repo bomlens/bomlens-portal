@@ -28,7 +28,7 @@ slug: /quickstart
 ```bash
 git clone https://github.com/bomlens/bomlens-portal.git
 cd bomlens-portal
-git checkout v0.31.1
+git checkout v0.31.2
 cp .env.example .env
 ```
 

@@ -177,8 +177,13 @@ Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verd
 
 0.31.2 has no database migration. It adds one container, `worker-build`, which runs the build tools of in-process source scans and Go reachability analysis ([Build worker](../admin-guide/scan-engine.md#build-worker)), and one Docker network, `trustedoss-scan-build`. `scripts/upgrade.sh` stops before it touches the running services when Docker cannot create the network.
 
+Do these before the upgrade, where they apply:
+
 | If this applies | Before the upgrade |
 |---|---|
+| The portal posts pull request or merge request comments with `GITHUB_TOKEN` or `GITLAB_TOKEN` | [List the repositories](#comment-repositories-0-31-2). Comments stop until you do |
+| A super-admin issued a `team` or `project` API key that a pipeline uses for several teams | [Issue a key per team](#scoped-keys-0-31-2) |
+| Any Docker Compose install | Have up to 4 GB of memory free for a build in `worker-build`, beside the other services. Docker needs room for one more network |
 | Your override file changes `worker-scan` (proxy, certificate, package registry files) | Add the same entries for `worker-build`. `scripts/upgrade.sh` names an override file that does not. A `.netrc` for git clones stays on `worker-scan`; one for packages goes on `worker-build` |
 | `SCAN_ENGINE=inprocess` | Plan for one build at a time and [add containers](./docker-compose.md#build-worker-capacity) when scans wait. Dependencies are downloaded again for every scan. A build may use up to 4 GB (`WORKER_BUILD_MEMORY_LIMIT`) |
 | `SCAN_EXECUTOR=local_docker` | Set `SCAN_WORKSPACE_VOLUME` and `SCAN_SIDECAR_NETWORK`, and use Docker Engine 26 or later. Otherwise builds run in `worker-build`. `SCAN_VOLUMES_FROM_ACK` and `SCAN_WORKER_CONTAINER` are no longer read |
@@ -194,6 +199,22 @@ docker volume ls --filter name=worker-scan-cache --filter name=worker-default-ca
 ```
 
 To go back to an older release, use its compose files and its `IMAGE_TAG` together, as in [Rollback](#rollback). With files of 0.31.2 and an older image, `worker-build` does not start and says so in its log.
+
+### Repositories that get comments {#comment-repositories-0-31-2}
+
+`PR_COMMENT_REPOSITORIES` lists the repositories the portal may comment on with its own token, each with the group its project is in. It is empty by default, and the portal then posts no comment. This applies if `GITHUB_TOKEN`, `GITLAB_TOKEN` or a `TRUSTEDOSS_` spelling of them is set. Add the setting to `.env` (on Helm, `env.extraEnv`):
+
+```bash
+PR_COMMENT_REPOSITORIES=github:acme/shop=<group id>,gitlab:platform=<group id>
+```
+
+A super_admin finds the ids with `GET /v1/admin/teams?search=<group name>`. Give each token an entry for its own host, and leave the host name out of the path. Until then CI jobs still pass and print the reason. See [Repositories the tokens may comment on](../admin-guide/vcs-connections.md#comment-repositories).
+
+### Team and project keys issued by a super-admin {#scoped-keys-0-31-2}
+
+These keys work inside their scope: with the rights of a Team Admin, or of a viewer for a read-only key. If a pipeline uses one such key for several teams, issue a key per team or project, or an `org` key, and replace it before the upgrade.
+
+To report deployments of a service that a parent group owns, use a `team` key of that group or an `org` key. A key of a subgroup, or of a project in it, gets 404. See [API keys](../admin-guide/api-keys.md).
 
 ## Upgrading to 0.31.1 {#upgrade-0-31-1}
 
