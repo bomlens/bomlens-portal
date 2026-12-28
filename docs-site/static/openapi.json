@@ -11968,7 +11968,7 @@
             "type": "integer"
           },
           "project_count": {
-            "description": "Projects whose latest succeeded scan has an open KEV finding past its due date or due within the next week. The rows `GET /v1/projects?kev_due=1` returns.",
+            "description": "Projects whose current scan has an open KEV finding past its due date or due within the next week. The rows `GET /v1/projects?kev_due=1` returns.",
             "minimum": 0.0,
             "title": "Project Count",
             "type": "integer"
@@ -12015,7 +12015,7 @@
         "type": "object"
       },
       "LicenseCategoryCounts": {
-        "description": "Component license verdicts over each project's latest succeeded scan.\n\n``prohibited`` is the UI label for the persisted ``forbidden`` category;\n``permissive`` is the UI label for ``allowed``. ``conditional`` and\n``unknown`` keep their persisted names.",
+        "description": "Component license verdicts over each project's current scan.\n\n``prohibited`` is the UI label for the persisted ``forbidden`` category;\n``permissive`` is the UI label for ``allowed``. ``conditional`` and\n``unknown`` keep their persisted names.",
         "properties": {
           "conditional": {
             "default": 0,
@@ -12046,7 +12046,7 @@
         "type": "object"
       },
       "LicenseCategorySummary": {
-        "description": "Per-project license-category counts for the project-list license axis.\n\nMirrors :class:`SeveritySummary` but indexed by license category instead\nof CVE severity. Counts are the number of *components* (component_versions)\nwhose worst license-category rank lands in each bucket, over the project's\nlatest **succeeded** scan. Buckets follow the dashboard's rank ordering:\n``forbidden`` (worst) → ``conditional`` → ``allowed`` → ``unknown``. The\nProjects-page \"License classification\" card collapses each project's\ncounts to its worst non-zero bucket; the segment-click filter narrows the\nproject list to projects whose worst bucket matches.",
+        "description": "Per-project license-category counts for the project-list license axis.\n\nMirrors :class:`SeveritySummary` but indexed by license category instead\nof CVE severity. Counts are the number of *components* (component_versions)\nwhose worst license-category rank lands in each bucket, over the project's\ncurrent scan. Buckets follow the dashboard's rank ordering:\n``forbidden`` (worst) → ``conditional`` → ``allowed`` → ``unknown``. The\nProjects-page \"License classification\" card collapses each project's\ncounts to its worst non-zero bucket; the segment-click filter narrows the\nproject list to projects whose worst bucket matches.",
         "properties": {
           "allowed": {
             "default": 0,
@@ -15907,7 +15907,7 @@
                 "type": "null"
               }
             ],
-            "description": "When the latest succeeded scan started. Null when never scanned.",
+            "description": "When the current scan started. Null when never scanned.",
             "title": "Last Scan At"
           },
           "low": {
@@ -17481,7 +17481,7 @@
                 "type": "null"
               }
             ],
-            "description": "License-category component counts from the project's latest *succeeded* scan (same anchor as severity_summary). `null` when the project has no succeeded scan. Drives the Projects-page by-project license distribution card + segment-click filter; the FE collapses each project's counts to its worst non-zero bucket. Populated only on the list endpoint (defaults to null on single-project responses)."
+            "description": "License-category component counts from the project's current scan (the same scan as severity_summary). `null` when the project has no succeeded scan. Drives the Projects-page by-project license distribution card + segment-click filter; the FE collapses each project's counts to its worst non-zero bucket. Populated only on the list endpoint (defaults to null on single-project responses)."
           },
           "name": {
             "title": "Name",
@@ -17522,7 +17522,7 @@
                 "type": "null"
               }
             ],
-            "description": "Vulnerability-severity component counts from the project's latest *succeeded* scan (the same anchor the overview / build-gate use). `null` when the project has no succeeded scan. Drives the per-row risk indicator. Note this can be non-null even when `latest_scan_status` is 'failed' — the last *attempt* failed but an earlier scan succeeded and its findings remain the current posture."
+            "description": "Vulnerability-severity component counts from the project's current scan (the one the overview and the build gate read). `null` when the project has no succeeded scan. Drives the per-row risk indicator. Note this can be non-null even when `latest_scan_status` is 'failed' — the last *attempt* failed but an earlier scan succeeded and its findings remain the current posture."
           },
           "slug": {
             "title": "Slug",
@@ -17672,7 +17672,7 @@
         "type": "object"
       },
       "ProjectSeverityCounts": {
-        "description": "Projects by their single worst vulnerability finding.\n\nThis is a different question from ``VulnerabilitySeverityCounts``, which\ncounts *components*. The dashboard's distribution chart asks \"how many of\nmy projects are in critical shape\", and each of its segments deep-links to\n``/projects?severity=...``, so a project-shaped count is what makes the\nclick land on the set the segment just described.\n\nA project whose latest succeeded scan carries no finding at all is in\n``none``; a project with no succeeded scan is in no bucket, because we know\nnothing about it rather than knowing it is clean.",
+        "description": "Projects by their single worst vulnerability finding.\n\nThis is a different question from ``VulnerabilitySeverityCounts``, which\ncounts *components*. The dashboard's distribution chart asks \"how many of\nmy projects are in critical shape\", and each of its segments deep-links to\n``/projects?severity=...``, so a project-shaped count is what makes the\nclick land on the set the segment just described.\n\nA project whose current scan carries no finding at all is in\n``none``; a project with no succeeded scan is in no bucket, because we know\nnothing about it rather than knowing it is clean.",
         "properties": {
           "critical": {
             "default": 0,
@@ -23592,7 +23592,7 @@
         "type": "object"
       },
       "SeveritySummary": {
-        "description": "Per-project vulnerability-severity counts for the project-list risk badge.\n\nCounts are the number of *components* (component_versions) landing in each\nseverity bucket — the worst CVE finding per component — within the project's\nlatest **succeeded** scan (resolved via\n``services.scan_resolution.latest_succeeded_scan_id``, the same anchor the\noverview / build-gate use). Only the four risk-bearing buckets are surfaced\n(``info`` / ``none`` are not actionable on a list-row indicator). A project\nwith a succeeded scan but no CVE findings yields all-zero counts; a project\nthat has never succeeded a scan surfaces ``severity_summary = null`` instead\n(see ``ProjectPublic.severity_summary``).",
+        "description": "Per-project vulnerability-severity counts for the project-list risk badge.\n\nCounts are the number of *components* (component_versions) landing in each\nseverity bucket — the worst CVE finding per component — within the project's\ncurrent scan (``services.scan_resolution.current_scans``, the one the\noverview and the build gate read). Only the four risk-bearing buckets are surfaced\n(``info`` / ``none`` are not actionable on a list-row indicator). A project\nwith a succeeded scan but no CVE findings yields all-zero counts; a project\nthat has never succeeded a scan surfaces ``severity_summary = null`` instead\n(see ``ProjectPublic.severity_summary``).",
         "properties": {
           "critical": {
             "default": 0,
@@ -24977,7 +24977,7 @@
         "description": "One day of the portfolio series.",
         "properties": {
           "critical_open": {
-            "description": "Open critical findings across every accessible project, counted from each project's latest succeeded scan on or before this day.",
+            "description": "Open critical findings across every accessible project, counted from the scan that was each project's current one at the end of this day: the latest succeeded scan of its default branch, or of any branch until that one has a scan.",
             "minimum": 0.0,
             "title": "Critical Open",
             "type": "integer"
@@ -25007,7 +25007,7 @@
             "type": "integer"
           },
           "scan_count": {
-            "description": "Succeeded scans that finished this day. Zero means the levels above were carried forward, not re-measured.",
+            "description": "Succeeded scans of every branch that finished this day. Zero means nothing was measured. Above zero, the levels can still repeat the day before: only a project's current scan moves them.",
             "minimum": 0.0,
             "title": "Scan Count",
             "type": "integer"
@@ -27803,7 +27803,7 @@
         "type": "object"
       },
       "VulnerabilitySeverityCounts": {
-        "description": "Component findings by worst severity, over each project's latest succeeded scan.\n\nA finding's persisted severity of ``unknown`` is folded into ``info``.",
+        "description": "Component findings by worst severity, over each project's current scan.\n\nA finding's persisted severity of ``unknown`` is folded into ``info``.",
         "properties": {
           "critical": {
             "default": 0,
@@ -42486,13 +42486,13 @@
             }
           },
           {
-            "description": "True keeps the projects with an open KEV finding past its CISA due date or due within 7 days, on the latest succeeded scan: the action queue's `kev_sla.project_count`. False is no filter.",
+            "description": "True keeps the projects with an open KEV finding past its CISA due date or due within 7 days, on the current scan: the action queue's `kev_sla.project_count`. False is no filter.",
             "in": "query",
             "name": "kev_due",
             "required": false,
             "schema": {
               "default": false,
-              "description": "True keeps the projects with an open KEV finding past its CISA due date or due within 7 days, on the latest succeeded scan: the action queue's `kev_sla.project_count`. False is no filter.",
+              "description": "True keeps the projects with an open KEV finding past its CISA due date or due within 7 days, on the current scan: the action queue's `kev_sla.project_count`. False is no filter.",
               "title": "Kev Due",
               "type": "boolean"
             }

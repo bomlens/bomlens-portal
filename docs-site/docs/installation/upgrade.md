@@ -269,9 +269,7 @@ settings. The numbers can change right after the upgrade, without a new scan:
 - **The scan is the gate's.** It is the latest succeeded scan of the default
   branch, or of any branch when the default branch has none. A project with no
   default branch set is judged as if it were `main`. A newer scan of a feature
-  branch no longer adds a project to the list or takes one off it. The
-  **KEV deadlines** row and the severity counts in the project list still read
-  the latest succeeded scan of any branch, so they can describe another scan.
+  branch no longer adds a project to the list or takes one off it.
 - **The gate policy counts.** An EPSS threshold, reachable-only blocking or
   malicious package blocking set for an organization or a team applies to the
   list too.
@@ -285,6 +283,40 @@ projects per cause, and each `gate_blocked` item gains `kev_gate_count`,
 `eol_gate_count`, `blocked_by` and `reason`. With
 `GATE_FIELD_REFLECTS_EXCEPTIONS` on, the list leaves out projects whose only
 blocker an approved exception released, and `gate_released_count` says how many.
+
+## Upgrading to 0.32.0: the dashboard and the project list count the current scan {#current-scan-counts}
+
+These now read each project's current scan, the one the build gate and the
+project's own Overview read: the latest succeeded scan of the default branch, or
+of any branch when the default branch has none. Before, a newer scan of any
+branch took over.
+
+- the dashboard's **Vulnerability severity**, its license counts and the
+  portfolio grid
+- the dashboard's **KEV deadlines** row and the project list filtered by
+  `kev_due=1`
+- the severity and license columns of the project list, with the filters and the
+  sort that use them
+- *Open critical* and *Open KEV* in **Risk over time**, past days included. Each
+  day is computed again with the same rule, from the scans that still exist and
+  the default branch as it is set now, so the line can look different from before
+  the upgrade. *New vs resolved* still counts the scans of every branch
+
+There is no setting for this. The numbers can change right after the upgrade,
+without a new scan, for a project that:
+
+- is scanned on more than its default branch, for example on pull requests; or
+- was once scanned on its default branch and since then only by scans without a
+  branch. Its current scan is the older one of the default branch.
+
+Only a scan that names the default branch replaces it: a CI job or an API call
+that sends the branch in `metadata.ref`. The **Scan** button, scheduled scans,
+and uploads and container scans sent without a ref do not, even when they read
+the default branch.
+
+A project scanned on one branch only keeps its numbers. Alerts about findings
+past their deadline still read the latest succeeded scan of any branch, so an
+alert and the dashboard can describe different scans.
 
 ## Upgrading to 0.31.1 {#upgrade-0-31-1}
 

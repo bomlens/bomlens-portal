@@ -333,10 +333,8 @@ async def test_the_counts_match_the_project_list(db_session: AsyncSession) -> No
     if the grid ever grows its own copy, the two drift and the user sees one
     number on the list and another on the dashboard.
     """
-    from services.project_list_enrichment import (
-        _latest_succeeded_scan_id_map,
-        _severity_summary_map,
-    )
+    from services.project_list_enrichment import _severity_summary_map
+    from services.scan_resolution import current_scans
 
     org = await make_organization(db_session)
     team = await make_team(db_session, organization=org)
@@ -362,7 +360,7 @@ async def test_the_counts_match_the_project_list(db_session: AsyncSession) -> No
     grid = await get_dashboard_portfolio(
         db_session, actor=principal_for(user, team_ids=[team.id])
     )
-    succeeded = await _latest_succeeded_scan_id_map(db_session, project_ids=[project.id])
+    succeeded = await current_scans(db_session, [project.id])
     expected = (
         await _severity_summary_map(db_session, succeeded_by_project=succeeded)
     )[project.id]

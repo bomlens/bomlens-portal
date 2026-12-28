@@ -69,11 +69,11 @@ from schemas.action_queue import (
 from services.dashboard_service import (
     _accessible_project_ids,
     _among,
-    _latest_succeeded_scan_ids,
 )
 from services.gate_checks import sca_blockers
 from services.policy_gate import GateResult
 from services.sca_verdict import package_open_condition, verdict_select
+from services.scan_resolution import current_scans
 from services.stated_gate import stated_current_verdicts, verdict_snapshot
 
 logger = structlog.get_logger("action_queue.service")
@@ -129,6 +129,8 @@ class BlockedBuilds(NamedTuple):
     #: How many pass only because exceptions released their critical findings.
     #: None while the gate counts excepted findings.
     released: int | None
+    #: The scans the verdicts are on: one per project that has one.
+    scan_ids: list[uuid.UUID]
 
 
 async def _blocked_builds(
@@ -147,7 +149,8 @@ async def _blocked_builds(
         released = sum(
             1 for v in stated.values() if v.result.gate == "pass" and v.released_by_exception
         )
-    return BlockedBuilds(projects, released)
+    scan_ids = [v.result.scan_id for v in stated.values() if v.result.scan_id is not None]
+    return BlockedBuilds(projects, released, scan_ids)
 
 
 async def _blocked_for_projects(
@@ -280,7 +283,7 @@ async def _kev_sla(
     The portfolio queue counts projects instead (:func:`_kev_due_projects`),
     because its number links to a project list.
 
-    Counted over the latest succeeded scan per project so a superseded scan's
+    Counted over the current scan of each project so a superseded scan's
     findings do not double-count, and restricted to open statuses because a
     dismissed finding is not work.
     """
@@ -304,7 +307,7 @@ async def _kev_due_projects(
 
     Maps each such project to its earliest due date, so the caller can tell
     an overdue project (earliest date before ``today``) from one only due
-    soon. One grouped query over the latest succeeded scans.
+    soon. One grouped query over the given scans.
     """
     if not scan_ids:
         return {}
@@ -440,7 +443,7 @@ async def filter_queue_projects(
         blocked = {b.project_id for b in await _blocked_for_projects(session, project_ids=kept)}
         kept = [pid for pid in kept if pid in blocked]
     if kev_due and kept:
-        scan_ids = await _latest_succeeded_scan_ids(session, project_ids=kept)
+        scan_ids = list((await current_scans(session, kept)).values())
         due = await _kev_due_projects(session, scan_ids=scan_ids, today=moment.date())
         kept = [pid for pid in kept if pid in due]
 
@@ -478,11 +481,8 @@ async def get_action_queue(
     """
     moment = now or datetime.now(tz=UTC)
     project_ids = await _accessible_project_ids(session, actor=actor)
-    # The gate judges the scan it calls current, which prefers the main line;
-    # the KEV bucket reads the latest succeeded scan of any branch.
-    scan_ids = await _latest_succeeded_scan_ids(session, project_ids=project_ids)
-
-    blocked, released = await _blocked_builds(session, project_ids=project_ids)
+    # The KEV bucket reads the scans the gate was just asked about.
+    blocked, released, scan_ids = await _blocked_builds(session, project_ids=project_ids)
     stale, stale_count = await _stale_projects(
         session, project_ids=project_ids, now=moment
     )

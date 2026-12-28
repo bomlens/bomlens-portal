@@ -12,8 +12,8 @@ module enriches a *page* of project rows with derived fields:
     status badge; ``None`` (→ "Idle") when the project has never been scanned.
 
   - ``severity_summary`` — vulnerability-severity *component* counts from each
-    project's latest *succeeded* scan (the same anchor the overview / build gate
-    use via ``services.scan_resolution.latest_succeeded_scan_id``). Drives the
+    project's current scan (``services.scan_resolution.current_scans``, the
+    scan the overview and the build gate read). Drives the
     per-row risk indicator; ``None`` when the project has no succeeded scan.
 
   - ``scan_count`` / ``release_count`` / ``last_scan_at`` (W3 #30) — list-row
@@ -29,7 +29,7 @@ Why these two anchor on DIFFERENT scans
 cancelled), so it is the right anchor for the status badge but the WRONG anchor
 for current SCA posture: a project whose newest attempt FAILED still carries
 valid findings from its last SUCCEEDED scan. So the status badge reads the
-latest-attempt scan while the severity summary reads the latest-succeeded scan —
+latest-attempt scan while the severity summary reads the current scan,
 exactly the split ``services.scan_resolution`` documents. A project can therefore
 show ``latest_scan_status="failed"`` AND a non-null ``severity_summary`` at once.
 
@@ -39,8 +39,8 @@ Every field is computed in BATCHED queries over the page's project ids:
 
   1. one query joining ``scans`` by the page's ``latest_scan_id`` set → a
      ``{project_id: status}`` map (the status-badge source);
-  2. one ``DISTINCT ON`` query resolving the latest-succeeded scan id per
-     project (mirroring ``dashboard_service._latest_succeeded_scan_ids``), then a
+  2. one ``DISTINCT ON`` query resolving the current scan of each project
+     (``scan_resolution.current_scans``), then a
      SINGLE grouped severity aggregation over exactly that scan-id set →
      ``{project_id: {critical, high, medium, low}}``;
   3. one ``GROUP BY project_id`` aggregation over ``scans`` → a
@@ -87,8 +87,8 @@ from models import (
     VulnerabilityFinding,
 )
 from models.auth import Group
-from models.scan import current_result_candidate
 from schemas.group import GroupBreadcrumbEntry
+from services.scan_resolution import current_scans
 
 # Higher rank = "worse". Mirrors ``dashboard_service`` / ``project_detail_service``
 # so the list rows, the dashboard, and the project detail can never disagree on
@@ -187,49 +187,6 @@ async def _latest_attempt_status_map(
         for row in result.all()
         if row.id in scan_id_to_project
     }
-
-
-async def _latest_succeeded_scan_id_map(
-    session: AsyncSession,
-    *,
-    project_ids: list[uuid.UUID],
-) -> dict[uuid.UUID, uuid.UUID]:
-    """``{project_id: latest *succeeded* scan id}`` for the page.
-
-    One ``DISTINCT ON (project_id)`` pass (mirrors
-    ``dashboard_service._latest_succeeded_scan_ids`` but keeps the project id so we
-    can key the per-project severity aggregation). ``Project.latest_scan_id`` is
-    deliberately NOT used: it tracks the last attempt, not the last success.
-    Projects with no succeeded scan are absent → ``severity_summary = null``.
-
-    The tie-break after ``created_at`` is ``completed_at``, not the scan's id,
-    for the same reason as ``dashboard_service._latest_succeeded_scan_ids``:
-    ``created_at`` is Postgres transaction time (two same-transaction inserts
-    share it exactly), and the scan id is a random UUID unrelated to insertion
-    order, while ``completed_at`` is a real per-scan wall-clock reading stamped
-    by ``mark_succeeded`` at the moment each scan actually finished.
-    """
-    if not project_ids:
-        return {}
-
-    stmt = (
-        select(Scan.project_id, Scan.id)
-        .distinct(Scan.project_id)
-        .where(_among(Scan.project_id, project_ids))
-        .where(cast(Scan.status, String) == "succeeded")
-        .where(current_result_candidate())
-        # scan-retention: a superseded snapshot is never the live posture, its
-        # ref already has a newer winner, so it must not drive the risk badge.
-        .where(Scan.superseded_at.is_(None))
-        .order_by(
-            Scan.project_id,
-            Scan.created_at.desc(),
-            Scan.completed_at.desc(),
-            Scan.id.desc(),
-        )
-    )
-    result = await session.execute(stmt)
-    return {row.project_id: row.id for row in result.all()}
 
 
 async def _severity_summary_map(
@@ -599,9 +556,7 @@ async def enrich_project_rows(
     project_ids = [p.id for p in projects]
 
     status_by_project = await _latest_attempt_status_map(session, projects=projects)
-    succeeded_by_project = await _latest_succeeded_scan_id_map(
-        session, project_ids=project_ids
-    )
+    succeeded_by_project = await current_scans(session, project_ids)
     severity_summary_by_project = await _severity_summary_map(
         session, succeeded_by_project=succeeded_by_project
     )

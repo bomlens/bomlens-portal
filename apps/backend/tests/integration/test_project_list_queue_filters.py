@@ -305,10 +305,9 @@ async def _seed(session: AsyncSession) -> Portfolio:
 
 
 async def _latest_scan(session: AsyncSession, project_id: uuid.UUID) -> uuid.UUID | None:
-    from services.dashboard_service import _latest_succeeded_scan_ids
+    from services.scan_resolution import current_scans
 
-    found = await _latest_succeeded_scan_ids(session, project_ids=[project_id])
-    return found[0] if found else None
+    return (await current_scans(session, [project_id])).get(project_id)
 
 
 async def _all_ids(

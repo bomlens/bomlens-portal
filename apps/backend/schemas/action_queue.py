@@ -110,7 +110,7 @@ class KevSlaBucket(BaseModel):
     project_count: int = Field(
         ge=0,
         description=(
-            "Projects whose latest succeeded scan has an open KEV finding past "
+            "Projects whose current scan has an open KEV finding past "
             "its due date or due within the next week. The rows "
             "`GET /v1/projects?kev_due=1` returns."
         ),

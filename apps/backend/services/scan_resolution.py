@@ -22,9 +22,9 @@ readers were not.
 
 :func:`latest_succeeded_scan_id` is that resolver, promoted here so every
 current-state reader (and the build gate, which used to own a private copy)
-shares ONE definition and the two can never drift. The dashboard service already
-has its own *batched* (multi-project ``DISTINCT ON``) variant for the portfolio
-view; this is the single-project form the per-project detail endpoints need.
+shares ONE definition and the two can never drift. The dashboard
+reads many projects at once through :func:`current_scans`, which chooses the
+same scan; this is the single-project form the per-project detail endpoints need.
 
 CLAUDE.md compliance:
   - Core rule #1/#2: pure async-SQLAlchemy read against PostgreSQL; no schema
@@ -62,8 +62,9 @@ def _project_main_line_ref() -> ColumnElement[str]:
     return func.coalesce(func.nullif(func.btrim(Project.default_branch), ""), "main")
 
 
-def _on_main_line() -> ColumnElement[bool]:
-    """SQL predicate: this scan targeted the project's main line.
+def on_main_line() -> ColumnElement[bool]:
+    """SQL predicate: this scan targeted the project's main line. The statement
+    has to join ``Project``.
 
     ``IS NOT DISTINCT FROM`` rather than ``=`` because ``Scan.ref`` is NULL for
     ad-hoc scans, and ``NULL = 'main'`` is NULL — which sorts FIRST under
@@ -104,7 +105,7 @@ def _current_state_scan_stmt(
         .where(current_result_candidate())
         .order_by(
             *([Scan.id.in_(prefer).desc()] if prefer else []),
-            _on_main_line().desc(),
+            on_main_line().desc(),
             Scan.created_at.desc(),
             Scan.completed_at.desc(),
             Scan.id.desc(),
@@ -140,7 +141,7 @@ async def latest_succeeded_scan_id(
     """Return the ID of the project's current-state ``status='succeeded'`` scan.
 
     "Current state" prefers the project's MAIN LINE. Ordering by
-    :func:`_on_main_line` first and recency second means a project that scans
+    :func:`on_main_line` first and recency second means a project that scans
     several branches resolves to its main line's newest snapshot, while a
     project with no main-line scan falls through to the newest snapshot of any
     branch — the pre-existing behaviour, unchanged.
@@ -206,7 +207,7 @@ async def current_scans(
         .where(current_result_candidate())
         .order_by(
             Scan.project_id,
-            _on_main_line().desc(),
+            on_main_line().desc(),
             Scan.created_at.desc(),
             Scan.completed_at.desc(),
             Scan.id.desc(),
@@ -272,9 +273,6 @@ def latest_succeeded_scan_select(
     ``superseded_at`` is deliberately NOT filtered — the single-project
     resolver does not filter it either, and matching the per-project detail
     surfaces is what keeps the cross-project ones honest.
-    (``project_list_enrichment`` does add that filter for the risk badge; that
-    divergence predates this function and is left alone rather than silently
-    changed here.)
     """
     stmt = (
         select(Scan.project_id.label("project_id"), Scan.id.label("scan_id"))
@@ -288,7 +286,7 @@ def latest_succeeded_scan_select(
             # Same main-line preference as the single-project resolver — the
             # two must agree or the inventory would list a component the owning
             # project's Components tab does not show.
-            _on_main_line().desc(),
+            on_main_line().desc(),
             Scan.created_at.desc(),
             # See the single-project resolver's docstring above for why
             # completed_at outranks id as the tie-break.
@@ -365,5 +363,6 @@ __all__ = [
     "current_scan_with_artifact_stmt",
     "gate_fallback_scan_id",
     "latest_succeeded_scan_id",
+    "on_main_line",
     "resolve_snapshot_scan_id",
 ]

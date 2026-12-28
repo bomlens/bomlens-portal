@@ -9,19 +9,14 @@ model can ask at all.
 
 Not a third copy of the numbers
 -------------------------------
-The severity counts come from ``services.project_list_enrichment`` — the same
-two helpers the project list uses, called with the same arguments. That is
+The severity counts come from ``services.project_list_enrichment``, over the
+scans ``scan_resolution.current_scans`` picks, as in the project list. That is
 deliberate: a user who opens this grid and then the project list is comparing
 the two, and a second implementation of "worst CVE per component, over the
-latest succeeded scan" would eventually disagree with the first. Reusing the
+current scan" would eventually disagree with the first. Reusing the
 helpers means there is nothing to keep in sync, which is the cheapest form of
 CLAUDE.md hardening rule #2 — no duplicated vocabulary, so no parity test
 needed to police it.
-
-That choice also inherits the list's anchor: the latest succeeded scan that is
-not superseded. It differs from ``dashboard_service._latest_succeeded_scan_ids``,
-which ignores ``superseded_at``. The grid follows the project list rather than
-the summary because those are the two screens a reader puts side by side.
 
 Scoping
 -------
@@ -58,9 +53,9 @@ from schemas.dashboard_portfolio import (
 )
 from services.dashboard_service import _accessible_project_ids
 from services.project_list_enrichment import (
-    _latest_succeeded_scan_id_map,
     _severity_summary_map,
 )
+from services.scan_resolution import current_scans
 
 logger = structlog.get_logger("dashboard_portfolio.service")
 
@@ -172,9 +167,7 @@ async def get_dashboard_portfolio(
         )
 
     rows = await _project_rows(session, project_ids=project_ids)
-    succeeded_by_project = await _latest_succeeded_scan_id_map(
-        session, project_ids=project_ids
-    )
+    succeeded_by_project = await current_scans(session, project_ids)
     severity_by_project = await _severity_summary_map(
         session, succeeded_by_project=succeeded_by_project
     )

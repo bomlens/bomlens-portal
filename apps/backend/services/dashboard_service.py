@@ -23,13 +23,12 @@ membership set ``core.authz.can_access_group`` consults), NOT ``actor.role``,
 ``actor.role`` is the *highest* role across all memberships and says nothing
 about which teams the actor belongs to (CWE-863 cross-team escalation).
 
-"Latest succeeded scan per project"
------------------------------------
-``Project.latest_scan_id`` points at the most recent scan *regardless of
-status*, so it cannot stand in for "latest *succeeded* scan". We compute the
-latest succeeded scan id per accessible project with a single
-``DISTINCT ON (project_id) ... ORDER BY project_id, created_at DESC`` query, then
-aggregate vulnerability- and license-findings over exactly that set of scan ids.
+The current scan of each project
+--------------------------------
+Findings are aggregated over each project's current scan, the one its own
+screens and the build gate read (``services.scan_resolution.current_scans``):
+the latest succeeded scan of the default branch, or of any branch when that one
+has none. ``Project.latest_scan_id`` is the last *attempt*, whatever its status.
 Severity / license per component is the *worst* finding for that component within
 its scan (MAX over a rank CASE), matching ``services.project_detail_service``.
 
@@ -38,7 +37,7 @@ Performance
 A handful of independent aggregate queries (each ``func.count`` + ``group_by``)
 rather than one giant join — no N+1. The finding aggregations anchor on
 ``vulnerability_findings.scan_id`` / ``license_findings.scan_id`` (both indexed)
-restricted to the latest-succeeded scan-id set.
+restricted to the current scan-id set.
 """
 
 from __future__ import annotations
@@ -67,7 +66,6 @@ from models import (
 from models import (
     License as LicenseModel,
 )
-from models.scan import current_result_candidate
 from schemas.dashboard import (
     DashboardSummary,
     LicenseCategoryCounts,
@@ -77,6 +75,7 @@ from schemas.dashboard import (
     ScanStatusCounts,
     VulnerabilitySeverityCounts,
 )
+from services.scan_resolution import current_scans
 
 log = structlog.get_logger("dashboard.service")
 
@@ -207,45 +206,6 @@ async def _accessible_project_ids(
         # docstring) and is cascade-aware when the flag is on.
         stmt = stmt.where(team_scope_filter(actor))
 
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
-
-
-async def _latest_succeeded_scan_ids(
-    session: AsyncSession,
-    *,
-    project_ids: list[uuid.UUID],
-) -> list[uuid.UUID]:
-    """The id of the latest *succeeded* scan for each given project.
-
-    ``Project.latest_scan_id`` tracks the most recent scan of ANY status, so we
-    cannot reuse it for finding aggregation. One ``DISTINCT ON`` pass gives the
-    newest succeeded scan per project.
-
-    The tie-break after ``created_at`` is ``completed_at``, not the scan's id.
-    ``created_at`` defaults to Postgres ``now()`` (transaction time), so two
-    scans created in the same transaction share the identical value, not just
-    a rare microsecond coincidence; the id is a random UUID with no relation to
-    insertion order. ``completed_at`` is stamped by ``mark_succeeded`` with a
-    real, per-scan ``datetime.now(UTC)`` reading at the moment each scan
-    actually finished, which two different scans essentially never share.
-    """
-    if not project_ids:
-        return []
-
-    stmt = (
-        select(Scan.id)
-        .distinct(Scan.project_id)
-        .where(_among(Scan.project_id, project_ids))
-        .where(cast(Scan.status, String) == "succeeded")
-        .where(current_result_candidate())
-        .order_by(
-            Scan.project_id,
-            Scan.created_at.desc(),
-            Scan.completed_at.desc(),
-            Scan.id.desc(),
-        )
-    )
     result = await session.execute(stmt)
     return list(result.scalars().all())
 
@@ -573,13 +533,13 @@ async def get_dashboard_summary(
             pending_approvals_count=0,
         )
 
-    latest_scan_ids = await _latest_succeeded_scan_ids(session, project_ids=project_ids)
+    scan_ids = list((await current_scans(session, project_ids)).values())
 
     scan_status_counts = await _scan_status_counts(session, project_ids=project_ids)
-    severity_counts = await _severity_counts(session, scan_ids=latest_scan_ids)
-    license_counts = await _license_counts(session, scan_ids=latest_scan_ids)
-    project_severity = await _project_severity_counts(session, scan_ids=latest_scan_ids)
-    project_license = await _project_license_counts(session, scan_ids=latest_scan_ids)
+    severity_counts = await _severity_counts(session, scan_ids=scan_ids)
+    license_counts = await _license_counts(session, scan_ids=scan_ids)
+    project_severity = await _project_severity_counts(session, scan_ids=scan_ids)
+    project_license = await _project_license_counts(session, scan_ids=scan_ids)
     pending = await _pending_approvals_count(session, project_ids=project_ids)
     recent = await _recent_scans(session, project_ids=project_ids)
 
@@ -587,7 +547,7 @@ async def get_dashboard_summary(
         "dashboard.summary",
         actor_id=str(actor.id),
         project_count=len(project_ids),
-        latest_scan_count=len(latest_scan_ids),
+        current_scan_count=len(scan_ids),
     )
 
     return DashboardSummary(

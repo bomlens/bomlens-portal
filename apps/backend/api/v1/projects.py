@@ -409,7 +409,7 @@ async def list_projects_endpoint(
         default=False,
         description=(
             "True keeps the projects with an open KEV finding past its CISA due "
-            "date or due within 7 days, on the latest succeeded scan: the "
+            "date or due within 7 days, on the current scan: the "
             "action queue's `kev_sla.project_count`. False is no filter."
         ),
     ),

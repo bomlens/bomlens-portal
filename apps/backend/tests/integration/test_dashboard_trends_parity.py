@@ -541,7 +541,7 @@ async def test_todays_level_matches_what_the_summary_endpoint_reports(
     series agrees with what ``/summary`` reports for today" — and a promise
     with no test is how the gap between two aggregations opens. The two
     resolve "the latest succeeded scan per project" through different code
-    (``_anchor_scan_stmt`` here, ``_latest_succeeded_scan_ids`` there), so
+    (``_anchor_scan_stmt`` here, ``current_scans`` there), so
     they can disagree about which scan is current whenever a project has two
     scans on one day or a tie in ``created_at``.
 

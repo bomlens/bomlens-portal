@@ -29,16 +29,19 @@ runs both paths over the same rows and fails on disagreement.
 Levels (``critical_open`` / ``kev_open``)
 -----------------------------------------
 These are not sums of flows — they are the standing exposure on each day,
-taken from each project's latest succeeded scan on or before that day. A day
-nobody scanned repeats the previous day's level rather than dropping to zero,
-which is why every point also carries ``scan_count``: the UI can then say
-whether a level was measured or inherited.
+taken from the scan that was each project's current one at the end of that day
+(``scan_resolution.current_scans``: the latest succeeded scan of the default
+branch, or of any branch until that one has a scan), among the scans that still
+exist and with the default branch as it is set now. A day on which no current
+scan changed repeats the previous day's level rather than dropping to zero.
+``scan_count`` counts the scans of every branch, so zero says that nothing was
+measured that day, and more than zero does not say that a level was.
 
-Anchoring uses ``Scan.created_at``, the same clock
-``dashboard_service._latest_succeeded_scan_ids`` orders by, so the last point
-of the series agrees with what ``/summary`` reports for today. ``completed_at``
-would be the more literal "when did we learn this", but it is nullable on old
-rows and would let the two endpoints disagree about which scan is current.
+Anchoring uses ``Scan.created_at``, the same clock ``current_scans`` orders by,
+so the last point of the series agrees with what ``/summary`` reports for
+today. ``completed_at`` would be the more literal "when did we learn this", but
+it is nullable on old rows and would let the two endpoints disagree about which
+scan is current.
 
 Open, here, means what the diff means by it — a finding triaged to
 ``not_affected`` or suppressed via VEX is not exposure the user is still
@@ -82,7 +85,7 @@ from sqlalchemy import CTE, CompoundSelect, Select, String, and_, cast, func, se
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import CurrentUser
-from models import Scan, Vulnerability, VulnerabilityFinding
+from models import Project, Scan, Vulnerability, VulnerabilityFinding
 from models.scan import current_result_candidate
 from models.security_finding_vocab import VERDICT_READ_SCAN_PINNED
 from schemas.dashboard_trends import (
@@ -94,6 +97,7 @@ from schemas.dashboard_trends import (
 from services.dashboard_service import _accessible_project_ids
 from services.project_diff_service import _CLOSED_FINDING_STATUSES
 from services.sca_verdict import verdict_select
+from services.scan_resolution import on_main_line
 
 logger = structlog.get_logger("dashboard_trends.service")
 
@@ -343,18 +347,21 @@ async def _window_scan_rows(
     project_ids: list[uuid.UUID],
     start_ts: datetime,
     end_ts: datetime,
-) -> list[tuple[uuid.UUID, uuid.UUID, datetime]]:
-    """``(scan_id, project_id, created_at)`` for succeeded scans in the window."""
+) -> list[tuple[uuid.UUID, uuid.UUID, datetime, bool]]:
+    """``(scan_id, project_id, created_at, on the default branch)`` for the
+    succeeded scans in the window, oldest first with ``current_scans``'s
+    tie-breaks."""
     stmt = (
-        select(Scan.id, Scan.project_id, Scan.created_at)
+        select(Scan.id, Scan.project_id, Scan.created_at, on_main_line())
+        .join(Project, Project.id == Scan.project_id)
         .where(Scan.project_id.in_(project_ids))
         .where(cast(Scan.status, String) == "succeeded")
         .where(current_result_candidate())
         .where(Scan.created_at >= start_ts)
         .where(Scan.created_at < end_ts)
-        .order_by(Scan.created_at, Scan.id)
+        .order_by(Scan.created_at, Scan.completed_at, Scan.id)
     )
-    return [(row[0], row[1], row[2]) for row in (await session.execute(stmt)).all()]
+    return [(row[0], row[1], row[2], row[3]) for row in (await session.execute(stmt)).all()]
 
 
 def _anchor_scan_stmt(
@@ -362,24 +369,31 @@ def _anchor_scan_stmt(
     project_ids: list[uuid.UUID],
     start_ts: datetime,
 ) -> Select[Any]:
-    """The latest succeeded scan per project from *before* the window.
+    """The scan that was current for each project when the window opened.
 
     Without it, day one of the series would report zero standing exposure for
     every project that happened not to be scanned that week — a portfolio that
     looks clean because nobody looked at it.
 
-    Ordered exactly as ``dashboard_service._latest_succeeded_scan_ids`` orders,
-    tie-break included, so the two endpoints never disagree about which scan a
-    project's current numbers come from.
+    Ordered exactly as ``scan_resolution.current_scans`` orders, tie-break
+    included, so the two endpoints never disagree about which scan a project's
+    current numbers come from.
     """
     return (
-        select(Scan.id, Scan.project_id)
+        select(Scan.id, Scan.project_id, on_main_line().label("on_main_line"))
+        .join(Project, Project.id == Scan.project_id)
         .distinct(Scan.project_id)
         .where(Scan.project_id.in_(project_ids))
         .where(cast(Scan.status, String) == "succeeded")
         .where(current_result_candidate())
         .where(Scan.created_at < start_ts)
-        .order_by(Scan.project_id, Scan.created_at.desc(), Scan.id.desc())
+        .order_by(
+            Scan.project_id,
+            on_main_line().desc(),
+            Scan.created_at.desc(),
+            Scan.completed_at.desc(),
+            Scan.id.desc(),
+        )
     )
 
 
@@ -388,10 +402,10 @@ async def _anchor_scan_rows(
     *,
     project_ids: list[uuid.UUID],
     start_ts: datetime,
-) -> list[tuple[uuid.UUID, uuid.UUID]]:
-    """``(scan_id, project_id)`` for each project's pre-window anchor."""
+) -> list[tuple[uuid.UUID, uuid.UUID, bool]]:
+    """``(scan_id, project_id, on the default branch)`` per pre-window anchor."""
     stmt = _anchor_scan_stmt(project_ids=project_ids, start_ts=start_ts)
-    return [(row[0], row[1]) for row in (await session.execute(stmt)).all()]
+    return [(row[0], row[1], row[2]) for row in (await session.execute(stmt)).all()]
 
 
 def _empty_series(*, days: int, end: date) -> DashboardTrends:
@@ -461,18 +475,20 @@ async def get_dashboard_trends(
     )
 
     # Levels start at whatever each project was carrying when the window
-    # opened, then move only when a scan lands.
+    # opened, then move when a scan lands that becomes its current one. Once
+    # the default branch has a scan, only a scan of that branch does.
     current: dict[uuid.UUID, tuple[int, int]] = {
         project_id: levels_by_scan.get(scan_id, (0, 0))
-        for scan_id, project_id in anchor_rows
+        for scan_id, project_id, _ in anchor_rows
     }
+    main_line_scanned = {project_id for _, project_id, on_main in anchor_rows if on_main}
     running_critical = sum(level[0] for level in current.values())
     running_kev = sum(level[1] for level in current.values())
 
-    scans_by_day: dict[date, list[tuple[uuid.UUID, uuid.UUID]]] = {}
-    for scan_id, project_id, created_at in window_rows:
+    scans_by_day: dict[date, list[tuple[uuid.UUID, uuid.UUID, bool]]] = {}
+    for scan_id, project_id, created_at, on_main in window_rows:
         day = created_at.astimezone(UTC).date()
-        scans_by_day.setdefault(day, []).append((scan_id, project_id))
+        scans_by_day.setdefault(day, []).append((scan_id, project_id, on_main))
 
     points: list[TrendPoint] = []
     total_new = 0
@@ -482,9 +498,13 @@ async def get_dashboard_trends(
         day_scans = scans_by_day.get(day, [])
         day_new = 0
         day_resolved = 0
-        for scan_id, project_id in day_scans:
+        for scan_id, project_id, on_main in day_scans:
             day_new += new_by_scan.get(scan_id, 0)
             day_resolved += resolved_by_scan.get(scan_id, 0)
+            if on_main:
+                main_line_scanned.add(project_id)
+            elif project_id in main_line_scanned:
+                continue
             level = levels_by_scan.get(scan_id, (0, 0))
             previous = current.get(project_id, (0, 0))
             running_critical += level[0] - previous[0]

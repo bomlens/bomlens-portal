@@ -379,10 +379,7 @@ async def test_kev_sla_buckets_by_due_date_and_status(
         status=status,
     )
 
-    from services.dashboard_service import _latest_succeeded_scan_ids
-
-    scan_ids = await _latest_succeeded_scan_ids(db_session, project_ids=[project_id])
-    bucket = await _kev_sla(db_session, scan_ids=scan_ids, today=today)
+    bucket = await _kev_sla(db_session, scan_ids=[scan_id], today=today)
 
     assert bucket.overdue == expect_overdue, label
     assert bucket.due_soon == expect_due_soon, label
