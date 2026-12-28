@@ -51,6 +51,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   of a service that a parent group owns are reported with a team key of that group
   or an org-scoped key.
 - The release diff judges project access before it looks up the scans.
+- Members of a project are notified when the weekly refresh newly flags a package in
+  its current scan as malicious.
 - Helm: `networkPolicy.enabled` is required while `worker.build.enabled` is on, the
   default.
 - `SCAN_EXECUTOR=local_docker` needs Docker Engine 26 or later and

@@ -193,7 +193,9 @@ docker-compose up -d
 | `SCANOSS_ENABLED=true` | 스캔 대상 저장소의 `scanoss.json`은 더 이상 적용하지 않습니다 |
 | `docker-compose.dev.yml`을 씀 | PostgreSQL과 Redis는 `127.0.0.1`에서만 연결을 받습니다. 다른 장비에서는 SSH 터널을 씁니다 |
 
-업그레이드한 뒤에는 볼륨 `worker-scan-cache`와 `worker-default-cache`를 쓰지 않습니다. 자동으로 지우지 않으므로, 목록을 확인하고 이전 버전으로 되돌릴 계획이 없을 때 지우십시오.
+업그레이드한 뒤 이미 악성으로 표시된 컴포넌트가 있는지 한 번 확인하십시오. 매주 하는 새로 고침은 새로 표시한 패키지만 알립니다. 표시된 전체 수는 **관리 > 시스템 상태**에 나옵니다. 하나라도 있으면 프로젝트 목록을 `?gate=blocked`로 열고(이런 패키지는 기본 설정에서 빌드 게이트를 막습니다) 각 프로젝트의 개요에서 **알려진 악성 패키지**를 확인하십시오.
+
+볼륨 `worker-scan-cache`와 `worker-default-cache`는 더 이상 쓰지 않습니다. 자동으로 지우지 않으므로, 목록을 확인하고 이전 버전으로 되돌릴 계획이 없을 때 지우십시오.
 
 <!-- docs-uat: id=upgrade-0-31-2-old-volumes kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash

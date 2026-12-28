@@ -191,7 +191,9 @@ Do these before the upgrade, where they apply:
 | `SCANOSS_ENABLED=true` | A `scanoss.json` in a scanned repository is no longer applied |
 | You run `docker-compose.dev.yml` | PostgreSQL and Redis listen on `127.0.0.1` only. Use an SSH tunnel from another machine |
 
-After the upgrade, the volumes `worker-scan-cache` and `worker-default-cache` are not used any more. Nothing deletes them. List them, and remove them when you no longer plan to go back:
+After the upgrade, check once for components that are already flagged as malicious, because the weekly refresh notifies only about packages it newly flags. **Administration > System Health** shows how many are flagged. If there are any, open the project list with `?gate=blocked` (such a package blocks the build gate by default) and look for **Known-malicious packages** on each project's Overview.
+
+The volumes `worker-scan-cache` and `worker-default-cache` are not used any more. Nothing deletes them. List them, and remove them when you no longer plan to go back:
 
 <!-- docs-uat: id=upgrade-0-31-2-old-volumes kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
