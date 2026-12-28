@@ -53,6 +53,7 @@ only sees answers it already knows how to handle.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from typing import Any
@@ -60,6 +61,7 @@ from typing import Any
 import structlog
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from limits import parse as parse_limit
 from limits.storage.redis import RedisStorage
 from redis.exceptions import RedisError
 from slowapi import Limiter
@@ -304,6 +306,16 @@ ticket_status_refresh_limit = limiter.shared_limit(
     scope="ticket_status_refresh",
     key_func=_authenticated_user_key,
 )
+
+
+async def over_user_limit(request: Request, limit: str, *, scope: str) -> bool:
+    """Count one call against the caller's budget in ``scope``; True when it is
+    spent. For a limit on only some calls of a route: ``limiter.limit`` counts
+    every call, and its ``exempt_when`` does not get the request."""
+    if not limiter.enabled:
+        return False
+    key = _authenticated_user_key(request)
+    return not await asyncio.to_thread(limiter.limiter.hit, parse_limit(limit), scope, key)
 
 
 def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:

@@ -187,17 +187,18 @@ async def latest_succeeded_scan_id(
     return result.scalar_one_or_none()
 
 
-async def current_scan_ids(
+async def current_scans(
     session: AsyncSession, project_ids: Collection[uuid.UUID]
-) -> frozenset[uuid.UUID]:
-    """The current-state scan of each project, as :func:`latest_succeeded_scan_id`
-    chooses it, in one statement. The ids go as one array: a portfolio can
-    hold more projects than a statement may have parameters."""
+) -> dict[uuid.UUID, uuid.UUID]:
+    """The current-state scan of each project that has one, as
+    :func:`latest_succeeded_scan_id` chooses it, in one statement. The ids go
+    as one array: a portfolio can hold more projects than a statement may
+    have parameters."""
     if not project_ids:
-        return frozenset()
+        return {}
     wanted = literal(list(project_ids), ARRAY(PG_UUID(as_uuid=True)))
     stmt = (
-        select(Scan.id)
+        select(Scan.project_id, Scan.id)
         .distinct(Scan.project_id)
         .join(Project, Project.id == Scan.project_id)
         .where(Scan.project_id == func.any(wanted))
@@ -211,7 +212,7 @@ async def current_scan_ids(
             Scan.id.desc(),
         )
     )
-    return frozenset((await session.execute(stmt)).scalars())
+    return {project_id: scan_id for project_id, scan_id in await session.execute(stmt)}
 
 
 async def gate_fallback_scan_id(
@@ -360,7 +361,7 @@ async def resolve_snapshot_scan_id(
 
 __all__ = [
     "SnapshotScanNotFound",
-    "current_scan_ids",
+    "current_scans",
     "current_scan_with_artifact_stmt",
     "gate_fallback_scan_id",
     "latest_succeeded_scan_id",

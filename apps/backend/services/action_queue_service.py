@@ -2,53 +2,24 @@
 # Copyright 2026 BomLens Portal contributors
 """``/v1/dashboard/action-queue`` — what needs a person, right now.
 
-Why this is not a list of gate verdicts
----------------------------------------
-The obvious implementation calls :func:`services.policy_gate.evaluate_gate`
-once per project. That costs five to seven queries each — latest succeeded
-scan, critical reachability counts, the owning team, its effective licence
-policy, forbidden-licence components, EPSS — so a portfolio view would issue
-hundreds of round trips to render one panel.
+How the blocked builds are decided
+----------------------------------
+By the build gate itself, asked about every accessible project at once
+(``services.stated_gate.stated_current_verdicts``): the same scan, settings,
+policies and exceptions as ``GET /v1/projects/{id}/gate-result``, in a number
+of statements that does not grow with the portfolio. This module used to
+aggregate the gate's inputs a second time, and the two drifted apart on every
+setting only one of them read. ``tests/integration/test_action_queue_gate_parity.py``
+still runs both over the same rows.
 
-The two obvious fixes are both wrong. Stamping the verdict onto the scan row
-and caching the aggregate share the same defect: the gate's inputs are
-mutable after the scan finishes. Triage moves a finding to ``not_affected``,
-and an admin edits the team's licence policy. A stored verdict would keep
-reporting "blocked" after the blocking CVE was dismissed, and the invalidation
-surface needed to prevent that is larger than the problem.
-
-So this module aggregates the gate's *inputs* rather than its output — open
-critical findings, forbidden-licence components, EPSS-gated findings — grouped
-across every accessible project, with the same threshold applied on top.
-Always live, and the number of queries does not grow with the portfolio.
-
-One input resists grouping outright. A team licence policy can override an
-allowed licence to forbidden, waive a forbidden one, or decide what an
-unrecognised licence counts as, and none of that is visible in the stored
-``License.category``. Policies resolve per team, so they are looked up once
-per distinct team, and only scans in a policy-enabled team pay for the
-per-scan evaluator at all. Re-classifying those scans is still per-scan CPU
-work (the memoised evaluator in ``services.policy_gate`` runs once per scan's
-distinct license expressions), but it is loaded with one batched query for
-every affected scan in the request (``policy_gate.load_scan_license_rows_batch``,
-``load_flagged_purls_batch`` for the malicious axis), not one query per scan.
-A portfolio with many projects in one policy-enabled team used to pay a query
-per project here; it now pays one query for the whole team regardless of how
-many projects it has. Query *cost* still grows with the portfolio, since
-these aggregates read every open finding in scope, which is why the route
+Nothing is stored. Stamping the verdict onto the scan row and caching the
+aggregate share the same defect: the gate's inputs are mutable after the scan
+finishes. Triage moves a finding to ``not_affected``, and an admin edits a
+team's policy. A stored verdict would keep reporting "blocked" after the
+blocking CVE was dismissed, and the invalidation surface needed to prevent
+that is larger than the problem. Query *cost* still grows with the portfolio,
+since the gate reads every open finding in scope, which is why the route
 stays rate limited per actor.
-
-The cost of all this is that the blocking rule now exists in two places, which
-is exactly the duplicated-vocabulary trap CLAUDE.md hardening rule #2 is
-about. ``tests/integration/test_action_queue_gate_parity.py`` is what pays
-for it: it runs both paths over the same rows and fails on disagreement.
-
-That test is only worth as much as the states it reaches. Its first version
-built every team without a policy, so both paths took the identical static
-branch — it proved the two agree where they *cannot* differ, while a
-policy-blocked project was silently missing from the panel whose job is to
-list blocked builds. An independent security review found that; the matrix
-now covers policy overrides, waivers, and the EPSS-only path.
 
 Team isolation rides ``services.dashboard_service._accessible_project_ids``,
 the same helper the summary endpoint uses, so there is one definition of
@@ -66,14 +37,14 @@ past both the preview cap and the list's page size.
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
+from typing import cast as cast_type
 
 import structlog
-from sqlalchemy import ARRAY, Select, String, and_, cast, func, literal, or_, select
-from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy import Select, String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Subquery
 
@@ -81,21 +52,17 @@ from core.config import gate_field_reflects_exceptions_enabled
 from core.security import CurrentUser
 from models import (
     ComponentApproval,
-    ComponentVersion,
-    License,
-    LicenseFinding,
     Project,
     Scan,
-    ScanComponent,
-    SecurityFinding,
     Vulnerability,
     VulnerabilityFinding,
 )
-from models.license_policy import LicensePolicy
-from models.security_finding_vocab import VERDICT_READ_CURRENT, VERDICT_READ_SCAN_PINNED
+from models.security_finding_vocab import VERDICT_READ_CURRENT
 from schemas.action_queue import (
     ActionQueue,
+    GateBlockedBy,
     GateBlockedProject,
+    GateBlocker,
     KevSlaBucket,
     StaleProject,
 )
@@ -104,20 +71,10 @@ from services.dashboard_service import (
     _among,
     _latest_succeeded_scan_ids,
 )
-from services.dependency_scope import not_excluded
-from services.gate_checks import excepted_and_held
-from services.license_policy_service import get_effective_policy
-from services.malicious import malicious_catalog
-from services.policy_gate import (
-    _active_malicious_waivers,
-    _categorize_license_rows,
-    _resolve_axis_enabled,
-    _resolve_epss_threshold,
-    load_flagged_purls_batch,
-    load_scan_license_rows_batch,
-)
+from services.gate_checks import sca_blockers
+from services.policy_gate import GateResult
 from services.sca_verdict import package_open_condition, verdict_select
-from services.scan_resolution import current_scan_ids
+from services.stated_gate import stated_current_verdicts, verdict_snapshot
 
 logger = structlog.get_logger("action_queue.service")
 
@@ -158,420 +115,87 @@ def _scan_verdicts(verdicts: Select[Any], scan_ids: list[uuid.UUID]) -> Subquery
     )
 
 
-def _judged_verdicts() -> Select[Any]:
-    """The pinned verdicts of the findings the build gate judges."""
-    return verdict_select(VERDICT_READ_SCAN_PINNED).where(
-        *not_excluded(VulnerabilityFinding.scan_id, VulnerabilityFinding.component_version_id)
-    )
+def _blockers(result: GateResult) -> list[GateBlocker]:
+    """What fails the gate, by name, in the order ``reason`` tells it."""
+    critical: tuple[str, ...] = ("critical",) if result.critical_cve_count > 0 else ()
+    return [cast_type(GateBlocker, code) for code in (*critical, *sca_blockers(result))]
 
 
-async def _gate_input_counts(
-    session: AsyncSession,
-    *,
-    scan_ids: list[uuid.UUID],
-    project_ids: list[uuid.UUID],
-) -> tuple[dict[uuid.UUID, int], dict[uuid.UUID, int]]:
-    """Open critical findings and forbidden-licence components, per scan.
+class BlockedBuilds(NamedTuple):
+    #: Every project the build gate blocks on its current scan, worst first.
+    #: Uncapped: the caller decides how many rows to show, and the length of
+    #: this list is the exact count the dashboard reports.
+    projects: list[GateBlockedProject]
+    #: How many pass only because exceptions released their critical findings.
+    #: None while the gate counts excepted findings.
+    released: int | None
 
-    Two grouped queries for the whole portfolio, mirroring what
-    ``policy_gate`` computes per project. "Open" is the verdict accessor's
-    (``services.sca_verdict``), read ``scan_pinned`` as the build gate reads
-    it: this bucket lists the builds the gate blocks, and the gate answers for
-    one scan, so a finding the default branch resolved automatically still
-    blocks the branch scan that has it. The accessor's open set is the
-    complement of the gate's ``_CLOSED_FINDING_STATUSES``
-    (``tests/unit/test_sca_verdict_contract.py``), so what counts as closed
-    cannot change on one side only.
 
-    With ``GATE_FIELD_REFLECTS_EXCEPTIONS`` on, a critical finding an approved
-    exception released is not counted, by the gate's own condition
-    (:func:`_not_released`), so the panel does not keep listing a build the
-    gate result says passes.
-    """
-    if not scan_ids:
-        return {}, {}
-
-    verdict = _scan_verdicts(_judged_verdicts(), scan_ids)
-
-    # Severity lives on the vulnerability, not the finding — the same join
-    # `policy_gate._verdict_counts` makes. Reading a `severity`
-    # column off the finding would silently count nothing.
-    critical_stmt = (
-        select(verdict.c.scan_id, func.count())
-        .select_from(verdict)
-        .join(Vulnerability, Vulnerability.id == verdict.c.vulnerability_id)
-        .where(cast(Vulnerability.severity, String) == "critical")
-        .where(package_open_condition(verdict))
-        .group_by(verdict.c.scan_id)
-    )
+async def _blocked_builds(
+    session: AsyncSession, *, project_ids: list[uuid.UUID]
+) -> BlockedBuilds:
+    """The gate's verdict on every one of ``project_ids``, read in one
+    snapshot. It may end the session's transaction (``verdict_snapshot``)."""
+    async with verdict_snapshot(session):
+        stated = await stated_current_verdicts(session, project_ids)
+        verdicts = {p: v.result for p, v in stated.items() if v.result.gate == "fail"}
+        projects = await _blocked_projects(session, verdicts, project_ids=project_ids)
+    released = None
     if gate_field_reflects_exceptions_enabled():
-        critical_stmt = await _not_released(
-            session, critical_stmt, verdict, project_ids=project_ids
+        # A critical finding fails the gate, so a pass with one released is
+        # a pass because of the exception.
+        released = sum(
+            1 for v in stated.values() if v.result.gate == "pass" and v.released_by_exception
         )
-    critical = {
-        row[0]: int(row[1]) for row in (await session.execute(critical_stmt)).all()
-    }
-
-    # Distinct component versions, not licence-finding rows: one component
-    # carrying two forbidden licences is one blocked component, which is what
-    # the gate counts.
-    forbidden_stmt = (
-        select(
-            LicenseFinding.scan_id,
-            func.count(func.distinct(LicenseFinding.component_version_id)),
-        )
-        .join(License, License.id == LicenseFinding.license_id)
-        .where(LicenseFinding.scan_id.in_(scan_ids))
-        .where(cast(License.category, String) == "forbidden")
-        .where(*not_excluded(LicenseFinding.scan_id, LicenseFinding.component_version_id))
-        .group_by(LicenseFinding.scan_id)
-    )
-    forbidden = {
-        row[0]: int(row[1]) for row in (await session.execute(forbidden_stmt)).all()
-    }
-
-    return critical, forbidden
+    return BlockedBuilds(projects, released)
 
 
-async def _not_released(
-    session: AsyncSession,
-    stmt: Select[Any],
-    verdict: Subquery,
-    *,
-    project_ids: list[uuid.UUID],
-) -> Select[Any]:
-    """``stmt`` over ``verdict`` and its vulnerability, without the findings
-    the gate leaves out because of an exception.
-
-    The condition is ``gate_checks.excepted_and_held``, the one the gate
-    result reads: a finding EPSS or KEV still blocks on stays, and a
-    ``path_pattern`` exception releases only on the project's current scan,
-    which the statement before this one looks up for every project at once.
-    """
-    identity = aliased(SecurityFinding, name="queue_identity")
-    epss_threshold = _resolve_epss_threshold()
-    kev = _resolve_axis_enabled("GATE_KEV_ENABLED")
-    today = datetime.now(tz=UTC).date()
-
-    def released(*, path_patterns: bool) -> ColumnElement[bool]:
-        excepted, held = excepted_and_held(
-            identity,
-            epss_threshold=epss_threshold,
-            kev=kev,
-            path_patterns=path_patterns,
-            today=today,
-        )
-        return and_(excepted, ~held)
-
-    # One array, not one parameter per project.
-    current = literal(
-        list(await current_scan_ids(session, project_ids)), ARRAY(PG_UUID(as_uuid=True))
-    )
-    return stmt.outerjoin(identity, identity.id == verdict.c.security_finding_id).where(
-        ~or_(
-            released(path_patterns=False),
-            and_(verdict.c.scan_id == func.any(current), released(path_patterns=True)),
-        )
-    )
-
-
-async def _malicious_counts(
-    session: AsyncSession,
-    *,
-    scan_ids: list[uuid.UUID],
-) -> dict[uuid.UUID, int]:
-    """Components each scan carries that the malicious snapshot flags.
-
-    A project can be blocked by this term alone — the gate fails on any
-    non-empty reason clause, and this is one of five. Omitting it here would
-    drop exactly those builds from the panel whose whole purpose is listing
-    blocked builds, and the most urgent ones at that: a malicious package is
-    an attack in the build, not a defect to schedule.
-
-    Raw tally: waivers are subtracted afterwards by
-    ``_malicious_counts_under_policy``, which reuses the gate's own resolver
-    rather than restating the rule here.
-    """
-    if not scan_ids:
-        return {}
-
-    stmt = (
-        select(
-            ScanComponent.scan_id,
-            func.count(func.distinct(ScanComponent.component_version_id)),
-        )
-        .select_from(ScanComponent)
-        .join(
-            ComponentVersion,
-            ComponentVersion.id == ScanComponent.component_version_id,
-        )
-        .where(ScanComponent.scan_id.in_(scan_ids))
-        .where(ComponentVersion.malicious_state == "flagged")
-        .group_by(ScanComponent.scan_id)
-    )
-    return {sid: int(count) for sid, count in (await session.execute(stmt)).all()}
-
-
-async def _epss_counts(
-    session: AsyncSession,
-    *,
-    scan_ids: list[uuid.UUID],
-) -> dict[uuid.UUID, int]:
-    """Open findings whose CVE scores at or above the EPSS gate threshold.
-
-    A project can be blocked by this term alone — `evaluate_gate` fails on any
-    non-empty reason clause, and the EPSS clause is one of three. Leaving it
-    out meant an operator who had configured `GATE_EPSS_THRESHOLD` got a panel
-    that omitted exactly the builds their own configuration was failing.
-
-    When the threshold is unset the gate condition is disabled, so this costs
-    nothing: no query is issued at all.
-    """
-    threshold = _resolve_epss_threshold()
-    if threshold is None or not scan_ids:
-        return {}
-
-    # Read as the gate reads it, for the reason ``_gate_input_counts`` gives.
-    verdict = _scan_verdicts(_judged_verdicts(), scan_ids)
-    stmt = (
-        select(verdict.c.scan_id, func.count())
-        .select_from(verdict)
-        .join(Vulnerability, Vulnerability.id == verdict.c.vulnerability_id)
-        .where(Vulnerability.epss_score >= threshold)
-        .where(package_open_condition(verdict))
-        .group_by(verdict.c.scan_id)
-    )
-    return {row[0]: int(row[1]) for row in (await session.execute(stmt)).all()}
-
-
-async def _forbidden_counts_under_policy(
-    session: AsyncSession,
-    *,
-    scan_by_project: dict[uuid.UUID, uuid.UUID],
-    static_counts: dict[uuid.UUID, int],
-) -> dict[uuid.UUID, int]:
-    """Re-count forbidden components for teams that run a licence policy.
-
-    The catalogue category a licence was stored with is not the last word. A
-    team policy can override an allowed licence to forbidden, waive a
-    forbidden one, or decide what an unrecognised licence counts as — and
-    `evaluate_gate` honours all three. A grouped read of `License.category`
-    honours none of them, so on a policy-enabled team the two answers diverge
-    in both directions: a build the gate blocks goes missing from the panel
-    whose job is to list blocked builds, and a waived project keeps being
-    listed until people stop reading the panel.
-
-    Policies resolve per team, not per project, so the lookup is bounded by
-    team count. Only scans in a team that actually has an enabled policy pay
-    for the dynamic re-classification; everything else keeps the grouped
-    result it already has, which is the common case.
-
-    The re-classification itself no longer costs a query per scan. Every scan
-    that needs it is collected first, then loaded in ONE query
-    (``policy_gate.load_scan_license_rows_batch``) regardless of how many
-    projects the policy-enabled team has, replacing the query-per-project
-    loop that used to make the panel's cost track the portfolio's project
-    count, not its team count.
-    """
-    if not scan_by_project:
-        return static_counts
-
-    team_rows = (
-        await session.execute(
-            select(Project.id, Project.team_id).where(
-                Project.id.in_(list(scan_by_project))
-            )
-        )
-    ).all()
-
-    policies: dict[uuid.UUID, LicensePolicy | None] = {}
-    counts = dict(static_counts)
-
-    # Scans whose owning team runs an enabled policy: the only ones that need
-    # the dynamic recount. Collected first so the row load below is one query
-    # for the whole batch.
-    scan_policy: dict[uuid.UUID, LicensePolicy] = {}
-    for project_id, team_id in team_rows:
-        if team_id is None:
-            continue
-        if team_id not in policies:
-            policies[team_id] = await get_effective_policy(session, team_id=team_id)
-        policy = policies[team_id]
-        if policy is None:
-            continue
-        scan_policy[scan_by_project[project_id]] = policy
-
-    if not scan_policy:
-        return counts
-
-    rows_by_scan = await load_scan_license_rows_batch(session, list(scan_policy))
-    for scan_id, policy in scan_policy.items():
-        verdicts = _categorize_license_rows(rows_by_scan.get(scan_id, []), policy)
-        counts[scan_id] = sum(1 for v in verdicts.values() if v.category == "forbidden")
-
-    return counts
-
-
-async def _malicious_counts_under_policy(
-    session: AsyncSession,
-    *,
-    scan_by_project: dict[uuid.UUID, uuid.UUID],
-    raw_counts: dict[uuid.UUID, int],
-) -> dict[uuid.UUID, int]:
-    """Subtract active waivers so the panel agrees with the gate.
-
-    A waived component does not block, so listing its project under "blocked
-    builds" is the failure this module's docstring already describes for the
-    licence axis: the panel keeps naming a project until people stop reading
-    the panel.
-
-    No waiver rule is duplicated here — the resolution is
-    ``policy_gate._active_malicious_waivers``, reused. Only teams that run a
-    policy pay for the extra lookup, and a team with no malicious waivers
-    exits after one dict miss.
-
-    The purl lookup that follows a waiver hit is one query for every affected
-    scan (``policy_gate.load_flagged_purls_batch``), not one query per scan:
-    the same batching :func:`_forbidden_counts_under_policy` applies to the
-    licence axis, for the same reason. A policy-enabled team's cost here used
-    to track its project count.
-    """
-    if not raw_counts or not scan_by_project:
-        return raw_counts
-
-    now = datetime.now(tz=UTC)
-    team_rows = (
-        await session.execute(
-            select(Project.id, Project.team_id).where(
-                Project.id.in_(list(scan_by_project))
-            )
-        )
-    ).all()
-
-    policies: dict[uuid.UUID, LicensePolicy | None] = {}
-    counts = dict(raw_counts)
-
-    # Scans that (a) belong to a policy-bearing team and (b) have a nonzero
-    # raw malicious count (a scan with nothing flagged has nothing to waive).
-    # Collected first so the purl lookup below is one query for the batch.
-    scan_waived: dict[uuid.UUID, frozenset[str]] = {}
-    for project_id, team_id in team_rows:
-        scan_id = scan_by_project.get(project_id)
-        if scan_id is None or not counts.get(scan_id):
-            continue
-        if team_id is None:
-            continue
-        if team_id not in policies:
-            policies[team_id] = await get_effective_policy(session, team_id=team_id)
-        waived = _active_malicious_waivers(policies[team_id], now)
-        if not waived:
-            continue
-        scan_waived[scan_id] = waived
-
-    if not scan_waived:
-        return counts
-
-    purls_by_scan = await load_flagged_purls_batch(session, list(scan_waived))
-    for scan_id, waived in scan_waived.items():
-        purls = purls_by_scan.get(scan_id, [])
-        counts[scan_id] = sum(
-            1 for purl in purls if malicious_catalog.base_purl(purl) not in waived
-        )
-
-    return counts
-
-
-async def _gate_verdicts(
-    session: AsyncSession,
-    *,
-    scan_ids: list[uuid.UUID],
-) -> dict[uuid.UUID, tuple[uuid.UUID, int, int, int, int]]:
-    """The build gate's verdict for each scan, as the blocked ones only.
-
-    Returns ``project_id -> (scan_id, critical, forbidden, epss, malicious)``
-    for every scan that trips the gate. This is the ONE place the blocking
-    rule is applied outside ``services.policy_gate``: the dashboard bucket and
-    the project list's ``gate=blocked`` filter both read it, so the number on
-    the dashboard and the rows its link opens cannot disagree.
-    """
-    if not scan_ids:
-        return {}
-
-    scan_by_project = {
-        project_id: scan_id
-        for scan_id, project_id in (
-            await session.execute(
-                select(Scan.id, Scan.project_id).where(Scan.id.in_(scan_ids))
-            )
-        ).all()
-    }
-    critical, forbidden = await _gate_input_counts(
-        session, scan_ids=scan_ids, project_ids=list(scan_by_project)
-    )
-    forbidden = await _forbidden_counts_under_policy(
-        session, scan_by_project=scan_by_project, static_counts=forbidden
-    )
-
-    epss = await _epss_counts(session, scan_ids=scan_ids)
-    malicious = await _malicious_counts(session, scan_ids=scan_ids)
-    malicious = await _malicious_counts_under_policy(
-        session, scan_by_project=scan_by_project, raw_counts=malicious
-    )
-
-    verdicts: dict[uuid.UUID, tuple[uuid.UUID, int, int, int, int]] = {}
-    for project_id, sid in scan_by_project.items():
-        counts = (
-            critical.get(sid, 0),
-            forbidden.get(sid, 0),
-            epss.get(sid, 0),
-            malicious.get(sid, 0),
-        )
-        if any(counts):
-            verdicts[project_id] = (sid, *counts)
-    return verdicts
-
-
-async def _gate_blocked(
-    session: AsyncSession,
-    *,
-    project_ids: list[uuid.UUID],
-    scan_ids: list[uuid.UUID],
+async def _blocked_for_projects(
+    session: AsyncSession, *, project_ids: list[uuid.UUID]
 ) -> list[GateBlockedProject]:
-    """Every project whose latest succeeded scan trips the build gate, worst first.
+    return (await _blocked_builds(session, project_ids=project_ids)).projects
 
-    Uncapped: the caller decides how many rows to show, and the length of this
-    list is the exact count the dashboard reports.
-    """
-    verdicts = await _gate_verdicts(session, scan_ids=scan_ids)
+
+async def _blocked_projects(
+    session: AsyncSession,
+    verdicts: dict[uuid.UUID, GateResult],
+    *,
+    project_ids: list[uuid.UUID],
+) -> list[GateBlockedProject]:
     if not verdicts:
         return []
 
     name_rows = (
         await session.execute(
             select(Project.id, Project.name)
-            .where(Project.id.in_(list(verdicts)))
-            # Redundant today (the scan ids descend from a scoped query), but
+            .where(_among(Project.id, list(verdicts)))
+            # Redundant today (the verdicts are asked for with scoped ids), but
             # it keeps the isolation inside the statement that reads the rows,
             # rather than two calls away where a later edit could widen the id
             # list without noticing.
             .where(_among(Project.id, project_ids))
         )
     ).all()
-    names: dict[uuid.UUID, str] = {pid: name for pid, name in name_rows}
 
-    blocked = [
-        GateBlockedProject(
-            project_id=project_id,
-            project_name=names[project_id],
-            scan_id=scan_id,
-            critical_cve_count=critical,
-            forbidden_license_count=forbidden,
-            epss_gate_count=epss,
-            malicious_component_count=malicious,
+    blocked: list[GateBlockedProject] = []
+    for project_id, name in name_rows:
+        result = verdicts[project_id]
+        assert result.scan_id is not None  # noqa: S101 - only judged scans fail
+        blocked.append(
+            GateBlockedProject(
+                project_id=project_id,
+                project_name=name,
+                scan_id=result.scan_id,
+                critical_cve_count=result.critical_cve_count,
+                forbidden_license_count=result.forbidden_license_count,
+                epss_gate_count=result.epss_gate_count,
+                malicious_component_count=result.malicious_component_count,
+                kev_gate_count=result.kev_gate_count,
+                eol_gate_count=result.eol_gate_count,
+                blocked_by=_blockers(result),
+                reason=result.reason,
+            )
         )
-        for project_id, (scan_id, critical, forbidden, epss, malicious) in verdicts.items()
-        if project_id in names
-    ]
     # Worst first, then by name. The name is not cosmetic: without a
     # tie-break, two projects with equal totals swap places between calls and
     # the one dropped at the BUCKET_LIMIT boundary changes at random.
@@ -582,29 +206,14 @@ async def _gate_blocked(
                 + b.forbidden_license_count
                 + b.epss_gate_count
                 + b.malicious_component_count
+                + b.kev_gate_count
+                + b.eol_gate_count
             ),
             b.project_name,
             str(b.project_id),
         )
     )
     return blocked
-
-
-async def _blocked_for_projects(
-    session: AsyncSession,
-    *,
-    project_ids: list[uuid.UUID],
-) -> list[GateBlockedProject]:
-    """Resolve the latest succeeded scans, then evaluate the gate bucket.
-
-    The request path threads scan ids through so the resolution happens once.
-    Callers that hold only project ids — the parity tests, chiefly — get this
-    wrapper rather than reaching for the private pair, so a change to how
-    scans are resolved cannot make the tests and the endpoint disagree about
-    which scan they are talking about.
-    """
-    scan_ids = await _latest_succeeded_scan_ids(session, project_ids=project_ids)
-    return await _gate_blocked(session, project_ids=project_ids, scan_ids=scan_ids)
 
 
 class KevFindingCounts(NamedTuple):
@@ -827,16 +436,13 @@ async def filter_queue_projects(
     if not kept or not (gate_blocked or kev_due or stale):
         return kept
 
-    if gate_blocked or kev_due:
+    if gate_blocked:
+        blocked = {b.project_id for b in await _blocked_for_projects(session, project_ids=kept)}
+        kept = [pid for pid in kept if pid in blocked]
+    if kev_due and kept:
         scan_ids = await _latest_succeeded_scan_ids(session, project_ids=kept)
-        if gate_blocked:
-            verdicts = await _gate_verdicts(session, scan_ids=scan_ids)
-            kept = [pid for pid in kept if pid in verdicts]
-        if kev_due and kept:
-            due = await _kev_due_projects(
-                session, scan_ids=scan_ids, today=moment.date()
-            )
-            kept = [pid for pid in kept if pid in due]
+        due = await _kev_due_projects(session, scan_ids=scan_ids, today=moment.date())
+        kept = [pid for pid in kept if pid in due]
 
     if stale and kept:
         last_success, predicate = _stale_where(kept, now=moment)
@@ -872,13 +478,11 @@ async def get_action_queue(
     """
     moment = now or datetime.now(tz=UTC)
     project_ids = await _accessible_project_ids(session, actor=actor)
-    # Resolved once and threaded through. Both the gate and the KEV bucket
-    # read the latest succeeded scan per project, and each computing it
-    # separately meant the same DISTINCT ON over the whole portfolio ran
-    # twice per request for nothing.
+    # The gate judges the scan it calls current, which prefers the main line;
+    # the KEV bucket reads the latest succeeded scan of any branch.
     scan_ids = await _latest_succeeded_scan_ids(session, project_ids=project_ids)
 
-    blocked = await _gate_blocked(session, project_ids=project_ids, scan_ids=scan_ids)
+    blocked, released = await _blocked_builds(session, project_ids=project_ids)
     stale, stale_count = await _stale_projects(
         session, project_ids=project_ids, now=moment
     )
@@ -889,6 +493,10 @@ async def get_action_queue(
         kev_sla=_kev_bucket(kev_due, today=moment.date()),
         gate_blocked=blocked[:BUCKET_LIMIT],
         gate_blocked_count=len(blocked),
+        gate_blocked_by=GateBlockedBy.model_validate(
+            Counter(code for b in blocked for code in b.blocked_by)
+        ),
+        gate_released_count=released,
         stale_projects=stale,
         stale_project_count=stale_count,
     )

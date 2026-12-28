@@ -358,7 +358,7 @@ async def list_projects(
         from services.dashboard_service import _among
 
         # The queue buckets are not columns: the gate verdict is computed from
-        # the latest succeeded scan under the owning team's policy. So the
+        # the project's current scan under the policies in force. So the
         # scoped ids are resolved first and narrowed by the same functions
         # the dashboard counts with, then fed back as one more predicate, and
         # paging and the total below run over the narrowed set.

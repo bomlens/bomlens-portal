@@ -1289,7 +1289,7 @@ def test_a_moved_site_is_held_by_its_view_calls() -> None:
 #: The sites units 2b-05a and 2b-05b moved, with the modes of their view
 #: calls (plan 4.0, as decided for those units).
 MOVED_IN_2B_05: dict[str, frozenset[str]] = {
-    "services/action_queue_service.py": frozenset({"scan_pinned", "current"}),
+    "services/action_queue_service.py": frozenset({"current"}),
     "services/dashboard_trends_service.py": frozenset({"scan_pinned"}),
     "services/iso18974_evidence_service.py": frozenset({"current"}),
     "services/metrics_service.py": frozenset({"current"}),

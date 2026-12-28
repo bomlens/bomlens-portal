@@ -46,6 +46,7 @@ from services import (
     dashboard_trends_service,
     iso18974_evidence_service,
     metrics_service,
+    policy_gate,
     security_check_self_scan,
 )
 from tests._db_required import migrate_to_head
@@ -161,17 +162,17 @@ def test_self_scan_count_is_one_statement(world: World) -> None:
 
 async def _queue(session: AsyncSession, state: State) -> dict[str, Any]:
     today = datetime.now(tz=UTC).date()
-    critical, _ = await action_queue_service._gate_input_counts(
-        session, scan_ids=[state.scan_id], project_ids=[state.world.project.id]
+    builds = await action_queue_service._blocked_builds(
+        session, project_ids=[state.world.project.id]
     )
-    epss = await action_queue_service._epss_counts(session, scan_ids=[state.scan_id])
+    (blocked,) = [b for b in builds.projects if b.scan_id == state.scan_id]
     kev = await action_queue_service._kev_sla(session, scan_ids=[state.scan_id], today=today)
     due = await action_queue_service._kev_due_projects(
         session, scan_ids=[state.scan_id], today=today
     )
     return {
-        "critical": critical.get(state.scan_id, 0),
-        "epss": epss.get(state.scan_id, 0),
+        "critical": blocked.critical_cve_count,
+        "epss": blocked.epss_gate_count,
         "kev": (kev.overdue, kev.due_soon),
         "due": due.get(state.world.project.id),
     }
@@ -214,6 +215,7 @@ async def test_action_queue_pinned_to_one_mode_reads_it_everywhere(
     monkeypatch.setenv("GATE_EPSS_THRESHOLD", "0.5")
     state = after_cutover(world)
     pin_mode(monkeypatch, action_queue_service, mode)
+    pin_mode(monkeypatch, policy_gate, mode)
     got = await _queue(session, state)
     if mode == PINNED:
         assert (got["critical"], got["epss"], got["kev"]) == (1, 2, (1, 1))
@@ -232,8 +234,9 @@ async def test_action_queue_statements_stay_fixed(
     after = after_cutover(world)
     with count.watching(engine):
         await _queue(session, after)
-    # Gate inputs (criticals, forbidden licences), EPSS, KEV counts, KEV projects.
-    assert count.count == 5
+    # The gate's own inputs for any number of projects, the names of the
+    # blocked ones, KEV counts, KEV projects.
+    assert count.count == 14
 
 
 # ---------------------------------------------------------------------------

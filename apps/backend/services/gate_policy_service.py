@@ -34,13 +34,14 @@ than open or close on its own.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import or_, select
+from sqlalchemy import ARRAY, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -249,49 +250,78 @@ _EMPTY = ResolvedGatePolicy()
 async def resolve_for_project(
     session: AsyncSession, project_id: uuid.UUID
 ) -> ResolvedGatePolicy:
-    """Return the policy that applies to ``project_id``.
+    """Return the policy that applies to ``project_id``."""
+    return (await resolve_for_projects(session, [project_id]))[project_id]
 
-    One query for the project's group chain (its own group's id + ancestor
+
+async def resolve_for_projects(
+    session: AsyncSession, project_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, ResolvedGatePolicy]:
+    """The policy that applies to each of ``project_ids``.
+
+    One query for the projects' group chains (their own group's id + ancestor
     ``path`` + organization), one for every candidate row (every ancestor's +
-    the organization default's, in one ``IN`` list). The gate runs on every CI
-    poll, so this stays at two round trips regardless of how deep the group
-    tree is. Walking the chain a row at a time would make one poll's cost
-    scale with nesting depth, which is exactly the regression a materialised
-    ``path`` column exists to avoid (see the ``Group`` model docstring).
+    the organization defaults). The gate runs on every CI poll and the
+    dashboard judges a whole portfolio, so this stays at two round trips
+    regardless of how deep the group tree is and how many projects are asked
+    for. The ids go as one array: a portfolio can hold more projects than a
+    statement may have parameters.
     """
-    scope = (
-        await session.execute(
-            select(Team.id, Team.path, Team.organization_id)
-            .join(Project, Project.team_id == Team.id)
-            .where(Project.id == project_id)
-        )
-    ).one_or_none()
-    if scope is None:
-        # The project vanished between the caller's check and here, or has no
-        # team. Either way there is no policy to apply and the caller's
-        # environment answer stands.
-        return _EMPTY
+    scopes = {
+        project_id: (group_id, path, organization_id)
+        for project_id, group_id, path, organization_id in (
+            await session.execute(
+                select(Project.id, Team.id, Team.path, Team.organization_id)
+                .join(Project, Project.team_id == Team.id)
+                .where(Project.id == func.any(_ids(project_ids)))
+            )
+        ).all()
+    }
+    # A project that vanished between the caller's check and here has no
+    # policy to apply, and the caller's environment answer stands.
+    resolved = dict.fromkeys(project_ids, _EMPTY)
+    if not scopes:
+        return resolved
 
-    group_id, ancestor_path, organization_id = scope
     # Nearest first: the project's own group, then its parent, ... up to (not
-    # including) the root. ``ancestor_path`` is root-first (the DB trigger's
+    # including) the root. ``path`` is root-first (the DB trigger's
     # convention), so nearest-first is the reverse. The organization default
     # is not in this list; it is the chain's fixed last stop, handled
-    # separately below (its ``group_id`` is NULL, never a member of a group
-    # chain).
-    chain: tuple[uuid.UUID, ...] = (group_id, *reversed(list(ancestor_path)))
-
+    # separately (its ``group_id`` is NULL, never a member of a group chain).
+    chains = {
+        project_id: (group_id, *reversed(list(path)))
+        for project_id, (group_id, path, _) in scopes.items()
+    }
     rows = (
         await session.execute(
             select(GatePolicy).where(
-                GatePolicy.organization_id == organization_id,
-                # Not ``in_([*chain, None])``: SQL never matches a NULL that
-                # way, so the organization default would be invisible and the
-                # fall-through would silently stop at the nearest ancestor row.
-                or_(GatePolicy.team_id.in_(chain), GatePolicy.team_id.is_(None)),
+                GatePolicy.organization_id == func.any(_ids({o for _, _, o in scopes.values()})),
+                # The organization default has a NULL group, which no list of
+                # ids matches; left out, the fall-through would silently stop
+                # at the nearest ancestor row.
+                or_(
+                    GatePolicy.team_id == func.any(_ids({g for c in chains.values() for g in c})),
+                    GatePolicy.team_id.is_(None),
+                ),
             )
         )
     ).scalars().all()
+    by_organization: dict[uuid.UUID, list[GatePolicy]] = {}
+    for row in rows:
+        by_organization.setdefault(row.organization_id, []).append(row)
+    for project_id, chain in chains.items():
+        resolved[project_id] = _resolve_chain(
+            chain, by_organization.get(scopes[project_id][2], [])
+        )
+    return resolved
+
+
+def _ids(values: Collection[uuid.UUID]) -> Any:
+    return literal(list(values), ARRAY(PG_UUID(as_uuid=True)))
+
+
+def _resolve_chain(chain: tuple[uuid.UUID, ...], rows: Sequence[GatePolicy]) -> ResolvedGatePolicy:
+    """The policy of one group chain, out of its organization's ``rows``."""
     if not rows:
         return ResolvedGatePolicy(chain=chain)
 

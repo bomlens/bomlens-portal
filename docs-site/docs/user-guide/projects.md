@@ -103,7 +103,7 @@ The rows of the dashboard's **Needs attention** box open this list with a filter
 
 | URL | Keeps the projects that |
 |---|---|
-| `?gate=blocked` | the build gate blocks on their latest succeeded scan, under the owning team's license policy |
+| `?gate=blocked` | the build gate blocks on their current scan: the latest succeeded scan of the default branch, or of any branch when that one has none. When the project sets no default branch, `main` counts as it. The [gate result](../reference/gate-result-checks.md#same-verdict) answers the same |
 | `?kev_due=1` | have an open KEV finding on their latest succeeded scan that is past its CISA due date or due within 7 days |
 | `?stale=1` | have had no successful scan in 14 days (counted from creation when none ever succeeded) |
 

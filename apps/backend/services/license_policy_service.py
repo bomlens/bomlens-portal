@@ -35,11 +35,13 @@ from __future__ import annotations
 
 import os
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import ARRAY, and_, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -767,42 +769,57 @@ async def get_effective_policy(
     same first query as the chain); it is accepted only so existing callers
     that already resolved it do not need to change their call sites.
     """
-    chain_row = (
+    return (await get_effective_policies(session, [team_id]))[team_id]
+
+
+async def get_effective_policies(
+    session: AsyncSession, team_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, LicensePolicy | None]:
+    """:func:`get_effective_policy` for several groups, in the same two round
+    trips. The ids go as arrays, so their number is not bounded by the
+    parameters a statement may have."""
+    effective: dict[uuid.UUID, LicensePolicy | None] = dict.fromkeys(team_ids)
+    if not effective:
+        return effective
+
+    def ids(values: Collection[uuid.UUID]) -> Any:
+        return literal(list(values), ARRAY(PG_UUID(as_uuid=True)))
+
+    scopes = (
         await session.execute(
-            select(Team.id, Team.path, Team.organization_id).where(Team.id == team_id)
+            select(Team.id, Team.path, Team.organization_id).where(
+                Team.id == func.any(ids(effective))
+            )
         )
-    ).one_or_none()
-    if chain_row is None:
-        return None
-    group_id, ancestor_path, org_id = chain_row
+    ).all()
+    if not scopes:
+        return effective
 
     # Nearest first: the group itself, then its immediate parent, ... up to
     # (but not including; that is the org-default row, handled separately
-    # below) the root. ``ancestor_path`` is root-first (the DB trigger's
-    # convention, see the ``Group`` model docstring), so nearest-first is the
-    # reverse.
-    chain: list[uuid.UUID] = [group_id, *reversed(list(ancestor_path))]
-
+    # below) the root. ``path`` is root-first (the DB trigger's convention,
+    # see the ``Group`` model docstring), so nearest-first is the reverse.
+    chains = {group_id: (group_id, *reversed(list(path))) for group_id, path, _ in scopes}
     rows = (
         await session.execute(
             select(LicensePolicy).where(
-                LicensePolicy.organization_id == org_id,
-                or_(LicensePolicy.team_id.in_(chain), LicensePolicy.team_id.is_(None)),
+                LicensePolicy.organization_id == func.any(ids({org for _, _, org in scopes})),
+                or_(
+                    LicensePolicy.team_id == func.any(ids({g for c in chains.values() for g in c})),
+                    LicensePolicy.team_id.is_(None),
+                ),
             )
         )
     ).scalars().all()
-
-    by_group_id = {row.team_id: row for row in rows if row.team_id is not None}
-    org_default = next((row for row in rows if row.team_id is None), None)
-
-    for ancestor_id in chain:
-        candidate = by_group_id.get(ancestor_id)
-        if candidate is not None and candidate.enabled:
-            return candidate
-
-    if org_default is not None and org_default.enabled:
-        return org_default
-    return None
+    # Keyed by organization too: a group's row counts only inside its own.
+    by_scope = {(row.organization_id, row.team_id): row for row in rows}
+    for group_id, _path, org_id in scopes:
+        for stop in (*chains[group_id], None):
+            candidate = by_scope.get((org_id, stop))
+            if candidate is not None and candidate.enabled:
+                effective[group_id] = candidate
+                break
+    return effective
 
 
 # ---------------------------------------------------------------------------
