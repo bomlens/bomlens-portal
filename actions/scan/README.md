@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: BomLens Portal SCA scan
-        uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+        uses: bomlens/bomlens-portal/actions/scan@v0.31.1
         with:
           api-url: https://trustedoss.example.com
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -97,7 +97,7 @@ That's it. The action:
 Useful while you're seeding policies and don't want to block PRs yet.
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -108,7 +108,7 @@ Useful while you're seeding policies and don't want to block PRs yet.
 ### Container scan instead of source scan
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -121,7 +121,7 @@ Useful while you're seeding policies and don't want to block PRs yet.
 
 ```yaml
 - id: sca
-  uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -164,10 +164,14 @@ visible in the workflow log for debugging.)
 ### 3. Pin the action version
 
 The examples above name a release tag. A tag can be moved or deleted, so pin
-the commit itself for maximum reproducibility:
+the commit itself for maximum reproducibility. This prints the commit of a tag:
+
+```bash
+git ls-remote https://github.com/bomlens/bomlens-portal 'refs/tags/<tag>^{}'
+```
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@1ed417c096abb7f364893d204c3b3e87b8e23ab1  # v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@<commit-sha>  # v0.31.1
 ```
 
 ---

@@ -26,16 +26,8 @@ Malicious packages are deliberately named to resemble real ones — that is the
 attack — so a name match is exactly the wrong tool. Only the base PURL is
 compared.
 
-**No ``%40 → @`` normalisation, unlike the EOL matcher.** That divergence is
-load-bearing and was measured (2026-08-03): OSV spells scoped npm packages
-URL-encoded (``pkg:npm/%40ctrl/tinycolor``, verified through
-``api.osv.dev/v1/query``) and cdxgen's ``components[].purl`` — the field
-``persist_sbom_components`` stores — spells them the same way. The two key
-spaces already line up. Normalising either side would move one and not the
-other, and every scoped package would silently stop matching: 15,867 of the
-snapshot's PURLs, including the packages recent supply-chain attacks actually
-hit. The EOL matcher normalises because *its* map (endoflife.date) spells them
-``@``; same code, different counterparty, different rule.
+Both sides use one form, so the comparison does not depend on the spelling. The
+form comes from ``services.malicious_purl.split_purl``, which the builder uses too.
 
 Failure posture mirrors EOL: loading returns ``None`` on any problem and the
 persist hook degrades to "no enrichment" — a snapshot problem must never break
@@ -52,6 +44,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import structlog
+
+from services.malicious_purl import split_purl
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from models.component import ComponentVersion
@@ -99,23 +93,11 @@ class MaliciousIndex:
 
 
 def base_purl(purl_with_version: str) -> str:
-    """Strip qualifiers, subpath and version from a PURL.
+    """The package a PURL names, without qualifiers, subpath or version.
 
-    ``pkg:npm/%40babel/core@7.29.7`` → ``pkg:npm/%40babel/core``. The encoded
-    ``%40`` of a scoped name is untouched because it is not a literal ``@`` —
-    which is precisely why the encoding must be preserved rather than
-    normalised (see the module docstring).
+    A scoped npm name comes back in one spelling, whichever it had.
     """
-    head = purl_with_version.split("?", 1)[0].split("#", 1)[0]
-    # Only an '@' AFTER the last '/' can be the version separator. An earlier
-    # one is an unencoded npm scope marker ('pkg:npm/@scope/name'), which the
-    # persist hook can still produce: it falls back to `bom-ref` when a
-    # component carries no `purl`, and cdxgen spells the scope plainly there
-    # even though it encodes it in `purl`. Searching from the end without this
-    # guard turns 'pkg:npm/@scope/name' into 'pkg:npm/'.
-    slash = head.rfind("/")
-    at = head.find("@", slash + 1) if slash >= 0 else head.find("@")
-    return head[:at] if at > 0 else head
+    return split_purl(purl_with_version)[0]
 
 
 def version_from_purl(purl_with_version: str) -> str | None:
@@ -129,13 +111,34 @@ def version_from_purl(purl_with_version: str) -> str | None:
     versions" and clear a row that is genuinely malicious — for every project
     sharing that catalog row, not just the uploader's.
     """
-    head = purl_with_version.split("?", 1)[0].split("#", 1)[0]
-    slash = head.rfind("/")
-    at = head.find("@", slash + 1) if slash >= 0 else head.find("@")
-    if at <= 0:
-        return None
-    version = head[at + 1 :]
-    return version or None
+    return split_purl(purl_with_version)[1]
+
+
+def _one_spelling(
+    packages: dict[str, str],
+    versions: dict[str, list[str]],
+    fixed_before: dict[str, str],
+) -> None:
+    """Rewrite, in place, the keys of a list that uses another spelling.
+
+    Two spellings of one package become one entry. It keeps a version limit
+    only when both had a version list, so merging never loses a flag.
+    """
+    for key in [k for k in packages if base_purl(k) != k]:
+        base = base_purl(key)
+        advisory_id = packages.pop(key)
+        named, fixed = versions.pop(key, None), fixed_before.pop(key, None)
+        if base not in packages:
+            packages[base] = advisory_id
+            if named:
+                versions[base] = named
+            if fixed:
+                fixed_before[base] = fixed
+            continue
+        fixed_before.pop(base, None)
+        other = versions.pop(base, None)
+        if named and other:
+            versions[base] = sorted({*named, *other})
 
 
 @lru_cache(maxsize=1)
@@ -159,13 +162,16 @@ def load_index() -> MaliciousIndex | None:
         return None
 
     versions = raw.get("versions")
+    versions = versions if isinstance(versions, dict) else {}
     fixed_before = raw.get("fixed_before")
+    fixed_before = fixed_before if isinstance(fixed_before, dict) else {}
+    _one_spelling(packages, versions, fixed_before)
     return MaliciousIndex(
         snapshot=snapshot,
         ecosystems=tuple(raw.get("_ecosystems") or ()),
         packages=packages,
-        versions=versions if isinstance(versions, dict) else {},
-        fixed_before=fixed_before if isinstance(fixed_before, dict) else {},
+        versions=versions,
+        fixed_before=fixed_before,
     )
 
 

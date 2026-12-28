@@ -14,7 +14,7 @@ GitHub Actions를 사용하는 GitHub 저장소를 운영하는 엔지니어. �
 :::
 
 :::note 액션 출처
-모노레포의 `actions/scan/action.yml` 컴포지트 액션을 `uses: bomlens/bomlens-portal/actions/scan@v0.31.0`로 직접 참조하세요. 독립된 Marketplace 게시는 로드맵에 있습니다.
+모노레포의 `actions/scan/action.yml` 컴포지트 액션을 `uses: bomlens/bomlens-portal/actions/scan@v0.31.1`로 직접 참조하세요. 독립된 Marketplace 게시는 로드맵에 있습니다.
 :::
 
 ## 시작 전 준비
@@ -70,7 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: BomLens Portal SCA scan
-        uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+        uses: bomlens/bomlens-portal/actions/scan@v0.31.1
         with:
           api-url: https://<your-host>
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -197,7 +197,7 @@ status 모드에서는 액션이 게이트 결과를 읽지 않으므로 `reason
 ```yaml
 - name: BomLens Portal SCA scan
   id: sca
-  uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -218,7 +218,7 @@ status 모드에서는 액션이 게이트 결과를 읽지 않으므로 `reason
 정책을 시드하는 동안 PR을 차단하지 않으려는 경우에 유용합니다.
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -231,7 +231,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 ### 컨테이너 스캔
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -250,7 +250,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 
 ```yaml
 - name: SCA — source
-  uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -258,7 +258,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
     scan-kind: source
 
 - name: SCA — container
-  uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -277,7 +277,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 `main`에서만 게이트를 적용하고 PR에서는 advisory:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -314,7 +314,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 장치는 아무것도 지키지 못합니다.
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   id: sca
   with:
     api-url: https://<your-host>
@@ -339,7 +339,7 @@ permissions:
   security-events: write   # upload-sarif에 필요합니다
 
 steps:
-  - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+  - uses: bomlens/bomlens-portal/actions/scan@v0.31.1
     id: sca
     with:
       api-url: https://<your-host>
@@ -433,10 +433,15 @@ EPSS는 모든 CVE에 점수를 매기지 않아 동기화가 정상이어도 �
 ### 태그 핀
 
 릴리스 태그는 지금은 커밋 하나를 가리키지만 태그는 옮기거나 지울 수 있습니다.
-재현성이 필요하면 커밋 자체에 고정하세요.
+재현성이 필요하면 커밋 자체에 고정하세요. 태그가 가리키는 커밋은 이 명령으로 확인합니다.
+
+<!-- docs-uat: id=gha-commit-of-a-tag kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+git ls-remote https://github.com/bomlens/bomlens-portal 'refs/tags/<tag>^{}'
+```
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@1ed417c096abb7f364893d204c3b3e87b8e23ab1  # v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@<commit-sha>  # v0.31.1
 ```
 
 ## ref가 하는 일 {#how-the-ref-becomes-a-retention-key}
@@ -542,7 +547,7 @@ jobs:
           echo "scan=${scan}" >> "$GITHUB_OUTPUT"
       - name: BomLens Portal SCA scan
         if: steps.changed.outputs.scan == 'true'
-        uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+        uses: bomlens/bomlens-portal/actions/scan@v0.31.1
         with:
           api-url: https://<your-host>
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}

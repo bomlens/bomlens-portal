@@ -7,6 +7,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-28
+
 ### Upgrade notes
 
 - A project whose latest scan is not one of its default branch keeps a second
@@ -35,7 +37,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   It needs https. A portal served under a path returns to the page asked for there.
   With neither `DOMAIN` nor `PORTAL_PUBLIC_URL` set, signing in through a
   provider answers 503 outside development.
-- `docker-compose.yml` passes 31 more documented settings from `.env`: outgoing
+- The malicious package list is dated 2026-12-27 (before: 2026-08-03),
+  and scoped npm names are compared in one form, however they are written. A component
+  that was clear can be flagged at its next scan or at the weekly check, and the
+  build gate then blocks it unless it has an exception or `GATE_MALICIOUS_ENABLED`
+  is `false`.
+- `docker-compose.yml` passes about 30 more documented settings from `.env`: outgoing
   mail (`SMTP_FROM`, `SMTP_USE_STARTTLS`), sign-in and webhook rate limits,
   end-of-life flagging, the scope filter, the disk guard and others. A value
   already in `.env` takes effect on the next `docker-compose up -d`; the upgrade
@@ -155,8 +162,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   fails when either committed file is out of date.
 - Project search returns the repository address in the form the project page
   shows, and compares against that form.
-- The log line of a database error names the constraint and the error code and
-  leaves the values out.
+- The log line of a database error names the constraint and the error code.
 - A project's stored Git token goes with the server of its repository URL.
   Changing the URL to another scheme, host or port, or emptying it, takes a new
   token or the removal of the stored one in the same save; the API answers 422
@@ -168,8 +174,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   counted by default) and leaves out those no build uses, leaves some Maven,
   Android and Ruby build-only packages out, lists production dependencies of
   yarn, pnpm and bun projects that it used to drop, adds OS package
-  vulnerabilities on Oracle Linux, AlmaLinux and Amazon Linux, and names open source copied into a C/C++ source tree after its
-  project with an upstream repository purl (`pkg:github/madler/zlib@v1.2.13`
+  vulnerabilities on Oracle Linux, AlmaLinux and Amazon Linux, and names open
+  source copied into a C/C++ source tree after its project with an upstream repository purl (`pkg:github/madler/zlib@v1.2.13`
   instead of `pkg:generic` and the folder name). Triage, approval and
   exception decisions recorded on the old C/C++ purls do not carry over to
   the new ones. Container scans of Debian and Ubuntu images no longer list
@@ -189,8 +195,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   with the upgrade; otherwise the old engine keeps running. Set them back when
   you go back to an earlier release: 0.31.0 refuses the 1.19.0 image's plan with
   `mount role is not known`.
-- The engine's stage 1 log no longer holds the login of a proxy address the
-  worker was given, or a credential a build tool printed.
+- The engine's stage 1 log masks the login in a proxy address and a credential
+  that a build tool prints.
 - The scanned image, binary or firmware, which the engine now lists among the
   components of its SBOM, is not counted as a dependency.
 - The engine now names the Go standard library `pkg:github/golang/go@go<version>`.
@@ -247,10 +253,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   its deadline outcome, and one posture snapshot per live project and UTC day.
   The first hourly pass opens an episode for each finding that is open at that
   time, and history starts there; nothing reads the rows yet, so no screen or
-  API answer changes. Set either to `false` to keep the old behaviour. On Helm, `helm upgrade --reuse-values` keeps the previous
-  release's values, so `env.findingHistory` and `env.postureSnapshots` stay
+  API answer changes. Set either to `false` to record nothing. On Helm,
+  `helm upgrade --reuse-values` keeps the previous release's values, so `env.findingHistory` and `env.postureSnapshots` stay
   off (a 0.30.1 chart has no such keys, a 0.31.0 chart has `false`); set them
   to `true` or upgrade with `--reset-then-reuse-values`.
+- Changing a password ends the account's remaining reset links.
+- `restore.sh` with separate database roles gives the runtime role only what the
+  backup names.
 
 ### Fixed
 
@@ -277,7 +286,6 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   right away.
 - Reset links have a new format. A link emailed before the upgrade no longer
   works; request a new one.
-- Changing a password ends the account's remaining reset links.
 - The backend container gets 45 seconds to stop (`stop_grace_period`, Helm
   `backend.terminationGracePeriodSeconds`): requests still open have 30 seconds
   to finish, then password reset requests 10.
@@ -321,11 +329,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   projects an exception reaches wait until its calculation ends. An approval
   that has held its locks for 90 seconds with projects left is taken back, and
   its answer says to ask for a narrower exception.
-- `restore.sh` does not start while another restore of the installation runs.
+- `restore.sh` does not start while another restore of the installation is
+  restoring the database.
 - A restore from the portal that reaches its time limit is recorded in the audit
   log as `backup.restore_failed`, with the stage it was in.
-- `restore.sh` with separate database roles gives the runtime role only what the
-  backup names.
 
 ## [0.31.0] - 2026-12-26
 

@@ -236,6 +236,7 @@ const sidebars: SidebarsConfig = {
       link: { type: "doc", id: "release-notes/index" },
       collapsed: true,
       items: [
+        "release-notes/v0-31-1",
         "release-notes/v0-31-0",
         "release-notes/v0-30-2",
         "release-notes/v0-30-1",

@@ -49,8 +49,8 @@ grep '^IMAGE_TAG=' .env
 
 | 지금 쓰는 버전 | 아래 단계 외에 읽을 곳 |
 |---|---|
-| 0.30.2 이하 | [0.31.0으로 올릴 때](#upgrade-0-31-0), 그리고 0.31.1로 올릴 때 0.31.1 절들. 0.21.0 미만이면 [컨테이너 스캔 식별자 교정](#container-scan-identity)도 읽습니다 |
-| 0.31.0 | 0.31.1로 올릴 때 읽을 [이제 적용되는 `.env` 설정](#settings-now-passed)과 [자동화와 코멘트](#automation-0-31-1) |
+| 0.30.2 이하 | [0.31.0으로 올릴 때](#upgrade-0-31-0)와 [0.31.1로 올릴 때](#upgrade-0-31-1). 0.21.0 미만이면 [컨테이너 스캔 식별자 교정](#container-scan-identity)도 읽습니다 |
+| 0.31.0 | [0.31.1로 올릴 때](#upgrade-0-31-1) |
 
 ## 2단계 — 업그레이드 래퍼 실행
 
@@ -174,6 +174,34 @@ docker-compose up -d
 
 건너뛸 수 없는 릴리스도 있습니다. [0.30.1](#sca-verdict-cutover-required)이 그렇고, [0.31.0이 이를 확인합니다](#sca-verdict-contract).
 
+## 0.31.1로 올릴 때 {#upgrade-0-31-1}
+
+0.31.1에는 새 데이터베이스 마이그레이션이 없습니다. 0.31.0에서 올린다면 아래 표에서 해당하는
+행을 확인하고 [2단계](#2단계--업그레이드-래퍼-실행)를 실행하십시오.
+
+0.30.1이나 0.30.2에서는 0.31.1로 바로 올릴 수 있습니다. 먼저
+[판정 옮기기를 끝내고](#sca-verdict-contract), 0.31.0 절에서 설치할 버전으로 0.31.0을 적은
+곳에는 0.31.1을 쓰십시오. 0.31.0 절과 0.31.1 절을 모두 읽어야 합니다. 그보다 오래된 설치는
+[0.30.2를 거칩니다](#upgrade-0-31-0-from-older).
+
+| 해당하는 경우 | 업그레이드 전에 할 일 |
+|---|---|
+| Docker Compose로 설치 | [이제 적용되는 `.env` 설정 확인](#settings-now-passed) |
+| GitHub, Google, OIDC로 로그인 | [콜백 주소 등록](#settings-now-passed) |
+| `.env`에 `SCAN_BOMLENS_IMAGE`나 `SCAN_BOMLENS_DEEP_LICENSE_IMAGE`가 있음 | [1.19.0 이미지를 복사하고 두 값을 변경](../admin-guide/offline-install.md#bomlens-engine-images) |
+| `worker-engine`에 `PIP_INDEX_URL` 같은 패키지 저장소 변수가 있음 | [값 확인](../admin-guide/scan-engine.md#engine-registries). 형식이 잘못된 값이 있으면 모든 소스 스캔이 실패합니다 |
+| `COSIGN_KEY_PATH`를 설정함 | [공개 Rekor 로그에 기록할지 정하고 검증하는 사람에게 알리기](#signing-public-log) |
+| CI가 풀 리퀘스트나 머지 요청에 코멘트를 달거나, 스크립트가 상태를 일괄 변경함 | [Git URL과 스크립트 확인](#automation-0-31-1) |
+| 스크립트가 프로젝트의 저장소 URL을 바꿈 | [토큰을 함께 보내도록 수정](#repository-url-scripts) |
+| `cve_detected`를 지정한 알림 규칙이 있음 | 수신자 확인. 이제 이 규칙은 새 Critical, High CVE도 알립니다 |
+| CI에서 빌드 게이트를 사용함 | 문제가 없던 컴포넌트가 [새 악성 패키지 목록](../release-notes/v0.31.1.md#engine)에 따라 악성으로 표시되면 게이트가 빌드를 막습니다 |
+| 기본 브랜치가 아닌 브랜치도 스캔함 | 디스크 여유 확인. 이런 프로젝트는 [소스 보관본을 하나 더](../release-notes/v0.31.1.md#before) 유지할 수 있습니다 |
+
+업그레이드한 뒤에는 커밋을 지정하는 CI 템플릿을 다시 복사하고, 비밀번호 재설정 링크를 다시
+요청하고, 이미 익명화한 계정을 정리하십시오. 자세한 내용은
+[릴리스 노트](../release-notes/v0.31.1.md#after)에 있습니다.
+[형식 호환](#format-compat-default)과 [기록 스위치](#record-switches)의 기본값도 바뀝니다.
+
 ## 0.31.1로 올릴 때: 이제 적용되는 `.env` 설정 {#settings-now-passed}
 
 Docker Compose에서는 문서에 있는 설정 가운데 약 서른 개가 컨테이너에 전달되지 않아 `.env`에 적어도 효과가 없었습니다. 0.31.1부터는 전달하므로, 전에 적어 둔 값이 업그레이드할 때부터 적용됩니다. 업그레이드하기 전에 적어 둔 값을 확인하고 필요 없는 것은 지우세요.
@@ -212,7 +240,8 @@ VEX 문서를 엔진이 직접 수행한 스캔과 같은 방식으로 읽습니
 기본값은 이 설정이 어디에도 적혀 있지 않을 때만 적용됩니다. 다음 두 값이 있으면 꺼진 채로
 남습니다. 하나는 `.env`에 직접 적은 `BOMLENS_FORMAT_COMPAT_ENABLED=false`이고, 다른 하나는
 0.31.0 차트로 설치한 Helm 릴리스를 `--reuse-values`로 올릴 때 유지되는
-`env.bomlensFormatCompat: false`입니다. 그 줄을 지우거나 `true`로 바꾸면 켜집니다.
+`env.bomlensFormatCompat: false`입니다. 이 값을 지우거나 `true`로 바꾸면 켜집니다. 0.30.1과 0.30.2
+차트에는 이 값이 없으므로 `--reuse-values`로 올려도 켜집니다.
 `.env.example`의 줄은 주석이므로 `upgrade.sh`가 `.env`에 아무것도 더하지 않습니다.
 
 ## SBOM을 키로 서명하는 배포를 올릴 때 {#signing-public-log}

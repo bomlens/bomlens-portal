@@ -140,6 +140,12 @@ gh workflow run demo-bundle.yml --ref vX.Y.Z -f ref=vX.Y.Z
    담게 합니다(EOL 판정은 이 파일에서 오프라인으로 스탬프됩니다).
    `apps/backend`에서 `python3 scripts/refresh_eol_snapshot.py`를 실행하고,
    갱신된 스냅샷을 릴리스 준비 변경과 함께 커밋합니다.
+   이어서 같은 디렉터리에서 악성 패키지 스냅샷을 갱신합니다.
+   `python3 scripts/refresh_malicious_snapshot.py`를 실행하면 OSV에서 약 300MB를
+   내려받습니다. 마지막 줄에 새 건수, 증가량, 실패한 생태계가 나옵니다. 실패한
+   생태계가 있거나 건수가 줄었으면 커밋하지 않습니다. 빌드 게이트가 이 목록으로
+   빌드를 막으므로, 널리 쓰는 패키지가 모든 버전에서 새로 걸리지 않는지 확인합니다.
+   스냅샷 날짜는 릴리스 노트에 적습니다.
 2. **문서 일괄 점검** — 릴리스는 문서와 함께 나갑니다. 태그 전에:
    - `docs-site/docs/release-notes/vX.Y.Z.md`에 릴리스 노트를 작성합니다
      (EN + KO 미러, `sidebars.ts` 배선 포함). 내용은 `CHANGELOG.md`의
