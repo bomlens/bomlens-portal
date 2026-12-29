@@ -161,6 +161,7 @@ def test_superseded_scans_a_live_head_stands_on_are_kept(sync_session: Session) 
     demoted = _scan(sync_session, pid, ref="main", superseded_at=old)
     stale_head = _scan(sync_session, pid, ref="main", superseded_at=old)
     plain = _scan(sync_session, pid, ref="main", superseded_at=old)
+    _scan(sync_session, pid, ref="main")  # the current scan
     verdict(sync_session, pid, scan_id=pinned, days=1)
     verdict(sync_session, pid, scan_id=demoted, is_head=False, days=1, commit_sha="b" * 40)
     verdict(sync_session, pid, scan_id=stale_head, days=31, commit_sha="c" * 40)
@@ -208,6 +209,7 @@ def test_aged_scans_and_older_pinned_commits_a_live_head_stands_on_are_kept(
         ref="main",
         requested_sha=sha_new,
         scanned_sha=sha_new,
+        ref_tip_sha=sha_new,  # the current scan
         sha_source="pinned",
         created_at=now - timedelta(days=1),
     )
@@ -233,6 +235,7 @@ def test_the_window_decides_how_long_a_head_pins(
     pid, _ = _seed_project(sync_session)
     now = datetime.now(tz=UTC)
     scan = _scan(sync_session, pid, created_at=now - timedelta(days=400))
+    _scan(sync_session, pid)  # the current scan
     verdict(sync_session, pid, scan_id=scan, days=10)
     monkeypatch.setenv("GATE_VERDICT_REPOST_WINDOW_DAYS", "5")
 
@@ -249,6 +252,7 @@ def test_with_no_verdicts_the_scan_sweeps_remove_what_they_did(sync_session: Ses
         for _ in range(2)
     ]
     aged = [_scan(sync_session, pid, created_at=now - timedelta(days=400)) for _ in range(2)]
+    _scan(sync_session, pid, ref="main")  # the current scan
     assert (
         sync_session.scalar(
             select(func.count()).select_from(GateVerdict).where(GateVerdict.project_id == pid)
@@ -435,6 +439,7 @@ def test_a_carried_window_decides_the_pins_and_the_prune(
     old = now - timedelta(days=400)
     inside = _scan(sync_session, pid, ref="main", superseded_at=old)
     outside = _scan(sync_session, pid, ref="main", superseded_at=old)
+    _scan(sync_session, pid, ref="main")  # the current scan
     verdict(sync_session, pid, scan_id=inside, days=1, window_days=29)
     verdict(sync_session, pid, scan_id=outside, days=1, window_days=31, commit_sha="b" * 40)
     _reclaim_superseded(sync_session, now=now, grace_days=7)

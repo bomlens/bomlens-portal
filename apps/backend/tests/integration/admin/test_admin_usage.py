@@ -185,6 +185,12 @@ async def _scan(
     return scan
 
 
+async def _replacement(session: Any, project: Project) -> None:
+    """The project's current scan, which the sweep never removes. Made now,
+    outside every month the tests ask about."""
+    await _scan(session, project, datetime.now(UTC), ref="main")
+
+
 async def _usage(factory: Any, at: datetime, months: int = 1) -> AdminUsageOut:
     async with factory() as session:
         return await get_usage(session, months=months, now=at + timedelta(days=20))
@@ -228,6 +234,7 @@ async def test_reclaimed_successes_keep_the_failure_rate(factory: Any) -> None:
         ]
         for _ in range(2):
             await _scan(session, project, at, status="failed", wait=30, run=200)
+        await _replacement(session, project)
 
     scan_retention_task()
 
@@ -248,6 +255,7 @@ async def test_superseded_record_keeps_its_keys_and_adds_the_scan(factory: Any) 
     async with factory() as session:
         project = await _project(session)
         scan = await _scan(session, project, at, superseded=True, ref="main")
+        await _replacement(session, project)
 
     scan_retention_task()
 
@@ -747,6 +755,7 @@ async def test_delete_against_retention_leaves_one_record(
         project = await _project(session)
         admin = await make_user(session, is_superuser=True)
         scan = await _scan(session, project, at, superseded=True)
+        await _replacement(session, project)
     count_children = scan_service._scan_child_counts
 
     async def sweep_first(session: Any, scan_id: uuid.UUID) -> dict[str, int]:

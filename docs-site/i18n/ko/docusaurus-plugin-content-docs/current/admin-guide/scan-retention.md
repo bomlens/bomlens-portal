@@ -27,6 +27,7 @@ scan #3 on main  ──► live, scan #2 대체됨 ──► 유예 기간 뒤 �
 
 - **Live** — 타겟의 가장 최근 성공 스캔. 항상 조회 가능하며 나이만으로는 회수되지 않습니다.
 - **대체됨(superseded)** — 동일 타겟의 더 새로운 성공 스캔으로 대체된, 이전에 live였던 스캔. diff·롤백을 위해 유예 기간(`SCAN_RETENTION_SUPERSEDED_GRACE_DAYS`, 기본 7일) 동안 보존된 뒤 정리 작업이 회수합니다.
+- **현재 스캔** - 프로젝트 화면과 빌드 게이트가 읽는 스캔입니다([어느 스캔인지](../user-guide/projects.md#build-gate-verdict-overview-tab)). 0.32.0부터 정리 작업은 이 스캔을 나이와 관계없이 삭제하지 않습니다. ref가 없거나 이미 대체된 스캔이어도 같습니다. 더 새로운 스캔이 현재 스캔이 되면 다시 일반 스캔으로 다룹니다. 사람이 직접 삭제하는 것은 막지 않습니다.
 - **Release** — `metadata.release` 라벨이 설정된 스캔. **영구**입니다 — 나이나 대체 여부와 무관하게 정리 작업이 절대 삭제하지 않습니다. 같은 라벨을 주장하는 다른 스캔만이 이를 Releases 목록에서 밀어낼 수 있고, 그 경우에도 행 자체는 남습니다. [스캔을 영구 보존하는 법](#keep-a-scan-forever-release-label)을 참고하십시오.
 - **Ref-less / 실패** — ref 타겟이 없는 스캔(ad-hoc UI 스캔)과 실패 스캔은 대체 체인에 속하지 않습니다. 프로젝트당 하한(`SCAN_RETENTION_KEEP_LAST`, 기본 30)과 age 상한(`SCAN_RETENTION_MAX_AGE_DAYS`, 기본 180)으로 보호됩니다.
 
@@ -59,7 +60,7 @@ SCAN_RETENTION_MAX_AGE_DAYS=180           # ref-less / 실패 스캔의 age 상�
 |---|---|---|
 | `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` | `7` | 대체된 스냅샷이 정리 작업에 회수되기 전 생존하는 일수. 브랜치별 롤백 이력을 더 길게 유지하려면 높이십시오. |
 | `SCAN_RETENTION_KEEP_LAST` | `30` | 나이와 무관하게 **프로젝트당** 보존되는 ref-less·실패 스캔의 최소 개수. 정리 작업은 이 하한 아래로 트림하지 않습니다. |
-| `SCAN_RETENTION_MAX_AGE_DAYS` | `180` | **ref 없는 성공 스캔과 실패/취소 스캔** 중 이보다 오래된 것(그리고 keep-last 하한을 넘은 것)이 회수됩니다. **ref의 live 스냅샷**과 **release 라벨 스캔**은 예외입니다 — 이들은 나이가 아니라 대체 처리가 관리합니다. |
+| `SCAN_RETENTION_MAX_AGE_DAYS` | `180` | **ref 없는 성공 스캔과 실패/취소 스캔** 중 이보다 오래된 것(그리고 keep-last 하한을 넘은 것)이 회수됩니다. 프로젝트의 **현재 스캔**(0.32.0부터), **ref의 live 스냅샷**, **release 라벨 스캔**은 나이와 관계없이 예외입니다. |
 
 :::caution 값을 낮추면 더 일찍 회수됩니다
 `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS`나 `SCAN_RETENTION_MAX_AGE_DAYS`를 낮추면 다음 정리 작업이 더 많은 스냅샷을 회수합니다. 정리 작업은 되돌릴 수 없습니다 — 회수된 스캔과 그 결과는 사라집니다. 먼저 올려서 디스크를 관찰한 뒤 낮추십시오.
@@ -73,7 +74,7 @@ SCAN_RETENTION_MAX_AGE_DAYS=180           # ref-less / 실패 스캔의 age 상�
 
 1. `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS`보다 오래된 **대체됨** 스냅샷을 회수합니다.
 2. **ref 없는 성공 스캔과 모든 실패/취소 스캔** 중 프로젝트당 최신 `SCAN_RETENTION_KEEP_LAST`개를 보존하고, 나머지 중 `SCAN_RETENTION_MAX_AGE_DAYS`보다 오래된 것을 회수합니다.
-3. **ref의 live 스냅샷**(정리 작업이 아니라 대체 처리가 관리)과 `metadata.release` 라벨이 붙은 스캔은 절대 건드리지 않습니다.
+3. 프로젝트의 **현재 스캔**(0.32.0부터), **ref의 live 스냅샷**(정리 작업이 아니라 대체 처리가 관리)과 `metadata.release` 라벨이 붙은 스캔은 절대 건드리지 않습니다.
 
 스캔 회수는 DB 행(컴포넌트·라이선스·결과)을 삭제합니다. `scan-sources/`의 보관한 소스 묶음과 다른 작업 공간 폴더는 별도의 정리 작업이 각자의 주기로 지웁니다([디스크와 상태](./disk-and-health.md#디스크가-가득-찼을-때-할-일) 참고). 감사 로그는 회수된 스캔마다 사유 — `superseded`(1단계) 또는 `aged`(2단계) — 와 함께 `scans` `delete` 이벤트를 기록합니다. 이 이벤트에는 스캔의 `status`, `kind`, `created_at`, `started_at`, `completed_at`도 남으며, 사람이 삭제한 스캔의 이벤트도 같습니다. [스캔 사용량](./usage.md)은 이 값으로 삭제된 스캔을 셉니다.
 

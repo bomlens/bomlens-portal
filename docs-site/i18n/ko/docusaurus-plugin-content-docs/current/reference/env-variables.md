@@ -303,7 +303,7 @@ superseded·노후 스캔 스냅샷을 회수하는 자동 보존 sweep을 조�
 |---|---|---|---|
 | `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` | `7` | `tasks/scan_retention.py` | superseded 스냅샷이 sweep에 회수되기 전 보존되는 일수입니다. 동일한 `(project, 정규화된 ref)` 타겟에 더 새로운 성공 스캔이 도착하면 기존 스냅샷이 superseded 됩니다. 타겟별 롤백 이력을 더 길게 유지하려면 값을 높이십시오. |
 | `SCAN_RETENTION_KEEP_LAST` | `30` | `tasks/scan_retention.py` | 나이와 무관하게 **프로젝트당** 보존되는 ref-less·실패 스캔의 최소 개수입니다. sweep은 이 하한 아래로 트림하지 않습니다 — ref 타겟이 없는 ad-hoc·진단 스캔을 보호합니다. |
-| `SCAN_RETENTION_MAX_AGE_DAYS` | `180` | `tasks/scan_retention.py` | hard age 상한. release가 아닌 스캔이 이보다 오래되면 해당 타겟의 live 스냅샷이라도 sweep이 회수합니다. `metadata.release` 라벨이 붙은 스캔은 예외이며 영구 보존됩니다. |
+| `SCAN_RETENTION_MAX_AGE_DAYS` | `180` | `tasks/scan_retention.py` | ref 없는 성공 스캔과 실패·취소 스캔 중 이보다 오래되고 `SCAN_RETENTION_KEEP_LAST` 하한을 넘은 것을 sweep이 회수합니다. ref의 live 스냅샷, `metadata.release` 라벨이 붙은 스캔, 그리고 0.32.0부터 프로젝트의 현재 스캔은 예외입니다. |
 
 ## 웹훅 수신
 
