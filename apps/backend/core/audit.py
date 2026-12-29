@@ -339,7 +339,8 @@ def bind_audit_actor(user_id: uuid.UUID | None) -> None:
 
     The listener reads the actor when a flush happens, so this has to run
     BEFORE the write: a row flushed earlier keeps the address and the browser
-    and names nobody, and anonymising the person then cannot find it.
+    and names nobody, and anonymising the person then finds it only when
+    another row of the log says whose it is.
 
     Call it once the request has shown whose it is: an access token or API key,
     a live refresh token, a completed sign-in, an account the request itself

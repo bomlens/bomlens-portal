@@ -43,6 +43,7 @@ from models.user_anonymisation_request import (
     ANONYMISATION_EXECUTED,
     ANONYMISATION_EXPIRED,
     ANONYMISATION_PENDING,
+    ANONYMISATION_SCOPE,
 )
 from services import approval_core
 
@@ -66,7 +67,11 @@ class AnonymisationError(Exception):
 
 
 class SubjectNotFound(AnonymisationError):
-    """No such user, or the user is already anonymised."""
+    """No such user.
+
+    An account that is already anonymised is not refused: a new approved
+    request is how the rest of an earlier erasure is finished.
+    """
 
 
 class RequestConflict(AnonymisationError):
@@ -244,6 +249,7 @@ async def approve(
     row.state = ANONYMISATION_APPROVED
     row.approved_by_user_id = approved_by_user_id
     row.approved_at = moment
+    row.approved_scope = ANONYMISATION_SCOPE
     await session.commit()
 
     # WARNING rather than INFO: from here the deployment owes somebody an

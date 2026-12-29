@@ -462,6 +462,12 @@ The backend container gets 55 seconds to stop, for requests that are still open
 and for the last counts. If you set `stop_grace_period` or
 `terminationGracePeriodSeconds` for the backend yourself, use at least that.
 
+## Upgrading to 0.32.0: accounts you have already anonymised {#anonymised-audit-rows}
+
+Anonymising a user now also clears the client address and browser on audit rows that name no actor but are about that person's own sign-up, sessions, provider links and password resets. The upgrade changes no audit row. For an account anonymised before, open a new anonymisation request, have a second super admin approve it, and run the command again with its `SUBJECT_USER_ID`. If an investigation is under way, keep a copy of the rows it needs first. See [Audit rows without an actor](../admin-guide/user-anonymisation.md#rows-without-an-actor).
+
+A request that was approved before the upgrade and has not run yet is refused afterwards, because its approval does not cover these rows. `GET /v1/user-anonymisation/awaiting-execution` lists such requests. If one can wait, [cancel it](../admin-guide/user-anonymisation.md#cancelling), upgrade, open a new request and have it approved: one run then clears everything. If it cannot wait, run the command before the upgrade; that account then counts as anonymised before, as above. Requests nobody has decided on yet are not affected.
+
 ## Upgrading to 0.31.2 {#upgrade-0-31-2}
 
 0.31.2 has no database migration. It adds one container, `worker-build`, which runs the build tools of in-process source scans and Go reachability analysis ([Build worker](../admin-guide/scan-engine.md#build-worker)), and one Docker network, `trustedoss-scan-build`. `scripts/upgrade.sh` stops before it touches the running services when Docker cannot create the network.

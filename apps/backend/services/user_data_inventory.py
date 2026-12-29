@@ -72,11 +72,12 @@ _BRANCH = _kept(
     "A branch name, chosen in the repository. It can have a person's name in it and "
     "says which code the record is about."
 )
-_ACTOR_ROWS_ONLY = Entry(
+_OWN_AUDIT_ROWS = Entry(
     Handling.CLEARED,
-    "On the rows this person is the actor of. A row that names no actor keeps it: one "
-    "for a request that does not show who made it, such as asking for a password "
-    "reset, or one recorded without an actor by an earlier version.",
+    "On the rows this person is the actor of, and on rows that name no actor and that "
+    "the log shows to be about their own sign-up, sessions, provider links and "
+    "password resets, a reset somebody only asked for included. A row that names "
+    "another actor keeps it, and so does one nothing ties to the person.",
 )
 _WORK_TEXT = _kept(
     "Text written into the organization's record of a decision or a piece of work. "
@@ -132,8 +133,8 @@ INVENTORY: dict[str, dict[str, Entry]] = {
     "memberships": {"user_id": _REFERENCE},
     # -- Records of what the person did ------------------------------------
     "audit_logs": {
-        "ip": _ACTOR_ROWS_ONLY,
-        "user_agent": _ACTOR_ROWS_ONLY,
+        "ip": _OWN_AUDIT_ROWS,
+        "user_agent": _OWN_AUDIT_ROWS,
         "actor_user_id": _REFERENCE,
         # The id of whatever was changed, as text: a user's own id for a change to
         # an account.

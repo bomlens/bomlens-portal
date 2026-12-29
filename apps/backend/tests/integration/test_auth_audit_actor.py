@@ -641,5 +641,5 @@ async def test_anonymising_leaves_none_of_these_requests_behind(
             {"u": subject},
         )
         assert {tuple(row) for row in rows} == {(None, None)}
-        # The request nobody is named for stays, as the guide says.
-        assert (await session.execute(left, {"a": somebody.user_agent})).scalar_one() == 1
+        # The request nobody is named for is about this account, so it goes too.
+        assert (await session.execute(left, {"a": somebody.user_agent})).scalar_one() == 0
