@@ -49,9 +49,10 @@ grep '^IMAGE_TAG=' .env
 
 | 지금 쓰는 버전 | 아래 단계 외에 읽을 곳 |
 |---|---|
-| 0.30.2 이하 | [0.31.0으로 올릴 때](#upgrade-0-31-0), [0.31.1로 올릴 때](#upgrade-0-31-1), [0.31.2로 올릴 때](#upgrade-0-31-2). 0.21.0 미만이면 [컨테이너 스캔 식별자 교정](#container-scan-identity)도 읽습니다 |
-| 0.31.0 | [0.31.1로 올릴 때](#upgrade-0-31-1)와 [0.31.2로 올릴 때](#upgrade-0-31-2) |
-| 0.31.1 | [0.31.2로 올릴 때](#upgrade-0-31-2) |
+| 0.30.2 이하 | [0.31.0으로 올릴 때](#upgrade-0-31-0), [0.31.1로 올릴 때](#upgrade-0-31-1), [0.31.2로 올릴 때](#upgrade-0-31-2), [0.32.0으로 올릴 때](#upgrade-0-32-0). 0.21.0 미만이면 [컨테이너 스캔 식별자 교정](#container-scan-identity)도 읽습니다 |
+| 0.31.0 | [0.31.1로 올릴 때](#upgrade-0-31-1), [0.31.2로 올릴 때](#upgrade-0-31-2), [0.32.0으로 올릴 때](#upgrade-0-32-0) |
+| 0.31.1 | [0.31.2로 올릴 때](#upgrade-0-31-2)와 [0.32.0으로 올릴 때](#upgrade-0-32-0) |
+| 0.31.2 | [0.32.0으로 올릴 때](#upgrade-0-32-0) |
 
 ## 2단계 — 업그레이드 래퍼 실행
 
@@ -177,6 +178,89 @@ docker-compose up -d
 
 건너뛸 수 없는 릴리스도 있습니다. [0.30.1](#sca-verdict-cutover-required)이 그렇고, [0.31.0이 이를 확인합니다](#sca-verdict-contract).
 
+## 0.32.0으로 올릴 때 {#upgrade-0-32-0}
+
+0.32.0은 마이그레이션 `0146`부터 `0152`까지와 `0154`, `0155`를 실행합니다. 테이블, 열, 인덱스를 추가하고 새 조직의 기본값 두 개를 바꾸며, 기존 행은 고치지 않습니다. 새로 생기는 컨테이너는 없습니다.
+
+해당하는 항목을 업그레이드 전에 처리하십시오.
+
+| 해당하는 경우 | 업그레이드 전에 할 일 |
+|---|---|
+| Helm으로 설치함 | values 파일이나 `--reset-then-reuse-values`로 업그레이드합니다. `--reuse-values`를 쓰면 0.32.0부터 기본으로 켜지는 설정에 이전 차트의 `false`가 남습니다 |
+| `env.extraEnvFrom`이나 `env.extraVolumes`에 Secret, ConfigMap, 볼륨을 적음 | 마이그레이션 Job과 확인 Job도 이 값을 씁니다. Job은 릴리스를 적용하기 전에 실행되므로 Secret과 ConfigMap을 먼저 만들어 둡니다. 실행 중인 파드가 쓰는 ReadWriteOnce 볼륨이 있으면 Job이 시작하지 못할 수 있습니다 |
+| 클러스터가 특정 서비스 계정에만 고정 사용자 ID를 허용함 | hook Job의 서비스 계정에도 허용합니다. 이 Job은 다른 파드와 같은 보안 컨텍스트로 실행되며, 허용하지 않으면 업그레이드가 그 Job에서 멈춥니다 |
+| 직접 만든 파이프라인이 `gate-result`를 읽음 | [스캔과 커밋을 지정하는 방법을 확인합니다](#gate-checks-default) |
+| 코드 호스트 연결을 켠 적이 있음 | [저장된 연결을 확인합니다](#vcs-connections-default) |
+| 팀 관리자가 자기 그룹의 검사별 정책을 쓰지 못하게 해야 함 | [`CHECK_POLICIES_WRITE_ENABLED=false`](#policy-change-approval)를 설정합니다 |
+| 스크립트로 승인 대기열을 읽거나 결정함 | [페이지로 나눠 읽습니다](#approval-queue-pages) |
+| 승인받고 아직 실행하지 않은 익명화 요청이 있음 | [실행하거나 취소합니다](#anonymised-audit-rows) |
+| backend의 종료 대기 시간을 직접 지정함 | [55초 이상으로 둡니다](#sign-in-failure-counts) |
+
+다음은 따로 설정하지 않아도 화면과 빌드 게이트의 결과가 달라지는 부분입니다. [차단된 빌드 목록](#blocked-list-parity), [대시보드와 프로젝트 목록](#current-scan-counts), [ref 없는 스캔](#fetched-branch), [Go 취약점](#go-reachability)을 읽어 보십시오.
+
+[예시 알림 규칙](../admin-guide/alerting.md)을 쓴다면 업그레이드한 뒤 파일을 다시 복사하십시오. 새 규칙에는 0.32.0 이상이 필요하고, `bomlens_portal_task_runs_24h{outcome="failed"}`는 다시 실행할 시도를 더 이상 세지 않습니다.
+
+## 0.32.0으로 올릴 때: 게이트 결과에 게이트별 결과가 나옵니다 {#gate-checks-default}
+
+`GATE_CHECKS_ENABLED`가 기본으로 켜집니다. `GET /v1/projects/{id}/gate-result`에
+[`checks`, `overall`, `excepted_count`](../reference/gate-result-checks.md)가 추가되고,
+**정책** 화면에 차단하지 않는 게이트가 막았을 커밋 수가 나옵니다. `gate`와 다른 필드의
+값은 그대로이므로, 제공하는 템플릿처럼 `gate`를 읽는 빌드의 통과와 실패는 바뀌지 않습니다.
+먼저 다음 세 가지를 확인하십시오.
+
+- **직접 만든 파이프라인이 지난 스캔을 지정하면 422로 거절됩니다.** `scan_id`나
+  `release`로 지정하는 스캔은 프로젝트의 현재 결과, 요청에 준 `ref`의 현재 결과, 요청에
+  준 `commit_sha`의 가장 새 스캔 중 하나여야 합니다
+  ([스캔 지정](../reference/gate-result-checks.md#pinning)). 브랜치의 스캔을 지정할 때는 그
+  브랜치의 `ref`나 `commit_sha`를 함께 보내십시오. 스캔을 지정하지 않을 때도 `ref`는
+  보내야 합니다. `ref`가 없으면 요청한 브랜치가 아니라 기본 브랜치의 결과로 판정합니다.
+- **이제 `commit_sha`를 읽습니다.** 40자나 64자 16진수로 된 전체 커밋 id여야 하며, 다른
+  값은 422입니다.
+- **`overall`은 `gate`와 같은 값이 아닙니다.** 예외나 게이트 정책에 따라 하나는 통과이고
+  다른 하나는 실패일 수 있습니다([두 값이 다른 경우](../reference/gate-result-checks.md#disagree)).
+  파이프라인이 읽는 값을 `gate`에서 `overall`로 바꾸기 전에 읽어 보십시오.
+
+0.31.1 템플릿에서 커밋 고정(`TRUSTEDOSS_PIN_COMMIT`, `pin-commit`)을 켰다면, 같은 커밋의
+나중 스캔이 먼저 끝났을 때 잡이 422로 거절됩니다. 이때는 잡을 다시 실행합니다. 모르는
+필드를 거부하는 클라이언트는 새 필드를 허용해야 합니다.
+
+응답을 전과 같게 두려면 `GATE_CHECKS_ENABLED=false`(Helm은 `env.gateChecks=false`)로
+설정하고 백엔드를 다시 시작합니다. 저장하는 것이 없으므로 언제든 바꿀 수 있습니다. 빈
+값도 끕니다. Helm에서 `--reuse-values`를 쓰면 이전 차트의 `false`가 남습니다. 새 기본값을
+쓰려면 `--reset-then-reuse-values`로 업그레이드하십시오.
+
+## 0.32.0으로 올릴 때: 코드 호스트 연결이 켜집니다 {#vcs-connections-default}
+
+`VCS_CONNECTIONS_ENABLED`가 기본으로 켜집니다. 슈퍼 관리자에게
+[연결](../admin-guide/vcs-connections.md)을 관리하는 **코드 호스트 연결**
+화면과 API가 생깁니다. 연결을 등록하고 `GATE_VERDICTS_ENABLED`도 켜야 게시를
+시작하며, 이 설정은 그대로 꺼져 있습니다. 머지 리퀘스트 코멘트는 계속 `GITHUB_TOKEN`과
+`GITLAB_TOKEN`을 씁니다.
+
+- **전에 켰다가 끈 설치.** 그때 저장한 연결과 게시를 허용한 GitHub App 자격 증명을 다시
+  씁니다. `GATE_VERDICTS_ENABLED`가 켜져 있으면 업그레이드한 뒤 커밋 상태를 게시하기
+  시작하고, 브랜치 규칙이 이 상태를 필수로 요구하면 실패한 동안 병합이 막힙니다. `.env`에서
+  이 줄을 지운 설치는 업그레이드와 함께 켜집니다. 아래 순서를 따르십시오.
+- **`false`로 적어 둔 값은 그대로입니다.** `.env`에 `VCS_CONNECTIONS_ENABLED=false`나 빈 값이
+  있으면 계속 꺼져 있습니다. Helm의 `env.vcsConnections=false`도 같습니다. Helm에서
+  `--reuse-values`를 쓰면 이전 차트의 `false`가 남습니다. 새 기본값을 쓰려면
+  `--reset-then-reuse-values`로 업그레이드하십시오.
+- **토큰을 저장하려면 암호화 키가 필요합니다.** 운영 설치는
+  [`GITHUB_APP_ENCRYPTION_KEY`](./docker-compose.md#after-the-wizard)를 설정해야 연결을
+  저장합니다.
+
+연결을 켠 적이 있다면 상태를 게시하기 전에 저장된 내용을 확인합니다. 연결을 계속 꺼 두려면
+업그레이드하기 전에 `VCS_CONNECTIONS_ENABLED=false`를 적습니다.
+
+1. `.env`에 `GATE_VERDICTS_ENABLED=false`(Helm은 `env.gateVerdicts=false`)를 적고
+   업그레이드합니다. 이 상태에서는 아무것도 게시하지 않습니다.
+2. **코드 호스트 연결** 화면에서 연결마다 그룹과 허용한 네임스페이스를 확인하고, 게시를
+   허용한 GitHub App도 확인합니다.
+3. 더 이상 쓰지 않는 연결은 삭제하고, 코드 호스트에서 그 토큰을 폐기합니다. 연결을
+   삭제해도 토큰은 폐기되지 않습니다.
+4. `GATE_VERDICTS_ENABLED`를 원래 값으로 되돌리고 백엔드, 작업자, beat 프로세스를 다시
+   시작합니다.
+
 ## 0.32.0으로 올릴 때: 새 조직에서는 정책 완화에 승인이 필요 {#policy-change-approval}
 
 0.32.0부터 새로 만드는 조직은 `policy_change_approval`이 `loosening_only`입니다. 게이트
@@ -218,85 +302,7 @@ docker-compose up -d
 [관리자가 한 명인 배포](../reference/change-requests-api.md#one-administrator)를
 참고하십시오.
 
-## 0.32.0으로 업그레이드: 게이트 결과에 게이트별 결과가 나옵니다 {#gate-checks-default}
-
-`GATE_CHECKS_ENABLED`가 기본으로 켜집니다. `GET /v1/projects/{id}/gate-result`에
-[`checks`, `overall`, `excepted_count`](../reference/gate-result-checks.md)가 추가되고,
-**정책** 화면에 차단하지 않는 게이트가 막았을 커밋 수가 나옵니다. `gate`와 다른 필드의
-값은 그대로이므로, 제공하는 템플릿처럼 `gate`를 읽는 빌드의 통과와 실패는 바뀌지 않습니다.
-먼저 다음 세 가지를 확인하십시오.
-
-- **직접 만든 파이프라인이 지난 스캔을 지정하면 422로 거절됩니다.** `scan_id`나
-  `release`로 지정하는 스캔은 프로젝트의 현재 결과, 요청에 준 `ref`의 현재 결과, 요청에
-  준 `commit_sha`의 가장 새 스캔 중 하나여야 합니다
-  ([스캔 지정](../reference/gate-result-checks.md#pinning)). 브랜치의 스캔을 지정할 때는 그
-  브랜치의 `ref`나 `commit_sha`를 함께 보내십시오. 스캔을 지정하지 않을 때도 `ref`는
-  보내야 합니다. `ref`가 없으면 요청한 브랜치가 아니라 기본 브랜치의 결과로 판정합니다.
-- **이제 `commit_sha`를 읽습니다.** 40자나 64자 16진수로 된 전체 커밋 id여야 하며, 다른
-  값은 422입니다.
-- **`overall`은 `gate`와 같은 값이 아닙니다.** 예외나 게이트 정책에 따라 하나는 통과이고
-  다른 하나는 실패일 수 있습니다([두 값이 다른 경우](../reference/gate-result-checks.md#disagree)).
-  파이프라인이 읽는 값을 `gate`에서 `overall`로 바꾸기 전에 읽어 보십시오.
-
-0.31.1 템플릿에서 커밋 고정(`TRUSTEDOSS_PIN_COMMIT`, `pin-commit`)을 켰다면, 같은 커밋의
-나중 스캔이 먼저 끝났을 때 잡이 422로 거절됩니다. 이때는 잡을 다시 실행합니다. 모르는
-필드를 거부하는 클라이언트는 새 필드를 허용해야 합니다.
-
-응답을 전과 같게 두려면 `GATE_CHECKS_ENABLED=false`(Helm은 `env.gateChecks=false`)로
-설정하고 백엔드를 다시 시작합니다. 저장하는 것이 없으므로 언제든 바꿀 수 있습니다. 빈
-값도 끕니다. Helm에서 `--reuse-values`를 쓰면 이전 차트의 `false`가 남습니다. 새 기본값을
-쓰려면 `--reset-then-reuse-values`로 업그레이드하십시오.
-
-## 0.32.0으로 업그레이드: 코드 호스트 연결이 켜집니다 {#vcs-connections-default}
-
-`VCS_CONNECTIONS_ENABLED`가 기본으로 켜집니다. 슈퍼 관리자에게
-[연결](../admin-guide/vcs-connections.md)을 관리하는 **코드 호스트 연결**
-화면과 API가 생깁니다. 연결을 등록하고 `GATE_VERDICTS_ENABLED`도 켜야 게시를
-시작하며, 이 설정은 그대로 꺼져 있습니다. 머지 리퀘스트 코멘트는 계속 `GITHUB_TOKEN`과
-`GITLAB_TOKEN`을 씁니다.
-
-- **전에 켰다가 끈 설치.** 그때 저장한 연결과 게시를 허용한 GitHub App 자격 증명을 다시
-  씁니다. `GATE_VERDICTS_ENABLED`가 켜져 있으면 업그레이드한 뒤 커밋 상태를 게시하기
-  시작하고, 브랜치 규칙이 이 상태를 필수로 요구하면 실패한 동안 병합이 막힙니다. `.env`에서
-  이 줄을 지운 설치는 업그레이드와 함께 켜집니다. 아래 순서를 따르십시오.
-- **`false`로 적어 둔 값은 그대로입니다.** `.env`에 `VCS_CONNECTIONS_ENABLED=false`나 빈 값이
-  있으면 계속 꺼져 있습니다. Helm의 `env.vcsConnections=false`도 같습니다. Helm에서
-  `--reuse-values`를 쓰면 이전 차트의 `false`가 남습니다. 새 기본값을 쓰려면
-  `--reset-then-reuse-values`로 업그레이드하십시오.
-- **토큰을 저장하려면 암호화 키가 필요합니다.** 운영 설치는
-  [`GITHUB_APP_ENCRYPTION_KEY`](./docker-compose.md#after-the-wizard)를 설정해야 연결을
-  저장합니다.
-
-연결을 켠 적이 있다면 상태를 게시하기 전에 저장된 내용을 확인합니다. 연결을 계속 꺼 두려면
-업그레이드하기 전에 `VCS_CONNECTIONS_ENABLED=false`를 적습니다.
-
-1. `.env`에 `GATE_VERDICTS_ENABLED=false`(Helm은 `env.gateVerdicts=false`)를 적고
-   업그레이드합니다. 이 상태에서는 아무것도 게시하지 않습니다.
-2. **코드 호스트 연결** 화면에서 연결마다 그룹과 허용한 네임스페이스를 확인하고, 게시를
-   허용한 GitHub App도 확인합니다.
-3. 더 이상 쓰지 않는 연결은 삭제하고, 코드 호스트에서 그 토큰을 폐기합니다. 연결을
-   삭제해도 토큰은 폐기되지 않습니다.
-4. `GATE_VERDICTS_ENABLED`를 원래 값으로 되돌리고 백엔드, 작업자, beat 프로세스를 다시
-   시작합니다.
-
-## 0.32.0으로 업그레이드: 승인 대기열이 페이지로 나뉩니다 {#approval-queue-pages}
-
-`GET /v1/transition-approvals`는 기다리는 요청을 한 번에 모두 돌려주었습니다. 이제는
-가장 오래된 50건을 돌려주고 `items` 옆에 `page`와 `page_size`가 있습니다. `total`은
-돌려준 행 수가 아니라 대기열 전체의 건수입니다.
-
-- 파라미터 없이 호출해 모든 행을 기대하는 스크립트는 50건이 넘으면 `page`를 넘겨 읽어야
-  합니다. `page * page_size`가 `total`보다 작은 동안 다음 페이지를 읽거나, `page_size`로
-  최대 200건까지 요청하세요.
-- 읽으면서 요청을 결정하는 스크립트는 결정한 뒤 같은 페이지를 다시 읽어야 합니다. 결정한
-  요청은 대기열에서 빠지고 뒤의 요청이 앞으로 당겨지므로, 바로 다음 페이지로 넘어가면
-  건너뛰는 요청이 생깁니다.
-- 기다리는 요청이 50건 이하이면 받는 행은 전과 같습니다.
-- 파라미터 없는 호출의 응답이 달라지는 것은 이 호출뿐입니다. `GET /v1/change-requests`도
-  페이지로 나뉘지만 0.32.0에서 처음 기본으로 켜집니다. 그 전에 직접 켜 두었다면 이
-  호출에도, 승인 대기열의 `change_requests` 목록(가장 오래된 50건)에도 똑같이 적용됩니다.
-
-## 0.32.0으로 업그레이드: 모든 화면에서 같은 게이트 판정 {#one-gate-verdict}
+## 0.32.0으로 올릴 때: 모든 화면에서 같은 게이트 판정 {#one-gate-verdict}
 
 승인된 예외로 풀린 critical 결과를 빌드 게이트가 세지 않을지를 이제 조직마다
 `gate_reflects_exceptions` 설정으로 정합니다. 마이그레이션 `0154`가 이 설정을 추가합니다.
@@ -329,7 +335,30 @@ docker-compose up -d
 
 설정이 꺼져 있으면 화면과 응답은 이전과 같습니다.
 
-## 0.32.0으로 업그레이드: 차단된 빌드 목록과 게이트의 판정 일치 {#blocked-list-parity}
+## 0.32.0으로 올릴 때: 승인 대기열이 페이지로 나뉩니다 {#approval-queue-pages}
+
+`GET /v1/transition-approvals`는 기다리는 요청을 한 번에 모두 돌려주었습니다. 이제는
+가장 오래된 50건을 돌려주고 `items` 옆에 `page`와 `page_size`가 있습니다. `total`은
+돌려준 행 수가 아니라 대기열 전체의 건수입니다.
+
+- 파라미터 없이 호출해 모든 행을 기대하는 스크립트는 50건이 넘으면 `page`를 넘겨 읽어야
+  합니다. `page * page_size`가 `total`보다 작은 동안 다음 페이지를 읽거나, `page_size`로
+  최대 200건까지 요청하세요.
+- 읽으면서 요청을 결정하는 스크립트는 결정한 뒤 같은 페이지를 다시 읽어야 합니다. 결정한
+  요청은 대기열에서 빠지고 뒤의 요청이 앞으로 당겨지므로, 바로 다음 페이지로 넘어가면
+  건너뛰는 요청이 생깁니다.
+- 기다리는 요청이 50건 이하이면 받는 행은 전과 같습니다.
+- 파라미터 없는 호출의 응답이 달라지는 것은 이 호출뿐입니다. `GET /v1/change-requests`도
+  페이지로 나뉘지만 0.32.0에서 처음 기본으로 켜집니다. 그 전에 직접 켜 두었다면 이
+  호출에도, 승인 대기열의 `change_requests` 목록(가장 오래된 50건)에도 똑같이 적용됩니다.
+
+## 0.32.0으로 올릴 때: 이미 익명화한 계정 {#anonymised-audit-rows}
+
+이제 사용자를 익명화하면 수행자가 없는 감사 기록 가운데 그 사람의 가입, 세션, 외부 로그인 연결, 비밀번호 재설정에 관한 행에서도 접속 주소와 브라우저 정보를 지웁니다. 업그레이드 자체는 감사 기록을 바꾸지 않습니다. 전에 익명화한 계정은 익명화 요청을 새로 열어 다른 슈퍼 관리자의 승인을 받은 뒤, 그 계정의 `SUBJECT_USER_ID`로 명령을 다시 실행하세요. 진행 중인 조사가 있으면 필요한 행을 먼저 따로 보관하세요. [수행자가 없는 감사 기록](../admin-guide/user-anonymisation.md#rows-without-an-actor)을 참고하세요.
+
+업그레이드 전에 승인받고 아직 실행하지 않은 요청은 업그레이드한 뒤 거부됩니다. 그 승인은 새로 지우는 행까지 포함하지 않기 때문입니다. 이런 요청은 `GET /v1/user-anonymisation/awaiting-execution`으로 확인합니다. 미룰 수 있는 요청은 [취소](../admin-guide/user-anonymisation.md#cancelling)하고, 업그레이드한 뒤 새 요청을 열어 승인받으세요. 그러면 명령을 한 번만 실행해도 모두 지워집니다. 미룰 수 없는 요청은 업그레이드하기 전에 명령을 실행하세요. 이 계정은 위에서 설명한 전에 익명화한 계정과 같으므로, 남은 행을 지우려면 업그레이드한 뒤 새 요청이 필요합니다. 아직 결정되지 않은 요청에는 영향이 없습니다.
+
+## 0.32.0으로 올릴 때: 차단된 빌드 목록과 게이트의 판정 일치 {#blocked-list-parity}
 
 대시보드의 **차단된 빌드** 행과 `gate=blocked`로 거른 프로젝트 목록에는 이제 설정과 관계없이
 게이트 결과가 `fail`인 프로젝트가 나옵니다. 새 스캔이 없어도 업그레이드 직후 숫자가 바뀔 수
@@ -350,7 +379,7 @@ docker-compose up -d
 추가됩니다. 조직의 `gate_reflects_exceptions`가 켜져 있으면 유일한 차단 사유가 승인된 예외로 풀린
 프로젝트는 목록에서 빠지고, `gate_released_count`에 그 수가 나옵니다.
 
-## 0.32.0으로 업그레이드: 대시보드와 프로젝트 목록이 현재 스캔을 집계 {#current-scan-counts}
+## 0.32.0으로 올릴 때: 대시보드와 프로젝트 목록이 현재 스캔을 집계 {#current-scan-counts}
 
 아래 숫자는 이제 프로젝트의 현재 스캔에서 읽습니다. 빌드 게이트와 프로젝트의 개요가 읽는 것과
 같은 스캔으로, 기본 브랜치의 최신 성공 스캔이고, 기본 브랜치에 없으면 모든 브랜치 가운데 최신
@@ -390,7 +419,7 @@ docker-compose up -d
 마찬가지입니다. `?sla=overdue` 목록에서 확인하십시오. [초과 알림](../user-guide/vulnerability-deadlines.md#breach-alerts)을
 참고하십시오.
 
-## 0.32.0으로 업그레이드: ref 없는 스캔도 현재 스캔이 될 수 있습니다 {#fetched-branch}
+## 0.32.0으로 올릴 때: ref 없는 스캔도 현재 스캔이 될 수 있습니다 {#fetched-branch}
 
 **스캔** 버튼, 예약 스캔, `metadata.ref` 없는 API 호출은 저장소의 기본 브랜치를 스캔합니다. 이제
 포털은 실제로 받은 브랜치의 이름을 기록합니다(`fetched_branch`). 프로젝트의 **기본 브랜치**(비어
@@ -415,7 +444,7 @@ docker-compose up -d
 `metadata.ref`에 새 브랜치 이름을 적어 한 번 스캔하십시오. 그 소스 스캔이 성공하기 전에는, 새 이름을
 받기만 한 스캔을 기본 브랜치의 스캔으로 세지 않습니다.
 
-## 0.32.0으로 업그레이드: Go 취약점의 도달 가능성 변경 {#go-reachability}
+## 0.32.0으로 올릴 때: Go 취약점의 도달 가능성 변경 {#go-reachability}
 
 [도달 가능성 분석](../reference/analysis-types.md#reachability-detail)이 cgo를
 끄고 실행되어 더 많은 Go 모듈을 분석합니다. 표준 라이브러리의 `net` 패키지를
@@ -455,12 +484,6 @@ Go 취약점이 **도달 가능**이나 **도달 불가**로 바뀔 수 있습�
 backend 컨테이너는 종료할 때 55초를 받습니다. 처리 중인 요청을 끝내고 마지막 집계를
 저장하는 시간입니다. backend의 `stop_grace_period`나 `terminationGracePeriodSeconds`를 직접
 지정했다면 이 값 이상으로 두십시오.
-
-## 0.32.0으로 올릴 때: 이미 익명화한 계정 {#anonymised-audit-rows}
-
-이제 사용자를 익명화하면 수행자가 없는 감사 기록 가운데 그 사람의 가입, 세션, 외부 로그인 연결, 비밀번호 재설정에 관한 행에서도 접속 주소와 브라우저 정보를 지웁니다. 업그레이드 자체는 감사 기록을 바꾸지 않습니다. 전에 익명화한 계정은 익명화 요청을 새로 열어 다른 슈퍼 관리자의 승인을 받은 뒤, 그 계정의 `SUBJECT_USER_ID`로 명령을 다시 실행하세요. 진행 중인 조사가 있으면 필요한 행을 먼저 따로 보관하세요. [수행자가 없는 감사 기록](../admin-guide/user-anonymisation.md#rows-without-an-actor)을 참고하세요.
-
-업그레이드 전에 승인받고 아직 실행하지 않은 요청은 업그레이드한 뒤 거부됩니다. 그 승인은 새로 지우는 행까지 포함하지 않기 때문입니다. 이런 요청은 `GET /v1/user-anonymisation/awaiting-execution`으로 확인합니다. 미룰 수 있는 요청은 [취소](../admin-guide/user-anonymisation.md#cancelling)하고, 업그레이드한 뒤 새 요청을 열어 승인받으세요. 그러면 명령을 한 번만 실행해도 모두 지워집니다. 미룰 수 없는 요청은 업그레이드하기 전에 명령을 실행하세요. 이 계정은 위에서 설명한 전에 익명화한 계정과 같으므로, 남은 행을 지우려면 업그레이드한 뒤 새 요청이 필요합니다. 아직 결정되지 않은 요청에는 영향이 없습니다.
 
 ## 0.31.2로 올릴 때 {#upgrade-0-31-2}
 

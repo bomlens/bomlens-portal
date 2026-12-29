@@ -49,7 +49,7 @@ sidebar_label: 사설 레지스트리 (의존성 해석)
 하기 위해서입니다. 프로젝트나 스캔 요청의 어떤 값도 이 경로에 무엇이 마운트되는지
 정하지 못하고, 오직 운영자의 배포 설정만 정합니다.
 
-0.27.0 이전에는 이 경로가 `/etc/trusca/registry`였습니다. 0.31.2의 compose
+0.27.0 이전에는 이 경로가 `/etc/trusca/registry`였습니다. 0.32.0의 compose
 파일도 같은 디렉터리를 두 경로에 모두 마운트하므로, 옛 경로를 가리키는
 `MVN_ARGS`, `NPM_CONFIG_USERCONFIG`, `PIP_CONFIG_FILE` 값도 계속 동작합니다.
 워커는 그런 값마다 `registry_config_path_deprecated`를 기록합니다. 이후 릴리스에서

@@ -7,22 +7,262 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-30
+
+### Upgrade notes
+
+**Defaults that change**
+
+- These settings are on by default. A `false` or an empty value in `.env` keeps
+  each one off. On Helm, upgrade with `--reset-then-reuse-values`:
+  `--reuse-values` keeps the `false` of the earlier chart.
+  - `GATE_CHECKS_ENABLED`: `GET gate-result` gains `checks`, `overall` and
+    `excepted_count`. `gate` and the other fields keep their values, so a build that
+    reads `gate` passes and fails as before. A pipeline of your own that names an
+    older scan with `scan_id` or `release`, or sends a `commit_sha` that is not a
+    full commit id, gets a 422.
+  - `CHANGE_REQUESTS_ENABLED` and `CHECK_POLICIES_WRITE_ENABLED`: the **Gate policy
+    by check** table and the **Change requests** tab appear. No gate verdict
+    changes until somebody writes a policy. Team Admins can write their group's
+    per-gate policy, and organization members can read the organization's own
+    policy rows and change settings. Set `CHECK_POLICIES_WRITE_ENABLED=false`
+    before the upgrade to keep both as they were.
+  - `VCS_CONNECTIONS_ENABLED`: super admins get the **Code connections** screen and
+    its API. Commit statuses are posted only with a registered connection and
+    `GATE_VERDICTS_ENABLED`, which stays off. An install that turned connections on
+    once and off again uses its stored connections again.
+- **New organizations** start with approval of loosening policy changes
+  (`policy_change_approval` at `loosening_only`) and with a build gate that leaves
+  out critical findings an approved exception released
+  (`gate_reflects_exceptions`). Organizations you already have keep `off` for both,
+  unless you set another value, so their builds pass and fail as before. A value of
+  `true` or `false` in `GATE_FIELD_REFLECTS_EXCEPTIONS` decides the second one for
+  every organization.
+
+**Numbers and verdicts that can change**
+
+- Right after the upgrade, without a new scan: the dashboard's severity and license
+  counts, its **Builds blocked** and **KEV deadlines** rows, the project list's
+  severity and license columns, and the *Open critical* and *Open KEV* lines of
+  **Risk over time**, past days included. They read the scan the build gate calls
+  current: the latest succeeded one of the default branch, or of any branch when
+  that one has none. There is no setting for this.
+- When the next scan that names no ref finishes (the **Scan** button, a schedule, an
+  API call without `metadata.ref`): in a project where CI has sent source scans of
+  the default branch, it becomes the current scan if it received that branch, and
+  the build gate reads it.
+- After the next source scan of a Go project: findings can move between
+  "Reachable", "Not reachable" and "Not analyzed". "Not reachable" is stored only
+  when all of the module's code was analyzed. With `reachable_critical_only`, a
+  build that passed can then be blocked.
+
+**Before you upgrade**
+
+- Migrations 0146 to 0152, 0154 and 0155 run. They add tables, columns and indexes
+  and change two defaults for new organizations. No existing row is rewritten.
+- Run or cancel the anonymisation requests that are approved and waiting. One
+  approved before the upgrade is refused afterwards, with nothing changed: cancel
+  it, open a new one and have it approved. For a user you have already anonymised,
+  a new request clears the audit rows about them that name no actor.
+- A script that reads every row of `GET /v1/transition-approvals` has to read
+  pages: without parameters the call returns the oldest 50, and `total` counts the
+  whole queue. `page_size` goes up to 200.
+- The backend container gets 55 seconds to stop instead of 45. Raise a
+  `stop_grace_period` or `backend.terminationGracePeriodSeconds` of your own that
+  is below 55.
+- **Helm hook Jobs** take `env.extraEnv`, `env.extraEnvFrom`, `env.extraVolumes` and
+  `env.extraVolumeMounts` like the other pods, and run with their security context.
+  A Secret or ConfigMap these name must exist before `helm upgrade`, and a
+  ReadWriteOnce volume held by a running pod can keep a Job from starting. If your
+  cluster admits the fixed user ID only for particular service accounts, admit it
+  for the hook Jobs' service accounts too.
+- Copy the example alert rules again after the upgrade. They need 0.32.0 or later,
+  and `bomlens_portal_task_runs_24h{outcome="failed"}` no longer counts attempts
+  that are retried.
+
+See [Upgrade](docs-site/docs/installation/upgrade.md#upgrade-0-32-0).
+
 ### Added
 
-- An **Incoming webhooks** screen for super admins (`/admin/webhooks`, `GET
-  /v1/admin/webhook-deliveries`): the deliveries from GitHub and GitLab with
-  their outcome, project and scan, what each outcome means and whether
-  redelivering runs it again. A delivery refused before it is recorded (for
-  example a wrong signature) is not listed.
+Build gate and policies:
+
+- `gate_reflects_exceptions` decides per organization whether the build gate leaves
+  out critical findings that an approved exception released. Turning it on follows
+  the organization's approval rule, and the request shows how many projects would go
+  from blocked to pass. Where it is on, the gate result, the pull request comment,
+  SARIF, the project header, the Releases tab, the release comparison and the list
+  of blocked builds state the same verdict and say how many findings were released.
+  A group's exception releases a finding only while the project is in or below that
+  group.
+- `GET /v1/projects/{id}/gate-result?view=snapshot` shows an older release and says
+  with `current` whether the scan is the current result. It has no effect for an
+  API key.
+- The dashboard and `GET /v1/dashboard/action-queue` give the causes of blocked
+  builds (`gate_blocked_by`, and `blocked_by`, `reason`, `kev_gate_count` and
+  `eol_gate_count` per project).
+- The **Policies** screen shows how many commits a gate that does not block would
+  have stopped.
+- `RISK_V2_ENABLED` (off by default) is supported from this release: the project
+  overview and governance answers carry `risk_v2`, the risk of a project per axis.
+- `GET /v1/change-requests` takes `page` and `page_size`, and a change request
+  carries the names of its target and requester where the reader can already see
+  them. The approvals queue carries `change_requests_total`.
+
+Administration, for super admins:
+
+- **Usage** (`/admin/usage`): scans per month with failure rate, waiting and running
+  time, stage durations and the projects with the largest scan artifacts. Scans
+  deleted before the upgrade are shown as unverifiable where their outcome is
+  unknown.
+- **Scheduled tasks**: whether each background schedule ran, how it ended, why it did
+  nothing and what is late now.
+- **Notification delivery**: what each notification did on email, Slack, Teams and
+  the ticket webhook.
+- **Download history**: who downloaded which SBOM, NOTICE file, vulnerability report
+  or VEX export, across every project.
+- **Sign-in failures**: failed sign-ins of the last 24 hours up to 90 days by period,
+  client address and account. An email that belongs to no account is counted and
+  not stored.
+- **Incoming webhooks** (`/admin/webhooks`): the deliveries from GitHub and GitLab
+  with their outcome, project and scan, and whether redelivering runs them again. A
+  delivery refused before it is recorded is not listed.
+- **System health** reports the scheduler, the automatic backup, the audit export,
+  the database revision, the task queues and the engine queue. Problems are listed
+  first. **Download diagnostics** makes one JSON file about the state of the
+  installation, without names, addresses, paths or error messages;
+  `python -m scripts.diagnostics` makes it on the server, also while the database is
+  down.
+- **Database diagnostics** (`/admin/health/database`): connections, long
+  transactions, lock waits and the 20 largest tables, read-only.
+- Operator alerts: super admins are told when a disk fills up or cannot be read, when
+  the automatic backup or the audit export stops, when a scheduled task does not
+  start, and when it is over. An installation that already uses Slack, Teams or the
+  ticket webhook gets them there as well.
+- A user's live sign-ins on **Users**, and **Sign out all sessions** to end them. API
+  keys keep working.
+- Accounts and API keys that nobody has used for a long time: an activity filter on
+  **Users** and `GET /v1/admin/users`, and `unused_days` on **Integrations** and
+  `GET /v1/api-keys`.
+- The audit log takes `request_id` and `target_id` filters (the latter with
+  `target_table`), with links between related rows.
+
+Operation and CI:
+
+- `/metrics` publishes when beat last published, when the last automatic backup
+  finished, where the audit export got to, whether the schema is current, lost
+  uploads, the gate verdict repost, the scans waiting for the BomLens engine, the
+  failed sign-ins of the last full hour and, with `SCAN_ENGINE=inprocess`, how many
+  `worker-build` containers answer. Example alert rules and runbook scenarios go
+  with them.
+- The Helm migration and check Jobs take the TLS settings of an external PostgreSQL.
+  See [TLS to an external
+  PostgreSQL](docs-site/docs/admin-guide/postgres-tuning.md#database-tls).
+- A backup's `manifest.json` records the release that made it. A restore is refused
+  before anything changes when the backup has a newer database schema than the
+  running release knows.
+- The GitHub Action takes a `release` input, and the GitLab template and the
+  Jenkinsfile read `TRUSTEDOSS_RELEASE`, to label a scan as a release.
+
+### Changed
+
+- In a new organization, a change that weakens one of these waits until a second
+  person approves it: the per-gate check policies, the build gate policy, not
+  applicable declarations and baseline keys of a blocking gate, a service's
+  exposure, environment and project links, and the organization's change settings.
+  License policies with their exceptions, and moving a group, apply at once. A new
+  installation has one super admin, who cannot approve their own request; add a
+  second one before loosening a policy.
+- Saving a build gate or per-gate check policy without changing anything keeps the
+  approvals that are waiting valid.
+- A scan that named no ref records the branch it received (`fetched_branch`). The
+  scan page and the **Releases** tab show the branch, and the **Build gate** card
+  links to the scan it judged.
+- The daily `vuln_sla_breach` alert and the overdue counts logged at startup read
+  each project's current scan. With the default settings deadline alerts come from
+  another task, so their number changes only where `SECURITY_FINDING_STATES_ENABLED`
+  is off.
+- `GET /v1/projects` with `gate`, `kev_due` or `stale` is limited per user by
+  `API_READ_RATE_LIMIT` (60 a minute by default) and answers `429` with
+  `Retry-After` beyond it.
+- Go reachability analysis runs without cgo and covers modules that use the standard
+  library's `net` package. An analysis that failed, or left a finding of the scan
+  open, is listed among the scan steps that did not complete.
+- A scan waits for a `worker-build` that takes a connection and does not answer yet,
+  and its log says what it waits for. A scan cancelled while it waits stops waiting.
+- An npm lockfile over the size limit is listed among the scan steps that did not
+  complete. Large SBOMs and npm lockfiles take less memory on `worker-scan`. An SBOM
+  nested more than 64 levels deep is refused, as an uploaded one is.
+- Anonymising a user also clears the client address and browser on audit rows that
+  name no actor and are about that person's own sign-up, sessions, provider links
+  and password resets. Copy the rows an open investigation needs before you run the
+  command.
+- An open scan progress connection closes within 30 seconds once the account is
+  signed out everywhere or deactivated, its password changes, or an administrator
+  clears its second factor. The page goes on by itself when the browser has signed
+  in again. A sign-in that is not finished starts again in the same cases, and
+  **Start sign-in over** on the code step goes back to the first one.
+- `/metrics` answers within its own time limits while the database, Redis or the
+  workspace cannot be read. A series that could not be read has no sample, and
+  `bomlens_portal_metrics_source_up` and `bomlens_portal_metrics_optional_read_up`
+  say which read failed.
+- `bomlens_portal_task_runs_24h` has two more outcomes, `retrying` and
+  `interrupted`. The background task history says why a run failed and which schedule
+  sent it, and marks a scheduled task that is switched off as `skipped`. See
+  [How a run ended](docs-site/docs/admin-guide/disk-and-health.md#task-run-outcomes).
+- **System health** answers within its own time limits when PostgreSQL or Redis goes
+  silent. The `celery` row is `degraded` when a queue has no consumer or no worker
+  answers, and `down` only when messages wait or beat publishes meanwhile. The
+  failed scans of the last 24 hours include scans that could not be put on the queue.
+- The example alert rules keep their `for:` count through one missed scrape, and
+  `TrustedOSSAutoBackupNotSucceeding` judges the last automatic backup.
+- A disk or active-scan threshold or `TASK_RUN_RETENTION_DAYS` that is not a number
+  falls back to its default, and the log names the setting. The daily clean-up then
+  deletes task runs older than 90 days.
+- `scripts/restore.sh` records the restore in the audit log.
+- Writing or deleting the scan schedule of an archived project answers `409`.
+- The API document names the `ProblemDetail` body on every error answer that has one,
+  so a client generated from `openapi.json` gets the type for about 240 more
+  answers.
+- The warning about `GITHUB_TOKEN` and `GITLAB_TOKEN` at startup appears while
+  `VCS_CONNECTIONS_ENABLED` is on and a connection for that host is stored.
+- The status changes and the change requests on **Approvals** show 25 to a page, and
+  their counts cover every page.
+- The Postman collection lists each admin request once, and its default base URL is
+  `https://portal.example.com`.
+- A release is revealed only after an offline install from a bundle of its own images
+  succeeds.
+
+### Deprecated
+
+- The deployment tokens `GITHUB_TOKEN` and `GITLAB_TOKEN`. Register a [code host
+  connection](docs-site/docs/admin-guide/vcs-connections.md#deployment-default)
+  for commit statuses. In this release pull request and merge request comments
+  still use the tokens, so keep them while you want comments.
 
 ### Fixed
 
-- The audit log filters match what is recorded. `target_table` accepts every
-  name the portal writes (`groups`, `security_findings`, `api_keys` and others
-  were refused), and `groups` and `teams` return the same rows. New
-  `request_id` and `target_id` filters (the latter with `target_table`), with
-  links between related rows in the audit drawer. The audit page reports an
-  unknown `target_table` in its URL instead of showing every row.
+- The scan retention sweep keeps each project's current scan, whatever its age.
+- A gate verdict for a commit with no finished scan or upload is `pending` when no
+  gate blocks, with a description that says what ends the wait.
+- The audit log filter `target_table` accepts every name the portal writes, and
+  `groups` and `teams` return the same rows. The audit page reports an unknown
+  `target_table` in its URL.
+- Deleting one scan twice at the same time writes one `delete` audit event. The second
+  request answers 404.
+- A request that takes a database connection at the moment the server closes it gets a
+  new connection.
+- The **Scan** button stays available while a scan of a named branch runs, and
+  `recent_scans[].ref` gives the branch of each recent scan.
+- A setting saved while its screen is still loading shows the saved value.
+- Paging a list with the keyboard keeps the focus on **Previous** or **Next** on the
+  first and last page.
+- **Policies** scrolls as one area, and its title and description cover the gate
+  policies on it.
+- **System health** shows the malicious package row as Skipped when a refresh fetched
+  its list and could not finish.
+- `scripts/backup.sh` records the schema version while the backend is stopped, and
+  `scripts/restore.sh` exits with 0 after restoring a backup that records none.
+- A `worker-build` that is stopped during a build cleans up once and exits with 0.
 
 ## [0.31.2] - 2026-12-29
 

@@ -49,9 +49,10 @@ grep '^IMAGE_TAG=' .env
 
 | You run | Read, besides the steps below |
 |---|---|
-| 0.30.2 or older | [Upgrading to 0.31.0](#upgrade-0-31-0), [to 0.31.1](#upgrade-0-31-1) and [to 0.31.2](#upgrade-0-31-2). Before 0.21.0, also [the container-scan identity fix](#container-scan-identity) |
-| 0.31.0 | [Upgrading to 0.31.1](#upgrade-0-31-1) and [to 0.31.2](#upgrade-0-31-2) |
-| 0.31.1 | [Upgrading to 0.31.2](#upgrade-0-31-2) |
+| 0.30.2 or older | [Upgrading to 0.31.0](#upgrade-0-31-0), [to 0.31.1](#upgrade-0-31-1), [to 0.31.2](#upgrade-0-31-2) and [to 0.32.0](#upgrade-0-32-0). Before 0.21.0, also [the container-scan identity fix](#container-scan-identity) |
+| 0.31.0 | [Upgrading to 0.31.1](#upgrade-0-31-1), [to 0.31.2](#upgrade-0-31-2) and [to 0.32.0](#upgrade-0-32-0) |
+| 0.31.1 | [Upgrading to 0.31.2](#upgrade-0-31-2) and [to 0.32.0](#upgrade-0-32-0) |
+| 0.31.2 | [Upgrading to 0.32.0](#upgrade-0-32-0) |
 
 ## Step 2 — Run the upgrade wrapper
 
@@ -175,54 +176,27 @@ For major-version hops, follow the release-notes "Migration steps" section befor
 
 Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verdict-cutover-required) is one, and [0.31.0 checks for it](#sca-verdict-contract).
 
-## Upgrading to 0.32.0: a loosening policy change needs approval in new organizations {#policy-change-approval}
+## Upgrading to 0.32.0 {#upgrade-0-32-0}
 
-An organization created on 0.32.0 or later starts with
-`policy_change_approval` at `loosening_only`: a change that weakens a gate
-policy, a service attribute or the organization's change settings becomes a
-[change request](../user-guide/approvals.md#change-requests) that a second
-person approves. License policies, their exceptions and group moves still apply
-at once; see
-[what waits for approval](../reference/change-requests-api.md#what-waits).
-Migration `0146` changes the default only.
+0.32.0 runs migrations `0146` to `0152`, `0154` and `0155`. They add tables, columns and indexes and change two defaults for new organizations; no existing row is rewritten. There is no new container.
 
-**Your existing organizations do not change.** Each keeps the value it has,
-`off` unless you changed it, and a loosening there still applies at once. What
-does change on an upgraded portal:
+Do these before the upgrade, where they apply:
 
-- `CHANGE_REQUESTS_ENABLED` and `CHECK_POLICIES_WRITE_ENABLED` are on by
-  default. **Policies** gains the **Gate policy by check** table and
-  **Approvals** gains the **Change requests** tab. No gate result changes until
-  somebody writes a policy. A `.env` that sets either to `false`, or to an
-  empty value, keeps it off.
-- A Team Admin can write their group's per-gate check policy, and every member
-  of the organization can read the organization's own policy rows and its change
-  settings. A group's rows stay with those who can see the group. To keep both
-  as they were, set `CHECK_POLICIES_WRITE_ENABLED=false`
-  (`env.checkPoliciesWrite=false` for Helm) before you upgrade.
-- On Helm, upgrade with `--reset-then-reuse-values` (Helm 3.14 or later), which
-  takes the new chart's defaults and keeps the values you set yourself. With
-  `--reuse-values` the old chart's defaults stay: a chart that already had the
-  two keys keeps them `false`, and a chart that did not (0.30.2 or earlier) gets
-  both on.
-- A person who signs up after the upgrade gets an organization of their own,
-  which is new and therefore `loosening_only`. They are its only
-  administrator, so a super admin decides their requests.
+| If this applies | Before the upgrade |
+|---|---|
+| You install with Helm | Upgrade with your values file or `--reset-then-reuse-values`. With `--reuse-values` the settings that are on by default from 0.32.0 keep the `false` of the earlier chart |
+| `env.extraEnvFrom` or `env.extraVolumes` name a Secret, a ConfigMap or a volume | The migration and check Jobs use them too, before the release is applied. The Secret or ConfigMap must exist first, and a ReadWriteOnce volume held by a running pod can keep a Job from starting |
+| Your cluster admits the fixed user ID only for particular service accounts | Admit it for the service accounts of the hook Jobs too. They run with the security context of the other pods, and the upgrade stops at a Job that is not admitted |
+| A pipeline of your own reads `gate-result` | [Check how it names a scan and a commit](#gate-checks-default) |
+| Code host connections were turned on once | [Check the stored connections](#vcs-connections-default) |
+| Team Admins must not write their group's per-gate policy | Set [`CHECK_POLICIES_WRITE_ENABLED=false`](#policy-change-approval) |
+| A script reads or decides the approvals queue | [Read it in pages](#approval-queue-pages) |
+| An anonymisation request is approved and has not run yet | [Run it or cancel it](#anonymised-audit-rows) |
+| You set the backend's stop time yourself | [Use at least 55 seconds](#sign-in-failure-counts) |
 
-To turn approval on for an existing organization, a super admin looks up its
-id with `GET /v1/admin/organizations` and sends
-`{"policy_change_approval": "loosening_only"}` to
-[its settings](../reference/check-policies-api.md#settings).
+These change what the screens and the build gate show, without a setting of yours: [the list of blocked builds](#blocked-list-parity), [the dashboard and the project list](#current-scan-counts), [scans without a ref](#fetched-branch) and [Go findings](#go-reachability).
 
-To go back, send `"off"`. Lowering the setting is itself a loosening, so the
-answer is 202 and another super admin approves it. This needs both
-`CHANGE_REQUESTS_ENABLED` and `CHECK_POLICIES_WRITE_ENABLED` on: the setting is
-part of the check policies API, and the approval is a change request. Setting
-`CHANGE_REQUESTS_ENABLED=false` does not go back: the changes that need
-approval are then refused (409 `change_requests_disabled`).
-
-A new installation has one super admin, who cannot approve their own request.
-See [a deployment with one administrator](../reference/change-requests-api.md#one-administrator).
+After the upgrade, copy the [example alert rules](../admin-guide/alerting.md) again if you use them. They need 0.32.0 or later, and `bomlens_portal_task_runs_24h{outcome="failed"}` no longer counts attempts that are run again.
 
 ## Upgrading to 0.32.0: the gate result lists every gate {#gate-checks-default}
 
@@ -294,23 +268,54 @@ upgrade.
 4. Set `GATE_VERDICTS_ENABLED` back to its earlier value and restart the backend,
    workers and beat process.
 
-## Upgrading to 0.32.0: the approvals queue answers in pages {#approval-queue-pages}
+## Upgrading to 0.32.0: a loosening policy change needs approval in new organizations {#policy-change-approval}
 
-`GET /v1/transition-approvals` used to return every waiting request in one
-answer. It now returns the oldest 50, with `page` and `page_size` beside `items`,
-and `total` counts the whole queue instead of the rows returned.
+An organization created on 0.32.0 or later starts with
+`policy_change_approval` at `loosening_only`: a change that weakens a gate
+policy, a service attribute or the organization's change settings becomes a
+[change request](../user-guide/approvals.md#change-requests) that a second
+person approves. License policies, their exceptions and group moves still apply
+at once; see
+[what waits for approval](../reference/change-requests-api.md#what-waits).
+Migration `0146` changes the default only.
 
-- A script that calls it without parameters and expects every row must read the
-  next pages while `page * page_size` is below `total`, or ask for up to 200
-  rows with `page_size`.
-- A script that decides requests while it reads must read the same page again
-  after deciding. A decided request leaves the queue and the ones behind it move
-  up, so going on to the next page skips some.
-- With fewer than 51 requests waiting, the rows are the ones you got before.
-- It is the only call whose answer without parameters changes. `GET
-  /v1/change-requests` answers in pages too, but it is first on by default in
-  0.32.0. If you had turned it on before, the same applies to it, and to the
-  `change_requests` list in the approvals queue, which holds the oldest 50.
+**Your existing organizations do not change.** Each keeps the value it has,
+`off` unless you changed it, and a loosening there still applies at once. What
+does change on an upgraded portal:
+
+- `CHANGE_REQUESTS_ENABLED` and `CHECK_POLICIES_WRITE_ENABLED` are on by
+  default. **Policies** gains the **Gate policy by check** table and
+  **Approvals** gains the **Change requests** tab. No gate result changes until
+  somebody writes a policy. A `.env` that sets either to `false`, or to an
+  empty value, keeps it off.
+- A Team Admin can write their group's per-gate check policy, and every member
+  of the organization can read the organization's own policy rows and its change
+  settings. A group's rows stay with those who can see the group. To keep both
+  as they were, set `CHECK_POLICIES_WRITE_ENABLED=false`
+  (`env.checkPoliciesWrite=false` for Helm) before you upgrade.
+- On Helm, upgrade with `--reset-then-reuse-values` (Helm 3.14 or later), which
+  takes the new chart's defaults and keeps the values you set yourself. With
+  `--reuse-values` the old chart's defaults stay: a chart that already had the
+  two keys keeps them `false`, and a chart that did not (0.30.2 or earlier) gets
+  both on.
+- A person who signs up after the upgrade gets an organization of their own,
+  which is new and therefore `loosening_only`. They are its only
+  administrator, so a super admin decides their requests.
+
+To turn approval on for an existing organization, a super admin looks up its
+id with `GET /v1/admin/organizations` and sends
+`{"policy_change_approval": "loosening_only"}` to
+[its settings](../reference/check-policies-api.md#settings).
+
+To go back, send `"off"`. Lowering the setting is itself a loosening, so the
+answer is 202 and another super admin approves it. This needs both
+`CHANGE_REQUESTS_ENABLED` and `CHECK_POLICIES_WRITE_ENABLED` on: the setting is
+part of the check policies API, and the approval is a change request. Setting
+`CHANGE_REQUESTS_ENABLED=false` does not go back: the changes that need
+approval are then refused (409 `change_requests_disabled`).
+
+A new installation has one super admin, who cannot approve their own request.
+See [a deployment with one administrator](../reference/change-requests-api.md#one-administrator).
 
 ## Upgrading to 0.32.0: one gate verdict on every screen {#one-gate-verdict}
 
@@ -349,6 +354,30 @@ state the same verdict as the gate result. Before you turn it on, know that:
   [where the verdict is shown](../reference/gate-result-checks.md#same-verdict).
 
 Where the setting is off, the screens and answers stay as they were.
+
+## Upgrading to 0.32.0: the approvals queue answers in pages {#approval-queue-pages}
+
+`GET /v1/transition-approvals` used to return every waiting request in one
+answer. It now returns the oldest 50, with `page` and `page_size` beside `items`,
+and `total` counts the whole queue instead of the rows returned.
+
+- A script that calls it without parameters and expects every row must read the
+  next pages while `page * page_size` is below `total`, or ask for up to 200
+  rows with `page_size`.
+- A script that decides requests while it reads must read the same page again
+  after deciding. A decided request leaves the queue and the ones behind it move
+  up, so going on to the next page skips some.
+- With fewer than 51 requests waiting, the rows are the ones you got before.
+- It is the only call whose answer without parameters changes. `GET
+  /v1/change-requests` answers in pages too, but it is first on by default in
+  0.32.0. If you had turned it on before, the same applies to it, and to the
+  `change_requests` list in the approvals queue, which holds the oldest 50.
+
+## Upgrading to 0.32.0: accounts you have already anonymised {#anonymised-audit-rows}
+
+Anonymising a user now also clears the client address and browser on audit rows that name no actor but are about that person's own sign-up, sessions, provider links and password resets. The upgrade changes no audit row. For an account anonymised before, open a new anonymisation request, have a second super admin approve it, and run the command again with its `SUBJECT_USER_ID`. If an investigation is under way, keep a copy of the rows it needs first. See [Audit rows without an actor](../admin-guide/user-anonymisation.md#rows-without-an-actor).
+
+A request that was approved before the upgrade and has not run yet is refused afterwards, because its approval does not cover these rows. `GET /v1/user-anonymisation/awaiting-execution` lists such requests. If one can wait, [cancel it](../admin-guide/user-anonymisation.md#cancelling), upgrade, open a new request and have it approved: one run then clears everything. If it cannot wait, run the command before the upgrade; that account then counts as anonymised before, as above. Requests nobody has decided on yet are not affected.
 
 ## Upgrading to 0.32.0: the list of blocked builds follows the gate {#blocked-list-parity}
 
@@ -497,12 +526,6 @@ privacy notice if you have one.
 The backend container gets 55 seconds to stop, for requests that are still open
 and for the last counts. If you set `stop_grace_period` or
 `terminationGracePeriodSeconds` for the backend yourself, use at least that.
-
-## Upgrading to 0.32.0: accounts you have already anonymised {#anonymised-audit-rows}
-
-Anonymising a user now also clears the client address and browser on audit rows that name no actor but are about that person's own sign-up, sessions, provider links and password resets. The upgrade changes no audit row. For an account anonymised before, open a new anonymisation request, have a second super admin approve it, and run the command again with its `SUBJECT_USER_ID`. If an investigation is under way, keep a copy of the rows it needs first. See [Audit rows without an actor](../admin-guide/user-anonymisation.md#rows-without-an-actor).
-
-A request that was approved before the upgrade and has not run yet is refused afterwards, because its approval does not cover these rows. `GET /v1/user-anonymisation/awaiting-execution` lists such requests. If one can wait, [cancel it](../admin-guide/user-anonymisation.md#cancelling), upgrade, open a new request and have it approved: one run then clears everything. If it cannot wait, run the command before the upgrade; that account then counts as anonymised before, as above. Requests nobody has decided on yet are not affected.
 
 ## Upgrading to 0.31.2 {#upgrade-0-31-2}
 
