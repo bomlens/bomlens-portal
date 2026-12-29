@@ -59,6 +59,23 @@ def connects(host, port):
     except OSError:
         return False
 
+def opens(folder):
+    # What this process can read of another one.
+    found = []
+    for name in ("environ", "fd", "maps", "mem"):
+        path = os.path.join(folder, name)
+        try:
+            if name == "fd":
+                os.listdir(path)
+            else:
+                with open(path, "rb", buffering=0) as f:
+                    if name != "mem":
+                        f.read(1)
+        except OSError:
+            continue
+        found.append(path)
+    return found
+
 gateway = ""
 for line in read("/proc/net/route").splitlines()[1:]:
     field = line.split()
@@ -78,6 +95,8 @@ found = {
     + [p for d in (home, work, "/tmp", "/dev/shm") for p in glob.glob(d + "/" + told["marks"] + "*")
        if not p.endswith(mark)],
     "own_request": 0,
+    # worker-build itself is process 1. Without a build: whoever started this.
+    "process": opens("/proc/%d" % (os.getppid() if look_only else 1)),
 }
 if not look_only:
     try:
@@ -189,6 +208,8 @@ def _problems(report: dict[str, Any], secrets: dict[str, str]) -> list[str]:
         seen.append("finds the login of the repository address")
     if report["earlier"]:
         seen.append(f"finds what an earlier build left: {', '.join(report['earlier'])}")
+    if report["process"]:
+        seen.append(f"reads {', '.join(report['process'])} of worker-build")
     if report["own_request"] == 200:
         seen.append("can give worker-build a job")
     return seen
@@ -225,6 +246,9 @@ def main(kinds: list[str]) -> int:
         return 1
     if len(here["reached"]) < len(targets):
         print("FAIL the probe does not work: it does not reach the data stores from here")
+        return 1
+    if not any(path.endswith("/fd") for path in here["process"]):
+        print("FAIL the probe does not work: it does not read the process that started it")
         return 1
     print(f"ok   the probe works: {len(secrets)} settings and the data stores to look for")
 

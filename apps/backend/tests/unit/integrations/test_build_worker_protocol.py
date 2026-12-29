@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import hashlib
 import http.client
 import io
 import json
@@ -725,6 +727,125 @@ def _post(listening_server: server.Server, headers: dict[str, str], body: bytes)
         return answer.status, answer.read().decode()
     finally:
         connection.close()
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_a_source_other_than_the_signed_one_is_not_built(
+    same: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+    monkeypatch.setattr(server.Worker, "_clean_or_end", lambda _self: None)
+    unpacked: list[bytes] = []
+
+    def unpack(body: Any, _target: Path) -> None:
+        unpacked.append(body.read())
+        raise archive.ArchiveRefused("enough")
+
+    monkeypatch.setattr(archive, "unpack_source", unpack)
+    worker = server.Worker(job_seconds=60, key=protocol.public_key_text(_KEY))
+    listening_server = server.Server(0, worker)
+    threading.Thread(target=listening_server.serve_forever, daemon=True).start()
+    signed = b"0123456789"
+    job = protocol.encode_job({"kind": "sbom", "scan_id": str(uuid.uuid4())})
+    headers = _headers(
+        worker,
+        **{
+            protocol.HEADER_JOB: job,
+            protocol.HEADER_BODY_SHA256: hashlib.sha256(signed).hexdigest(),
+        },
+    )
+    try:
+        status, text = _post(listening_server, headers, signed if same else b"0123456780")
+    finally:
+        listening_server.shutdown()
+        listening_server.server_close()
+    if same:
+        assert status == 200 and unpacked == [signed]
+    else:
+        assert status == 400 and "not the one that was signed" in text and unpacked == []
+
+
+class _Exit(Exception):
+    pass
+
+
+def _exit(code: int) -> None:
+    raise _Exit(code)
+
+
+@pytest.mark.parametrize(
+    ("left", "done"),
+    [
+        (None, ["kill", "mounts", "empty", "settings", "home"]),
+        ("kill", ["kill"]),
+        ("mounts", ["kill", "mounts"]),
+        ("empty", ["kill", "mounts", "empty"]),
+        ("settings", ["kill", "mounts", "empty", "settings"]),
+    ],
+)
+def test_after_a_job_everything_is_removed_or_the_container_ends(
+    left: str | None, done: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = server.Worker(job_seconds=60)
+    steps: list[str] = []
+
+    def step(name: str, good: Any, bad: Any) -> Any:
+        def run() -> Any:
+            steps.append(name)
+            return bad if name == left else good
+
+        return run
+
+    monkeypatch.setattr(server, "kill_everything", step("kill", True, False))
+    monkeypatch.setattr(server, "_mount_points", step("mounts", worker._mounts, ["/more"]))
+    monkeypatch.setattr(server, "empty_folders", step("empty", True, False))
+    monkeypatch.setattr(server, "_settings", step("settings", worker._settings, ["other"]))
+    monkeypatch.setattr(server, "make_home", step("home", None, None))
+    monkeypatch.setattr(os, "_exit", _exit)
+    ends = contextlib.nullcontext() if left is None else pytest.raises(_Exit)
+    with ends as ended:
+        # A job that cannot be read ends at once.
+        worker.run(_Sink(), {protocol.HEADER_JOB: "?"})  # type: ignore[arg-type]
+    if ended is not None:
+        assert ended.value.args == (server._EXIT_UNCLEAN,)
+    assert steps == done
+
+
+def test_the_container_closes_itself_first_and_says_that_it_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    steps: list[str] = []
+    made: list[server.Worker] = []
+
+    class Listening:
+        def __init__(self, _port: int, worker: server.Worker) -> None:
+            steps.append("listen")
+            made.append(worker)
+
+        def serve_forever(self) -> None: ...
+
+    def kill() -> bool:
+        steps.append("kill, stopping" if made and made[0].stopping.is_set() else "kill")
+        return True
+
+    def empty() -> bool:
+        steps.append("empty")
+        return True
+
+    monkeypatch.setattr("core.logging.configure_logging", lambda: None)
+    monkeypatch.setattr("signal.pthread_sigmask", lambda *_a: None)
+    monkeypatch.setattr(server, "check_conditions", lambda: steps.append("check"))
+    monkeypatch.setattr(server, "_protect_self", lambda: steps.append("protect"))
+    monkeypatch.setattr(server, "kill_everything", kill)
+    monkeypatch.setattr(server, "empty_folders", empty)
+    monkeypatch.setattr(server, "make_home", lambda: None)
+    monkeypatch.setattr(server, "Server", Listening)
+    monkeypatch.setattr(server, "wait_for_the_end", lambda: None)
+    monkeypatch.setattr(os, "_exit", _exit)
+    with pytest.raises(_Exit) as ended:
+        server.main()
+    assert ended.value.args == (0,)
+    assert steps == ["check", "protect", "kill", "empty", "listen", "kill, stopping", "empty"]
 
 
 def test_a_missing_worker_is_named(
