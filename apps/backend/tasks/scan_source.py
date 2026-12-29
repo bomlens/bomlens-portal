@@ -117,7 +117,7 @@ from integrations._size_guard import enforce_jsonb_row_size_limit
 from integrations._subprocess_env import scrubbed_env_for_git
 from integrations.bomlens import contract as bomlens_contract
 from integrations.bomlens import engine as bomlens_engine
-from integrations.build_worker.client import BuildWorkerError
+from integrations.build_worker.client import BuildWorkerCancelled, BuildWorkerError
 from integrations.dependency_graph import (
     compute_depths,
     graph_depths_from_sbom,
@@ -207,6 +207,7 @@ from tasks._progress import (
 )
 from tasks._scan_pipeline import (
     ScanSaveDeferred,
+    is_cancelled,
     mark_failed,
     mark_succeeded,
     record_stage_outcome,
@@ -412,6 +413,9 @@ def _run_source_task(self: Any, scan_id: str, *, engine: str) -> None:
         # and let the user (or admin) update the project row.
         log.warning("scan_source_fetch_aborted", error=str(exc))
         _record_terminal_failure(scan_uuid, f"fetch aborted: {exc}")
+    except BuildWorkerCancelled:
+        # The row already says so, and nothing is written over it.
+        log.info("scan_source_cancelled_while_waiting")
     except BuildWorkerError as exc:
         # worker-build is missing, stopped or refused the build. Terminal: the
         # tools are not run on this worker instead.
@@ -665,6 +669,7 @@ def _run_pipeline(
             # propagates, and the per-scan line budget caps runaway tools
             # (publish_log enforces it internally).
             line_callback=_make_line_callback(scan_uuid, stage="cdxgen"),
+            cancel_check=lambda: is_cancelled(scan_uuid),
             on_prep_outcome=lambda reason: record_stage_outcome(scan_uuid, "prep", reason),
         )
         cdxgen_result = cdxgen_adapter.CdxgenResult(

@@ -54,6 +54,10 @@ _MISSING_SECONDS: Final = 30
 #: How often an offer may be dropped or left without an answer before that
 #: counts as a problem of the worker rather than as a worker that is busy.
 _UNANSWERED_OFFERS: Final = 5
+#: How often a wait is written to the log of the scan, and how soon at the
+#: earliest when its reason changes.
+_SAY_SECONDS: Final = 300
+_SAY_CHANGE_SECONDS: Final = 60
 #: How often one job is begun when its container ends during it.
 _ATTEMPTS: Final = 2
 _ENDED: Final = (
@@ -73,6 +77,10 @@ class BuildWorkerUnavailable(BuildWorkerError):
 class _NoAnswer(BuildWorkerUnavailable):
     """worker-build took the connection and gave no answer: it is there, and
     may answer later."""
+
+
+class BuildWorkerCancelled(BuildWorkerError):
+    """The scan was cancelled while it waited for worker-build."""
 
 
 class BuildWorkerTimeout(BuildWorkerError):
@@ -145,7 +153,7 @@ def _connect(address: str, port: int, seconds: float) -> http.client.HTTPConnect
 
 def _status(address: str, port: int) -> Status | None:
     """None when nothing takes the connection, or what does is no worker-build
-    of this release. Raises :class:`_NoAnswer`."""
+    of this release or no HTTP server. Raises :class:`_NoAnswer`."""
     try:
         connection = _connect(address, port, _CONNECT_SECONDS)
     except OSError:
@@ -172,10 +180,11 @@ def _status(address: str, port: int) -> Status | None:
             key=key if isinstance(key, str) else None,
             preset=body.get("preset") is True,
         )
-    except protocol.ProtocolError:
-        return None
-    except (OSError, http.client.HTTPException) as exc:
+    except (OSError, http.client.IncompleteRead) as exc:
+        # A connection closed without a word is an OSError too.
         raise _NoAnswer(f"worker-build gave no answer: {type(exc).__name__}") from exc
+    except (protocol.ProtocolError, http.client.HTTPException):
+        return None
     finally:
         connection.close()
 
@@ -313,20 +322,50 @@ def _send(
     return connection, answer
 
 
+def _waiting_for(*, found: bool, problem: Exception | None) -> str:
+    if not found:
+        return "worker-build does not answer. The scan waits for it."
+    if problem is not None:
+        return "worker-build did not take the build. It is asked again."
+    return "worker-build is busy with other builds. The scan waits for its turn."
+
+
 def _offer(
-    job: str, body: Path, sha256: str, size: int, *, wait_seconds: float, cancelled: CancelCheck
+    job: str,
+    body: Path,
+    sha256: str,
+    size: int,
+    *,
+    wait_seconds: float,
+    cancelled: CancelCheck,
+    say: Callable[[str], None] = lambda _text: None,
 ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
     """Give the job to the first free worker, waiting while all are busy. One
-    that takes a connection and does not answer counts as busy."""
+    that takes a connection and does not answer is waited for as well.
+    ``say`` is told what is waited for, now and then."""
     begun = time.monotonic()
     last_good = begun
+    answered: float | None = None
+    hung = False
     unanswered = 0
+    said, said_at = "", begun
     while True:
         found, silent = _look()
-        problem = None if found or silent else BuildWorkerUnavailable(
-            "the worker-build service does not answer. Source scans of the "
-            "in-process engine need it: start the worker-build service"
-        )
+        problem: Exception | None = None
+        if found:
+            answered, hung = time.monotonic(), False
+        elif silent:
+            hung = True
+        elif hung:
+            problem = _NoAnswer(
+                "worker-build took connections without an answer and takes no more of them. "
+                "See its log and replace the container"
+            )
+        else:
+            problem = BuildWorkerUnavailable(
+                "the worker-build service does not answer. Source scans of the "
+                "in-process engine need it: start the worker-build service"
+            )
         for status in found:
             if status.busy:
                 continue
@@ -350,10 +389,12 @@ def _offer(
         elif now - last_good >= _MISSING_SECONDS:
             raise problem
         if (found or silent) and now - begun >= wait_seconds:
-            if not found:
-                raise BuildWorkerBusy(
+            # Silent for a moment after it answered is a restart, not a hang.
+            silent_for = now - (begun if answered is None else answered)
+            if not found and (answered is None or silent_for >= _MISSING_SECONDS):
+                raise _NoAnswer(
                     "worker-build takes connections but did not answer for "
-                    f"{int(now - begun)} s. See its log, and replace the container if it hangs"
+                    f"{int(silent_for)} s. See its log and replace the container"
                 )
             raise BuildWorkerBusy(
                 f"worker-build was busy with other builds for {int(now - begun)} s. Run more "
@@ -361,7 +402,12 @@ def _offer(
                 "scans at a time (CELERY_CONCURRENCY)"
             )
         if cancelled():
-            raise BuildWorkerError("the scan was cancelled")
+            raise BuildWorkerCancelled("the scan was cancelled")
+        waiting = _waiting_for(found=bool(found), problem=problem)
+        gap = _SAY_SECONDS if waiting == said else _SAY_CHANGE_SECONDS
+        if not said or now - said_at >= gap:
+            say(waiting)
+            said, said_at = waiting, now
         time.sleep(_BUSY_POLL_SECONDS)
 
 
@@ -474,6 +520,12 @@ def _run(
     except (archive.ArchiveRefused, OSError) as exc:
         raise BuildWorkerError(f"the source could not be sent to worker-build: {exc}") from exc
     described = protocol.encode_job(job)
+
+    def say(text: str) -> None:
+        log.info("build_worker_waiting", reason=text)
+        if on_line is not None:
+            on_line("stdout", text)
+
     waited = 0.0
     for attempt in range(1, _ATTEMPTS + 1):
         begun = time.monotonic()
@@ -486,6 +538,7 @@ def _run(
                 # A second try gets what the first left of the wait, not a new one.
                 wait_seconds=max(0.0, wait_seconds - waited),
                 cancelled=cancelled or (lambda: False),
+                say=say,
             )
         except (BuildWorkerUnavailable, BuildWorkerBusy) as exc:
             if attempt == 1:
@@ -655,6 +708,7 @@ def analyse_go_module(
 
 __all__ = [
     "BuildWorkerBusy",
+    "BuildWorkerCancelled",
     "BuildWorkerError",
     "BuildWorkerExecutor",
     "BuildWorkerTimeout",

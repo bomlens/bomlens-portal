@@ -1045,7 +1045,7 @@ def test_a_worker_that_takes_a_connection_and_does_not_answer_is_waited_for(
     monkeypatch.setattr(client, "_addresses", lambda: [("127.0.0.1", port)])
     (tmp_path / "source").mkdir()
     begun = time.monotonic()
-    with pytest.raises(client.BuildWorkerBusy, match="did not answer for"):
+    with pytest.raises(client.BuildWorkerUnavailable, match="did not answer for .*replace"):
         client.analyse_go_module(
             scan_id=str(uuid.uuid4()),
             source_dir=tmp_path / "source",
@@ -1054,6 +1054,138 @@ def test_a_worker_that_takes_a_connection_and_does_not_answer_is_waited_for(
         )
     assert time.monotonic() - begun >= 0.5
     assert client.usable_workers() == 0
+
+
+class _Clock:
+    """Time that passes only while the client sleeps between two looks."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, looks: Callable[[float], Any]) -> None:
+        self.now = 0.0
+        self.said: list[tuple[float, str]] = []
+        self.cancelled = False
+        monkeypatch.setattr(client, "_MISSING_SECONDS", 30)
+        monkeypatch.setattr(client, "_BUSY_POLL_SECONDS", 3)
+        monkeypatch.setattr(client, "_look", lambda: looks(self.now))
+        monkeypatch.setattr(
+            client,
+            "time",
+            SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep, time=time.time),
+        )
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def offer(self, wait_seconds: float) -> None:
+        client._offer(
+            "{}",
+            Path("unused"),
+            "0" * 64,
+            0,
+            wait_seconds=wait_seconds,
+            cancelled=lambda: self.cancelled,
+            say=lambda text: self.said.append((self.now, text)),
+        )
+
+
+_BUSY = ([client.Status("192.0.2.1", 1, "a", busy=True, key=None, preset=False)], False)
+_SILENT: tuple[list[client.Status], bool] = ([], True)
+_GONE: tuple[list[client.Status], bool] = ([], False)
+
+
+def test_what_a_scan_waits_for_is_said_at_once_and_every_few_minutes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _Clock(monkeypatch, lambda now: _BUSY if now < 700 else _SILENT)
+    with pytest.raises(client.BuildWorkerUnavailable):
+        clock.offer(900)
+    assert [at for at, _ in clock.said] == [0, 300, 600, 702]
+    assert ["busy" in text for _, text in clock.said] == [True, True, True, False]
+    assert "does not answer" in clock.said[-1][1]
+
+
+def test_a_reason_that_changes_all_the_time_does_not_fill_the_log(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _Clock(monkeypatch, lambda now: _BUSY if int(now / 3) % 2 else _SILENT)
+    with pytest.raises(client.BuildWorkerBusy):
+        clock.offer(600)
+    assert 2 < len(clock.said) <= 11
+
+
+def test_a_worker_silent_for_a_moment_at_the_end_of_the_wait_was_busy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _Clock(monkeypatch, lambda now: _BUSY if now < 50 else _SILENT)
+    with pytest.raises(client.BuildWorkerBusy):
+        clock.offer(60)
+    clock = _Clock(monkeypatch, lambda now: _BUSY if now < 20 else _SILENT)
+    with pytest.raises(client.BuildWorkerUnavailable, match="did not answer for"):
+        clock.offer(60)
+
+
+@pytest.mark.parametrize(
+    ("before", "advice"),
+    [
+        (_SILENT, "replace the container"),
+        (_BUSY, "start the worker-build service"),
+        (_GONE, "start the worker-build service"),
+    ],
+)
+def test_the_advice_fits_what_was_seen_before_it_was_gone(
+    before: Any, advice: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = _Clock(monkeypatch, lambda now: before if now < 60 else _GONE)
+    with pytest.raises(client.BuildWorkerUnavailable, match=advice):
+        clock.offer(3600)
+    assert clock.now < 120
+
+
+def test_a_wait_ends_when_the_scan_is_cancelled(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = _Clock(monkeypatch, lambda _now: _BUSY)
+    clock.cancelled = True
+    with pytest.raises(client.BuildWorkerCancelled):
+        clock.offer(3600)
+    assert clock.now == 0
+
+
+def test_a_wait_is_written_to_the_scan_log(fake: _Fake, request_: SbomGenRequest) -> None:
+    lines: list[tuple[str, str]] = []
+
+    def cancelled() -> bool:
+        return True
+
+    with fake.worker.busy, pytest.raises(client.BuildWorkerCancelled):
+        client.BuildWorkerExecutor().generate_sbom(request_, cancel_check=cancelled)
+    looks = iter([False, True])
+    with fake.worker.busy, pytest.raises(client.BuildWorkerCancelled):
+        client.BuildWorkerExecutor().generate_sbom(
+            request_,
+            line_callback=lambda stream, line: lines.append((stream, line)),
+            cancel_check=lambda: next(looks),
+        )
+    assert [stream for stream, _ in lines] == ["stdout"]
+    assert "busy with other builds" in lines[0][1]
+
+
+@pytest.mark.parametrize("said", [b"-ERR unknown command\r\n", b"SSH-2.0-x\r\n"])
+def test_a_port_that_is_no_http_server_counts_as_missing(
+    said: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as listening:
+
+        def answer() -> None:
+            with contextlib.suppress(OSError):
+                taken = listening.accept()[0]
+                taken.recv(4096)
+                taken.sendall(said)
+                taken.close()
+
+        thread = threading.Thread(target=answer, daemon=True)
+        thread.start()
+        port = listening.getsockname()[1]
+        monkeypatch.setattr(client, "_addresses", lambda: [("127.0.0.1", port)])
+        assert client._look() == ([], False)
+        thread.join(5)
 
 
 def test_a_worker_that_answers_later_gets_the_job(

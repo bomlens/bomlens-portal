@@ -43,7 +43,7 @@ from models import Project, Scan
 from services import engine_login, scan_outcome
 from tasks import scan_source as pipeline
 from tasks._progress import make_line_callback, publish_log
-from tasks._scan_pipeline import set_stage
+from tasks._scan_pipeline import is_cancelled, set_stage
 from tasks.bomlens_result import (
     ENGINE_METADATA_KEY,
     apply_bomlens_result,
@@ -146,13 +146,6 @@ def _withhold_login(scan_uuid: uuid.UUID, source: Path) -> str | None:
     return reason
 
 
-def _is_cancelled(scan_uuid: uuid.UUID) -> bool:
-    """Whether the scan is no longer ``running`` (the runner polls this while a container runs)."""
-    with sync_session_scope() as session:
-        scan = session.get(Scan, scan_uuid)
-        return (scan.status if scan is not None else None) != "running"
-
-
 def _require_running(scan_uuid: uuid.UUID) -> None:
     """Stop when the scan is no longer ``running`` (it was cancelled).
 
@@ -227,7 +220,7 @@ def run_bomlens_pipeline(
             withhold_login=lambda: _withhold_login(scan_uuid, project_root),
             on_stage=lambda stage: _advance(scan_uuid, stage),
             line_sink=lambda stage: make_line_callback(scan_uuid, stage=stage),
-            is_cancelled=lambda: _is_cancelled(scan_uuid),
+            is_cancelled=lambda: is_cancelled(scan_uuid),
             on_finish=lambda record: _record_engine_run(scan_uuid, record),
         )
     except bomlens_engine.EngineWroteNoResult:

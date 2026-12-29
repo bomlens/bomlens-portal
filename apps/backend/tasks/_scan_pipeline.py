@@ -498,6 +498,14 @@ def set_stage(scan_uuid: uuid.UUID, stage: str, percent: int | None, *, timed: b
     publish_progress(scan_uuid, step=stage, percent=committed_percent)
 
 
+def is_cancelled(scan_uuid: uuid.UUID) -> bool:
+    """Whether the scan is no longer ``running`` (polled while a source scan
+    waits for, or runs, a container)."""
+    with sync_session_scope() as session:
+        scan = session.get(Scan, scan_uuid)
+        return (scan.status if scan is not None else None) != "running"
+
+
 def record_stage_outcome(scan_uuid: uuid.UUID, stage: str, reason: str = "failed") -> None:
     """Record that an optional ``stage`` finished degraded (U3-B).
 
@@ -523,6 +531,7 @@ def record_stage_outcome(scan_uuid: uuid.UUID, stage: str, reason: str = "failed
 __all__ = [
     "ScanSaveDeferred",
     "claim_success",
+    "is_cancelled",
     "mark_failed",
     "record_stage_outcome",
     "mark_succeeded",
