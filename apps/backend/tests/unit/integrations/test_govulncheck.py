@@ -169,17 +169,26 @@ def test_true_wins_over_false_for_same_osv(
     assert result.verdicts["CVE-2023-3333"] is True
 
 
-def test_osv_record_without_finding_is_false(
+def test_a_record_without_a_finding_gives_no_verdict(
     monkeypatch: pytest.MonkeyPatch, go_module: Path
 ) -> None:
-    """An OSV present in the graph but with no finding trace → not reachable."""
-    stream = _stream([_osv("GO-2023-4444", ["CVE-2023-4444"])])
+    """govulncheck prints a record for every known vulnerability of a module it
+    read. Only a finding says that the build holds an affected version."""
+    stream = _stream(
+        [
+            _osv("GO-2023-4444", ["CVE-2023-4444", "CVE-2023-4446"]),
+            _osv("GO-2023-4445", ["CVE-2023-4445", "CVE-2023-4446"]),
+            _finding("GO-2023-4445", reachable=False),
+        ]
+    )
     _patch_run(monkeypatch, stdout=stream, returncode=3)
 
     result = gv.run_govulncheck(module_dir=go_module)
 
-    assert result.verdicts["GO-2023-4444"] is False
-    assert result.verdicts["CVE-2023-4444"] is False
+    # The CVE both records share is not answered by the one with a finding.
+    assert result.verdicts == {"GO-2023-4445": False, "CVE-2023-4445": False}
+    # All of the code was seen, so the analysis is not a partial one.
+    assert (result.reason, result.left_out) == (None, frozenset())
 
 
 def test_concatenated_stream_no_newlines(
@@ -429,8 +438,10 @@ def test_the_analysis_runs_without_cgo_after_the_comparison(
         ("go", "0"),
         ("govulncheck", "0"),
     ]
-    # Compiling needs the headers that are not there.
+    # Compiling needs the headers that are not there. Dependencies have cgo
+    # files too.
     assert "-compiled" not in tools.calls[0][0]
+    assert "-deps" in tools.calls[0][0]
     assert {kw["cwd"] for _argv, kw in tools.calls} == {str(go_module)}
     envs = [{k: v for k, v in kw["env"].items() if k != "CGO_ENABLED"} for _a, kw in tools.calls]
     assert envs[0] == envs[1] == envs[2]
@@ -492,46 +503,97 @@ def test_files_of_c_code_count_in_the_comparison(
     assert gv.run_govulncheck(module_dir=go_module).reason == "partial"
 
 
-def _standard_osv(*paths: str) -> dict[str, Any]:
+@pytest.mark.parametrize("names", [["stdlib"], ["toolchain"], ["golang.org/x/net", "stdlib"]])
+@pytest.mark.parametrize("reached", [True, False])
+def test_the_standard_library_is_never_called_not_reachable(
+    tools: _Tools, go_module: Path, names: list[str], reached: bool
+) -> None:
+    """Its version is the worker's, not the one the project is built with."""
     entry = _osv("GO-2", ["CVE-2"])
-    entry["osv"]["affected"] = [
-        {
-            "package": {"name": "stdlib"},
-            "ecosystem_specific": {"imports": [{"path": path} for path in paths]},
-        }
-    ]
-    return entry
+    entry["osv"]["affected"] = [{"package": {"name": name}} for name in names]
+    tools.vulns = _Proc(
+        stdout=_stream(
+            [
+                _osv("GO-1", ["CVE-1"]),
+                entry,
+                _finding("GO-1", reachable=False),
+                _finding("GO-2", reachable=reached),
+            ]
+        )
+    )
+    result = gv.run_govulncheck(module_dir=go_module)
+    kept = {"GO-1": False, "CVE-1": False}
+    assert result.verdicts == ({**kept, "GO-2": True, "CVE-2": True} if reached else kept)
+    assert result.reason is None
 
 
-@pytest.mark.parametrize(
-    ("entry", "kept"),
-    [
-        (_osv("GO-2", ["CVE-2"]), True),
-        (_standard_osv("encoding/xml"), True),
-        (_standard_osv("encoding/xml", "net"), False),
-        (_standard_osv(), False),
-    ],
-    ids=["a-module", "another-package", "the-package", "no-package-named"],
-)
-def test_other_files_in_the_standard_library_leave_out_its_own_verdicts(
-    tools: _Tools, go_module: Path, entry: dict[str, Any], kept: bool
+def test_other_files_in_the_standard_library_leave_nothing_out(
+    tools: _Tools, go_module: Path
 ) -> None:
     """Every program that uses ``net`` has this difference."""
     tools.off = _Proc(stdout=_packages({**_APP, "net": ["stub.go"]}, standard=("net",)))
-    tools.vulns = _Proc(
-        stdout=_stream([_osv("GO-1", ["CVE-1"]), entry, _finding("GO-1", reachable=True)])
+    assert gv.run_govulncheck(module_dir=go_module) == gv.ReachabilityResult(
+        verdicts=_FULL, analysed=True, reason=None
     )
+
+
+@pytest.mark.parametrize(
+    ("path", "kept"),
+    [
+        ("service_windows.go", False),
+        ("cmd/agent/main_windows.go", False),
+        ("node_modules/x/x.go", False),
+        ("main_test.go", True),
+        ("_old.go", True),
+        (".old.go", True),
+        ("_tools/gen.go", True),
+        (".cache/gen.go", True),
+        ("testdata/a.go", True),
+        ("vendor/example.com/dep/dep_windows.go", True),
+        ("notes.txt", True),
+        # Another module: the task looks for those.
+        ("other/x.go", True),
+    ],
+)
+def test_a_file_of_the_module_that_is_not_built_leaves_code_out(
+    tools: _Tools, go_module: Path, path: str, kept: bool
+) -> None:
+    for name in ("main.go", "util/util.go", path):
+        (go_module / name).parent.mkdir(parents=True, exist_ok=True)
+        (go_module / name).write_text("package x\n")
+    if path.startswith("other/"):
+        (go_module / "other" / "go.mod").write_text("module y\n")
+    listed = "\n".join(
+        json.dumps({"ImportPath": name, "Dir": str(go_module / folder), "GoFiles": [file]})
+        for name, folder, file in (("m", "", "main.go"), ("m/util", "util", "util.go"))
+    )
+    tools.on = tools.off = _Proc(stdout=listed)
+    assert "Dir" in " ".join(gv._GO_LIST_ARGV)
     result = gv.run_govulncheck(module_dir=go_module)
     assert result.verdicts == (_FULL if kept else _ONLY_REACHED)
     assert result.reason == (None if kept else "partial")
 
 
-def test_a_shared_cve_is_not_answered_by_the_record_that_was_kept(
-    tools: _Tools, go_module: Path
+def test_the_module_is_found_through_a_link_to_its_folder(
+    tools: _Tools, go_module: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    tools.off = _Proc(stdout=_packages({**_APP, "net": ["stub.go"]}, standard=("net",)))
-    tools.vulns = _Proc(stdout=_stream([_standard_osv("net"), _osv("GO-3", ["CVE-2"])]))
-    assert gv.run_govulncheck(module_dir=go_module).verdicts == {"GO-3": False}
+    (go_module / "main.go").write_text("package main\n")
+    link = tmp_path_factory.mktemp("links") / "module"
+    link.symlink_to(go_module)
+    package = {"ImportPath": "m", "Dir": str(go_module), "GoFiles": ["main.go"]}
+    tools.on = tools.off = _Proc(stdout=json.dumps(package))
+    assert gv.run_govulncheck(module_dir=link).reason is None
+
+
+def test_a_folder_that_cannot_be_read_leaves_code_out(
+    tools: _Tools, go_module: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def walk(_top: str, onerror: Any) -> Any:
+        onerror(PermissionError("no"))
+        return iter(())
+
+    monkeypatch.setattr("integrations.govulncheck.os.walk", walk)
+    assert gv.run_govulncheck(module_dir=go_module).reason == "partial"
 
 
 def test_a_cut_or_failed_analysis_keeps_only_what_is_reached(

@@ -202,7 +202,7 @@
       "stage_scanoss": "Vendored code identification: copied open-source files may be unidentified.",
       "stage_preserve": "Source preservation: the scanned source was not kept for the file viewer.",
       "stage_reachability": "Reachability analysis: it was not done, so findings of Go modules do not say whether the code is reached.",
-      "partial_reachability": "Reachability analysis: some code was not analyzed, for example code that uses C (cgo). Reachable findings are marked, and the others stay Not analyzed because they could not be ruled out.",
+      "partial_reachability": "Reachability analysis: some code was not analyzed, for example code that uses C (cgo) or is built only for another operating system. Reachable findings are marked, and the others stay Not analyzed because they could not be ruled out.",
       "stage_matching": "Vulnerability matching: some distribution packages were not matched, so their vulnerabilities are missing. One operating system is matched per SBOM.",
       "reason_failed": "failed",
       "reason_timeout": "timed out",

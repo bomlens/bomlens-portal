@@ -16,10 +16,14 @@ reachability verdict:
     reachable=True   the OSV appears in a ``finding`` whose trace reaches a
                      concrete *function* frame — i.e. govulncheck found a call
                      path into the vulnerable symbol.
-    reachable=False  the OSV is known to affect a module/package in the graph
-                     (it shows up in an ``osv`` record and/or a module/package
-                     level ``finding``) but NO call-level trace was reported —
-                     present but, per the call graph, not reachable.
+    reachable=False  the OSV has a ``finding``, so the build holds an affected
+                     version, but NO call-level trace was reported: present but,
+                     per the call graph, not reachable.
+
+An ``osv`` record without a ``finding`` gives no verdict: govulncheck prints one
+for every known vulnerability of the modules it read, whatever their version. A
+record that names the standard library or the toolchain never gives ``False``
+either: it is judged on the Go version of the worker, not of the project.
 
 This is a **best-effort enrichment**, NOT a primary scan stage (CLAUDE.md core
 rule #3: it still runs inside Celery, never inline). Every failure mode —
@@ -56,7 +60,14 @@ of a C file. Code behind ``import "C"`` or ``//go:build cgo`` is then not
 analysed, so ``go list`` compares the files of the module and all its
 dependencies with cgo on and off first. It compiles nothing and needs no
 headers. ``reachable=False`` is kept only when the files are the same; when they
-differ, or this cannot be told, only ``reachable=True`` is kept.
+differ, or this cannot be told, only ``reachable=True`` is kept. The standard
+library is not compared: its files say nothing about the code of the project.
+
+Files left out for another reason
+---------------------------------
+The analysis also builds for one operating system, one architecture and no build
+tags. A ``.go`` file of the module that ``go list`` does not name has the same
+effect as a difference above. Such files of the dependencies are not looked for.
 
 Both commands run with the same environment and directory, so the toolchain a
 ``go.mod`` asks for, a ``go.work`` above it, a ``vendor`` folder and the
@@ -74,6 +85,7 @@ controlled invocation (documented inline).
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess  # noqa: S404 — vetted local binary, hardcoded argv, no shell
 import time
@@ -109,9 +121,15 @@ _GO_LIST_ARGV = [
     "list",
     "-deps",
     "-buildvcs=false",
-    "-json=ImportPath,Standard," + ",".join(_GO_FILE_FIELDS),
+    "-json=ImportPath,Standard,Dir," + ",".join(_GO_FILE_FIELDS),
     "./...",
 ]
+
+# What ``./...`` never matches, besides names that start with "_" or ".".
+_IGNORED_FOLDERS = frozenset({"testdata", "vendor"})
+
+# Modules of the Go distribution itself.
+_GO_ITSELF = frozenset({"stdlib", "toolchain"})
 
 # The part of the time limit the comparison may take. Its first command also
 # fetches the modules, which govulncheck then finds in the cache.
@@ -196,13 +214,12 @@ def _not_analysed(reason: str) -> ReachabilityResult:
 
 
 @dataclass(frozen=True)
-class _Unseen:
-    """What an analysis without cgo leaves out."""
+class _Package:
+    """What ``go list`` says about one package."""
 
-    #: Code of the module or a dependency, or it could not be told.
-    code: bool
-    #: Packages of the standard library that have other files without cgo.
-    standard: frozenset[str] = frozenset()
+    standard: bool
+    folder: str
+    files: tuple[tuple[str, ...], ...]
 
 
 # ---------------------------------------------------------------------------
@@ -264,9 +281,9 @@ def run_govulncheck(
 
 def _list_go_files(
     *, module_dir: Path, env: dict[str, str], timeout: float, cap: int
-) -> dict[str, tuple[bool, object]] | None:
-    """``{package: (in the standard library, its files)}``; ``None`` when any
-    part of the answer is missing."""
+) -> dict[str, _Package] | None:
+    """The packages by import path; ``None`` when any part of the answer is
+    missing."""
     try:
         proc = subprocess.run(  # noqa: S603 - vetted binary, fixed argv, no shell
             _GO_LIST_ARGV,
@@ -288,16 +305,17 @@ def _list_go_files(
             stderr=scrubbed_head(proc.stderr or "", 200),
         )
         return None
-    packages: dict[str, tuple[bool, object]] = {}
+    packages: dict[str, _Package] = {}
     text = proc.stdout.strip()
     decoder = json.JSONDecoder()
     at = 0
     try:
         while at < len(text):
             package, at = decoder.raw_decode(text, at)
-            packages[package["ImportPath"]] = (
-                package.get("Standard") is True,
-                [package.get(name) for name in _GO_FILE_FIELDS],
+            packages[package["ImportPath"]] = _Package(
+                standard=package.get("Standard") is True,
+                folder=str(package.get("Dir", "")),
+                files=tuple(tuple(package.get(name) or ()) for name in _GO_FILE_FIELDS),
             )
             while at < len(text) and text[at].isspace():
                 at += 1
@@ -307,12 +325,35 @@ def _list_go_files(
     return packages or None
 
 
-def _unseen_without_cgo(
+def _own_go_files(module_dir: str) -> set[str]:
+    """The ``.go`` files of the module, tests aside, whether or not they are
+    built here. Not those of a module below it. Raises ``OSError``."""
+
+    def stop(error: OSError) -> None:
+        raise error
+
+    found: set[str] = set()
+    for folder, below, names in os.walk(module_dir, onerror=stop):
+        if folder != module_dir and "go.mod" in names:
+            below.clear()
+            continue
+        below[:] = [n for n in below if n[0] not in "_." and n not in _IGNORED_FOLDERS]
+        found.update(
+            os.path.join(folder, name)
+            for name in names
+            if name.endswith(".go") and not name.endswith("_test.go") and name[0] not in "_."
+        )
+    return found
+
+
+def _leaves_code_out(
     *, module_dir: Path, env: dict[str, str], seconds: float, cap: int
-) -> _Unseen:
-    """Compare what is built with cgo on and off."""
+) -> bool:
+    """Whether code of the module or a dependency is not in the analysis, or
+    this cannot be told: compare what is built with cgo on and off, and that
+    with the files of the module."""
     deadline = time.monotonic() + seconds
-    found: list[dict[str, tuple[bool, object]]] = []
+    found: list[dict[str, _Package]] = []
     for enabled in ("1", "0"):
         packages = _list_go_files(
             module_dir=module_dir,
@@ -321,16 +362,25 @@ def _unseen_without_cgo(
             cap=cap,
         )
         if packages is None:
-            return _Unseen(code=True)
-        found.append(packages)
+            return True
+        found.append({name: p for name, p in packages.items() if not p.standard})
     with_cgo, without = found
-    differ = {
-        name
-        for name in with_cgo.keys() | without.keys()
-        if with_cgo.get(name) != without.get(name)
+    if with_cgo != without:
+        return True
+    built = {
+        os.path.join(os.path.realpath(package.folder), name)
+        for package in without.values()
+        for names in package.files
+        for name in names
     }
-    standard = {name for name in differ if (with_cgo.get(name) or without[name])[0]}
-    return _Unseen(code=bool(differ - standard), standard=frozenset(standard))
+    try:
+        missing = _own_go_files(os.path.realpath(module_dir)) - built
+    except OSError as exc:
+        log.warning("go_files_not_read", module_dir=str(module_dir), error=type(exc).__name__)
+        return True
+    if missing:
+        log.info("go_files_not_built", module_dir=str(module_dir), count=len(missing))
+    return bool(missing)
 
 
 def _run(
@@ -349,7 +399,7 @@ def _run(
     cap = max_output_bytes if max_output_bytes is not None else govulncheck_max_output_bytes()
     env = scrubbed_env_for_prep()
     started = time.monotonic()
-    unseen = _unseen_without_cgo(
+    unseen = _leaves_code_out(
         module_dir=module_dir, env=env, seconds=timeout * _COMPARE_SHARE, cap=cap
     )
 
@@ -382,9 +432,9 @@ def _run(
         # object. Bound the slice in characters generously above the byte cap.
         stdout = stdout[: cap]
         # A finding past the cut would have said "reachable".
-        unseen = _Unseen(code=True)
+        unseen = True
     if proc.returncode not in (0, 3):
-        unseen = _Unseen(code=True)
+        unseen = True
 
     verdicts, left_out = _parse_stream(stdout, unseen=unseen)
 
@@ -415,10 +465,10 @@ def _run(
 
 
 def _parse_stream(
-    text: str, *, unseen: _Unseen = _Unseen(code=False)  # noqa: B008 - frozen
+    text: str, *, unseen: bool = False
 ) -> tuple[dict[str, bool], frozenset[str]]:
     """Parse a govulncheck ``-json`` stream into an id → reachable verdict map,
-    and the ids whose "not reachable" verdict ``unseen`` left out of it.
+    and the ids that have no verdict because part of the code was not seen.
 
     Two passes over the decoded objects:
 
@@ -427,7 +477,8 @@ def _parse_stream(
       2. Walk ``finding`` records: a finding with a call-level (``function``)
          trace frame marks its OSV reachable=True; a finding without one
          contributes reachable=False *unless already True*. ``True`` always
-         wins over ``False`` for the same id.
+         wins over ``False`` for the same id. See the module docstring for the
+         ids that get no ``False``.
 
     Tolerant of: line-delimited OR concatenated objects, non-dict objects,
     missing keys, unknown keys, and trailing garbage (parses the valid prefix).
@@ -436,11 +487,10 @@ def _parse_stream(
     # Verdict keyed by GO-id first; aliases are merged in at the end so an
     # alias-only contradiction can't lose to ordering.
     go_verdict: dict[str, bool] = {}
-    # An OSV that appeared at all (osv record or finding) but for which we never
-    # saw a call-level trace → eligible for a False verdict.
+    # Every OSV that appeared at all (osv record or finding).
     seen_osv: set[str] = set()
-    # OSVs in a standard library package whose cgo files were not analysed.
-    in_unseen_standard: set[str] = set()
+    # OSVs in the standard library or the toolchain.
+    of_go_itself: set[str] = set()
 
     objects = 0
     for obj in _iter_json_objects(text):
@@ -453,8 +503,8 @@ def _parse_stream(
             if osv_id is None:
                 continue
             seen_osv.add(osv_id)
-            if unseen.standard and _may_be_in(entry, unseen.standard):
-                in_unseen_standard.add(osv_id)
+            if _names_go_itself(entry):
+                of_go_itself.add(osv_id)
             aliases = entry.get("aliases")
             if isinstance(aliases, list):
                 cleaned = [
@@ -476,46 +526,34 @@ def _parse_stream(
             else:
                 go_verdict.setdefault(osv_id, False)
 
-    # Every OSV we saw at all but have no verdict for yet is "present, not
-    # reachable" (False) — an osv record with no matching finding trace.
-    for osv_id in seen_osv:
-        go_verdict.setdefault(osv_id, False)
-
-    drop_all = unseen.code or objects >= _MAX_OBJECTS
-    uncertain = {
+    unseen = unseen or objects >= _MAX_OBJECTS
+    undecided = {
         osv_id
-        for osv_id, reached in go_verdict.items()
-        if not reached and (drop_all or osv_id in in_unseen_standard)
+        for osv_id in seen_osv
+        if not go_verdict.get(osv_id)
+        and (unseen or osv_id not in go_verdict or osv_id in of_go_itself)
     }
-    for osv_id in uncertain:
-        del go_verdict[osv_id]
+    for osv_id in undecided:
+        go_verdict.pop(osv_id, None)
     verdicts = _fan_out_aliases(go_verdict, osv_aliases)
-    # One CVE can be in two OSVs. The one that was left out may be the one that
-    # is reached, so the other does not answer for it.
-    left_out = set(uncertain)
-    for osv_id in uncertain:
+    # One CVE can be in two OSVs. The undecided one may be the one that is
+    # reached, so the other does not answer for it.
+    without_verdict = set(undecided)
+    for osv_id in undecided:
         for alias in osv_aliases.get(osv_id, ()):
             if not verdicts.get(alias):
                 verdicts.pop(alias, None)
-                left_out.add(alias)
-    return verdicts, frozenset(sorted(left_out)[:_MAX_VERDICTS])
+                without_verdict.add(alias)
+    return verdicts, frozenset(sorted(without_verdict)[:_MAX_VERDICTS] if unseen else ())
 
 
-def _may_be_in(entry: dict[str, object], packages: frozenset[str]) -> bool:
-    """Whether an OSV record names one of these standard library packages, or
-    names the standard library without saying which package."""
+def _names_go_itself(entry: dict[str, object]) -> bool:
+    """Whether an OSV record names the standard library or the toolchain, alone
+    or beside a module."""
     affected = entry.get("affected")
     for item in affected if isinstance(affected, list) else ():
-        if not isinstance(item, dict):
-            continue
-        module = item.get("package")
-        if not isinstance(module, dict) or module.get("name") != "stdlib":
-            continue
-        specific = item.get("ecosystem_specific")
-        imports = specific.get("imports") if isinstance(specific, dict) else None
-        if not isinstance(imports, list) or not imports:
-            return True
-        if any(not isinstance(i, dict) or i.get("path") in packages for i in imports):
+        module = item.get("package") if isinstance(item, dict) else None
+        if isinstance(module, dict) and module.get("name") in _GO_ITSELF:
             return True
     return False
 

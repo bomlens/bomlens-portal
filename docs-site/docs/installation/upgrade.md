@@ -351,7 +351,7 @@ the new branch once with its name in `metadata.ref`. Until that source scan has
 succeeded, scans that only receive the new name do not count as scans of the
 default branch.
 
-## Upgrading to 0.32.0: more Go findings get a reachability {#go-reachability}
+## Upgrading to 0.32.0: Go findings can change their reachability {#go-reachability}
 
 [Reachability analysis](../reference/analysis-types.md#reachability-detail) now
 runs without cgo and covers more Go modules, among them those that use the
@@ -359,15 +359,23 @@ standard library's `net` package. From the next source scan of such a project,
 Go findings that were **Not analyzed** can read **Reachable** or **Not
 reachable**. Nothing changes until that scan.
 
-- **Several Go modules.** In a repository with more than one Go module, **Not
-  reachable** is no longer stored, because one module is analyzed. Values from
-  earlier scans stay until the next scan of the project, and those findings then
+- **When Not reachable is stored.** It is stored when all of the
+  module's code was analyzed and the build holds an affected version. A finding
+  that read **Not reachable** can read **Not analyzed** after the next scan, for
+  example in a module with files for another operating system, or when the
+  vulnerability is in the Go standard library.
+- **Several Go modules.** In a repository with more than one Go module or a
+  `go.work` file, **Not reachable** is no longer stored, because one module is
+  analyzed. Values from earlier scans stay until the next scan of the project, and those findings then
   read **Not analyzed**.
 - **Priorities.** Where finding priorities are on, a reachable finding can move
-  up and an unreachable one can move down.
+  up and an unreachable one can move down. One that goes from **Not reachable** to
+  **Not analyzed** can move up.
 - **The build gate.** With `GATE_REACHABLE_CRITICAL_ONLY` or the policy's
   `reachable_critical_only`, a Critical finding that reads **Not reachable** no
-  longer blocks. One that was not analyzed still does.
+  longer blocks. One that was not analyzed still does, so a build that passed
+  can be blocked after the next scan when such a finding goes from **Not
+  reachable** to **Not analyzed**.
 - **The Overview** lists reachability analysis among the steps that did not
   complete when it failed or timed out, or when a Go finding has no verdict
   because only part of the code was seen.

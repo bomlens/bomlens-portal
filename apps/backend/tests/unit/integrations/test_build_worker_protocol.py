@@ -1269,3 +1269,36 @@ def test_only_the_build_worker_starts_tools_on_the_source() -> None:
         "integrations/scan_executor/factory.py": {"InProcessExecutor"},
         "integrations/scan_executor/local_docker.py": {"InProcessExecutor"},
     }
+
+
+def test_the_job_says_why_an_analysis_is_not_complete(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from integrations.build_worker import job as build_job
+    from integrations.govulncheck import ReachabilityResult
+
+    said: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(build_job, "refuse_build_with_docker_access", lambda _what: None)
+    monkeypatch.setattr(build_job, "_say", lambda event, **values: said.append((event, values)))
+    monkeypatch.setattr(
+        build_job,
+        "run_govulncheck",
+        lambda *, module_dir: ReachabilityResult(
+            verdicts={"CVE-1": True},
+            analysed=module_dir == tmp_path,
+            reason="partial",
+            left_out=frozenset({"CVE-3", "CVE-2"}),
+        ),
+    )
+    build_job._govulncheck({"project_root": str(tmp_path)})
+    assert said == [
+        (
+            "verdicts",
+            {
+                "analysed": True,
+                "verdicts": {"CVE-1": True},
+                "reason": "partial",
+                "left_out": ["CVE-2", "CVE-3"],
+            },
+        )
+    ]

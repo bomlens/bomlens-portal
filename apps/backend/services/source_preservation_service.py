@@ -101,6 +101,10 @@ SCANCODE_MEMBER_NAME = ".trustedoss/scancode.json"
 # preserved SBOM without re-running cdxgen.
 SBOM_MEMBER_NAME = ".trustedoss/cdxgen.cdx.json"
 
+# Empty member that says a Go file was left out because it is a link. The build
+# reads such a file, so what is analysed later is not all of the code.
+GO_LINK_MEMBER_NAME = ".trustedoss/go-link-left-out"
+
 # Hard ceiling on the bytes :func:`extract_preserved_sbom` will copy out of the
 # tarball. A SBOM is JSON-text from cdxgen and is dwarfed by the source tree it
 # describes; in practice the largest production SBOMs we have observed sit
@@ -402,6 +406,7 @@ def _write_tarball(
     scancode_added = False
     sbom_added = False
 
+    go_link_left_out = False
     with tarfile.open(tmp_path, mode="w:gz") as tar:
         # Deterministic walk for stable archives + a predictable size profile.
         for path in sorted(source_dir.rglob("*")) if include_source_tree else ():
@@ -413,7 +418,7 @@ def _write_tarball(
             # happens to carry a ``.trustedoss/scancode.json`` or
             # ``.trustedoss/cdxgen.cdx.json`` — ours (the real results) are
             # folded in below and must win those arcnames.
-            if arcname in (SCANCODE_MEMBER_NAME, SBOM_MEMBER_NAME):
+            if arcname in (SCANCODE_MEMBER_NAME, SBOM_MEMBER_NAME, GO_LINK_MEMBER_NAME):
                 continue
 
             try:
@@ -429,6 +434,7 @@ def _write_tarball(
                 continue
             if file_type != stat.S_IFREG:
                 # Symlink / device / fifo / socket — skipped (see docstring).
+                go_link_left_out = go_link_left_out or is_go_source(arcname)
                 log.debug(
                     "scan_source_preserve_skip_non_regular",
                     arcname=arcname,
@@ -440,6 +446,9 @@ def _write_tarball(
             files_added += 1
 
             _enforce_running_cap(tar, tmp_path=tmp_path, max_bytes=max_bytes)
+
+        if go_link_left_out:
+            tar.addfile(tarfile.TarInfo(GO_LINK_MEMBER_NAME))
 
         # Fold in the scancode result JSON last so its arcname always wins.
         if scancode_json_path is not None and scancode_json_path.is_file():
@@ -476,6 +485,11 @@ def _write_tarball(
         )
 
     return files_added, scancode_added, sbom_added
+
+
+def is_go_source(name: str) -> bool:
+    """Whether the Go build reads a file of this name."""
+    return name.endswith((".go", "go.mod", "go.work"))
 
 
 def _safe_arcname(source_dir: Path, path: Path) -> str | None:
@@ -673,6 +687,7 @@ def extract_preserved_sbom(
 
 
 __all__ = [
+    "GO_LINK_MEMBER_NAME",
     "SBOM_MEMBER_NAME",
     "SCANCODE_MEMBER_NAME",
     "PreservationQuotaExceeded",

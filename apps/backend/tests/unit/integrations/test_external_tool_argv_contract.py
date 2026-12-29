@@ -306,7 +306,9 @@ def _invoke_cosign(
     return captured["cmd"]
 
 
-def _invoke_govulncheck(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
+def _invoke_govulncheck(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tool: str = "govulncheck"
+) -> list[str]:
     from integrations import govulncheck as govulncheck_adapter
 
     module_dir = tmp_path / "gomod"
@@ -319,12 +321,12 @@ def _invoke_govulncheck(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list
     captured: dict[str, list[str]] = {}
 
     def _fake(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
-        captured["cmd"] = list(cmd)
+        captured[cmd[0]] = list(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr("integrations.govulncheck.subprocess.run", _fake)
     govulncheck_adapter.run_govulncheck(module_dir=module_dir)
-    return captured["cmd"]
+    return captured[tool]
 
 
 # ---------------------------------------------------------------------------
@@ -427,6 +429,13 @@ _CASES: list[ArgvCase] = [
                 "--use-signing-config=false",
             }
         ),
+    ),
+    ArgvCase(
+        key="go-list",
+        invoke=lambda monkeypatch, tmp_path: _invoke_govulncheck(monkeypatch, tmp_path, "go"),
+        required=frozenset({"go", "list", "-deps", "-buildvcs=false", "./..."}),
+        # "-compiled" compiles C files and "-e" hides a package that is missing.
+        forbidden=frozenset({"-compiled", "-e", "-v", "-x"}),
     ),
     ArgvCase(
         key="govulncheck",
@@ -554,6 +563,7 @@ _ADAPTER_CALL_SITES: dict[tuple[str, str], str] = {
     ("scanoss.py", "run_scanoss"): "scanoss",
     ("cosign.py", "_run_cosign"): "cosign",
     ("govulncheck.py", "_run"): "govulncheck",
+    ("govulncheck.py", "_list_go_files"): "go-list",
 }
 
 # Files that legitimately spawn subprocesses but are out of scope for this
@@ -625,9 +635,9 @@ def test_every_subprocess_call_site_is_covered() -> None:
 
 def test_the_case_table_keys_match_the_census_values() -> None:
     """The ``_CASES`` table and ``_ADAPTER_CALL_SITES`` must name the same
-    eight adapters, so every census entry actually has argv coverage above.
+    nine commands, so every census entry actually has argv coverage above.
     """
     table_keys = {case.key for case in _CASES}
     census_keys = set(_ADAPTER_CALL_SITES.values())
     assert table_keys == census_keys
-    assert len(_CASES) == 8, f"expected 8 adapters, the table has {len(_CASES)}"
+    assert len(_CASES) == 9, f"expected 9 commands, the table has {len(_CASES)}"
