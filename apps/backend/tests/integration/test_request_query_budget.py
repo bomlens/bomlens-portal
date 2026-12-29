@@ -70,7 +70,9 @@ pytestmark = pytest.mark.integration
 #                          is now 5.
 #   gate evaluation     22 statements measured, budget 25. The checks take
 #                          the answer `gate` was made from, in one snapshot.
-#                          With GATE_CHECKS_ENABLED=false it is 12, budget 15.
+#                          With GATE_CHECKS_ENABLED=false it is 16, budget 19:
+#                          the snapshot and the organization's setting are
+#                          read for `gate` too.
 #   status transition   22 statements measured, budget 25. Stage 2b-08a added
 #                          the pair's judgment lock (lock_timeout, the lock,
 #                          the pair state read under it) and the role on the
@@ -79,7 +81,7 @@ pytestmark = pytest.mark.integration
 #                          through the accessor; it was 13 before.
 AUTHENTICATED_READ_BUDGET = 7
 GATE_EVALUATION_BUDGET = 25
-GATE_WITHOUT_CHECKS_BUDGET = 15
+GATE_WITHOUT_CHECKS_BUDGET = 19
 STATUS_TRANSITION_BUDGET = 25
 
 # The measured count above (5, not the 7-statement budget with its margin) is
