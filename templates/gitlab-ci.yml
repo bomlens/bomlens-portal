@@ -61,7 +61,7 @@
 #                                 exit_code mode: the SARIF upload job reports
 #                                 CI_COMMIT_SHA, as status mode always does,
 #                                 instead of the merge request's source
-#                                 branch commit. Planned default from 0.32.0.
+#                                 branch commit.
 # These are read with their defaults in the script rather than set
 # under `variables:` below, because a job's own variables would override a
 # value set under the top-level `variables:`.

@@ -11,7 +11,7 @@ lines, test_ci_default_mode_golden.py):
   waiting the default 60 seconds.
 
 And the SARIF upload commit switch of exit code mode (behind
-``TRUSTEDOSS_UPLOAD_BUILT_COMMIT``, the 0.32.0 default).
+``TRUSTEDOSS_UPLOAD_BUILT_COMMIT``, off by default).
 """
 
 from __future__ import annotations

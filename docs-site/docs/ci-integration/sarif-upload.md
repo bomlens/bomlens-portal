@@ -107,8 +107,8 @@ sends the source branch head (`CI_MERGE_REQUEST_SOURCE_BRANCH_SHA`), otherwise
 `TRUSTEDOSS_UPLOAD_BUILT_COMMIT: "true"`, it sends `CI_COMMIT_SHA`, the commit
 the pipeline built, which in a merged results pipeline is the merge result
 commit. Set either for the whole pipeline (a project CI/CD variable or the
-top-level `variables:`). The templates of 0.32.0 are planned to send
-`CI_COMMIT_SHA` by default.
+top-level `variables:`). `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` is
+`false` by default.
 
 Set the variables under **Settings, CI/CD, Variables**. The environment scopes
 below apply only to templates from 0.26.0 or later. With 0.25.0 or

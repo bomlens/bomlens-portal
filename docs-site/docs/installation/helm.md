@@ -21,15 +21,12 @@ Redis can either be bundled in-cluster (for evaluation) or pointed at external
 managed datastores (recommended for production).
 
 :::caution Installed from a checkout, not a registry
-The chart is not published to a registry yet, so there is no `oci://` install.
+The chart is not published to a registry, so there is no `oci://` install.
 Clone the repository and install the chart from the working tree, as the
 commands below do.
 
 The chart's `appVersion` tracks the portal release, so a default install
-gets the current images without overriding `image.tag`. Publishing to the
-registry needs a `chart-vX.Y.Z` tag and a one-time package-visibility change,
-which is the remaining half of
-[issue #81](https://github.com/bomlens/bomlens-portal/issues/81).
+gets the current images without overriding `image.tag`.
 :::
 
 :::info Vulnerability matching ships in-chart

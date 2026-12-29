@@ -155,7 +155,7 @@ Either way, only `TRUSTEDOSS_API_KEY` must be masked.
 | `TRUSTEDOSS_POLL_INTERVAL` | no | `30` | Seconds between polls. |
 | `TRUSTEDOSS_GATE_MODE` | no | `exit_code` | `exit_code` exits 1 when the gate fails. `status` asks BomLens Portal to post a commit status on `CI_COMMIT_SHA` and exits 1 only when it could not. Set it for the whole pipeline. See [Commit status mode](gate-mode.md). |
 | `TRUSTEDOSS_PIN_COMMIT` | no | `false` | `true` makes an exit_code mode scan check out exactly `CI_COMMIT_SHA` instead of the branch. |
-| `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` | no | `false` | `true` makes the SARIF upload job of exit_code mode record `CI_COMMIT_SHA`, as status mode does, instead of the merge request's source branch head. Set it for the whole pipeline. Planned default from 0.32.0. See [SARIF upload](sarif-upload.md#gitlab-ci). |
+| `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` | no | `false` | `true` makes the SARIF upload job of exit_code mode record `CI_COMMIT_SHA`, as status mode does, instead of the merge request's source branch head. Set it for the whole pipeline. See [SARIF upload](sarif-upload.md#gitlab-ci). |
 | `TRUSTEDOSS_VERDICT_TIMEOUT` | no | `600` | Status mode: seconds to wait while a gate is still running. |
 | `TRUSTEDOSS_POST_MR_COMMENT` | no | `true` | `true` posts the SCA report as a note on the merge request in merge request pipelines. The portal needs `GITLAB_TOKEN` (see the note at the top of the page). Any other value skips the step. |
 

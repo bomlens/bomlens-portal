@@ -151,7 +151,7 @@ masked 플래그는 잡 로그에 Key가 그대로 노출되는 것을 막습니
 | `TRUSTEDOSS_POLL_INTERVAL` | no | `30` | 폴링 간격(초). |
 | `TRUSTEDOSS_GATE_MODE` | no | `exit_code` | `exit_code`는 게이트가 실패하면 1로 끝납니다. `status`는 BomLens Portal에 `CI_COMMIT_SHA`의 커밋 상태 게시를 요청하고, 게시하지 못했을 때만 1로 끝납니다. 파이프라인 전체에 설정합니다. [커밋 상태 모드](gate-mode.md)를 보세요. |
 | `TRUSTEDOSS_PIN_COMMIT` | no | `false` | `true`이면 exit_code 모드의 스캔도 브랜치 대신 `CI_COMMIT_SHA`를 정확히 체크아웃합니다. |
-| `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` | no | `false` | `true`이면 exit_code 모드의 SARIF 업로드 잡도 status 모드처럼 머지 요청의 소스 브랜치 헤드 대신 `CI_COMMIT_SHA`를 기록합니다. 파이프라인 전체에 설정합니다. 0.32.0부터 기본값 예정입니다. [SARIF 업로드](sarif-upload.md#gitlab-ci)를 참고하십시오. |
+| `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` | no | `false` | `true`이면 exit_code 모드의 SARIF 업로드 잡도 status 모드처럼 머지 요청의 소스 브랜치 헤드 대신 `CI_COMMIT_SHA`를 기록합니다. 파이프라인 전체에 설정합니다. [SARIF 업로드](sarif-upload.md#gitlab-ci)를 참고하십시오. |
 | `TRUSTEDOSS_VERDICT_TIMEOUT` | no | `600` | status 모드에서 게이트가 아직 실행 중일 때 기다리는 최대 초. |
 | `TRUSTEDOSS_POST_MR_COMMENT` | no | `true` | `true`이면 머지 요청 파이프라인에서 SCA 보고서를 머지 요청 노트로 답니다. 포털에 `GITLAB_TOKEN`이 필요합니다(페이지 맨 위 안내 참고). 다른 값이면 이 단계를 건너뜁니다. |
 

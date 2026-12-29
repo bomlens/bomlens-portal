@@ -171,7 +171,7 @@ the code host looks for it.
 - GitLab: `CI_COMMIT_SHA`. In a merged results pipeline that is the merge
   result commit, not the source branch head. In commit status mode the SARIF
   upload job records the same commit. In exit code mode it does so with
-  `TRUSTEDOSS_UPLOAD_BUILT_COMMIT: "true"` (planned default from 0.32.0).
+  `TRUSTEDOSS_UPLOAD_BUILT_COMMIT: "true"` (off by default).
 - GitHub: the pull request's head commit, or the pushed commit. Set
   `commit-sha` to choose another. The pull request merge ref commit is not
   used, because a status posted on it does not show on the pull request.
