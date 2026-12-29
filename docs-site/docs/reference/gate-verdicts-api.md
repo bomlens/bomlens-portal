@@ -111,8 +111,12 @@ A `warn` or `observe` gate does not turn a missing run into a pass either. When
 the table gives `success` but the commit has no finished scan and no finished
 upload run, and at least one gate applies to the project, the status and
 `overall` are `pending`, and the description is `Waiting: no finished scan or
-upload of this commit; finish a scan or upload results`. The first verdict after
-a scan of the commit finished or results were uploaded decides. In
+upload of this commit; scan or upload, then run the pipeline again`. Once a scan
+of the commit finishes, the next verdict from CI decides; the status does not
+change by itself, so run the pipeline again if the job has ended. Once results are
+uploaded, the next verdict from CI or a [re-evaluation](#reevaluation) decides,
+whichever comes first, so the portal can post `success` before the pipeline asks
+again. In
 [status mode](../ci-integration/gate-mode.md) the CI job asks again while the
 status is `pending`, so a scan in progress is waited for. If the pipeline
 neither scans the commit nor uploads results, the job waits until its verdict
@@ -374,7 +378,10 @@ The verdict page shows the note under its plain reason line.
 
 When the scan or runs a verdict was judged on are gone (removed, or a
 passing verdict's runs pruned), the verdict can no longer be checked: a
-`failure` saying the evidence was removed is stored and posted once.
+`failure` saying the evidence was removed is stored and posted once. When the
+verdict stood on uploads alone, their runs were deleted and no gate in `block`
+mode fails, it is judged as a commit with
+[no finished scan or upload](#status) instead: the status becomes `pending`.
 
 Every verdict records the exceptions that released a result it counted:
 for the SCA gate the exception in force on each released finding, for an

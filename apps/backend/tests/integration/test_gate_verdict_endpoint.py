@@ -517,7 +517,8 @@ async def test_without_a_scan_or_an_upload_nothing_passes_until_one_is_there(
     body = response.json()
     assert (body["target_state"], body["overall"]) == ("pending", "pending")
     assert body["description"].startswith(
-        "Waiting: no finished scan or upload of this commit; finish a scan or upload results"
+        "Waiting: no finished scan or upload of this commit; "
+        "scan or upload, then run the pipeline again"
     )
     assert (body["evidence_scan_id"], body["evidence_run_ids"]) == (None, [])
     assert [p["state"] for p in host.posts] == ["pending"]

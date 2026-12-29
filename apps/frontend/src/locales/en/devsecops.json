@@ -987,7 +987,7 @@
       "blocked": "Blocked by {{gates}}.",
       "waiting": "Waiting for {{gates}}.",
       "evidence_removed": "Blocked: the scan or runs this verdict was judged on were removed, so it can no longer be checked. The gate results below are the ones from before. Run the pipeline again.",
-      "no_evidence": "Waiting: this commit has no finished scan or upload to judge. Finish a scan or upload results; the pipeline's next verdict decides.",
+      "no_evidence": "Waiting: this commit has no finished scan or upload to judge. Once a scan finishes, run the pipeline again for a new verdict. After an upload, a re-evaluation can decide first.",
       "passed": "Every deciding gate passed.",
       "passed_released": "Every deciding gate passed; {{count}} result(s) released by exception.",
       "gate": "{{gate}} ({{why}})",

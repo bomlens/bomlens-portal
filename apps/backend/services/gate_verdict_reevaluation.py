@@ -265,6 +265,7 @@ async def _each(
                 "gate_verdict.reevaluation_failed",
                 kind=kind,
                 project_id=str(key.project_id),
+                commit_sha=key.commit_sha,
                 error_type=type(exc).__name__,
             )
             if on_failure is not None:
@@ -297,6 +298,7 @@ async def _to_the_back(engine: AsyncEngine, key: HeadKey, started: datetime) -> 
         log.warning(
             "gate_verdict.reevaluation_stamp_failed",
             project_id=str(key.project_id),
+            commit_sha=key.commit_sha,
             error_type=type(exc).__name__,
         )
 

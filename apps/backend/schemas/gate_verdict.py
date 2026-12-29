@@ -86,13 +86,19 @@ class GateVerdictOut(BaseModel):
         )
     )
     overall: Literal["pass", "fail", "pending"] = Field(
-        description="The build's answer, as `overall` of GET gate-result."
+        description=(
+            "The build's answer from the gates whose commit-status mode is `block`: "
+            "`fail` if one fails, else `pending` if one waits, else `pass`. `pending` "
+            "instead of `pass` when a gate applies and the commit has no finished "
+            "scan or upload to judge."
+        )
     )
     target_state: Literal["success", "failure", "pending", "error"] = Field(
         description=(
             "The commit status. Only gates whose commit-status mode is `block` can "
-            "make it `failure` or `pending`; `warn` and `observe` gates add to the "
-            "description."
+            "make it `failure`; `warn` and `observe` gates add to the description. It "
+            "is `pending` while a `block` gate waits, and when nothing fails, a gate "
+            "applies and the commit has no finished scan or upload to judge."
         )
     )
     description: str = Field(

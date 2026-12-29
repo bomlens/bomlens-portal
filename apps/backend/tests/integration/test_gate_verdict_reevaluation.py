@@ -35,6 +35,7 @@ import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import Session
+from structlog.testing import capture_logs
 
 from core.db import sync_session_scope
 from integrations.vcs import VcsError
@@ -45,6 +46,7 @@ from models import (
     Project,
     Scan,
     SecurityCheckPolicy,
+    SecurityCheckRun,
 )
 from services import gate_verdict_posting as posting
 from services import gate_verdict_reevaluation as reevaluation
@@ -594,12 +596,87 @@ async def test_heads_that_keep_failing_do_not_hold_the_safety_net(
         return await real(*args, **values)
 
     monkeypatch.setattr(reevaluation, "reevaluate_head", fails_for_one)
-    first = await run_repost_sweep(engine, seams=seams(host))
+    with capture_logs() as logs:
+        first = await run_repost_sweep(engine, seams=seams(host))
+    [logged] = [e for e in logs if e["event"] == "gate_verdict.reevaluation_failed"]
+    assert (logged["project_id"], logged["commit_sha"]) == (str(world.project.id), SHA)
     second = await run_repost_sweep(engine, seams=seams(host))
     assert (first.failed, second.failed, second.unchanged) == (1, 0, 1)
     head = head_of(world.project.id)
     assert (head.id, head.target_state) == (broken.id, broken.target_state)
     assert head.reevaluation_note is None
+
+
+async def test_a_failed_judgement_moves_only_the_head_it_was_of(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The superseded verdict of the commit is history, and the note of the
+    last judgement stays: this one decided nothing."""
+    engine = engine_of(db_factory)
+    critical_scan(world, SHA)
+    old = await write(engine, world, host)
+    head = await write(engine, world, host)
+    before = datetime.now(tz=UTC) - timedelta(days=1)
+    world.s.execute(
+        sa.update(GateVerdict)
+        .where(GateVerdict.id == head.id)
+        .values(evaluated_at=before, reevaluation_note="scan_appeared")
+    )
+    world.s.commit()
+    only_mine(world)
+
+    async def fails(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("cannot be judged")
+
+    monkeypatch.setattr(reevaluation, "reevaluate_head", fails)
+    assert (await run_repost_sweep(engine, seams=seams(host))).failed == 1
+    rows = {row.id: row for row in heads(world.project.id)}
+    assert rows[old.id].evaluated_at is None
+    moved = rows[head.id].evaluated_at
+    assert moved is not None and moved > before
+    assert rows[head.id].reevaluation_note == "scan_appeared"
+
+
+async def test_a_head_written_during_the_run_is_not_moved(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The failure was the previous head's, not the one CI wrote meanwhile."""
+    engine = engine_of(db_factory)
+    critical_scan(world, SHA)
+    await write(engine, world, host)
+    only_mine(world)
+    written: list[uuid.UUID] = []
+
+    async def fails_after_a_write(*_: Any, **__: Any) -> Any:
+        written.append((await write(engine, world, host)).id)
+        raise RuntimeError("cannot be judged")
+
+    monkeypatch.setattr(reevaluation, "reevaluate_head", fails_after_a_write)
+    assert (await run_repost_sweep(engine, seams=seams(host))).failed == 1
+    head = head_of(world.project.id)
+    assert [head.id] == written
+    assert head.evaluated_at is None
+
+
+async def test_a_pass_on_uploads_alone_waits_once_their_runs_are_deleted(
+    world: World, db_factory: async_sessionmaker[Any], host: Host
+) -> None:
+    engine = engine_of(db_factory)
+    policy(world, "sca", enforcement_mode="observe")
+    run_id = seed_upload(world.project.id, EMPTY_SARIF, check_type="sast", commit_sha=SHA)
+    assert ingest_run(run_id)["status"] == "completed"
+    assert (await write(engine, world, host)).target_state == "success"
+    # Later commits' runs replace it as the current one, so it can be deleted.
+    for _ in range(2):
+        later = seed_upload(world.project.id, EMPTY_SARIF, check_type="sast", commit_sha=OTHER_SHA)
+        assert ingest_run(later)["status"] == "completed"
+    world.s.execute(sa.delete(SecurityCheckRun).where(SecurityCheckRun.id == run_id))
+    world.s.commit()
+
+    await reevaluate_projects(engine, [world.project.id], seams=seams(host))
+    head = head_of(world.project.id)
+    assert (head.target_state, head.overall) == ("pending", "pending")
+    assert [p["state"] for p in host.posts] == ["success", "pending"]
 
 
 async def test_a_passing_head_whose_scan_is_gone_posts_failure_once(
