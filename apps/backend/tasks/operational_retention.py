@@ -32,6 +32,11 @@ rather than with anything the operator controls:
     reads it again, so it goes then. ``ix_commit_status_pendings_created_at``
     serves the predicate.
 
+  - ``sign_in_failure_counts``: failed sign-ins per hour, kept 90 days
+    (``services.sign_in_failure_store``, which also says how many rows an hour
+    keeps). Not a setting: the guide tells people how long their address is
+    kept.
+
 All three cutoffs are occurrence-time (``created_at`` / ``received_at``), not
 export- or usage-gated: none of the three carries a downstream consumer with
 a cursor the way ``audit_logs`` does (see ``tasks.audit_log_retention``), so
@@ -65,6 +70,7 @@ from sqlalchemy.orm import Session
 from core.config import gate_verdict_repost_window_days
 from core.db import sync_session_scope
 from models import CommitStatusPending, Notification, ReportDownload, TaskRun, WebhookDelivery
+from services.sign_in_failure_store import delete_old as delete_old_sign_in_failures
 from services.task_run_recorder import task_run_retention_days
 from tasks.celery_app import celery_app
 
@@ -115,6 +121,7 @@ def operational_retention_task() -> dict[str, Any]:
     deleted_report_downloads = 0
     deleted_task_runs = 0
     deleted_commit_status_pendings = 0
+    deleted_sign_in_failure_counts = 0
     try:
         with sync_session_scope() as session:
             deleted_notifications = _delete_aged(
@@ -134,6 +141,8 @@ def operational_retention_task() -> dict[str, Any]:
             deleted_commit_status_pendings = _delete_aged(
                 session, CommitStatusPending, CommitStatusPending.created_at, pending_cutoff
             )
+        with sync_session_scope() as session:
+            deleted_sign_in_failure_counts = delete_old_sign_in_failures(session, now)
     finally:
         structlog.contextvars.unbind_contextvars("task_name")
 
@@ -144,6 +153,7 @@ def operational_retention_task() -> dict[str, Any]:
         deleted_report_downloads=deleted_report_downloads,
         deleted_task_runs=deleted_task_runs,
         deleted_commit_status_pendings=deleted_commit_status_pendings,
+        deleted_sign_in_failure_counts=deleted_sign_in_failure_counts,
     )
     return {
         "deleted_notifications": deleted_notifications,
@@ -151,6 +161,7 @@ def operational_retention_task() -> dict[str, Any]:
         "deleted_report_downloads": deleted_report_downloads,
         "deleted_task_runs": deleted_task_runs,
         "deleted_commit_status_pendings": deleted_commit_status_pendings,
+        "deleted_sign_in_failure_counts": deleted_sign_in_failure_counts,
     }
 
 

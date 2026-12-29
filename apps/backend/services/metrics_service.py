@@ -83,6 +83,7 @@ from services.sca_verdict_consistency import read_report as read_consistency_rep
 from services.sca_verdict_cutover import count_states, pair_states_select
 from services.sca_verdict_cutover_budget import STREAK_LIMIT
 from services.sca_verdict_cutover_budget import read_streaks as read_time_budget_streaks
+from services.sign_in_failure_report import last_full_hour as failed_sign_ins_last_full_hour
 from services.trivy_health_service import get_trivy_db_status_cached
 
 if TYPE_CHECKING:
@@ -613,6 +614,7 @@ async def _document(reads: SourceReads) -> str:
         if queue_backlog_metrics_enabled()
         else None
     )
+    sign_in_failures = await reads.optional("sign_in_failures", failed_sign_ins_last_full_hour)
     pair_states = await reads.optional("verdict_pairs", _pair_states)
     rematch = await reads.optional("rematch", rematch_state_counts)
 
@@ -995,6 +997,16 @@ async def _document(reads: SourceReads) -> str:
             "the last day. No sample while GATE_VERDICTS_ENABLED is off.",
             "gauge",
             await _gate_repost_samples(reads),
+        )
+    )
+
+    document.append(
+        _block(
+            "bomlens_portal_sign_in_failures_last_full_hour",
+            "Failed sign-ins in the last hour that has ended, by how the attempt ended. "
+            "Attempts from its last seconds are added up to 15 seconds after the hour.",
+            "gauge",
+            _labelled("outcome", sign_in_failures),
         )
     )
 

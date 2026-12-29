@@ -57,6 +57,7 @@
       },
       "drawer": {
         "memberships": "Team memberships",
+        "not_found": "There is no such user. The account may have been deleted.",
         "no_memberships": "This user has no team memberships.",
         "scan_count": "Scans triggered",
         "created_at": "Created",
@@ -1586,6 +1587,58 @@
         "not_recorded": "Not recorded: SBOM signature, certificate, attestation and signature bundle (the bundle contains the SBOM), CSV exports, source files, scan logs, security check documents, backups, the audit log export and user exports.",
         "kept": "Records are kept for a set period (365 days by default). Deleting a team removes its records; the audit log shows the deletion, not the records. A record can be missing when saving it failed, so a missing row does not prove that nothing was downloaded. Anonymising a user keeps their records and erases the client address and browser stored with them."
       }
+    },
+    "sign_in_failures": {
+      "title": "Sign-in failures",
+      "subtitle": "How many sign-ins failed, from which client addresses, and against which accounts.",
+      "refresh": "Refresh",
+      "period": {
+        "label": "Period",
+        "1": "24 hours",
+        "2": "48 hours",
+        "7": "7 days",
+        "30": "30 days",
+        "90": "90 days"
+      },
+      "outcome": {
+        "wrong_password": "Wrong password",
+        "wrong_code": "Wrong code",
+        "account_paused": "Sign-in locked",
+        "rate_limited": "Too many requests"
+      },
+      "column": {
+        "hour": "Hour",
+        "day": "Day (UTC)",
+        "address": "Client address",
+        "account": "Account",
+        "total": "Total"
+      },
+      "periods": {
+        "title": "By period",
+        "note_hour": "{{total}} failed sign-ins, by the hour each one failed in. The latest hour is still running.",
+        "note_day": "{{total}} failed sign-ins, by UTC day. The latest day is still running."
+      },
+      "addresses": {
+        "title": "By client address",
+        "note": "Most failures first, showing {{shown}} of {{all}} on record.",
+        "hint": "An IPv6 address is counted as its /64 network. When every line shows the same address, the portal sees only the proxy in front of it. A proxy that adds the client address to the X-Forwarded-For header it received, instead of replacing the header, can also show a value the sender wrote."
+      },
+      "accounts": {
+        "title": "By account",
+        "note": "Most failures first, showing {{shown}} of {{all}} on record.",
+        "hint": "These counts do not keep what was typed into the email field. Attempts refused for too many requests are not in this table, because the account is not known.",
+        "inactive": "Inactive"
+      },
+      "rest": {
+        "other_addresses": "Attempts from addresses not recorded one by one",
+        "unknown": "Attempts with an email that no account has",
+        "unresolved": "Attempts whose account was not looked up, because too many were tried at once",
+        "other_accounts": "Attempts on accounts not recorded one by one, or since deleted or erased"
+      },
+      "empty_title": "No failed sign-ins",
+      "empty": "No sign-in failed in this period. New failures appear here within about 15 seconds.",
+      "too_slow": "The counts could not be read in time. Choose a shorter period, or try again later.",
+      "kept": "Counts are kept for {{days}} days."
     }
   }
 }

@@ -701,8 +701,10 @@ backend:
   # entirely (e.g. a bare `docker run`).
   uvicornWorkers: 4
   # Longer than the 30 s uvicorn gives open requests (Dockerfile.prod) plus the
-  # 10 s the application gives password reset requests it is still handling.
-  terminationGracePeriodSeconds: 45
+  # 10 s the application gives password reset requests it is still handling, the
+  # 5 s it gives the last save of the failed sign-ins and the 2 s for closing the
+  # database connections: 47 s.
+  terminationGracePeriodSeconds: 55
   port: 8000
   # CPU-based HPA, off by default, mirroring worker.default.autoscaling
   # below exactly (same rationale: a stateless HTTP tier whose CPU draw

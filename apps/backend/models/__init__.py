@@ -192,6 +192,9 @@ from .service import (  # noqa: E402,F401  (imported for metadata side effects)
     Service,
     ServiceProject,
 )
+from .sign_in_failure import (  # noqa: E402,F401  (imported for metadata side effects)
+    SignInFailureCount,
+)
 from .task_run import (  # noqa: E402,F401  (imported for metadata side effects)
     TASK_RUN_OUTCOME_VALUES,
     TaskRun,
@@ -300,6 +303,7 @@ __all__ = [
     "SecurityFindingTarget",
     "Service",
     "ServiceProject",
+    "SignInFailureCount",
     "SCAN_SCHEDULE_CADENCE_VALUES",
     "Scan",
     "ScanArtifact",

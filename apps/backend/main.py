@@ -101,7 +101,7 @@ from core.config import (
     validate_demo_sandbox_limits,
 )
 from core.connection_budget import current_process_budget, log_if_over_budget
-from core.db import build_engine, build_session_factory
+from core.db import build_engine, build_session_factory, dispose_engine
 from core.errors import install_exception_handlers
 from core.logging import configure_logging
 from core.login_throttle import close_client as close_login_throttle_client
@@ -113,12 +113,14 @@ from core.middleware import (
 )
 from core.openapi import install_openapi
 from core.ratelimit import limiter, rate_limit_exceeded_handler
+from core.sign_in_failures import failures as sign_in_failures
 
 # Stage 4 (4-13): installs the session listener that asks for gate verdicts to
 # be re-evaluated when a request commits a policy, an exception or another row
 # the gates read. The worker and beat get it through tasks.celery_app.
 from services import gate_verdict_triggers as _gate_verdict_triggers  # noqa: F401
 from services.password_reset_requests import close_reset_requests
+from services.sign_in_failure_store import FailureSaver
 
 
 @asynccontextmanager
@@ -332,12 +334,27 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as _comment_exc:  # noqa: BLE001 - must never fail the boot
         log.warning("pr_comment_repositories.check_failed", error=str(_comment_exc)[:200])
 
+    failure_saver = FailureSaver(sign_in_failures)
+    failure_saver.start()
     try:
         yield
     finally:
-        # Before the engine goes: these still write to the database.
-        await close_reset_requests(app)
-        await engine.dispose()
+        # Both before the engine goes: they still write to the database. The
+        # save of the failed sign-ins runs whatever became of the reset
+        # requests.
+        try:
+            await close_reset_requests(app)
+        except Exception as _reset_exc:  # noqa: BLE001
+            log.warning(
+                "password_reset_requests_close_failed", error_type=type(_reset_exc).__name__
+            )
+        # It ends within CLOSE_SECONDS and CANCEL_SECONDS, whatever the database
+        # does, and the rest of the shutdown runs either way.
+        try:
+            await failure_saver.close()
+        except Exception as _saver_exc:  # noqa: BLE001
+            log.warning("sign_in_failure_saver_close_failed", error_type=type(_saver_exc).__name__)
+        await dispose_engine(engine)
         # The sign-in throttle keeps one Redis client for the process rather
         # than opening one per request on the pre-authentication path; this is
         # where it gets closed.

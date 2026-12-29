@@ -865,8 +865,11 @@ services:
     logging: *logging
     # Open requests get 30 s to finish (uvicorn --timeout-graceful-shutdown in
     # Dockerfile.prod), then password reset requests 10 s
-    # (services/password_reset_requests.py). Docker's default is 10 s in all.
-    stop_grace_period: 45s
+    # (services/password_reset_requests.py), then the last save of the failed
+    # sign-ins 3 s and 2 s to give up (services/sign_in_failure_store.py), then
+    # the database connections 2 s (core/db.py). That is 47 s. Docker's default
+    # is 10 s in all.
+    stop_grace_period: 55s
     environment:
       <<: *backend-env
       # Read while answering a request, so only the backend gets them.

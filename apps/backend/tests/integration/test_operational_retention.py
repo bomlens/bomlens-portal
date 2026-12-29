@@ -232,6 +232,53 @@ def test_commit_status_pending_deleted_past_the_repost_window(
     assert ("deleted_commit_status_pendings" in result) is True
 
 
+def test_sign_in_failure_counts_are_deleted_after_ninety_days_and_reduced(
+    session: Session,
+) -> None:
+    """Old hours go, and an hour that ended keeps its 500 largest addresses."""
+    import sqlalchemy as sa
+
+    from core.sign_in_failures import hour_of
+    from tasks.operational_retention import operational_retention_task
+
+    now = datetime.now(UTC)
+    old, kept = hour_of(now - timedelta(days=91)), hour_of(now - timedelta(days=89))
+    session.execute(sa.text("DELETE FROM sign_in_failure_counts"))
+    for hour in (old, kept):
+        session.execute(
+            sa.text(
+                "INSERT INTO sign_in_failure_counts"
+                " (bucket_start, kind, address, wrong_password_count)"
+                " VALUES (:hour, 'total', NULL, 1000)"
+            ),
+            {"hour": hour},
+        )
+    session.execute(
+        sa.text(
+            "INSERT INTO sign_in_failure_counts"
+            " (bucket_start, kind, address, wrong_password_count)"
+            " SELECT :hour, 'address', CAST('10.0.0.0' AS inet) + g, g"
+            " FROM generate_series(1, 510) AS g"
+        ),
+        {"hour": kept},
+    )
+    session.commit()
+
+    result = operational_retention_task()
+
+    # Another connection: what the task did has to be committed.
+    left = session.execute(
+        sa.text(
+            "SELECT bucket_start, kind, count(*) AS found, min(wrong_password_count) AS least"
+            " FROM sign_in_failure_counts GROUP BY 1, 2 ORDER BY 2"
+        )
+    ).all()
+    session.execute(sa.text("DELETE FROM sign_in_failure_counts"))
+    session.commit()
+    assert [tuple(row) for row in left] == [(kept, "address", 500, 11), (kept, "total", 1, 1000)]
+    assert result["deleted_sign_in_failure_counts"] == 1
+
+
 def test_operational_retention_is_idempotent(session: Session) -> None:
     from tasks.operational_retention import operational_retention_task
 

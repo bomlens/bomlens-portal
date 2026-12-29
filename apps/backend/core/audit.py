@@ -279,6 +279,10 @@ _EMAIL_ADDRESS = re.compile(
 #
 # ``operator_alert_states`` and ``operator_alert_notices`` are the
 # operator alert check's own bookkeeping, rewritten every five minutes.
+#
+# ``sign_in_failure_counts`` are hourly counts of attempts by people who are
+# not signed in, so an audit row for one would name no actor and change with
+# every save.
 _NON_AUDITED_TABLES = frozenset(
     {
         "audit_logs",
@@ -294,6 +298,7 @@ _NON_AUDITED_TABLES = frozenset(
         "posture_daily_snapshots",
         "operator_alert_states",
         "operator_alert_notices",
+        "sign_in_failure_counts",
     }
 )
 

@@ -40,6 +40,8 @@ Sub-routers:
     Git webhook history)
   - ``diagnostics``: ``/v1/admin/diagnostics`` (one JSON file with the
     installation's state, fit to hand on)
+  - ``sign_in_failures``: ``/v1/admin/sign-in-failures`` (counts by period,
+    client address and account)
   - ``vcs_connections`` (``/v1/admin/vcs-connections/*`` and the app
     credential commit-status switch, stage 4-07, behind
     ``VCS_CONNECTIONS_ENABLED``)
@@ -76,6 +78,7 @@ from . import (
     report_downloads,
     sca_verdict_cutover,
     scans,
+    sign_in_failures,
     tasks,
     teams,
     ticket_credentials,
@@ -121,6 +124,7 @@ router.include_router(webhook_deliveries.router)
 router.include_router(tasks.router)
 router.include_router(report_downloads.router)
 router.include_router(diagnostics.router)
+router.include_router(sign_in_failures.router)
 
 
 __all__ = ["router"]

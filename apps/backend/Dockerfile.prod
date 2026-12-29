@@ -158,6 +158,6 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/app/docker-entrypoint.sh"]
 #
 # --timeout-graceful-shutdown: requests still open 30 s after the stop signal
 # are ended. The application shuts down after that, so the container needs a
-# stop period longer than both together (docker-compose.yml stop_grace_period,
+# stop period longer than all of it together (docker-compose.yml stop_grace_period,
 # chart backend.terminationGracePeriodSeconds).
 CMD ["/bin/sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port 8000 --workers ${UVICORN_WORKERS:-4} --timeout-graceful-shutdown 30"]

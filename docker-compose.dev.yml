@@ -530,8 +530,9 @@ services:
     # `--timeout-graceful-shutdown 5` caps the shutdown wait so the next
     # boot doesn't sit on "Waiting for background tasks to complete." for
     # minutes when a slow Celery thread is still alive. The application then
-    # gets up to 10 s more (services/password_reset_requests.py).
-    stop_grace_period: 20s
+    # gets up to 17 s more: password reset requests, the counts of failed
+    # sign-ins and the database connections, as in docker-compose.yml.
+    stop_grace_period: 30s
     command: >-
       uvicorn main:app --host 0.0.0.0 --port 8000
       --reload

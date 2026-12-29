@@ -234,6 +234,12 @@ const ADMIN_NAV: NavItem[] = [
     testId: "nav-admin-audit",
   },
   {
+    to: "/admin/sign-in-failures",
+    labelKey: "nav.admin.sign_in_failures",
+    icon: NAV_ICON["/admin/sign-in-failures"],
+    testId: "nav-admin-sign-in-failures",
+  },
+  {
     to: "/admin/webhooks",
     labelKey: "nav.admin.webhooks",
     icon: NAV_ICON["/admin/webhooks"],

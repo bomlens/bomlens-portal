@@ -475,6 +475,7 @@ GET    /v1/admin/health                      컴포넌트 liveness
 GET    /v1/admin/database                    연결, 오래 열린 트랜잭션, 잠금 대기, 테이블
 GET    /v1/admin/disk
 GET    /v1/admin/diagnostics                 진단 자료(JSON 첨부 파일)
+GET    /v1/admin/sign-in-failures            기간, 주소, 계정별 로그인 실패
 GET    /v1/admin/backup                      백업 목록
 POST   /v1/admin/backup                      수동 백업 트리거
 GET    /v1/admin/backup/{name}/download

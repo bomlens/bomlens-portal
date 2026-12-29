@@ -105,7 +105,8 @@
       "backup": "Backups",
       "tasks": "Scheduled tasks",
       "notifications": "Notification delivery",
-      "downloads": "Download history"
+      "downloads": "Download history",
+      "sign_in_failures": "Sign-in failures"
     },
     "group": {
       "portfolio": "Portfolio",

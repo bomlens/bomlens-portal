@@ -111,6 +111,7 @@ Signing the request row with an application secret was considered and not done. 
 | `oauth_identities` | Every linked provider, including the provider's own copy of the address. |
 | `refresh_tokens`, `password_reset_tokens` | All of them. Live sessions stop working. |
 | `saved_searches` | The subject's saved queries, which are free text they wrote. |
+| `sign_in_failure_counts` | The hourly counts of failed sign-ins on the account. The totals of those hours keep the number. |
 | `notifications` | The subject's own in-app notifications. |
 | `audit_logs` | `ip` and `user_agent` on rows where the subject is the actor. Rows without an actor are [retained](#what-is-retained). |
 | `report_downloads` | `client_ip` and `user_agent` on the subject's downloads. The row stays: who downloaded which report, and when. |
@@ -159,6 +160,8 @@ Read this section before telling anyone their data has been erased.
 
 **Audit rows that name no actor.** `ip` and `user_agent` are cleared on the rows where the subject is the actor. A row without an actor keeps both, because this operation finds rows by their actor. Its `diff` or `target_id` can still hold the account's id. Such rows come from a request that does not show who made it, such as asking for a password reset, or from an earlier version that recorded no actor.
 
+**Client addresses of failed sign-ins.** The hourly counts per client address do not say which account was tried, so the erasure cannot pick out the subject's. In an hour with few failures, an address can still be matched to an account by its count. They are deleted after 90 days, see [Sign-in failures](./users-and-teams.md#sign-in-failures).
+
 **Shared team names and descriptions.** If someone put the subject's address into a shared team's name or description, it stays. Other people navigate by that name, and an erasure about one person is not a license to rewrite a record a group depends on. Change it deliberately, by hand, if you decide it should change.
 
 **Free text and account names in shared records.** Justifications, decision notes and evidence notes are part of the record of a decision and can mention anybody. A project's owner contact, a service's owning team and the account name of a stored registry, ticket or code host credential are settings other people use. Scan metadata can hold the code host account whose push started the scan, and an imported SBOM or VEX document the author it names. None of these is changed. Search for the person's name and address, and edit by hand what should change. Branch names on projects, scans and security check runs stay too.
@@ -200,6 +203,8 @@ GET /v1/users/me/export
 The response is keyed off the caller's token; there is no user id anywhere in the route, so it cannot be pointed at somebody else.
 
 It contains the account, notification preferences, sign-in methods, team memberships, saved searches, and the caller's own activity record. It does not contain work product: projects, scans, findings and policies are the organisation's records of work done on its behalf, not personal data about the person who did it.
+
+It also leaves out two records about the person: the reports they downloaded, with the client address, and the hourly count of [failed sign-ins](./users-and-teams.md#sign-in-failures) on their account. A super admin reads those on [Download history](./download-history.md) and Sign-in failures; the address is only in the `report_downloads` table. Add them when you answer a request for everything that is held.
 
 Two limits are stated in the payload rather than hidden:
 

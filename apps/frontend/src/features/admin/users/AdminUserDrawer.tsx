@@ -49,6 +49,7 @@ import {
 } from "@/features/admin/lib/adminErrorMessage";
 import { UserSessionsSection } from "@/features/admin/users/UserSessionsSection";
 import RelativeTime from "@/components/RelativeTime";
+import { ProblemError } from "@/lib/problem";
 import { cn } from "@/lib/utils";
 
 interface AdminUserDrawerProps {
@@ -244,8 +245,12 @@ export function AdminUserDrawer({
         ) : null}
 
         {detail.isError ? (
-          <Alert variant="destructive">
-            <AlertDescription>{t("admin.errors.unknown")}</AlertDescription>
+          <Alert variant="destructive" data-testid="admin-user-drawer-error">
+            <AlertDescription>
+              {detail.error instanceof ProblemError && detail.error.status === 404
+                ? t("admin.users.drawer.not_found")
+                : t("admin.errors.unknown")}
+            </AlertDescription>
           </Alert>
         ) : null}
 

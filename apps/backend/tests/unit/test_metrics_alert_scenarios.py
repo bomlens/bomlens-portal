@@ -312,6 +312,8 @@ def _healthy(now: float, instance: str = "a") -> dict[tuple[str, Labels], float]
         s("metrics_source_up", 1, source="database"),
         s("metrics_source_up", 1, source="disk"),
         s("metrics_optional_read_up", 1, read="rematch"),
+        s("sign_in_failures_last_full_hour", 20, outcome="wrong_password"),
+        s("sign_in_failures_last_full_hour", 0, outcome="rate_limited"),
         s("broker_queue_backlog", 0, queue="trustedoss.scan"),
         s("broker_queue_backlog", 0, queue="trustedoss.default"),
         s("engine_scans_queued", 0),
@@ -392,6 +394,10 @@ STOPPED: dict[str, tuple[Timeline, float]] = {
     ),
     "TrustedOSSDefaultQueueBacklogHigh": (
         _with(_s("broker_queue_backlog", 101, queue="trustedoss.default")),
+        3600,
+    ),
+    "TrustedOSSSignInFailuresHigh": (
+        _with(_s("sign_in_failures_last_full_hour", 101, outcome="rate_limited")),
         3600,
     ),
     "TrustedOSSEngineNotReading": (

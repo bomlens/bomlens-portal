@@ -10072,6 +10072,196 @@
         "title": "ExternalPackageLookupOut",
         "type": "object"
       },
+      "FailureAccount": {
+        "properties": {
+          "account_paused": {
+            "description": "Refused untried: too many attempts on the same account address had failed.",
+            "title": "Account Paused",
+            "type": "integer"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "full_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Name"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "rate_limited": {
+            "description": "Refused untried: too many requests from the same client address.",
+            "title": "Rate Limited",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          },
+          "wrong_code": {
+            "description": "The password was right, the second-factor code was not.",
+            "title": "Wrong Code",
+            "type": "integer"
+          },
+          "wrong_password": {
+            "description": "The address and password did not match an account that can sign in.",
+            "title": "Wrong Password",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "wrong_password",
+          "wrong_code",
+          "account_paused",
+          "rate_limited",
+          "total",
+          "user_id",
+          "email",
+          "full_name",
+          "is_active"
+        ],
+        "title": "FailureAccount",
+        "type": "object"
+      },
+      "FailureAddress": {
+        "properties": {
+          "account_paused": {
+            "description": "Refused untried: too many attempts on the same account address had failed.",
+            "title": "Account Paused",
+            "type": "integer"
+          },
+          "address": {
+            "description": "Client address; an IPv6 one is counted as its /64.",
+            "title": "Address",
+            "type": "string"
+          },
+          "rate_limited": {
+            "description": "Refused untried: too many requests from the same client address.",
+            "title": "Rate Limited",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "wrong_code": {
+            "description": "The password was right, the second-factor code was not.",
+            "title": "Wrong Code",
+            "type": "integer"
+          },
+          "wrong_password": {
+            "description": "The address and password did not match an account that can sign in.",
+            "title": "Wrong Password",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "wrong_password",
+          "wrong_code",
+          "account_paused",
+          "rate_limited",
+          "total",
+          "address"
+        ],
+        "title": "FailureAddress",
+        "type": "object"
+      },
+      "FailureCounts": {
+        "description": "Failed sign-ins by how the attempt ended.",
+        "properties": {
+          "account_paused": {
+            "description": "Refused untried: too many attempts on the same account address had failed.",
+            "title": "Account Paused",
+            "type": "integer"
+          },
+          "rate_limited": {
+            "description": "Refused untried: too many requests from the same client address.",
+            "title": "Rate Limited",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "wrong_code": {
+            "description": "The password was right, the second-factor code was not.",
+            "title": "Wrong Code",
+            "type": "integer"
+          },
+          "wrong_password": {
+            "description": "The address and password did not match an account that can sign in.",
+            "title": "Wrong Password",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "wrong_password",
+          "wrong_code",
+          "account_paused",
+          "rate_limited",
+          "total"
+        ],
+        "title": "FailureCounts",
+        "type": "object"
+      },
+      "FailurePeriod": {
+        "properties": {
+          "account_paused": {
+            "description": "Refused untried: too many attempts on the same account address had failed.",
+            "title": "Account Paused",
+            "type": "integer"
+          },
+          "rate_limited": {
+            "description": "Refused untried: too many requests from the same client address.",
+            "title": "Rate Limited",
+            "type": "integer"
+          },
+          "start": {
+            "description": "Start of the hour or the UTC day.",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "wrong_code": {
+            "description": "The password was right, the second-factor code was not.",
+            "title": "Wrong Code",
+            "type": "integer"
+          },
+          "wrong_password": {
+            "description": "The address and password did not match an account that can sign in.",
+            "title": "Wrong Password",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "wrong_password",
+          "wrong_code",
+          "account_paused",
+          "rate_limited",
+          "total",
+          "start"
+        ],
+        "title": "FailurePeriod",
+        "type": "object"
+      },
       "FindingChangeItem": {
         "properties": {
           "check_type": {
@@ -26616,6 +26806,114 @@
         "title": "SeveritySummary",
         "type": "object"
       },
+      "SignInFailuresOut": {
+        "properties": {
+          "account_count": {
+            "description": "Accounts with counts in the window.",
+            "title": "Account Count",
+            "type": "integer"
+          },
+          "accounts": {
+            "description": "Those with the most attempts, first.",
+            "items": {
+              "$ref": "#/components/schemas/FailureAccount"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "address_count": {
+            "description": "Client addresses with counts in the window.",
+            "title": "Address Count",
+            "type": "integer"
+          },
+          "addresses": {
+            "description": "Those with the most attempts, first.",
+            "items": {
+              "$ref": "#/components/schemas/FailureAddress"
+            },
+            "title": "Addresses",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "other_accounts": {
+            "description": "Attempts on accounts without counts of their own, or whose counts were deleted with the account.",
+            "title": "Other Accounts",
+            "type": "integer"
+          },
+          "other_addresses": {
+            "description": "Attempts from client addresses without counts of their own.",
+            "title": "Other Addresses",
+            "type": "integer"
+          },
+          "period": {
+            "description": "What one entry of `periods` covers.",
+            "enum": [
+              "hour",
+              "day"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "periods": {
+            "description": "Oldest first, without gaps.",
+            "items": {
+              "$ref": "#/components/schemas/FailurePeriod"
+            },
+            "title": "Periods",
+            "type": "array"
+          },
+          "retention_days": {
+            "description": "How long the counts are kept.",
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/FailureCounts"
+          },
+          "unknown_account": {
+            "description": "Attempts on an address that belongs to no account.",
+            "title": "Unknown Account",
+            "type": "integer"
+          },
+          "unresolved_account": {
+            "description": "Attempts whose account was not looked up, because more accounts were tried at once than one process keeps.",
+            "title": "Unresolved Account",
+            "type": "integer"
+          },
+          "window_start": {
+            "format": "date-time",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "generated_at",
+          "days",
+          "period",
+          "window_start",
+          "retention_days",
+          "totals",
+          "unknown_account",
+          "unresolved_account",
+          "periods",
+          "addresses",
+          "address_count",
+          "other_addresses",
+          "accounts",
+          "account_count",
+          "other_accounts"
+        ],
+        "title": "SignInFailuresOut",
+        "type": "object"
+      },
       "SourceArchiveUploadResponse": {
         "description": "Outbound shape for POST /v1/projects/{project_id}/source-archive.\n\nThe opaque ``archive_id`` is later echoed into ``ScanCreate.metadata`` as\n``{\"source_type\": \"upload\", \"archive_id\": \"<id>\"}`` to scan the uploaded\nsource instead of cloning a git URL.",
         "example": {
@@ -34857,6 +35155,89 @@
           }
         ],
         "summary": "Force-cancel a scan (admin) — Celery revoke + status='cancelled'",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/sign-in-failures": {
+      "get": {
+        "operationId": "get_sign_in_failures_v1_admin_sign_in_failures_get",
+        "parameters": [
+          {
+            "description": "How many days, today included. 1 and 2 are the last 24 and 48 hours.",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "description": "How many days, today included. 1 and 2 are the last 24 and 48 hours.",
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInFailuresOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Failed sign-ins by period, client address and account (admin)",
         "tags": [
           "admin",
           "admin"

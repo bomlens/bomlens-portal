@@ -29,10 +29,10 @@ What it does, and what it cannot
 --------------------------------
 Erased: the account's email and name, its password and second factor (secret
 and recovery codes), its OAuth links (which carry the provider's own copy of
-the address), its sessions and reset tokens, its saved searches, its in-app
-notifications, the ip and user_agent on its audit rows, and the client_ip and
-user_agent on its report downloads. A personal team named or described after
-the person is renamed. ``services.user_data_inventory`` lists every column
+the address), its sessions and reset tokens, its saved searches, its counts of
+failed sign-ins, its in-app notifications, the ip and user_agent on its audit
+rows, and the client_ip and user_agent on its report downloads. A personal team
+named or described after the person is renamed. ``services.user_data_inventory`` lists every column
 with its answer, and tests hold this command to it.
 
 Retained, and stated rather than hidden: the audit rows themselves, including
@@ -89,6 +89,7 @@ from models.notification import Notification
 from models.oauth_identity import OAuthIdentity
 from models.report_download import ReportDownload
 from models.saved_search import SavedSearch
+from models.sign_in_failure import SignInFailureCount
 from models.user_anonymisation_request import (
     ANONYMISATION_EXECUTED,
     UserAnonymisationRequest,
@@ -269,7 +270,8 @@ async def anonymise(session: AsyncSession, *, subject_id: uuid.UUID) -> dict[str
         )
 
     # The account before anything that hangs off it, the order every sign-in and
-    # reset path locks in. Taking it last could deadlock with one of them.
+    # reset path locks in. Taking it last could deadlock with one of them, and
+    # the failed sign-ins below could be saved again after they are deleted.
     user = await session.get(User, subject_id, with_for_update=True)
     if user is None:
         raise SystemExit(f"no such user: {subject_id}")
@@ -299,6 +301,13 @@ async def anonymise(session: AsyncSession, *, subject_id: uuid.UUID) -> dict[str
         )
     ).rowcount
     counts.update(await _erase_repeatable(session, subject_id=subject_id))
+    # Counts per account. The counts per client address name nobody and are
+    # removed by retention.
+    counts["sign_in_failure_counts"] = (
+        await session.execute(
+            delete(SignInFailureCount).where(SignInFailureCount.user_id == subject_id)
+        )
+    ).rowcount
 
     # Personal teams only, and "personal" is read from the schema rather than
     # guessed from the text: a team under an organisation flagged

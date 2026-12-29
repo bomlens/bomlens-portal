@@ -71,6 +71,7 @@ EXPECTED_ALLOWED: frozenset[tuple[str, str]] = frozenset(
 NEVER_ALLOWED: tuple[str, ...] = (
     "/v1/admin/backup",
     "/v1/admin/database",
+    "/v1/admin/sign-in-failures",
     f"/v1/admin/backup/{'x' * 8}/download",
     "/v1/admin/users/export",
     "/v1/admin/audit/export.csv",

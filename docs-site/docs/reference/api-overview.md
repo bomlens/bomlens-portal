@@ -483,6 +483,7 @@ GET    /v1/admin/health                      component liveness
 GET    /v1/admin/database                    connections, long transactions, lock waits, tables
 GET    /v1/admin/disk
 GET    /v1/admin/diagnostics                 diagnostics file (JSON attachment)
+GET    /v1/admin/sign-in-failures            failed sign-ins by period, address, account
 GET    /v1/admin/backup                      list backups
 POST   /v1/admin/backup                      trigger a manual backup
 GET    /v1/admin/backup/{name}/download

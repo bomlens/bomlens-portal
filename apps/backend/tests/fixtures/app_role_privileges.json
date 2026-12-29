@@ -402,6 +402,12 @@
       "SELECT",
       "UPDATE"
     ],
+    "sign_in_failure_counts": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "task_runs": [
       "DELETE",
       "INSERT",

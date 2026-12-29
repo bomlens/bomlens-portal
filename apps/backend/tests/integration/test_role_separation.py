@@ -361,3 +361,74 @@ async def test_app_role_cannot_create_table(
     test_table = f"role_sep_check_{secrets.token_hex(4)}"
     with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
         await conn.execute(f"CREATE TABLE {test_table} (id INT)")
+
+
+async def test_the_sign_in_failure_counts_are_kept_as_the_app_role(
+    app_role: tuple[asyncpg.Connection, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Saving adds, changes and deletes rows and locks accounts, over a
+    connection of its own as ``DATABASE_URL_APP``. The report and the daily
+    retention use that role as well."""
+    import uuid
+    from datetime import UTC, datetime, timedelta
+    from typing import Any
+
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+    from sqlalchemy.orm import Session
+
+    from core.config import database_url, database_url_sync
+    from core.sign_in_failures import SignInFailures, hour_of
+    from services import bounded_reads
+    from services.sign_in_failure_report import read_sign_in_failures
+    from services.sign_in_failure_store import FailureSaver, delete_old
+
+    conn, role_name = app_role
+    await conn.execute("DELETE FROM sign_in_failure_counts")
+    email = f"role-{uuid.uuid4().hex}@example.com"
+    user_id = await conn.fetchval(
+        "INSERT INTO users (email, hashed_password) VALUES ($1, 'x') RETURNING id", email
+    )
+    engines: list[Any] = []
+
+    def _as_the_role(*args: Any, connect_args: dict[str, Any], **kwargs: Any) -> Any:
+        engine = create_async_engine(
+            *args,
+            connect_args={**connect_args, "server_settings": {"role": role_name}},
+            **kwargs,
+        )
+        engines.append(engine)
+        return engine
+
+    monkeypatch.setattr(bounded_reads, "create_async_engine", _as_the_role)
+    now = datetime.now(UTC)
+    failures = SignInFailures()
+    # An hour that ended, with one address more than it keeps.
+    for i in range(501):
+        failures.note(
+            "wrong_password",
+            address=f"10.0.{i // 250}.{i % 250}",
+            email=email,
+            at=now - timedelta(hours=1),
+        )
+    saver = FailureSaver(failures)
+    assert await saver.save_now()
+    failures.note("wrong_password", address="203.0.113.7", email=email, at=now)
+    assert await saver.save_now()
+    assert engines
+
+    engine = _as_the_role(database_url(), connect_args={})
+    async with AsyncSession(engine) as session:
+        report = await read_sign_in_failures(session, days=2)
+        assert await session.scalar(sa.text("SELECT current_user")) == role_name
+    await engine.dispose()
+    assert (report.totals.total, report.address_count) == (502, 501)
+    assert [(a.user_id, a.total) for a in report.accounts] == [(user_id, 502)]
+
+    sync = sa.create_engine(
+        database_url_sync(), connect_args={"options": f"-c role={role_name}"}
+    )
+    with Session(sync) as session_sync:
+        assert delete_old(session_sync, hour_of(now) + timedelta(days=90)) == 502
+    sync.dispose()
+    await conn.execute("DELETE FROM sign_in_failure_counts")

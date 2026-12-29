@@ -22,6 +22,7 @@ sidebar_label: 데이터 보존
 | `notifications` | `NOTIFICATION_RETENTION_DAYS`(기본 180일)보다 오래된 행. 읽음·안 읽음 무관. | 6개월 치 앱 내 알림 이력. | 매일 03:30 UTC |
 | `webhook_deliveries` | `WEBHOOK_DELIVERY_RETENTION_DAYS`(기본 90일)보다 오래된 행. | CI 디버깅용으로 3개월 치 GitHub·GitLab 웹훅 수신 이력. | 매일 03:30 UTC |
 | `report_downloads` | `REPORT_DOWNLOAD_RETENTION_DAYS`(기본 365일)보다 오래된 행. | SBOM·NOTICE·보고서를 누가 언제 내려받았는지 1년 치 이력. | 매일 03:30 UTC |
+| `sign_in_failure_counts` | 90일보다 오래된 시간의 집계. 이 기간은 설정으로 바꿀 수 없습니다. 지난 시간에서는 시도가 많은 500개를 넘는 클라이언트 주소와 계정도 지웁니다. | 3개월 치 시간별 [로그인 실패](./users-and-teams.md#sign-in-failures) 집계. 많아도 약 220만 행입니다. | 매일 03:30 UTC |
 | `commit_status_pendings` | 판정 재게시 기간 `GATE_VERDICT_REPOST_WINDOW_DAYS`(기본 30일)보다 오래된 행. 대기 상태 가드가 읽는 기간입니다. | 가드가 아직 읽을 수 있는 행 전부. | 매일 03:30 UTC |
 | `task_runs` | `TASK_RUN_RETENTION_DAYS`(기본 90일)보다 오래된 행. `0`이면 남기지 않고 매일 모두 지웁니다. | 3개월 치 백그라운드 작업 실행 기록. | 매일 03:30 UTC |
 | `operator_alert_notices` | 기록한 지 30일이 지난 [포털이 직접 보내는 알림](./alerting.md#operator-alerts). 바꾸는 설정은 없습니다. 지금 살펴보는 상태는 `operator_alert_states`에 항목마다 한 행씩 있고, 기간이 지나도 지우지 않습니다. | 한 달 치 알림. | 5분마다 점검할 때 |

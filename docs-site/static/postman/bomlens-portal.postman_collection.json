@@ -10612,6 +10612,265 @@
           }
         },
         {
+          "id": "43aac7c0-00f7-53ca-83f2-ccccb26a7551",
+          "name": "Failed sign-ins by period, client address and account (admin)",
+          "request": {
+            "name": "Failed sign-ins by period, client address and account (admin)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "sign-in-failures"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [
+                {
+                  "disabled": false,
+                  "key": "days",
+                  "value": "7",
+                  "description": "How many days, today included. 1 and 2 are the last 24 and 48 hours."
+                }
+              ],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "76775cd6-0983-5043-b844-563ec651d0a0",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "sign-in-failures"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "days",
+                      "value": "7"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"generated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"days\": 5000,\n  \"period\": \"day\",\n  \"window_start\": \"1986-01-01T00:00:00.500Z\",\n  \"retention_days\": 5000,\n  \"totals\": {\n    \"wrong_password\": 5000,\n    \"wrong_code\": 5000,\n    \"account_paused\": 5000,\n    \"rate_limited\": 5000,\n    \"total\": 5000\n  },\n  \"unknown_account\": 5000,\n  \"unresolved_account\": 5000,\n  \"periods\": [\n    {\n      \"wrong_password\": 5000,\n      \"wrong_code\": 5000,\n      \"account_paused\": 5000,\n      \"rate_limited\": 5000,\n      \"total\": 5000,\n      \"start\": \"1986-01-01T00:00:00.500Z\"\n    },\n    {\n      \"wrong_password\": 5000,\n      \"wrong_code\": 5000,\n      \"account_paused\": 5000,\n      \"rate_limited\": 5000,\n      \"total\": 5000,\n      \"start\": \"1986-01-01T00:00:00.500Z\"\n    }\n  ],\n  \"addresses\": [\n    {\n      \"wrong_password\": 5000,\n      \"wrong_code\": 5000,\n      \"account_paused\": 5000,\n      \"rate_limited\": 5000,\n      \"total\": 5000,\n      \"address\": \"string\"\n    },\n    {\n      \"wrong_password\": 5000,\n      \"wrong_code\": 5000,\n      \"account_paused\": 5000,\n      \"rate_limited\": 5000,\n      \"total\": 5000,\n      \"address\": \"string\"\n    }\n  ],\n  \"address_count\": 5000,\n  \"other_addresses\": 5000,\n  \"accounts\": [\n    {\n      \"wrong_password\": 5000,\n      \"wrong_code\": 5000,\n      \"account_paused\": 5000,\n      \"rate_limited\": 5000,\n      \"total\": 5000,\n      \"user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"email\": \"string\",\n      \"full_name\": \"string\",\n      \"is_active\": false\n    },\n    {\n      \"wrong_password\": 5000,\n      \"wrong_code\": 5000,\n      \"account_paused\": 5000,\n      \"rate_limited\": 5000,\n      \"total\": 5000,\n      \"user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"email\": \"string\",\n      \"full_name\": \"string\",\n      \"is_active\": false\n    }\n  ],\n  \"account_count\": 5000,\n  \"other_accounts\": 5000\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "1f169403-557f-548c-b1a0-4227a1041105",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "sign-in-failures"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "days",
+                      "value": "7"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "50361a62-c6a2-54ff-b2c5-ee76f0a359c6",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "sign-in-failures"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "days",
+                      "value": "7"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "2e9a4d45-7ef4-53e4-9c89-25228b0df94f",
+              "name": "Not found",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "sign-in-failures"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "days",
+                      "value": "7"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "611bf052-7b88-5bc7-9373-075ebd16a137",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "sign-in-failures"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "days",
+                      "value": "7"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
           "id": "74643e64-d561-5e84-bd52-dddb91796a09",
           "name": "Background task run history (admin) - newest first, no total",
           "request": {

@@ -11,9 +11,10 @@ get_db dependency.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Final
 
 import asyncpg
 import structlog
@@ -75,6 +76,26 @@ def _recognise_ending_connections(engine: AsyncEngine) -> None:
     """
     dbapi: Any = engine.sync_engine.dialect.loaded_dbapi
     dbapi._asyncpg_error_translate[asyncpg.InternalClientError] = dbapi.InterfaceError
+
+
+#: How long the shutdown waits for the pooled connections to close.
+DISPOSE_SECONDS: Final = 2.0
+
+
+async def dispose_engine(engine: AsyncEngine) -> None:
+    """Close the pool within :data:`DISPOSE_SECONDS`. Never raises.
+
+    Closing a connection says goodbye to the server and waits for its answer.
+    What is still open then goes with the process.
+    """
+    log = structlog.get_logger("shutdown")
+    closing = asyncio.create_task(engine.dispose())
+    _, unfinished = await asyncio.wait({closing}, timeout=DISPOSE_SECONDS)
+    if unfinished:
+        closing.cancel()
+        log.warning("db.connections_left_at_shutdown")
+    elif not closing.cancelled() and (error := closing.exception()) is not None:
+        log.warning("db.dispose_failed", error_type=type(error).__name__)
 
 
 def build_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

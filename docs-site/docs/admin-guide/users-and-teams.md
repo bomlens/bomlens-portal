@@ -347,6 +347,8 @@ than the password, so this action is for somebody who has lost access to that
 as well. It changes nothing else: the password, the sessions and the second
 factor are all left as they were.
 
+[Sign-in failures](#sign-in-failures) shows whether there were such guesses.
+
 ### A lost authenticator
 
 **Clear second factor** appears only on an account that has one. It removes the
@@ -396,6 +398,60 @@ The result is an estimate from records, so check before you act:
 - A request that presents a deactivated person's key is refused, but still updates the key's last-used time, which renews that person's last activity.
 
 Nothing is deactivated automatically.
+
+## Sign-in failures {#sign-in-failures}
+
+**Administration > Sign-in failures** (`/admin/sign-in-failures`) shows how many
+sign-ins failed over the last 24 hours up to 90 days, from which client
+addresses, and against which accounts. The same data is at
+<!-- docs-uat: id=sign-in-failures-api kind=api auth=admin url=/v1/admin/sign-in-failures?days=7 expect=status:200 tier=nightly -->
+`GET /v1/admin/sign-in-failures?days=7`. Only a `super_admin` can read either;
+anybody else gets a 404.
+
+| Column | What it counts |
+|---|---|
+| Wrong password | The email and password did not match an account that can sign in. An unknown email, a deactivated account and an account without a password count here too |
+| Wrong code | The password was right, the second-factor or recovery code was not |
+| Sign-in locked | Refused before the password or the code was checked, because too many attempts on that email had failed |
+| Too many requests | Refused by the limit per client address on the two sign-in steps. The account is not known |
+
+The failure that starts a lock is counted once, as a wrong password or a wrong
+code. These are not counted: a sign-in step that expired or was already used, a
+wrong password that a signed-in user enters to confirm a change, a sign-in
+through an identity provider that the provider or the portal refuses (the
+portal does so for a deactivated account), and a request that is not well
+formed. A wrong code after a sign-in through a provider is counted. The
+second of these does add to the count that locks the sign-in, so an account can
+show locked attempts and no others.
+
+**What the numbers can leave out.** The totals by period count every attempt.
+Addresses and accounts are kept one by one up to a limit per hour, those with
+the most attempts first: 500 of each once the hour is over. The line below each
+list says how many attempts have no address or account of their own. For
+accounts, that line includes accounts that were deleted or
+[erased](./user-anonymisation.md) since. An address that is dropped and comes
+back within the hour is counted from then on.
+
+**Emails that belong to nobody** are only counted. These counts do not store or
+log what was typed, because people type passwords into that field by mistake.
+
+**Client addresses.** An IPv6 address is counted as its /64 network. The address
+is the one the [audit log](./audit-log.md) records, taken from
+`X-Forwarded-For`. When every line shows the same address, the portal sees only
+the proxy in front of it. A proxy that adds the client address to the header it
+received, instead of replacing the header, can also show a value the sender
+wrote. Set yours to replace it before you block an address you read here.
+
+**Timing.** A failure shows up within about 15 seconds, under the hour it
+happened in. While the database cannot be written, the counts wait in memory
+for up to 24 hours, and the sign-in itself is not affected. A process that is
+stopped normally saves what it has; one that is killed loses up to 15 seconds.
+If the database cannot be written at that moment, all counts still waiting are
+lost.
+Counts are kept for 90 days, see [Data retention](./data-retention.md).
+
+To be told about a rise, use the
+[metric and its example alert](./disk-and-health.md#metrics).
 
 ## Deactivating a user
 

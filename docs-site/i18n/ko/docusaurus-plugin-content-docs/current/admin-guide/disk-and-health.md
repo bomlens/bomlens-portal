@@ -501,6 +501,7 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 | `bomlens_portal_engine_queue_non_scan_messages` | | 엔진 큐 메시지에서 대기 중인 스캔을 뺀 수(5분마다 보내는 정리 작업) |
 | `bomlens_portal_engine_scan_started_within_limit` | | 스캔 최대 실행 시간 안에 엔진 스캔이 시작됐으면 `1` |
 | `bomlens_portal_engine_scan_time_limit_seconds` | | 스캔의 최대 실행 시간 |
+| `bomlens_portal_sign_in_failures_last_full_hour` | `outcome` | 마지막으로 끝난 한 시간의 [로그인 실패](./users-and-teams.md#sign-in-failures). `wrong_password`, `wrong_code`, `account_paused`, `rate_limited`로 나눕니다. 주소와 계정은 넣지 않습니다 |
 | `bomlens_portal_metrics_source_up` | `source` | `database`, `redis`, `disk`가 응답했고 알림 규칙이 쓰는 값을 모두 읽었으면 `1`, 아니면 `0` |
 | `bomlens_portal_metrics_optional_read_up` | `read` | 나머지 데이터베이스 집계를 항목별로 같은 방식으로 냅니다. 느린 집계 하나가 데이터베이스 중단으로 보이지 않게 합니다 |
 
@@ -518,6 +519,10 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 보존 주기에 따라 정리되므로 누적 카운트로 내면 정리가 돌 때 값이 줄고, 수집기는 줄어드는
 카운터를 프로세스 재시작으로 읽습니다. 창 길이를 이름에 넣은 이유는 창이 바뀌면 계열의
 뜻이 달라지기 때문입니다.
+
+로그인 실패 계열은 정각부터 한 시간(UTC) 전체의 건수입니다. 그 시간의 마지막 몇 초에
+실패한 시도는 시간이 끝난 뒤 15초 안에 더해집니다. 실패가 늘기 시작하면 늦어도 한 시간
+남짓 뒤에 지표에 나타납니다. 아직 끝나지 않은 시간은 화면에서 확인합니다.
 
 취약점 데이터베이스 계열 둘은 함께 봐야 합니다. 시각은 데이터가 언제 멈췄는지를, 간격은 그
 상태가 얼마나 지속돼도 되는지를 말합니다. 하나만으로는 판단할 수 없습니다. 폐쇄망에서 더 성긴

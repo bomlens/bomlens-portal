@@ -100,6 +100,13 @@ function parsePageSizeParam(v: string | null): PageSize {
     : 50;
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** `?user=<id>` opens that account, for links from other screens. */
+function parseUserParam(v: string | null): string | null {
+  return v && UUID_RE.test(v) ? v : null;
+}
+
 export function AdminUsersPage() {
   const { t, i18n } = useTranslation("admin");
 
@@ -125,6 +132,8 @@ export function AdminUsersPage() {
   const [searchDebounced, setSearchDebounced] = useState(searchInput);
 
   const [openUserId, setOpenUserId] = useState<string | null>(null);
+  // Read on every render, so going back to such an address opens it again.
+  const shownUserId = openUserId ?? parseUserParam(searchParams.get("user"));
   const { toast } = useToast();
 
   const updateFilterParam = useCallback(
@@ -601,10 +610,21 @@ export function AdminUsersPage() {
       </div>
 
       <AdminUserDrawer
-        open={openUserId !== null}
-        userId={openUserId}
+        open={shownUserId !== null}
+        userId={shownUserId}
         onOpenChange={(open) => {
-          if (!open) setOpenUserId(null);
+          if (open) return;
+          setOpenUserId(null);
+          if (!searchParams.has("user")) return;
+          // Closed: a reload does not open it again.
+          setSearchParams(
+            (prev) => {
+              const out = new URLSearchParams(prev);
+              out.delete("user");
+              return out;
+            },
+            { replace: true },
+          );
         }}
         notify={notify}
       />
