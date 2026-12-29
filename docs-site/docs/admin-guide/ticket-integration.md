@@ -56,9 +56,9 @@ ticket and no error. A misspelt name is ignored in the same silent way.
 | `new_critical_cve` | A rematch finds a new High or Critical CVE in a project. A failed Trivy database refresh also arrives under this name, with a `cve_id` that starts with `TRIVY-DB-REFRESH-` | Each new CVE and component version in a project; past ten in one scan, the rest arrive as one summary event |
 | `scan_completed`, `scan_failed` | A scheduled scan ends (scans started by a person or a webhook send none) | Each member of the team |
 | `approval_state_changed` | A component approval request is approved or rejected and a requester is recorded | The requester |
-| `vuln_sla_breach` | The daily check finds open findings past their deadline | Each member, per project |
+| `vuln_sla_breach` | The 02:45 UTC check finds open findings past their deadline. While the findings workflow is on, the default, most of these arrive as `security_check` ([Breach alerts](../user-guide/vulnerability-deadlines.md#breach-alerts)) | Each member, per project |
 | `malicious_detected` | The weekly re-check flags a component already in a project | Each member of the team |
-| `security_check` | The findings workflow, the baseline checks and the daily consistency check report a problem | Each person who is told (super admins, a project's Team Admins, or the requester and approver of an expired exception) |
+| `security_check` | The findings workflow (which includes findings past their deadline), the baseline checks and the daily consistency check report a problem | Each person who is told (super admins, a project's Team Admins, everyone with a role in the project's group for findings past their deadline, or the requester and approver of an expired exception) |
 | `approval_pending` | An anonymisation request expired | The requester and each active super admin |
 | `queue_backlog_alert` | A task queue stayed over its threshold | The deployment |
 | `webhook_capacity_retry_exhausted` | A webhook scan found no capacity after its retries | The deployment |

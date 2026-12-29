@@ -52,9 +52,9 @@ sidebar_label: 티켓 연동
 | `new_critical_cve` | 재매칭이 프로젝트에서 새 High 또는 Critical CVE를 찾았을 때. Trivy 데이터베이스 갱신 실패도 이 이름으로 오며 `cve_id`가 `TRIVY-DB-REFRESH-`로 시작합니다 | 프로젝트의 새 CVE와 컴포넌트 버전마다. 스캔 하나에서 10건을 넘으면 나머지는 요약 한 건 |
 | `scan_completed`, `scan_failed` | 예약 스캔이 끝났을 때(사람이나 웹훅이 시작한 스캔은 보내지 않음) | 팀 구성원마다 |
 | `approval_state_changed` | 컴포넌트 승인 요청이 승인되거나 거절되고 요청자가 기록되어 있을 때 | 요청자 |
-| `vuln_sla_breach` | 매일 점검에서 기한이 지난 열린 결과를 찾았을 때 | 구성원마다, 프로젝트별 |
+| `vuln_sla_breach` | 02:45 UTC 점검에서 기한이 지난 열린 결과를 찾았을 때. 결과 관리 기능이 켜져 있는 동안(기본값) 대부분 `security_check`로 옵니다([초과 알림](../user-guide/vulnerability-deadlines.md#breach-alerts)) | 구성원마다, 프로젝트별 |
 | `malicious_detected` | 주간 재점검이 프로젝트에 이미 있는 컴포넌트를 악성으로 표시했을 때 | 팀 구성원마다 |
-| `security_check` | 결과 워크플로, 기준 점검, 매일의 정합 점검이 문제를 알릴 때 | 알림을 받는 사람마다(슈퍼 관리자, 프로젝트의 팀 관리자, 만료된 예외의 요청자와 승인자) |
+| `security_check` | 결과 워크플로(기한이 지난 결과 포함), 기준 점검, 매일의 정합 점검이 문제를 알릴 때 | 알림을 받는 사람마다(슈퍼 관리자, 프로젝트의 팀 관리자, 기한이 지난 결과는 프로젝트 그룹에 역할이 있는 모든 사람, 만료된 예외의 요청자와 승인자) |
 | `approval_pending` | 익명화 요청이 만료됐을 때 | 요청자와 활성 슈퍼 관리자마다 |
 | `queue_backlog_alert` | 작업 큐가 임계값을 넘은 채 유지됐을 때 | 배포 전체 |
 | `webhook_capacity_retry_exhausted` | 웹훅 스캔이 재시도 뒤에도 빈 용량을 찾지 못했을 때 | 배포 전체 |
