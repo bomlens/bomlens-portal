@@ -39,10 +39,9 @@ upstream OCI registry with `env.trivy.dbRepository`. See
 
 ## Quick start (bundled datastores, evaluation)
 
-The chart is not published to a registry yet, so install it from a checkout.
+The chart is not published to a registry, so install it from a checkout.
 Its `appVersion` and the default `image.tag` are the portal release you checked
-out, so a default install gets that release's images. Publishing is tracked in
-[issue #81](https://github.com/bomlens/bomlens-portal/issues/81).
+out, so a default install gets that release's images.
 
 Give the chart the address of the Kubernetes API server first
 (`kubectl get endpoints kubernetes` shows the address and port), in a values
@@ -193,7 +192,7 @@ connections before alembic runs.
 | `image.backendRepository` | `ghcr.io/bomlens/bomlens-portal-backend` | API image. |
 | `image.workerRepository` | `ghcr.io/bomlens/bomlens-portal-backend-worker` | Worker/beat/migrate image (ships alembic). |
 | `image.frontendRepository` | `ghcr.io/bomlens/bomlens-portal-frontend` | SPA image. |
-| `image.tag` | `0.31.2` | Tag for all three (lock-step with `appVersion`). Never `:latest`. |
+| `image.tag` | `0.32.0` | Tag for all three (lock-step with `appVersion`). Never `:latest`. |
 | `image.backendDigest` / `image.workerDigest` / `image.frontendDigest` | `""` | Optional `sha256:` digest per image. When set the image renders as `repository@digest` and the tag is not used for it; empty keeps `repository:tag`. The worker digest also covers beat and the migration Job. A malformed digest fails the render. |
 | `postgres.image.digest` / `redis.image.digest` | `""` | Same, for the bundled datastores. |
 | `image.pullPolicy` | `IfNotPresent` | |

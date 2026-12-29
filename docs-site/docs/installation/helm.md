@@ -14,22 +14,19 @@ administration (Ingress, StorageClasses, cert-manager) proficiency. If you run a
 single host, the [Docker Compose install](./docker-compose.md) is simpler.
 :::
 
-The Helm chart (`charts/trustedoss`, chart version **0.31.2**) deploys the full
+The Helm chart (`charts/trustedoss`, chart version **0.32.0**) deploys the full
 portal: the FastAPI backend, the Celery worker and beat scheduler, the React
 frontend, an Ingress with TLS, and a database migration Job. PostgreSQL and
 Redis can either be bundled in-cluster (for evaluation) or pointed at external
 managed datastores (recommended for production).
 
 :::caution Installed from a checkout, not a registry
-The chart is not published to a registry yet, so there is no `oci://` install.
+The chart is not published to a registry, so there is no `oci://` install.
 Clone the repository and install the chart from the working tree, as the
 commands below do.
 
 The chart's `appVersion` tracks the portal release, so a default install
-gets the current images without overriding `image.tag`. Publishing to the
-registry needs a `chart-vX.Y.Z` tag and a one-time package-visibility change,
-which is the remaining half of
-[issue #81](https://github.com/bomlens/bomlens-portal/issues/81).
+gets the current images without overriding `image.tag`.
 :::
 
 :::info Vulnerability matching ships in-chart
@@ -538,7 +535,7 @@ The values you most often set:
 
 | Key | Default | Purpose |
 |---|---|---|
-| `image.tag` | `0.31.2` | Image tag for backend / worker / frontend (never `:latest`). |
+| `image.tag` | `0.32.0` | Image tag for backend / worker / frontend (never `:latest`). |
 | `ingress.host` | `""` | **Required.** Public hostname. |
 | `env.corsAllowedOrigins` | `""` | **Required in prod.** Allowed browser origins (no wildcard). |
 | `env.changeRequests` | `true` | `CHANGE_REQUESTS_ENABLED`, policy change requests. On by default since 0.32.0. While `false` the [change requests API](../reference/change-requests-api.md) answers 404, and a change an organization holds for approval is refused. |
@@ -653,7 +650,7 @@ image:
 ```
 
 Read a published image's digest with
-`crane digest ghcr.io/bomlens/bomlens-portal-backend:0.31.2` (or
+`crane digest ghcr.io/bomlens/bomlens-portal-backend:0.32.0` (or
 `docker buildx imagetools inspect`). A value that is not `sha256:` followed by
 64 lowercase hex characters fails the render.
 

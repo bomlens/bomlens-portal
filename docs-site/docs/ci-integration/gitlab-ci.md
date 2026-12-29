@@ -59,7 +59,7 @@ Replace `<your-host>` with the address of your portal.
 ```yaml
 # .gitlab-ci.yml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.2/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.32.0/templates/gitlab-ci.yml'
 
 variables:
   TRUSTEDOSS_API_URL: 'https://<your-host>'
@@ -155,7 +155,7 @@ Either way, only `TRUSTEDOSS_API_KEY` must be masked.
 | `TRUSTEDOSS_POLL_INTERVAL` | no | `30` | Seconds between polls. |
 | `TRUSTEDOSS_GATE_MODE` | no | `exit_code` | `exit_code` exits 1 when the gate fails. `status` asks BomLens Portal to post a commit status on `CI_COMMIT_SHA` and exits 1 only when it could not. Set it for the whole pipeline. See [Commit status mode](gate-mode.md). |
 | `TRUSTEDOSS_PIN_COMMIT` | no | `false` | `true` makes an exit_code mode scan check out exactly `CI_COMMIT_SHA` instead of the branch. |
-| `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` | no | `false` | `true` makes the SARIF upload job of exit_code mode record `CI_COMMIT_SHA`, as status mode does, instead of the merge request's source branch head. Set it for the whole pipeline. Planned default from 0.32.0. See [SARIF upload](sarif-upload.md#gitlab-ci). |
+| `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` | no | `false` | `true` makes the SARIF upload job of exit_code mode record `CI_COMMIT_SHA`, as status mode does, instead of the merge request's source branch head. Set it for the whole pipeline. See [SARIF upload](sarif-upload.md#gitlab-ci). |
 | `TRUSTEDOSS_VERDICT_TIMEOUT` | no | `600` | Status mode: seconds to wait while a gate is still running. |
 | `TRUSTEDOSS_POST_MR_COMMENT` | no | `true` | `true` posts the SCA report as a note on the merge request in merge request pipelines. The portal needs `GITLAB_TOKEN` (see the note at the top of the page). Any other value skips the step. |
 
@@ -167,7 +167,7 @@ The gate result's `gate` is `pass` or `fail`. Any other value stops the job with
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.2/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.32.0/templates/gitlab-ci.yml'
 
 variables:
   TRUSTEDOSS_API_URL: 'https://<your-host>'
@@ -188,7 +188,7 @@ Override the rules of the included job. The job still needs a job that extends i
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.2/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.32.0/templates/gitlab-ci.yml'
 
 sca:
   extends: .trustedoss-sca
@@ -203,7 +203,7 @@ The second rule runs the scan in every merge request pipeline as well. Drop it t
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.2/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.32.0/templates/gitlab-ci.yml'
 
 trustedoss:scan-container:
   extends: .trustedoss-sca
@@ -216,7 +216,7 @@ trustedoss:scan-container:
 
 ### Pin to a tag
 
-Pin the `include` URL to a release tag (`v0.31.2`) instead of `main` for reproducible pipelines.
+Pin the `include` URL to a release tag (`v0.32.0`) instead of `main` for reproducible pipelines.
 
 ## Anatomy of the template (advanced)
 

@@ -204,11 +204,11 @@ gh workflow run demo-bundle.yml --ref vX.Y.Z -f ref=vX.Y.Z
 6. `release-gate` 잡을 지켜봅니다. 초록색이 되면 Release가 자동으로 공개되고
    `latest`로 표시됩니다. 별도 수동 작업은 필요 없습니다.
 
-## Helm 차트 발행
+## Helm 차트
 
-차트에는 별도 태그 `chart-vX.Y.Z`가 있고, 이 태그가
-[`chart-release.yml`](https://github.com/bomlens/bomlens-portal/blob/main/.github/workflows/chart-release.yml)을
-시작합니다. 워크플로가 `charts/trustedoss`를 묶어 `oci://ghcr.io/bomlens/charts`에 올립니다. 태그는 `Chart.yaml`의 `version`과 같아야 하고, 다르면 워크플로가 멈춥니다. `version` 입력을 주고 수동으로 실행할 수도 있습니다.
+차트는 레지스트리에 발행하지 않으며, 릴리스할 때 `chart-vX.Y.Z` 태그를 만들지 않습니다. 사용자는 체크아웃한 저장소에서 차트를 설치합니다. 이 태그를 만들면
+[`chart-release.yml`](https://github.com/bomlens/bomlens-portal/blob/main/.github/workflows/chart-release.yml)이
+시작합니다. 이 워크플로는 `charts/trustedoss`를 묶어 `oci://ghcr.io/bomlens/charts`에 올립니다. 태그는 `Chart.yaml`의 `version`과 같아야 하고, 다르면 워크플로가 멈춥니다. `version` 입력을 주고 수동으로 실행할 수도 있습니다.
 
 ## 보안 권고를 고치는 릴리스
 

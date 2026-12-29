@@ -142,10 +142,10 @@ git clone https://github.com/bomlens/bomlens-portal.git
 cd bomlens-portal
 ```
 
-포크를 운영한다면 포크 레포를 클론하세요. 재현 가능한 설치를 위해 릴리스 태그로 체크아웃합니다. `v0.31.2`는 이 글을 쓴 시점의 최신 릴리스이며, 가장 새 릴리스는 [릴리스 노트](../release-notes/index.md)에서 확인합니다.
+포크를 운영한다면 포크 레포를 클론하세요. 재현 가능한 설치를 위해 릴리스 태그로 체크아웃합니다. `v0.32.0`는 이 글을 쓴 시점의 최신 릴리스이며, 가장 새 릴리스는 [릴리스 노트](../release-notes/index.md)에서 확인합니다.
 
 ```bash
-git checkout v0.31.2
+git checkout v0.32.0
 ```
 
 ## 2단계 — 설치 마법사 실행

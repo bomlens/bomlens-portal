@@ -14,21 +14,19 @@ sidebar_label: Helm / Kubernetes
 [Docker Compose 설치](./docker-compose.md)가 더 간단합니다.
 :::
 
-Helm 차트(`charts/trustedoss`, 차트 버전 **0.31.2**)는 포털 전체를 배포합니다.
+Helm 차트(`charts/trustedoss`, 차트 버전 **0.32.0**)는 포털 전체를 배포합니다.
 FastAPI 백엔드, Celery 워커와 beat 스케줄러, React 프론트엔드, TLS가 적용된
 Ingress, 데이터베이스 마이그레이션 Job을 포함합니다. PostgreSQL과 Redis는
 클러스터 내부에 번들(평가용)하거나 외부 관리형 데이터스토어를 가리킬 수
 있습니다(프로덕션 권장).
 
 :::caution 레지스트리가 아니라 체크아웃에서 설치합니다
-차트는 아직 레지스트리에 발행하지 않았습니다. 그래서 `oci://` 설치 경로가
+차트는 레지스트리에 발행하지 않습니다. 그래서 `oci://` 설치 경로가
 없습니다. 저장소를 클론한 뒤 작업 트리에서 차트를 설치하십시오. 아래 명령이
 그렇게 되어 있습니다.
 
 차트의 `appVersion`은 이제 포털 릴리스를 따라갑니다. 따라서 기본 설치에서도
-`image.tag`를 따로 지정하지 않아도 현재 이미지를 받습니다. 레지스트리 발행에는
-`chart-vX.Y.Z` 태그와 패키지 공개 설정이 한 번 필요하고, 그것이
-[이슈 #81](https://github.com/bomlens/bomlens-portal/issues/81)의 남은 절반입니다.
+`image.tag`를 따로 지정하지 않아도 현재 이미지를 받습니다.
 :::
 
 :::info 취약점 매칭은 차트 내장
@@ -515,7 +513,7 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 
 | 키 | 기본값 | 용도 |
 |---|---|---|
-| `image.tag` | `0.31.2` | backend / worker / frontend 이미지 태그(절대 `:latest` 금지). |
+| `image.tag` | `0.32.0` | backend / worker / frontend 이미지 태그(절대 `:latest` 금지). |
 | `ingress.host` | `""` | **필수.** 공개 호스트명. |
 | `env.corsAllowedOrigins` | `""` | **프로덕션 필수.** 허용 브라우저 오리진(와일드카드 금지). |
 | `env.changeRequests` | `true` | 정책 변경 요청인 `CHANGE_REQUESTS_ENABLED`입니다. 0.32.0부터 기본으로 켜져 있습니다. `false`인 동안 [변경 요청 API](../reference/change-requests-api.md)는 404로 응답하고, 조직이 승인을 요구하는 변경은 거절됩니다. |
@@ -630,7 +628,7 @@ image:
 ```
 
 공개된 이미지의 다이제스트는
-`crane digest ghcr.io/bomlens/bomlens-portal-backend:0.31.2`(또는
+`crane digest ghcr.io/bomlens/bomlens-portal-backend:0.32.0`(또는
 `docker buildx imagetools inspect`)로 확인합니다. `sha256:` 뒤에 소문자 16진수
 64자가 오지 않는 값이면 렌더링이 실패합니다.
 

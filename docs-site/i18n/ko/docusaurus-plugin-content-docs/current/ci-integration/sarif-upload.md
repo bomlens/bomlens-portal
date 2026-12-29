@@ -104,8 +104,8 @@ rules를 지정합니다.
 보냅니다. [커밋 상태 모드](./gate-mode.md#which-commit)이거나
 `TRUSTEDOSS_UPLOAD_BUILT_COMMIT: "true"`이면 파이프라인이 빌드한 커밋인 `CI_COMMIT_SHA`를
 보냅니다. 병합 결과 파이프라인에서는 병합 결과 커밋입니다. 둘 다 파이프라인 전체에
-설정합니다(프로젝트 CI/CD 변수나 최상위 `variables:`). 0.32.0 템플릿은 기본으로
-`CI_COMMIT_SHA`를 보낼 예정입니다.
+설정합니다(프로젝트 CI/CD 변수나 최상위 `variables:`). `TRUSTEDOSS_UPLOAD_BUILT_COMMIT`의
+기본값은 `false`입니다.
 
 변수는 **Settings, CI/CD, Variables**에서 설정합니다. 아래 환경 범위(environment
 scope)는 0.26.0 이상의 템플릿에만 적용합니다. 0.25.0 이하에서는 두 키의 범위를

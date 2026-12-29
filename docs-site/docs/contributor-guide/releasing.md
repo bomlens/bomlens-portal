@@ -218,10 +218,11 @@ Do not use `scripts/release.sh`. It is an older helper that creates a tag and pu
 6. Watch the `release-gate` job. When it goes green the Release is public and
    marked `latest` automatically — no manual step is needed.
 
-## Publishing the Helm chart
+## The Helm chart
 
-The chart has its own tag, `chart-vX.Y.Z`, which starts
-[`chart-release.yml`](https://github.com/bomlens/bomlens-portal/blob/main/.github/workflows/chart-release.yml). The workflow packages `charts/trustedoss` and pushes it to `oci://ghcr.io/bomlens/charts`. The tag must equal the `version` in `Chart.yaml`, or the workflow stops. The workflow can also be dispatched with a `version` input.
+The chart is not published to a registry, and no `chart-vX.Y.Z` tag is pushed for a
+release: users install it from a checkout. Such a tag would start
+[`chart-release.yml`](https://github.com/bomlens/bomlens-portal/blob/main/.github/workflows/chart-release.yml). That workflow packages `charts/trustedoss` and pushes it to `oci://ghcr.io/bomlens/charts`. The tag must equal the `version` in `Chart.yaml`, or the workflow stops. The workflow can also be dispatched with a `version` input.
 
 ## A release that fixes a security advisory
 
