@@ -477,24 +477,28 @@ async def test_the_queues_are_counted_when_redis_answers(
 
 @pytest.fixture
 async def no_recent_scans() -> AsyncIterator[None]:
-    """Scans that other files left in the shared database started long ago."""
+    """Scans that other files left in the shared database started long ago.
+
+    Some of those files store scans of a far future year, so the time is
+    replaced and not moved by a fixed amount.
+    """
     day = timedelta(days=1)
     async with _session() as session:
-        ids = list(
-            await session.scalars(
-                update(Scan)
-                .where(Scan.started_at > func.now() - day)
-                .values(started_at=Scan.started_at - 2 * day)
-                .returning(Scan.id)
-            )
+        rows = await session.execute(
+            select(Scan.id, Scan.started_at).where(Scan.started_at > func.now() - day)
+        )
+        started = [{"id": scan_id, "started_at": at} for scan_id, at in rows]
+        await session.execute(
+            update(Scan)
+            .where(Scan.id.in_([row["id"] for row in started]))
+            .values(started_at=func.now() - 2 * day)
         )
         await session.commit()
     yield
-    async with _session() as session:
-        await session.execute(
-            update(Scan).where(Scan.id.in_(ids)).values(started_at=Scan.started_at + 2 * day)
-        )
-        await session.commit()
+    if started:
+        async with _session() as session:
+            await session.execute(update(Scan), started)
+            await session.commit()
 
 
 @pytest.mark.usefixtures("no_recent_scans")
