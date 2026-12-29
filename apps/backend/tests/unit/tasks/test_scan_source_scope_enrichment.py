@@ -97,7 +97,7 @@ def test_cdxgen_scope_wins_over_lockfile(
     # cdxgen says compile (Maven); lockfile would (wrongly) say dev. cdxgen wins.
     monkeypatch.setattr(
         "tasks.scan_source.read_lockfile",
-        lambda src: NpmLockfileData(
+        lambda src, **_k: NpmLockfileData(
             scope_by_purl={"pkg:maven/org.apache/commons@1": "dev"},
             adjacency={},
         ),
@@ -134,7 +134,7 @@ def test_npm_component_uses_lockfile_scope_when_cdxgen_missing(
 
     monkeypatch.setattr(
         "tasks.scan_source.read_lockfile",
-        lambda src: NpmLockfileData(
+        lambda src, **_k: NpmLockfileData(
             scope_by_purl={
                 "pkg:npm/express@4.18.2": "required",
                 "pkg:npm/jest@29.7.0": "dev",
@@ -181,7 +181,7 @@ def test_non_npm_component_never_consults_lockfile(
 
     monkeypatch.setattr(
         "tasks.scan_source.read_lockfile",
-        lambda src: NpmLockfileData(
+        lambda src, **_k: NpmLockfileData(
             scope_by_purl={
                 # Spoofed: a hostile lockfile claims a PyPI package is "dev".
                 "pkg:pypi/django@4.0": "dev",
@@ -215,7 +215,7 @@ def test_no_lockfile_means_scope_stays_null(
     behaviour is identical to pre-W4-D: cdxgen scope or NULL."""
     from tasks.scan_source import persist_sbom_components
 
-    monkeypatch.setattr("tasks.scan_source.read_lockfile", lambda src: None)
+    monkeypatch.setattr("tasks.scan_source.read_lockfile", lambda src, **_k: None)
     session = _FakeSession()
     sbom = {
         "components": [
@@ -274,7 +274,7 @@ def test_lockfile_loaded_exactly_once_per_persist_call(
 
     load_count = 0
 
-    def _counting_loader(source_dir: Path) -> NpmLockfileData | None:
+    def _counting_loader(source_dir: Path, **_k: object) -> NpmLockfileData | None:
         nonlocal load_count
         load_count += 1
         return NpmLockfileData(scope_by_purl={}, adjacency={})
@@ -310,7 +310,7 @@ def test_empty_string_cdxgen_scope_falls_back_to_lockfile(
 
     monkeypatch.setattr(
         "tasks.scan_source.read_lockfile",
-        lambda src: NpmLockfileData(
+        lambda src, **_k: NpmLockfileData(
             scope_by_purl={"pkg:npm/express@4.18.2": "required"},
             adjacency={},
         ),

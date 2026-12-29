@@ -65,6 +65,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -134,7 +135,17 @@ MAX_LOCKFILE_BYTES = 64 * 1024 * 1024
 MAX_LOCKFILE_MARKS = 8_000_000
 
 
-def _read_regular_file(path: Path, limit: int) -> bytes | None:
+#: Told the name of a file that was not, or not wholly, read for its size.
+OverLimit = Callable[[str], None]
+
+
+def _ignore(_name: str) -> None:
+    pass
+
+
+def _read_regular_file(
+    path: Path, limit: int, on_over_limit: OverLimit = _ignore
+) -> bytes | None:
     """The bytes of ``path`` if it is a regular file of at most ``limit`` bytes.
 
     The source tree may have been written by a build that ran in the scan (the
@@ -152,6 +163,8 @@ def _read_regular_file(path: Path, limit: int) -> bytes | None:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
             log.warning("npm_lockfile_not_read", path=path.name, size=info.st_size)
+            if stat.S_ISREG(info.st_mode):
+                on_over_limit(path.name)
             return None
         with os.fdopen(fd, "rb", closefd=False) as fh:
             data = fh.read(limit + 1)
@@ -163,14 +176,15 @@ def _read_regular_file(path: Path, limit: int) -> bytes | None:
     return data if len(data) <= limit else None
 
 
-def _read_object(path: Path) -> dict[str, Any] | None:
+def _read_object(path: Path, on_over_limit: OverLimit = _ignore) -> dict[str, Any] | None:
     """The JSON object in ``path``; ``None`` for anything else. Never raises."""
-    raw = _read_regular_file(path, MAX_LOCKFILE_BYTES)
+    raw = _read_regular_file(path, MAX_LOCKFILE_BYTES, on_over_limit)
     if raw is None:
         return None
     marks = json_size.marks([raw])
     if marks > MAX_LOCKFILE_MARKS:
         log.warning("npm_lockfile_not_read", path=path.name, separators=marks)
+        on_over_limit(path.name)
         return None
     text = raw.decode("utf-8", errors="replace")
     del raw  # Not held beside the text while that is parsed.
@@ -187,21 +201,25 @@ def _read_object(path: Path) -> dict[str, Any] | None:
 # ---------------------------------------------------------------------------
 
 
-def read_lockfile(source_dir: Path) -> NpmLockfileData | None:
+def read_lockfile(
+    source_dir: Path, *, on_over_limit: OverLimit | None = None
+) -> NpmLockfileData | None:
     """Read ``<source_dir>/package-lock.json`` and return a parsed view.
 
     Returns ``None`` when the lockfile is absent, unreadable, malformed JSON,
     not a JSON object, or contains no usable packages. Never raises — the
-    caller treats absence as "no enrichment available".
+    caller treats absence as "no enrichment available". ``on_over_limit`` is
+    called when a file is over a limit, so that this can be told from absence.
     """
+    over = on_over_limit or _ignore
     lockfile_path = source_dir / "package-lock.json"
-    data = _read_object(lockfile_path)
+    data = _read_object(lockfile_path, over)
     if data is None:
         return None
 
     packages = data.get("packages")
     if isinstance(packages, dict) and packages:
-        return _parse_v3(packages)
+        return _parse_v3(packages, on_over_limit=over)
 
     # Legacy v1 lockfile (npm 5/6): nested ``dependencies`` only.
     deps_v1 = data.get("dependencies")
@@ -209,8 +227,8 @@ def read_lockfile(source_dir: Path) -> NpmLockfileData | None:
         # The v1 top-level manifest's dev/prod split lives outside the
         # lockfile (in ``package.json``); pass the root manifest separately
         # if available.
-        manifest = _read_manifest(source_dir)
-        return _parse_v1(deps_v1, manifest=manifest)
+        manifest = _read_manifest(source_dir, over)
+        return _parse_v1(deps_v1, manifest=manifest, on_over_limit=over)
 
     return None
 
@@ -220,7 +238,9 @@ def read_lockfile(source_dir: Path) -> NpmLockfileData | None:
 # ---------------------------------------------------------------------------
 
 
-def _parse_v3(packages: dict[str, Any]) -> NpmLockfileData | None:
+def _parse_v3(
+    packages: dict[str, Any], *, on_over_limit: OverLimit = _ignore
+) -> NpmLockfileData | None:
     """Parse a v2/v3 lockfile's ``packages`` map.
 
     Path-key conventions (from the npm spec):
@@ -247,6 +267,7 @@ def _parse_v3(packages: dict[str, Any]) -> NpmLockfileData | None:
         examined += 1
         if examined > MAX_PACKAGES:
             log.warning("npm_lockfile_package_cap_exceeded", limit=MAX_PACKAGES)
+            on_over_limit("package-lock.json")
             break
         if not isinstance(path, str):
             continue
@@ -469,6 +490,7 @@ def _parse_v1(
     nested: dict[str, Any],
     *,
     manifest: dict[str, Any] | None,
+    on_over_limit: OverLimit = _ignore,
 ) -> NpmLockfileData | None:
     """Parse a v1 nested lockfile.
 
@@ -511,6 +533,7 @@ def _parse_v1(
         visited += 1
         if visited > MAX_PACKAGES:
             log.warning("npm_lockfile_package_cap_exceeded", limit=MAX_PACKAGES)
+            on_over_limit("package-lock.json")
             break
 
         version = entry.get("version")
@@ -620,9 +643,11 @@ def _as_str_str_map(value: Any) -> dict[str, str]:
     return out
 
 
-def _read_manifest(source_dir: Path) -> dict[str, Any] | None:
+def _read_manifest(
+    source_dir: Path, on_over_limit: OverLimit = _ignore
+) -> dict[str, Any] | None:
     """Read ``<source_dir>/package.json`` defensively; returns ``None`` on any error."""
-    return _read_object(source_dir / "package.json")
+    return _read_object(source_dir / "package.json", on_over_limit)
 
 
 # Internal package-row record. Frozen for hashability + defensive immutability.

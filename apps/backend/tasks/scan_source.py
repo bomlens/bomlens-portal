@@ -61,7 +61,7 @@ import subprocess
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
@@ -4142,15 +4142,37 @@ def persist_sbom_components(
         budget_seconds=license_fetch_scan_budget_seconds(),
         breaker_threshold=license_fetch_consecutive_failure_limit(),
     )
+    over_limit: list[str] = []
     try:
         with enrichment_budget(budget):
             _persist_sbom_components_impl(
-                session, scan_uuid=scan_uuid, sbom=sbom, source_dir=source_dir
+                session,
+                scan_uuid=scan_uuid,
+                sbom=sbom,
+                source_dir=source_dir,
+                on_lockfile_over_limit=over_limit.append,
             )
     finally:
         _prefetch_local.value = None
+    if over_limit:
+        _record_lockfile_over_limit(session, scan_uuid)
     _record_scope_rule(session, scan_uuid, engine_result=engine_result)
     _record_license_enrichment(session, scan_uuid, budget)
+
+
+def _record_lockfile_over_limit(session: Session, scan_uuid: uuid.UUID) -> None:
+    """Say that the npm lockfile was not, or not wholly, read.
+
+    The scope filter reads the same file under the same limits before this, so
+    one record covers both. Commits with the rows it is about.
+    """
+    # Some unit tests persist through a fake session that has no ``get``.
+    get = getattr(session, "get", None)
+    scan = get(Scan, scan_uuid) if get is not None else None
+    if scan is not None:
+        scan.scan_metadata = scan_outcome.add_stage_outcome(
+            scan.scan_metadata, stage="scope_filter", reason="too_large"
+        )
 
 
 def _record_scope_rule(session: Session, scan_uuid: uuid.UUID, *, engine_result: bool) -> None:
@@ -4206,6 +4228,7 @@ def _persist_sbom_components_impl(
     scan_uuid: uuid.UUID,
     sbom: dict[str, Any],
     source_dir: Path | None = None,
+    on_lockfile_over_limit: Callable[[str], None] | None = None,
 ) -> None:
     """The original per-component walk (#398 prefetch note above).
 
@@ -4270,7 +4293,11 @@ def _persist_sbom_components_impl(
     components = sbom_component_walk.iter_components(sbom.get("components"))
     # W4-D: load npm lockfile once. None for non-npm projects or when the
     # lockfile is absent / malformed — downstream callers degrade silently.
-    npm_lock = read_lockfile(source_dir) if source_dir is not None else None
+    npm_lock = (
+        read_lockfile(source_dir, on_over_limit=on_lockfile_over_limit)
+        if source_dir is not None
+        else None
+    )
     if npm_lock is not None:
         log.info(
             "npm_lockfile_loaded",

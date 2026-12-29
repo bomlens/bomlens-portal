@@ -93,6 +93,8 @@ signed and matched against the vulnerability DB:
   `dev` are removed. A package the lockfile does not cover is always kept
   (nested manifests in a monorepo are not covered by the root lockfile), so
   the filter only removes components with positive dev-dependency evidence.
+  A lockfile over 64 MiB, 8 million JSON separators or 200,000 packages is not
+  read, or read only in part, and the scan's **Overview** says so.
 - **Test, example and benchmark directories** (all ecosystems) - a component
   is removed when every manifest cdxgen read it from sits under a directory
   named `test`, `tests`, `__tests__`, `testdata`, `fixtures`, `e2e`,
