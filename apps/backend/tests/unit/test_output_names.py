@@ -121,6 +121,7 @@ _SUBJECTS = {
     "user_deactivated": "BomLens Portal - Account deactivated",
     "queue_backlog_alert": "BomLens Portal - Queue backlog: trustedoss.scan",
     "webhook_capacity_retry_exhausted": "BomLens Portal - Webhook capacity retry exhausted",
+    "operator_alert": "BomLens Portal - Operator alert",
 }
 
 

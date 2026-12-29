@@ -74,6 +74,11 @@ from tasks.celery_app import celery_app
 log = structlog.get_logger("tasks.notify")
 
 
+#: ``context`` key of a message that is not to open a ticket, because another
+#: message about the same event does. In the context rather than an argument:
+#: a worker of the previous release refuses an argument it does not know.
+NO_TICKET = "no_ticket"
+
 # Map outbound channel name to the prefs attribute that gates it.
 _CHANNEL_TO_PREF_ATTR: dict[str, str] = {
     CHANNEL_EMAIL: "email_enabled",
@@ -329,8 +334,12 @@ def _run_notification(
         # (N11). Enqueued rather than posted: a tracker having a slow morning
         # must not become a notification that took eleven minutes, and its
         # being down must not become one that failed.
+        # The mark is for this line alone: no ticket or message shows it.
+        opens_ticket = not context.get(NO_TICKET)
+        context = {key: value for key, value in context.items() if key != NO_TICKET}
         if is_shareable(kind):
-            _maybe_raise_a_ticket(kind=kind, context=context, ledger=ledger)
+            if opens_ticket:
+                _maybe_raise_a_ticket(kind=kind, context=context, ledger=ledger)
 
             extra = _routing_additions(kind=kind, context=context)
             if extra.channels or extra.recipients:
@@ -436,4 +445,4 @@ def send_notification_task(
     )
 
 
-__all__ = ["_apply_prefs_filter", "_run_notification", "send_notification_task"]
+__all__ = ["NO_TICKET", "_apply_prefs_filter", "_run_notification", "send_notification_task"]

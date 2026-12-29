@@ -62,6 +62,7 @@ NotificationKind = Literal[
     "commit_status_forged",
     "exception_requested",
     "exception_decided",
+    "operator_alert",
 ]
 
 

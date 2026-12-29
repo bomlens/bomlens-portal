@@ -23,7 +23,8 @@ sidebar_label: 데이터 보존
 | `webhook_deliveries` | `WEBHOOK_DELIVERY_RETENTION_DAYS`(기본 90일)보다 오래된 행. | CI 디버깅용으로 3개월 치 GitHub·GitLab 웹훅 수신 이력. | 매일 03:30 UTC |
 | `report_downloads` | `REPORT_DOWNLOAD_RETENTION_DAYS`(기본 365일)보다 오래된 행. | SBOM·NOTICE·보고서를 누가 언제 내려받았는지 1년 치 이력. | 매일 03:30 UTC |
 | `commit_status_pendings` | 판정 재게시 기간 `GATE_VERDICT_REPOST_WINDOW_DAYS`(기본 30일)보다 오래된 행. 대기 상태 가드가 읽는 기간입니다. | 가드가 아직 읽을 수 있는 행 전부. | 매일 03:30 UTC |
-| `task_runs` | `TASK_RUN_RETENTION_DAYS`(기본 90일)보다 오래된 행. `0`이면 모두 남깁니다. | 3개월 치 백그라운드 작업 실행 기록. | 매일 03:30 UTC |
+| `task_runs` | `TASK_RUN_RETENTION_DAYS`(기본 90일)보다 오래된 행. `0`이면 남기지 않고 매일 모두 지웁니다. | 3개월 치 백그라운드 작업 실행 기록. | 매일 03:30 UTC |
+| `operator_alert_notices` | 기록한 지 30일이 지난 [포털이 직접 보내는 알림](./alerting.md#operator-alerts). 바꾸는 설정은 없습니다. 지금 살펴보는 상태는 `operator_alert_states`에 항목마다 한 행씩 있고, 기간이 지나도 지우지 않습니다. | 한 달 치 알림. | 5분마다 점검할 때 |
 | `audit_logs` | **자동으로는 아무것도 지우지 않습니다.** 매일 도는 리포트가 이미 반출되었고 `AUDIT_LOG_RETENTION_DAYS`(기본 90일)보다 오래된 행의 수만 셉니다. 실제 삭제는 운영자가 직접 손으로 진행합니다. | 운영자가 문서화된 절차를 직접 실행하기 전까지는 모든 감사 로그 행. | 리포트만, 매일 03:45 UTC |
 | `gate_verdicts` | `AUDIT_LOG_RETENTION_DAYS`(기본 90일)보다 오래된 판정. 머리 판정은 `GATE_VERDICT_REPOST_WINDOW_DAYS`보다도 오래됐을 때만 지웁니다. `0`이면 모두 남깁니다. | 보존 기간 안의 판정과 재게시 기간 안의 머리 판정. [게이트 판정](#gate-verdicts)을 봅니다. | 매일 04:20 UTC |
 | `deployment_records` | 같은 서비스, 프로젝트, 환경의 새 기록으로 대체되었고 `AUDIT_LOG_RETENTION_DAYS`보다 오래된 기록. [게이트 판정](#gate-verdicts)을 봅니다. | 각 대상의 현재 기록은 아무리 오래되어도 남깁니다. | 매일 04:25 UTC |

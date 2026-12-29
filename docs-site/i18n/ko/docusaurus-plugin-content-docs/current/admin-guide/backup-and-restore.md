@@ -118,6 +118,9 @@ Backup complete
 
 매일 **00:00 UTC**의 백업이 `apps/backend/tasks/backup.py`에 기본 스케줄되어 있으며 추가 구성이 필요 없습니다. 이 릴리스에서 스케줄은 항상 켜져 있습니다 — 비활성화 env 토글이 없습니다(`BACKUP_DAILY_ENABLED` 스위치는 로드맵 항목). Celery Beat 대신 호스트 측 스케줄러를 선호한다면 자동 백업을 안전망으로 두고 아래 cron / systemd 레시피를 추가하세요 — 두 워크플로는 독립적입니다.
 
+자동 백업이 실패했거나 늦으면 슈퍼 관리자에게 [알리고](./alerting.md#operator-alerts), 다시
+완료되면 그때도 알립니다.
+
 ### UI에서 Upload + Restore
 
 <strong>파일 업로드 및 복원…</strong>은 이전에 다운로드한 `.tar.gz` 아카이브(이 화면에서 받은 백업, 또는 백업 디렉터리 하나를 직접 묶은 tar)를 받습니다. `scripts/backup.sh`는 아카이브가 아니라 디렉터리를 만들므로 먼저 디렉터리 이름이 최상위에 오도록 묶습니다. 예: `tar -C backups -czf backup.tar.gz 2026-05-09-030000`. 아카이브에는 최상위 디렉터리가 하나만 있어야 하고, 그 안에 `postgres.sql.gz`와 `manifest.json`이 있어야 합니다.
@@ -323,7 +326,7 @@ Restore complete
 실행 중인 릴리스가 모르는 데이터베이스 스키마를 가진 백업은 더 새 릴리스에서 만든 것입니다. 그대로 복원하면 그 테이블을 쓰지도 마이그레이션하지도 못하는 코드 아래에 놓이므로, `restore.sh`와 `/admin/backup`은 아무것도 바꾸기 전에 멈추고 백업의 스키마와 릴리스를 알려 줍니다.
 
 ```text
-✗ this backup has database schema 0150 (release 0.34.0), which this portal does not know: its newest is 0145. Nothing was restored. Set IMAGE_TAG in .env to the release that made the backup, or a newer one, and run the restore again.
+✗ this backup has database schema 0200 (release 0.40.0), which this portal does not know: its newest is 0151. Nothing was restored. Set IMAGE_TAG in .env to the release that made the backup, or a newer one, and run the restore again.
 ```
 
 릴리스가 더 새것이어도 스키마가 바뀌지 않았으면 거절하지 않습니다.

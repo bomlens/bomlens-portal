@@ -19,12 +19,14 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 import redis as _redis
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -44,6 +46,7 @@ from services import (
     bounded_reads,
 )
 from services.admin_task_service import current_beat_status
+from tasks import backup
 from tests._db_required import migrate_to_head
 from tests._helpers import make_organization, make_project, make_scan, make_team
 from tests._stalling_proxy import StallingProxy, stalling_proxy
@@ -376,6 +379,77 @@ async def test_backup_facts_come_from_the_automatic_backup_rows(session: AsyncSe
     assert facts.failed_at == later + timedelta(hours=2)
     assert facts.restored_at == later + timedelta(hours=4)
     assert facts.installed_at is None or facts.installed_at < later
+
+
+_BROKEN = backup.RestoreTaskError("broken")
+_TOO_LONG = SoftTimeLimitExceeded()
+
+
+@pytest.mark.parametrize(
+    ("stage", "function", "error", "replaced"),
+    [
+        ("security_checks_check", "_check_security_check_archive", _BROKEN, False),
+        # One transaction, rolled back by a failure.
+        ("psql_restore", "_run_psql_restore", _BROKEN, False),
+        ("psql_restore", "_run_psql_restore", _TOO_LONG, False),
+        ("workspace_extract", "_extract_workspace_archive", _BROKEN, True),
+        ("workspace_extract", "_extract_workspace_archive", _TOO_LONG, True),
+        ("security_checks_extract", "_extract_security_check_archive", _BROKEN, True),
+        ("security_checks_extract", "_extract_security_check_archive", _TOO_LONG, True),
+    ],
+)
+async def test_a_failed_restore_counts_once_the_database_was_replaced(
+    session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+    function: str,
+    error: Exception,
+    replaced: bool,
+) -> None:
+    """The restore task fails or reaches its time limit in ``stage``; the row
+    is the one it writes."""
+
+    def fail(_archive: Path) -> None:
+        raise error
+
+    written: list[AuditLog] = []
+
+    class _Writes:
+        add = staticmethod(written.append)
+        commit = staticmethod(lambda: None)
+        execute = staticmethod(lambda _statement: None)
+
+    monkeypatch.setattr(backup, "sync_session_scope", lambda: nullcontext(_Writes))
+    monkeypatch.setenv("BACKUPS_ROOT", str(tmp_path))
+    name = "manual-20260509T120000Z"
+    (tmp_path / name).mkdir()
+    for file in (
+        "postgres.sql.gz",
+        "workspace.tar.gz",
+        backup.SECURITY_CHECK_ARCHIVE,
+        "manifest.json",
+    ):
+        (tmp_path / name / file).write_text("{}", encoding="utf-8")
+    for step in (
+        "_check_security_check_archive",
+        "_run_psql_restore",
+        "_extract_workspace_archive",
+        "_extract_security_check_archive",
+    ):
+        monkeypatch.setattr(backup, step, fail if step == function else lambda _archive: None)
+    with pytest.raises(type(error)):
+        backup.restore_backup_task.run(name=name, actor_user_id="")
+    (row,) = written
+    assert row.action == "backup.restore_failed"
+    assert row.diff is not None and row.diff["stage"] == stage
+
+    before = (await checks.read_backup_facts(session)).restored_at
+    row.created_at = datetime.now(UTC) + timedelta(days=1)  # after anything already there
+    session.add(row)
+    await session.flush()
+    restored = (await checks.read_backup_facts(session)).restored_at
+    assert restored == (row.created_at if replaced else before)
 
 
 # ---------------------------------------------------------------------------
@@ -1031,7 +1105,7 @@ def test_the_contract_lists_every_code_the_service_sends() -> None:
                 if dot and group in components and state.replace("_", "").isalpha():
                     written.add(node.value)
     # Audit actions the backup probe filters on, not detail codes.
-    written -= {"backup.completed", "backup.restored"}
+    written -= {"backup.completed", "backup.restored", "backup.restore_failed"}
     # Written as f"{name}.unreadable".
     written |= {f"{name}.unreadable" for name in checks._OWN_UNREADABLE}
     # The rematch row builds its code from the parts it says.

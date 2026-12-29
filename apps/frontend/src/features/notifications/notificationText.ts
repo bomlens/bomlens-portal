@@ -12,7 +12,8 @@
  * Params are formatted here rather than on the server so the reader's locale
  * decides dates and severity names: `since` (ISO instant) and `expires_on`
  * (ISO date) become locale dates, the per-severity counts of an SLA breach
- * become `breakdown`, and `check_type` becomes the check's name as `check`.
+ * become `breakdown`, `check_type` becomes the check's name as `check`, and
+ * `alert_level` the word for it as `level`.
  */
 import type { TFunction } from "i18next";
 
@@ -88,6 +89,11 @@ function interpolationValues(
   if (typeof params.check_type === "string") {
     values.check = t(`devsecops:check.${params.check_type}`, {
       defaultValue: params.check_type,
+    });
+  }
+  if (typeof params.alert_level === "string") {
+    values.level = t(`notifications:alert_level.${params.alert_level}`, {
+      defaultValue: params.alert_level,
     });
   }
   // A change request names its kind; the message words both the kind and

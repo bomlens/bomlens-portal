@@ -927,6 +927,7 @@ async def _document(reads: SourceReads) -> str:
         _block(
             "bomlens_portal_backup_last_restored_timestamp_seconds",
             "Unix time a backup was last restored, in the portal or by scripts/restore.sh. "
+            "Includes a restore in the portal that failed after the database was replaced. "
             "No sample until one has.",
             "gauge",
             _timestamp(backup.restored_at if backup else None),

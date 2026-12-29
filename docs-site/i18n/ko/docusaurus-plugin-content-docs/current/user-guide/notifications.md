@@ -66,7 +66,7 @@ sidebar_label: 알림
 | 채널 | 기본값 | 비고 |
 |---|---|---|
 | 인앱 | 켜짐 | 폴백 채널. 끌 수 없습니다. |
-| 이메일 | 켜짐(단, 내 알림은 메일로 가지 않음) | 운영자가 `SMTP_*`를 구성해야 동작합니다. 이 스위치는 내 알림을 계정 이메일 주소로 보내지 않습니다. 이메일은 [라우팅 규칙](#routing-rules)이 추가한 주소로만 갑니다. [채널별로 보내는 알림](#channels-today)을 참고하세요. |
+| 이메일 | 켜짐(운영 알림만) | 운영자가 `SMTP_*`를 구성해야 동작합니다. 슈퍼 관리자는 이 스위치로 [운영 알림](../admin-guide/alerting.md#operator-alerts)을 계정의 이메일 주소로 받을지 정합니다. 다른 개인 알림은 계정 주소로 보내지 않으며, 나머지 이메일은 [라우팅 규칙](#routing-rules)이 추가한 주소로만 갑니다. [채널별로 보내는 알림](#channels-today)을 참고하세요. |
 | Slack | 꺼짐 | `SLACK_WEBHOOK_URL` 구성 필요. |
 | Teams | 꺼짐 | `TEAMS_WEBHOOK_URL` 구성 필요. |
 
@@ -85,8 +85,8 @@ sidebar_label: 알림
 | 채널 | 현재 보내는 것 |
 |---|---|
 | 인앱 | [트리거](#트리거) 표에서 발송 코드가 있는 모든 알림. |
-| 이메일 | 비밀번호 재설정 메일, 그리고 [라우팅 규칙](#routing-rules)이 관리자가 추가한 주소로 보내는 메일입니다. 규칙에 주소와 함께 이메일 채널도 추가해야 합니다. `scan_completed`, 재매칭이 찾은 새 Critical·High CVE(0.31.1부터 `new_critical_cve`), 웹훅 재시도 소진(`webhook_capacity_retry_exhausted`)이 해당합니다. 개인의 알림은 계정에 등록한 이메일 주소로 보내지 않습니다. |
-| Slack, Teams | 내가 올린 승인 요청의 결정(`approval_state_changed`, 해당 채널 스위치가 켜져 있을 때), 재매칭이 찾은 새 Critical·High CVE(개인이 아니라 배포에 설정한 웹훅으로), 스캔 큐 적체·웹훅 재시도 소진·Trivy DB 갱신 실패 같은 운영자 알림. 라우팅 규칙으로 `scan_completed` 같은 메시지를 더할 수 있습니다. |
+| 이메일 | 비밀번호 재설정 메일, 그리고 [라우팅 규칙](#routing-rules)이 관리자가 추가한 주소로 보내는 메일입니다. 규칙에 주소와 함께 이메일 채널도 추가해야 합니다. `scan_completed`, 재매칭이 찾은 새 Critical·High CVE(0.31.1부터 `new_critical_cve`), 웹훅 재시도 소진(`webhook_capacity_retry_exhausted`)이 해당합니다. 슈퍼 관리자에게는 [운영 알림](../admin-guide/alerting.md#operator-alerts)(`operator_alert`)도 계정의 이메일 주소로 보냅니다. 그 밖의 개인 알림은 그 주소로 보내지 않습니다. |
+| Slack, Teams | 내가 올린 승인 요청의 결정(`approval_state_changed`, 해당 채널 스위치가 켜져 있을 때), 재매칭이 찾은 새 Critical·High CVE(개인이 아니라 배포에 설정한 웹훅으로), 운영자에게 보내는 메시지(스캔 큐 적체, 웹훅 재시도 소진, Trivy DB 갱신 실패, 그리고 디스크, 백업, 감사 로그 내보내기, 예약 작업을 알리는 `operator_alert`). 라우팅 규칙으로 `scan_completed` 같은 메시지를 더할 수 있습니다. |
 
 라우팅 규칙은 프로젝트가 있는 이벤트에만, 그리고 외부 채널용 문안이 있는 종류에만 적용됩니다. `scan_failed`와 `vuln_sla_breach`는 규칙이 맞아도 인앱에만 남습니다.
 
@@ -180,6 +180,7 @@ curl -sS -X POST "https://<your-host>/v1/notification-rules/teams/${TEAM_ID}" \
 | `commit_status_forged` | 포털이 아닌 계정이 프로젝트의 상태 이름으로 커밋 상태를 썼고, 포털이 자신의 상태를 다시 게시했을 때 보냅니다. 프로젝트의 팀 관리자에게 가며 프로젝트의 DevSecOps 탭으로 연결됩니다. |
 | `exception_requested` | 누군가 [결과 예외](./devsecops-findings.md#exceptions-request)를 요청해 결정을 기다릴 때 보냅니다. 요청자가 결정할 팀 관리자를 지정했으면 그 사람에게만, 지정하지 않았으면 예외가 속한 그룹의 팀 관리자 모두에게 갑니다(그룹이 접근 권한을 아래로 물려주면 상위 그룹의 팀 관리자도 받습니다). 요청자에게는 보내지 않습니다. **승인** 화면으로 연결됩니다. |
 | `exception_decided` | 내가 요청한 결과 예외가 승인되거나 거절되었을 때 보냅니다. 계정이 활성 상태이고 그 그룹을 아직 볼 수 있을 때만 받습니다. 승인 알림은 그 예외가 닿는 게이트 판정을 다시 매긴다는 것과, 금지 라이선스 같은 다른 차단 사유는 그대로 남는다는 것을 알려 줍니다. |
+| `operator_alert` | 슈퍼 관리자에게만 보냅니다. 볼륨이 차거나 읽을 수 없을 때, 자동 백업이 실패했거나 늦을 때, 감사 로그 내보내기가 멈췄을 때, 예약 작업이 시작하지 않았을 때 알리고, 문제가 끝나면 한 번 더 알립니다. [포털이 직접 보내는 알림](../admin-guide/alerting.md#operator-alerts)을 참고하세요. |
 
 채널 선택은 전역입니다. **알림 채널** 섹션이 모든 트리거의 전달 채널을 결정합니다. 다만 `vuln_sla_breach`, `malicious_detected`, `account_security`, `change_request_decided`, `commit_status_forged`, `security_check`, `exception_requested`, `exception_decided`는 **인앱 채널로만** 전달되며 이메일·Slack·Teams로는 나가지 않습니다.
 
@@ -217,7 +218,7 @@ curl -sS -X POST "https://<your-host>/v1/notification-rules/teams/${TEAM_ID}" \
 
 - **종 배지가 갱신되지 않음** — 탭이 다른 창 뒤에 숨어 있을 수 있습니다. 전면으로 가져오면 포커스 시 즉시 폴링이 카운트를 새로 고칩니다.
 - **발송되지 않은 이유를 확인하려면** 슈퍼 관리자가 [알림 발송](../admin-guide/notification-delivery.md)에서 채널별 결과를 볼 수 있습니다.
-- **이메일이 도착하지 않음** — 포털은 개인의 알림을 이메일로 보내지 않습니다. 비밀번호 재설정 메일을 제외하면 관리자가 라우팅 규칙으로 추가한 주소로만 메일이 갑니다. SMTP를 설정해도 이 점은 바뀌지 않습니다.
+- **이메일이 도착하지 않음** — 슈퍼 관리자가 받는 운영 알림을 빼면 포털은 개인의 알림을 이메일로 보내지 않습니다. 운영 알림과 비밀번호 재설정 메일 말고는 관리자가 라우팅 규칙으로 추가한 주소로만 메일이 갑니다. SMTP를 설정해도 이 점은 바뀌지 않습니다.
 - **Slack 메시지가 도착하지 않음** — 운영자가 `SLACK_WEBHOOK_URL`을 설정했는지, 채널이 여전히 존재하는지 확인하세요. Webhook이 폐기되면 Slack은 조용히 404로 응답합니다.
 
 ## 이 릴리스에 없는 것 {#roadmap}
@@ -225,7 +226,6 @@ curl -sS -X POST "https://<your-host>/v1/notification-rules/teams/${TEAM_ID}" \
 - 종 아이콘은 `/notifications`로 바로 이동하며 드롭다운 미리보기가 없습니다.
 - 알림함은 무한 스크롤이 아니라 이전·다음 페이지 이동을 씁니다.
 - 채널 선택은 모든 트리거에 전역으로 적용되며 트리거별 스위치는 없습니다.
-- 디스크 압박은 알림이 아니라 관리자 대시보드에만 표시됩니다.
 
 ## 함께 보기
 

@@ -41,7 +41,8 @@ def _addresses(rule_kinds: list[str], sent: str) -> list[str]:
 
 
 def test_a_rule_accepts_every_kind_that_can_leave_the_portal() -> None:
-    can_leave = sorted(SHAREABLE_KINDS & set(_BUILDERS))
+    # An operator alert belongs to no project, so no rule is looked up for it.
+    can_leave = sorted((SHAREABLE_KINDS & set(_BUILDERS)) - {"operator_alert"})
     assert "new_critical_cve" in can_leave and "scan_completed" in can_leave
     for kind in can_leave:
         assert _rule([kind]).kinds == [kind]
@@ -49,10 +50,13 @@ def test_a_rule_accepts_every_kind_that_can_leave_the_portal() -> None:
 
 def test_a_rule_accepts_every_inbox_kind() -> None:
     """Rules written against earlier releases keep working when sent again."""
-    assert _rule(list(NOTIFICATION_KIND_VALUES)).kinds == list(NOTIFICATION_KIND_VALUES)
+    earlier = [kind for kind in NOTIFICATION_KIND_VALUES if kind != "operator_alert"]
+    assert _rule(earlier).kinds == earlier
 
 
-@pytest.mark.parametrize("kind", ["password_reset", "user_deactivated", "nonsense"])
+@pytest.mark.parametrize(
+    "kind", ["password_reset", "user_deactivated", "operator_alert", "nonsense"]
+)
 def test_a_rule_refuses_a_kind_it_can_never_be_asked_about(kind: str) -> None:
     with pytest.raises(ValidationError, match="unknown notification kinds: " + kind):
         _rule([kind])

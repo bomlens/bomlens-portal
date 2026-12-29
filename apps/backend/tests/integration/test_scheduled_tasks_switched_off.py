@@ -92,6 +92,7 @@ ALWAYS_ON: dict[str, str] = {
     "backup.run": "the nightly backup; a backup that did not run must not look normal",
     "bomlens_engine_reaper": "scheduled only while the engine is in use",
     "finding_episode_retention": "removes rows written before the history was switched off too",
+    "operator_alert_check": "says what has stopped; nothing else would say it was off",
     "operational_retention": "each table's own period decides; zero keeps nothing",
     "posture_snapshot_retention": "removes rows written before snapshots were switched off too",
     "sca_identity_backfill": "a data repair that ends by itself",

@@ -67,6 +67,12 @@ The drawer says which of these applies to a late entry:
   worker may still hold it, or the history could not be saved.
 - **The queue could not be read.** Check Redis.
 
+Super admins are [notified](./alerting.md#operator-alerts) when an entry of the
+default or security check queue has not started. That takes longer than Late
+does here: it also allows for the longest task that may be ahead in the queue,
+and for 15 minutes more. Entries of the scan and engine queues are only shown
+here.
+
 ## Run history {#history}
 
 Finished means the task ended without an error, not how much it did. An audit

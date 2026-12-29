@@ -26,6 +26,7 @@ SHAREABLE_KINDS: Final[frozenset[str]] = frozenset(
         "license_violation",
         "malicious_detected",
         "new_critical_cve",
+        "operator_alert",
         "policy_gate_failed",
         "queue_backlog_alert",
         "scan_completed",

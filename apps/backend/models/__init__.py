@@ -108,6 +108,10 @@ from .obligation_fulfilment import (  # noqa: E402,F401  (imported for metadata 
     OBLIGATION_FULFILMENT_STATUSES,
     ObligationFulfilment,
 )
+from .operator_alert import (  # noqa: E402,F401  (imported for metadata side effects)
+    OperatorAlertNotice,
+    OperatorAlertState,
+)
 from .organization_component_verdict import (  # noqa: E402,F401  (imported for metadata side effects)
     OrganizationComponentVerdict,
 )
@@ -228,6 +232,8 @@ __all__ = [
     "SecurityFindingEpisode",
     "SecurityFindingDeadlineOutcome",
     "MaliciousSyncState",
+    "OperatorAlertNotice",
+    "OperatorAlertState",
     "PostureDailySnapshot",
     "GitHubAppCredential",
     "GitHubAppInstallation",

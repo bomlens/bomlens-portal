@@ -222,7 +222,7 @@
       "name": "bomlens_portal_backup_last_restored_timestamp_seconds",
       "type": "gauge",
       "labels": [],
-      "help": "Unix time a backup was last restored, in the portal or by scripts/restore.sh. No sample until one has."
+      "help": "Unix time a backup was last restored, in the portal or by scripts/restore.sh. Includes a restore in the portal that failed after the database was replaced. No sample until one has."
     },
     {
       "name": "bomlens_portal_audit_export_last_run_timestamp_seconds",

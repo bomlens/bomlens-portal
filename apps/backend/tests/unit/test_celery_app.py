@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 from celery import Celery
@@ -400,6 +401,8 @@ def test_436_every_other_default_queue_task_gets_the_fallback_time_limit() -> No
             # test_commit_status_guard.py.
             "trustedoss.commit_status_pending",
             "trustedoss.commit_status_guard",
+            # A short pair of its own, asserted below.
+            "trustedoss.operator_alert_check",
         }
     )
     others = [n for n in celery_app.tasks if n.startswith("trustedoss.") and n not in exceptions]
@@ -409,6 +412,18 @@ def test_436_every_other_default_queue_task_gets_the_fallback_time_limit() -> No
         cls = celery_app.tasks[name]
         assert cls.time_limit == default_task_time_limit_seconds(), name
         assert cls.soft_time_limit == default_task_soft_time_limit_seconds(), name
+
+
+def test_the_operator_alert_check_ends_before_the_next_one_is_due() -> None:
+    from tasks.celery_app import _build_beat_schedule
+
+    _register_tasks_the_way_a_worker_would()
+
+    cls = celery_app.tasks["trustedoss.operator_alert_check"]
+    entry: dict[str, Any] = _build_beat_schedule()["operator-alert-check-five-minutely"]
+    assert (cls.soft_time_limit, cls.time_limit) == (120, 150)
+    assert cls.time_limit < entry["schedule"].run_every.total_seconds()
+    assert entry["options"]["expires"] == 300
 
 
 def test_security_check_ingest_has_its_own_time_limit_pair() -> None:

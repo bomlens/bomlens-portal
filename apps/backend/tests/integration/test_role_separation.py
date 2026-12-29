@@ -209,6 +209,74 @@ async def test_the_diagnostics_export_can_be_recorded_as_the_app_role(
     assert [row["actor_user_id"] for row in rows] == [actor]
 
 
+async def test_the_operator_alert_check_runs_as_the_app_role(
+    app_role: tuple[asyncpg.Connection, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It locks, writes, changes and deletes its rows over a connection of its
+    own, which is ``DATABASE_URL_APP`` on an install with separate roles."""
+    import asyncio
+    import uuid
+    from datetime import UTC, datetime, timedelta
+    from typing import Any
+
+    import sqlalchemy as sa
+
+    from services.operator_alert_readings import Checked
+    from services.operator_alert_rules import Reading
+    from tasks import operator_alert
+    from tasks.notify import send_notification_task
+
+    conn, role_name = app_role
+    asked: list[str] = []
+    readings = {"backup": Reading("bad")}
+
+    def _as_the_role(url: str, **kwargs: Any) -> sa.Engine:
+        engine = sa.create_engine(url, connect_args={"options": f"-c role={role_name}"}, **kwargs)
+
+        @sa.event.listens_for(engine, "connect")
+        def _who(connection: Any, _record: Any) -> None:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT current_user")
+                asked.append(cursor.fetchone()[0])
+            connection.rollback()
+
+        return engine
+
+    async def _read_all(_now: datetime) -> Checked:
+        return Checked(dict(readings), frozenset(), None)
+
+    monkeypatch.setattr(operator_alert, "create_engine", _as_the_role)
+    monkeypatch.setattr(operator_alert, "read_all", _read_all)
+    monkeypatch.setattr(
+        send_notification_task, "apply_async", lambda *_a, **_k: None
+    )
+
+    async def _check() -> dict[str, Any]:
+        # The task has an event loop of its own.
+        result = await asyncio.to_thread(
+            operator_alert.operator_alert_check_task.apply, task_id=uuid.uuid4().hex
+        )
+        assert result.successful(), result.traceback
+        found: dict[str, Any] = result.result
+        return found
+
+    await conn.execute("DELETE FROM operator_alert_notices")
+    await conn.execute("DELETE FROM operator_alert_states")
+    await _check()
+    await conn.execute(
+        "UPDATE operator_alert_states SET bad_since = $1", datetime.now(UTC) - timedelta(hours=1)
+    )
+    assert (await _check())["sent"] == 1
+    readings.clear()
+    await conn.execute(
+        "UPDATE operator_alert_notices SET created_at = $1", datetime.now(UTC) - timedelta(days=31)
+    )
+    await _check()
+    assert asked == [role_name] * 3
+    assert await conn.fetchval("SELECT count(*) FROM operator_alert_states") == 0
+    assert await conn.fetchval("SELECT count(*) FROM operator_alert_notices") == 0
+
+
 async def test_app_role_cannot_update_audit_logs(
     app_role: tuple[asyncpg.Connection, str],
 ) -> None:

@@ -56,6 +56,20 @@ def _code_strings(path: Path) -> list[str]:
     ]
 
 
+def _uses(text: str, value: str) -> bool:
+    """Whether the value stands in a string as a word of its own: the string
+    itself, quoted in SQL, in an array literal or in the rows of a COPY.
+
+    Not as part of a longer name: a table may be named after a value.
+    """
+    rest = _ADD_VALUE.sub("", text)
+    return re.search(rf"(?<![\w$]){re.escape(value)}(?![\w$])", rest) is not None
+
+
+def _users(strings: dict[str, list[str]], value: str) -> list[str]:
+    return [rev for rev, texts in strings.items() if any(_uses(t, value) for t in texts)]
+
+
 def test_the_unreleased_revisions_are_found() -> None:
     found = {p.name[:4] for p in _unreleased()}
     assert {"0122", "0136", "0137"} <= found
@@ -82,10 +96,38 @@ def test_no_unreleased_revision_uses_an_enum_value_the_same_upgrade_adds() -> No
         "exception_decided",
     } <= set(added)
     for value in added:
-        users = [
-            revision
-            for revision, texts in strings.items()
-            for text in texts
-            if value in _ADD_VALUE.sub("", text)
-        ]
+        users = _users(strings, value)
         assert users == [], f"{value} is added and used in the same upgrade by {users}"
+
+
+_ADD = "op.execute(\"ALTER TYPE k ADD VALUE IF NOT EXISTS 'disk_alert'\")"
+
+
+@pytest.mark.parametrize(
+    ("code", "used"),
+    [
+        ("", False),
+        ('op.create_table("disk_alert_states")', False),
+        ("op.execute(\"GRANT SELECT ON disk_alert_states TO app\")", False),
+        ("op.execute(\"INSERT INTO t (name) VALUES ('disk_alert_states')\")", False),
+        ("op.execute(\"UPDATE n SET kind = 'disk_alert'\")", True),
+        ("op.execute(\"UPDATE n SET kind = 'disk_alert'::k WHERE id = 1\")", True),
+        ('op.bulk_insert(n, [{"kind": "disk_alert"}])', True),
+        ("op.execute(\"UPDATE r SET kinds = '{cve,disk_alert}'\")", True),
+        ("op.execute('UPDATE r SET kinds = \\'{\"disk_alert\"}\\'')", True),
+        ('ROWS = "1\\tdisk_alert\\n2\\tcve\\n"', True),
+        ('ROWS = "1\\told_disk_alert\\n2\\tdisk_alert2\\n"', False),
+        ("op.execute(\"UPDATE r SET kinds = '{old_disk_alert,disk_alert_2}'\")", False),
+        ('KIND = "disk_alert"\n    op.execute(f"UPDATE n SET kind = \'{KIND}\'")', True),
+        # In the statement that also adds it.
+        (
+            "op.execute(\"ALTER TYPE k ADD VALUE 'disk_alert'; UPDATE n SET kind = 'disk_alert'\")",
+            True,
+        ),
+    ],
+)
+def test_what_counts_as_using_a_value(tmp_path: Path, code: str, used: bool) -> None:
+    revision = tmp_path / "0999_example.py"
+    revision.write_text(f"def upgrade():\n    {_ADD}\n    {code}\n", encoding="utf-8")
+    strings = {"0999": _code_strings(revision)}
+    assert _users(strings, "disk_alert") == (["0999"] if used else [])

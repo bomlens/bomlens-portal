@@ -14,8 +14,12 @@ from models.scan import VULN_SEVERITY_VALUES
 from notifications.audience import SHAREABLE_KINDS
 
 #: What a rule may name: every kind that may go to somebody else, and every
-#: inbox kind, so a rule accepted by an earlier release stays valid.
-ROUTABLE_KINDS: frozenset[str] = SHAREABLE_KINDS | frozenset(NOTIFICATION_KIND_VALUES)
+#: inbox kind, so a rule accepted by an earlier release stays valid. Not an
+#: operator alert: it belongs to no project, and a rule is only looked up for a
+#: notification that has one.
+ROUTABLE_KINDS: frozenset[str] = (
+    SHAREABLE_KINDS | frozenset(NOTIFICATION_KIND_VALUES)
+) - {"operator_alert"}
 
 
 class NotificationRoutingRuleIn(BaseModel):

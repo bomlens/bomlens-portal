@@ -460,7 +460,7 @@ Compose 배포에는 오토스케일러 계층이 없으므로, 대기열이 밀
 | `NOTIFICATION_RETENTION_DAYS` | `180` | `tasks/operational_retention.py` | 읽음·안 읽음과 무관하게 앱 내 알림 행이 정리되기까지의 나이. |
 | `WEBHOOK_DELIVERY_RETENTION_DAYS` | `90` | `tasks/operational_retention.py` | GitHub·GitLab에서 들어온 웹훅 수신 기록이 정리되기까지의 나이. 기본값을 `AUDIT_LOG_RETENTION_DAYS`와 맞췄습니다. |
 | `REPORT_DOWNLOAD_RETENTION_DAYS` | `365` | `tasks/operational_retention.py` | SBOM·NOTICE·취약점 보고서를 내려받은 기록이 정리되기까지의 나이. 셋 중 가장 긴 이유는 연간 컴플라이언스 점검에서 가장 먼저 찾을 이력이기 때문입니다. |
-| `TASK_RUN_RETENTION_DAYS` | `90` | `services/task_run_recorder.py` | 배경 작업 실행 이력이 정리되기까지의 나이. 실행 한 번에 한 행이 쌓이므로 사용자 활동이 아니라 스케줄러 트래픽에 비례해 늘어납니다. SLA 초과 sweep이 놓친 실행을 얼마나 거슬러 채울 수 있는지도 이 값이 정합니다. sweep은 이 이력에 남은 마지막 성공 실행부터 시작하므로, `7`보다 작은 값은 7일 범위의 채우기를 줄이고, 그 행이 정리되면 다음 실행은 지난 24시간만 다룹니다. |
+| `TASK_RUN_RETENTION_DAYS` | `90` | `services/task_run_recorder.py` | 배경 작업 실행 이력이 정리되기까지의 나이. 실행 한 번에 한 행이 쌓이므로 사용자 활동이 아니라 스케줄러 트래픽에 비례해 늘어납니다. SLA 초과 sweep이 놓친 실행을 얼마나 거슬러 채울 수 있는지도 이 값이 정합니다. sweep은 이 이력에 남은 마지막 성공 실행부터 시작하므로, `7`보다 작은 값은 7일 범위의 채우기를 줄이고, 그 행이 정리되면 다음 실행은 지난 24시간만 다룹니다. `0`이면 이력을 남기지 않으며, 예약 작업 [알림](../admin-guide/alerting.md#operator-alerts)도 보내지 않습니다. |
 
 ## 백업
 
@@ -474,6 +474,8 @@ Compose 배포에는 오토스케일러 계층이 없으므로, 대기열이 밀
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
+| `DISK_THRESHOLD_WARNING_PCT` | `80.0` | `services/admin_disk_service.py` | 볼륨 사용률이 이 값 이상이면 디스크 화면이 주의로 표시하고 슈퍼 관리자에게 [알립니다](../admin-guide/alerting.md#operator-alerts). 화면은 백엔드가, 알림은 작업자가 이 값을 읽으므로 바꾼 뒤에는 모두 다시 만듭니다. |
+| `DISK_THRESHOLD_CRITICAL_PCT` | `90.0` | `services/admin_disk_service.py` | 위험 수준에 쓰는 값이며 나머지는 같습니다. |
 | `DISK_HARD_LIMIT_PCT` | `95.0` | `apps/backend/core/config.py` | 새 스캔을 차단합니다. 알림은 보내지 않습니다. 허용 범위는 `50`~`100`이고, 범위를 벗어난 값은 가까운 경계로 조정하며 숫자가 아닌 값은 `95.0`으로 되돌립니다. 두 경우 모두 WARNING 로그를 남깁니다. |
 | `DISK_GUARD_EXTRA_PATHS` | `/` | `apps/backend/core/config.py` | 디스크 보호가 작업 공간 외에 확인하는 파일 시스템입니다. 쉼표로 구분합니다. 기본값은 도구 캐시가 쌓이는 컨테이너 루트입니다. `WORKSPACE_HOST_PATH`가 네트워크 마운트이면 그쪽의 여유 공간만 읽게 되어, 컨테이너 자체의 파일 시스템이 차는 것을 놓치기 때문입니다. 빈 문자열로 두면 작업 공간만 확인합니다. 없는 경로는 경고를 남기고 건너뜁니다. |
 
