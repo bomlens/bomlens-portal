@@ -208,7 +208,7 @@ SWITCHES: Final[dict[str, Switch]] = {
     "EPSS_REFRESH_ENABLED": Switch(False, config.epss_refresh_enabled),
     "EXTERNAL_PACKAGE_LOOKUP_ENABLED": Switch(True, config.external_package_lookup_enabled),
     "FINDING_HISTORY_ENABLED": Switch(True, config.finding_history_enabled),
-    "GATE_CHECKS_ENABLED": Switch(False, config.gate_checks_enabled),
+    "GATE_CHECKS_ENABLED": Switch(True, config.gate_checks_enabled),
     "GATE_FIELD_REFLECTS_EXCEPTIONS": Switch(False, config.gate_field_reflects_exceptions_enabled),
     "GATE_VERDICTS_ENABLED": Switch(False, config.gate_verdicts_enabled),
     "GROUP_CASCADE_ENABLED": Switch(True, config.group_cascade_enabled),
