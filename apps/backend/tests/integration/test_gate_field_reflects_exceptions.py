@@ -297,15 +297,17 @@ def _set_malicious(world: World, scan_id: uuid.UUID, state: str | None) -> None:
     world.s.commit()
 
 
+@pytest.mark.parametrize("switch", ["true", ""])
 @pytest.mark.parametrize("checks", ["false", "true"])
 @pytest.mark.parametrize("pinned", [False, True])
 async def test_a_scan_finishing_mid_request_cannot_release_the_older_scan(
-    world, db_factory, client, monkeypatch, checks: str, pinned: bool
+    world, db_factory, client, monkeypatch, checks: str, pinned: bool, switch: str
 ) -> None:
     """PR #886 review: a new scan records a path exception on the finding right
     after the request read which scan is current. The older scan's critical
     is still the same row, so the counts agree, and it was released."""
-    monkeypatch.setenv(SWITCH, "true")
+    # Empty: the organization's own value, on for a new one.
+    monkeypatch.setenv(SWITCH, switch)
     monkeypatch.setenv("GATE_CHECKS_ENABLED", checks)
     s = await scene(world, db_factory, excepted=False)
     target = world.link(world.rows(s.current))[_critical(world, s.current)]

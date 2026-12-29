@@ -158,8 +158,10 @@ how many there are:
   comment and the document still list it. The code host can show it there as a
   new alert. An exception for the finding itself applies to both.
 
-The setting is off by default until 0.32.0. While it is off, the comment and
-the document count released findings as before.
+The setting belongs to the organization: on for one created on 0.32.0 or later,
+off for an older one until a super admin
+[turns it on](../reference/check-policies-api.md#turn-on-gate-exceptions). While
+it is off, the comment and the document count released findings as before.
 
 ## Which commit {#which-commit}
 

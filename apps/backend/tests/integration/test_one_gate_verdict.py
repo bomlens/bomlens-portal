@@ -446,15 +446,16 @@ async def test_the_verdict_of_a_release_follows_its_exception(
     assert (await surfaces(client, s, s.older, current=False))["release"] == ("fail", 0)
 
 
+@pytest.mark.parametrize("switch", ["true", "organization-on"])
 @pytest.mark.parametrize("surface", ["header", "release", "diff", "queue", "projects"])
 async def test_a_scan_finishing_mid_request_cannot_release_the_older_scan(
-    world, db_factory, client, monkeypatch, surface: str
+    world, db_factory, client, monkeypatch, surface: str, switch: str
 ) -> None:
     """As for the SARIF document and the comment: a new scan records a path
     exception right after the request read which scan is current."""
     from services import gate_checks, release_snapshot_service, stated_gate
 
-    monkeypatch.setenv(SWITCH, "true")
+    assert turn(world, monkeypatch, switch)
     s = await scene(world, db_factory, excepted=False)
     target = critical_of(s)
     path = exception(world, days=10, check_type="sca", scope_kind="path_pattern", path_pattern="**")
