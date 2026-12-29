@@ -213,7 +213,8 @@ async def projects_exceptions_would_pass(
             )
             return sum(result.gate == "pass" for result in reflected.values())
     except TimeoutError:
-        pass
+        # Stopped at the snapshot's first statement, nothing else ended it.
+        await session.rollback()
     except DBAPIError as exc:
         if getattr(exc.orig, "sqlstate", None) != _QUERY_CANCELED:
             raise

@@ -582,6 +582,26 @@ async def test_a_group_exception_releases_only_below_its_group(
     assert await answer() == ("fail", 1, "fail", 0)
 
 
+async def test_a_count_stopped_at_its_first_statement_leaves_the_session_usable(
+    world, db_factory, monkeypatch
+) -> None:
+    monkeypatch.setattr(stated_gate, "PREVIEW_DEADLINE_SECONDS", 0.3)
+    async with db_factory() as session:
+        execute, asked = session.execute, []
+
+        async def slow_at_first(*args: Any, **kwargs: Any) -> Any:
+            asked.append(args)
+            if len(asked) == 1:
+                return await execute(sa.text("select pg_sleep(5)"))
+            return await execute(*args, **kwargs)
+
+        monkeypatch.setattr(session, "execute", slow_at_first)
+        organization = world.group.organization_id
+        assert await stated_gate.projects_exceptions_would_pass(session, organization) is None
+        assert len(asked) == 1
+        assert (await session.execute(sa.text("select 1"))).scalar_one() == 1
+
+
 async def test_the_projects_that_would_pass_are_counted_and_a_slow_count_is_none(
     world, db_factory, monkeypatch
 ) -> None:
