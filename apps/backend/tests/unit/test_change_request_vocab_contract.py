@@ -128,6 +128,8 @@ def test_the_notification_keys_cover_every_state_that_notifies() -> None:
         ("check_policy", {"enforcement_mode": ("observe", "block")}, "other"),
         ("org_setting", {"policy_change_approval": ("loosening_only", "off")}, "loosening"),
         ("org_setting", {"gate_policy_floor": (False, True)}, "other"),
+        ("org_setting", {"gate_reflects_exceptions": (False, True)}, "loosening"),
+        ("org_setting", {"gate_reflects_exceptions": (True, False)}, "other"),
         ("not_applicable", {}, "loosening"),
         ("baseline_key", {}, "loosening"),
         ("service_attribute", {}, "loosening"),

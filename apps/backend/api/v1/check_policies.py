@@ -70,6 +70,7 @@ from services.check_policy_service import (
     write_organization_policy,
     write_settings,
 )
+from services.policy_strictness import ORGANIZATION_SETTING_FIELDS
 
 log = structlog.get_logger("check_policies.api")
 
@@ -299,8 +300,7 @@ async def organization_check_policies_endpoint(
 @router.put(
     "/organizations/{organization_id}/settings",
     response_model=PolicyWriteOut,
-    summary="Change the organization's policy change approval and gate policy floor "
-    "(super admin)",
+    summary="Change the organization's policy settings (super admin)",
     responses=_ORG_WRITE,
 )
 @security_finding_mutation_limit
@@ -316,7 +316,7 @@ async def put_policy_change_settings_endpoint(
             session,
             actor,
             organization_id=organization_id,
-            changes=payload.model_dump(include={"policy_change_approval", "gate_policy_floor"}),
+            changes=payload.model_dump(include=set(ORGANIZATION_SETTING_FIELDS)),
             justification=payload.justification,
         )
     except (CheckPolicyError, ChangeRequestError) as exc:

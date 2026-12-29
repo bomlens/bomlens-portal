@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
 """Unit Q1-13a: ``gate-result``, its SARIF document and the PR comment state
-one verdict about approved exceptions, behind ``GATE_FIELD_REFLECTS_EXCEPTIONS``.
+one verdict about approved exceptions, where the organization's
+``gate_reflects_exceptions`` or ``GATE_FIELD_REFLECTS_EXCEPTIONS`` is on.
 
 Off, the comment and the document are held byte for byte to
 ``fixtures/gate/comment_and_sarif_switch_off.json``, recorded by running this
@@ -27,7 +28,14 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from api.v1.policy_gate import router as gate_router
-from models import ComponentVersion, License, LicenseFinding, Scan, ScanComponent
+from models import (
+    ComponentVersion,
+    License,
+    LicenseFinding,
+    Organization,
+    Scan,
+    ScanComponent,
+)
 from services import dependency_scope, sca_comment
 from services.scan_resolution import latest_succeeded_scan_id
 from tests._db_required import migrate_to_head
@@ -46,6 +54,9 @@ FINGERPRINT = "bomlensPortalFindingId"
 RELEASED_LINE = "- Released by an approved exception, not counted above: "
 RELEASED_NOTE = "1 critical CVE released by an exception"
 HELD_NOTE = "; 1 critical CVE has an exception but EPSS or KEV still blocks it"
+#: Who decides, and what: the deployment for everybody, or, with the variable
+#: empty, the organization.
+TURNS = ("false", "true", "organization-off", "organization-on")
 COMMENT = {"repo_full_name": "bomlens/portal", "pr_number": 7, "dry_run": True}
 
 
@@ -54,14 +65,30 @@ def _migrate_once() -> None:
     migrate_to_head()
 
 
+def turn(world: World, monkeypatch: pytest.MonkeyPatch, how: str) -> bool:
+    """Apply one of :data:`TURNS` and return whether exceptions are read. The
+    one that does not decide says the opposite."""
+    who, _, value = how.rpartition("-")
+    reads = value in ("true", "on")
+    monkeypatch.setenv(SWITCH, "" if who else how)
+    world.s.execute(
+        sa.update(Organization)
+        .where(Organization.id == world.group.organization_id)
+        .values(gate_reflects_exceptions=reads if who else not reads)
+    )
+    world.s.commit()
+    return reads
+
+
 @pytest.fixture(autouse=True)
 def _env(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
     monkeypatch.setenv("SECURITY_CHECK_STORAGE_PATH", str(tmp_path / "security-checks"))
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
     monkeypatch.setenv("GATE_CHECKS_ENABLED", "false")
+    # The tests say themselves who turns it on (``turn``).
+    monkeypatch.setenv(SWITCH, "false")
     for name in (
-        SWITCH,
         "GATE_VERDICTS_ENABLED",
         "GATE_EPSS_THRESHOLD",
         "GATE_EPSS_ON_MISSING_DATA",
@@ -208,7 +235,10 @@ async def _recorded(
     monkeypatch.setenv("HOST_TEXT_LANGUAGE", "en")
     for rule in ("kev", "epss", "license"):
         with monkeypatch.context() as env:
-            s = await scene(World(world.s), factory)
+            one = World(world.s)
+            if not os.environ[SWITCH]:
+                turn(one, env, "organization-off")
+            s = await scene(one, factory)
             _block_too(s.world, s.current, rule, env)
             sarif = await client.get(f"{s.url}/sarif", headers=s.member())
             document = _normalised_document(s, sarif)
@@ -225,12 +255,11 @@ async def _recorded(
     return out
 
 
-@pytest.mark.parametrize("setting", [None, "false", "maybe"])
+@pytest.mark.parametrize("setting", ["organization-off", "false", "maybe"])
 async def test_off_the_comment_and_the_document_are_the_recorded_ones(
-    world, db_factory, client, bodies, monkeypatch, setting: str | None
+    world, db_factory, client, bodies, monkeypatch, setting: str
 ) -> None:
-    if setting is not None:
-        monkeypatch.setenv(SWITCH, setting)
+    assert turn(world, monkeypatch, setting) is False
     seen = await _recorded(world, db_factory, client, bodies, monkeypatch)
     if os.getenv("RECORD_COMMENT_AND_SARIF_GOLDEN") == "1":
         GOLDEN.parent.mkdir(parents=True, exist_ok=True)
@@ -353,12 +382,12 @@ def _put(s: Scene, state: str) -> None:
 
 
 @pytest.mark.parametrize("checks", ["false", "true"])
-@pytest.mark.parametrize("switch", ["false", "true"])
+@pytest.mark.parametrize("switch", TURNS)
 @pytest.mark.parametrize("state", STATES)
 async def test_the_three_surfaces_state_one_verdict(
     world, db_factory, client, bodies, monkeypatch, state: str, switch: str, checks: str
 ) -> None:
-    monkeypatch.setenv(SWITCH, switch)
+    reads = turn(world, monkeypatch, switch)
     monkeypatch.setenv("GATE_CHECKS_ENABLED", checks)
     s = await scene(world, db_factory, excepted=False)
     _put(s, state)
@@ -368,14 +397,14 @@ async def test_the_three_surfaces_state_one_verdict(
         monkeypatch.setenv("GATE_CHECKS_ENABLED", "false")
     said = await ask(client, s, bodies, s.older if older else None)
 
-    released = releases and switch == "true"
+    released = releases and reads
     verdict = "pass" if released else "fail"
-    assert said.verdicts == (verdict, verdict, verdict, verdict if switch == "true" else None)
+    assert said.verdicts == (verdict, verdict, verdict, verdict if reads else None)
     assert said.lists(world.cve(CRITICAL)) is not released
     assert said.criticals == said.gate["critical_cve_count"] == (0 if released else 1)
     count = 1 if released else 0
-    assert said.released == (count, count if switch == "true" else None)
-    assert ("properties" in said.run) == (switch == "true")
+    assert said.released == (count, count if reads else None)
+    assert ("properties" in said.run) == reads
     # Only the released critical leaves the document (34 in the report).
     assert len(said.fingerprints) == 34 - count
     # The comment no longer asks for the upgrade of what was released.

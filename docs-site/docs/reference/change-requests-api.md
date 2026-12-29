@@ -59,7 +59,8 @@ they weaken enforcement:
 - lowering a service's exposure or environment, and linking or unlinking a
   project in a way that lowers its service tier;
 - the organization's [change settings](check-policies-api.md#settings):
-  lowering `policy_change_approval` or turning `gate_policy_floor` off.
+  lowering `policy_change_approval`, turning `gate_policy_floor` off or turning
+  `gate_reflects_exceptions` on.
 
 That is the list under `loosening_only`. Under `all`, a change to any of these
 that weakens nothing waits too, whether or not the gate blocks. The one

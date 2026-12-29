@@ -236,7 +236,12 @@ Content-Type: application/json
 
 `policy_change_approval`은 `off`, `loosening_only`, `all` 중 하나입니다.
 `gate_policy_floor`(불리언, 기본 꺼짐)는 이후 릴리스의 게이트 정책 하한을 위해
-저장해 둡니다. `policy_change_approval`을 낮추거나 `gate_policy_floor`를 끄는 것은
+저장해 둡니다. `gate_reflects_exceptions`(불리언)를 켜면
+[빌드 게이트](gate-result-checks.md#exceptions-in-gate)가 승인된 예외로 풀린 critical 결과를
+세지 않습니다. 0.32.0부터 만든 조직은 켜져 있고, 그 전에 만든 조직은 꺼져 있습니다. 배포에
+`GATE_FIELD_REFLECTS_EXCEPTIONS`를 지정하면 그 값을 모든 조직에 적용하므로 이 설정은 효과가
+없습니다. `policy_change_approval`을 낮추거나, `gate_policy_floor`를 끄거나,
+`gate_reflects_exceptions`를 켜는 것은
 완화입니다. `loosening_only`나 `all`에서는 변경 요청이 되고, 다른 슈퍼 관리자가
 결정합니다. 판단에는 쓰기 전의 설정 값을 씁니다.
 

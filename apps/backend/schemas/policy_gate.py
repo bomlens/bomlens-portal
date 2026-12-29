@@ -248,7 +248,7 @@ class GateResultResponse(BaseModel):
         description=(
             "Critical findings ``gate`` and ``critical_cve_count`` leave out "
             "because an approved exception released them. Absent where "
-            "the deployment counts excepted findings."
+            "the organization's gate counts excepted findings."
         ),
     )
     excluded_component_count: int | None = Field(

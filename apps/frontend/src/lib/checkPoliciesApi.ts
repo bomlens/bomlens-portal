@@ -62,6 +62,7 @@ export interface OrganizationCheckPolicies {
   settings: {
     policy_change_approval: "off" | "loosening_only" | "all";
     gate_policy_floor: boolean;
+    gate_reflects_exceptions: boolean;
   };
   policy_revision: number;
 }

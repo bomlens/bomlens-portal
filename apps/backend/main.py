@@ -315,8 +315,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.warning("key_rotation.census_failed", error=str(_rotation_exc)[:200])
 
     # Unit 4-24: the deprecation notice for GITHUB_TOKEN and GITLAB_TOKEN,
-    # only while GATE_FIELD_REFLECTS_EXCEPTIONS is on and a stored connection
-    # exists for that host. Never fatal, like the censuses above.
+    # unless GATE_FIELD_REFLECTS_EXCEPTIONS is off, and only when a stored
+    # connection exists for that host. Never fatal, like the censuses above.
     try:
         from services.deployment_token_notice import warn_deployment_default_tokens
 

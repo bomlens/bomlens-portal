@@ -50,7 +50,7 @@ POST  /v1/change-requests/{change_request_id}/cancel
 - 차단하는 게이트의 적용 제외 선언과 기준 업로드 키 지정, 교체, 해제
 - 서비스의 노출이나 환경을 낮추는 변경, 프로젝트의 서비스 등급을 낮추는 연결과 해제
 - 조직의 [변경 설정](check-policies-api.md#settings): `policy_change_approval`을 낮추거나
-  `gate_policy_floor`를 끄는 변경
+  `gate_policy_floor`를 끄거나 `gate_reflects_exceptions`를 켜는 변경
 
 위 목록은 `loosening_only`일 때입니다. `all`에서는 이 항목들을 약하게 하지 않는 변경도
 게이트의 차단 여부와 관계없이 승인을 기다립니다. 프로젝트의 서비스 등급을 낮추지 않는

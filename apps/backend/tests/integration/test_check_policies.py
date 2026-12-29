@@ -655,6 +655,7 @@ async def test_lowering_the_approval_setting_waits_for_another_super_admin(
     assert raised.json()["settings"] == {
         "policy_change_approval": "loosening_only",
         "gate_policy_floor": False,
+        "gate_reflects_exceptions": True,
     }
     lowered = await client.put(
         path, json={"policy_change_approval": "off"}, headers=_bearer(world.super_admin)
@@ -707,6 +708,42 @@ async def test_turning_the_floor_off_is_a_request_and_turning_it_on_is_not(
         assert org is not None and org.gate_policy_floor is True
     empty = await client.put(path, json={}, headers=_bearer(world.super_admin))
     assert empty.status_code == 422
+
+
+async def test_the_gate_reading_exceptions_is_a_request_and_not_reading_them_is_not(
+    client: AsyncClient, enabled: None
+) -> None:
+    world = await _world(client)
+    path = f"/v1/check-policies/organizations/{world.org.id}/settings"
+
+    async def stored() -> bool:
+        async with _factory(client)() as session:
+            org = await session.get(Organization, world.org.id)
+            assert org is not None
+            return bool(org.gate_reflects_exceptions)
+
+    assert await stored() is True
+    off = await client.put(
+        path, json={"gate_reflects_exceptions": False}, headers=_bearer(world.super_admin)
+    )
+    assert (off.status_code, off.json()["classification"]) == (200, "other"), off.text
+    assert await stored() is False
+    on = await client.put(
+        path, json={"gate_reflects_exceptions": True}, headers=_bearer(world.super_admin)
+    )
+    assert (on.status_code, on.json()["classification"]) == (202, "loosening"), on.text
+    assert await stored() is False
+    request_id = on.json()["change_request_id"]
+    assert (await _decide(client, world.super_admin, request_id)).status_code == 403
+    assert await stored() is False
+    approved = await _decide(client, world.super_admin2, request_id)
+    assert approved.status_code == 200, approved.text
+    assert await stored() is True
+    refused = await client.put(
+        path, json={"gate_reflects_exceptions": False}, headers=_bearer(world.root_admin)
+    )
+    assert refused.status_code == 403
+    assert await stored() is True
 
 
 # ---------------------------------------------------------------------------
@@ -834,7 +871,7 @@ async def test_the_live_check_equals_the_approval_vocabulary(client: AsyncClient
                 text(
                     "SELECT column_name, column_default FROM information_schema.columns "
                     "WHERE table_name = 'organizations' AND column_name IN "
-                    "('policy_change_approval', 'gate_policy_floor')"
+                    "('policy_change_approval', 'gate_policy_floor', 'gate_reflects_exceptions')"
                 )
             )
         ).all()
@@ -842,6 +879,7 @@ async def test_the_live_check_equals_the_approval_vocabulary(client: AsyncClient
     assert {name: str(default) for name, default in defaults} == {
         "policy_change_approval": "'loosening_only'::character varying",
         "gate_policy_floor": "false",
+        "gate_reflects_exceptions": "true",
     }
 
 

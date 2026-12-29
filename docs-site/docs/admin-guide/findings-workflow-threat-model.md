@@ -88,7 +88,8 @@ such an installation a path exception affects merges, so approve it narrowly,
 with a second person and a short expiry. Where both are off, the
 exceptions change only how a finding reads on the screens. The older `gate`
 field leaves out critical SCA findings released by an exception only where
-`GATE_FIELD_REFLECTS_EXCEPTIONS` is on (off by default).
+the organization's `gate_reflects_exceptions` is on (it is for an organization
+created on 0.32.0 or later).
 
 Accepted: the portal trusts the locations in a SARIF file. Whether secret
 detection may have exceptions wider than one finding is left to your policy.

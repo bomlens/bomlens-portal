@@ -111,6 +111,12 @@ class PolicyChangeSettingsIn(BaseModel):
 
     policy_change_approval: PolicyChangeApproval | None = None
     gate_policy_floor: bool | None = None
+    gate_reflects_exceptions: bool | None = Field(
+        default=None,
+        description="Whether the build gate leaves out critical findings an approved "
+        "exception released. Turning it on is a loosening. Without effect while the "
+        "deployment sets `GATE_FIELD_REFLECTS_EXCEPTIONS`.",
+    )
     justification: str | None = _JUSTIFICATION
 
 
@@ -162,6 +168,10 @@ class EffectiveCheckPolicyOut(_SwitchedBlockPriority):
 class PolicyChangeSettingsOut(BaseModel):
     policy_change_approval: PolicyChangeApproval
     gate_policy_floor: bool
+    gate_reflects_exceptions: bool = Field(
+        description="The organization's own value. A deployment that sets "
+        "`GATE_FIELD_REFLECTS_EXCEPTIONS` decides for every organization instead."
+    )
 
 
 class ProjectCheckPoliciesOut(BaseModel):

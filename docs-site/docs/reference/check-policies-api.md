@@ -257,8 +257,14 @@ Content-Type: application/json
 
 `policy_change_approval` is `off`, `loosening_only` or `all`.
 `gate_policy_floor` (boolean, off by default) is stored for the gate policy
-floor of a later release. Lowering `policy_change_approval` and turning
-`gate_policy_floor` off are loosening changes: under `loosening_only` or `all`
+floor of a later release. `gate_reflects_exceptions` (boolean) makes the
+[build gate](gate-result-checks.md#exceptions-in-gate) leave out critical
+findings an approved exception released. It is on for an organization created on
+0.32.0 or later and off for an older one. While the deployment sets
+`GATE_FIELD_REFLECTS_EXCEPTIONS`, that value applies to every organization and
+this one has no effect. Lowering `policy_change_approval`, turning
+`gate_policy_floor` off and turning `gate_reflects_exceptions` on are loosening
+changes: under `loosening_only` or `all`
 they become a change request that another super admin decides. The rule uses
 the setting as it is before the write.
 

@@ -252,8 +252,8 @@ null입니다. 요청을 만들 때는 `finding_id`에 스캔의 행을 적어�
 취약점이 [DevSecOps 결과](./devsecops-findings.md) 목록에도 나오고,
 [결과 예외](./devsecops-findings.md#exceptions)로 덮을 수 있습니다. SLA를 멈추는
 예외는 여기 보이는 기한도 멈춥니다. 예외는 드로어나 CVE 화면의 **예외** 구역에서
-요청합니다. 기본 설정에서 종료 코드 방식의 `gate` 필드는 예외를 읽지 않으므로 예외가 적용된
-결과도 상태대로 셉니다(운영자 설정 `GATE_FIELD_REFLECTS_EXCEPTIONS`로 바뀝니다.
+요청합니다. 조직의 `gate_reflects_exceptions` 설정이 꺼져 있으면 종료 코드 방식의 `gate`
+필드는 예외를 읽지 않으므로 예외가 적용된 결과도 상태대로 셉니다(
 [gate의 예외](../reference/gate-result-checks.md#exceptions-in-gate) 참고).
 커밋 상태 방식의 [병합 게이트](./merge-gates.md#released)는 예외를 읽습니다.
 

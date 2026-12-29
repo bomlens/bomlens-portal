@@ -116,7 +116,7 @@ SECURITY_CHECK_POLICY_FIELDS: frozenset[str] = frozenset(
 
 #: Organization settings whose weakening goes through a change request.
 ORGANIZATION_SETTING_FIELDS: frozenset[str] = frozenset(
-    {"policy_change_approval", "gate_policy_floor"}
+    {"policy_change_approval", "gate_policy_floor", "gate_reflects_exceptions"}
 )
 
 #: Severities a gate can block at, loosest first: a gate blocks findings at or
@@ -154,6 +154,9 @@ STRICTNESS: Mapping[str, Order] = {
     "block_priority": RankedOrder(CHECK_POLICY_BLOCK_PRIORITY_VALUES, nullable=True),
     "policy_change_approval": RankedOrder(("off", "loosening_only", "all")),
     "gate_policy_floor": RankedOrder((False, True)),
+    # True lets an approved exception take a critical finding out of the build
+    # gate's count, which can only shrink the blocking set. False is stricter.
+    "gate_reflects_exceptions": RankedOrder((True, False)),
 }
 
 

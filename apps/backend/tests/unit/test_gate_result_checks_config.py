@@ -138,24 +138,6 @@ def test_the_document_has_both_while_on(monkeypatch: pytest.MonkeyPatch) -> None
     }
 
 
-@pytest.mark.parametrize("on", [False, True])
-def test_the_document_has_the_released_number_only_while_the_gate_reflects_it(
-    monkeypatch: pytest.MonkeyPatch, on: bool
-) -> None:
-    from main import app
-
-    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", "true" if on else "false")
-    schemas = app.openapi()["components"]["schemas"]
-    for model, field in (
-        ("GateResultResponse", "released_by_exception"),
-        ("GovernanceGate", "released_by_exception"),
-        ("ReleaseSnapshot", "gate_released_by_exception"),
-        ("DiffGateDelta", "base_released_by_exception"),
-        ("DiffGateDelta", "target_released_by_exception"),
-    ):
-        assert (field in schemas[model]["properties"]) is on, (model, field)
-
-
 # ---------------------------------------------------------------------------
 # overall
 # ---------------------------------------------------------------------------

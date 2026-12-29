@@ -287,7 +287,7 @@ CI 작업 로그에 그대로 나옵니다.
 
 미리 준비하려면 변수가 가리키는 호스트마다(`GITHUB_TOKEN`은 공개 GitHub API,
 `GITLAB_TOKEN`은 `GITLAB_API_BASE`) 연결을 등록하고 그 연결을 쓰는 그룹에 결합하십시오.
-`GATE_FIELD_REFLECTS_EXCEPTIONS`(0.32.0 전환 설정)가 켜져 있으면, 백엔드는 시작할 때
+0.32.0부터 `GATE_FIELD_REFLECTS_EXCEPTIONS`를 `false`로 끄지 않았다면, 백엔드는 시작할 때
 그 호스트의 연결이 이미 저장된 변수마다 `vcs.deployment_default_token_deprecated`를
 기록합니다. 변수만 있는 배포에는 경고가 나오지 않습니다.
 :::

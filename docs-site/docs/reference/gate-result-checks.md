@@ -202,7 +202,7 @@ This setting does not change what `gate` means, so the two answers
 can differ. The cases are:
 
 - An exception released a finding: `checks` leaves it out, `gate` still
-  counts it (unless `GATE_FIELD_REFLECTS_EXCEPTIONS` is on, see
+  counts it (unless the organization's gate reads exceptions, see
   [below](#exceptions-in-gate)). `gate` is `fail`, `overall` can be `pass`.
 - The SCA gate is set to `warn` or `observe`: `gate` fails on an open
   critical, `overall` is `pass`.
@@ -221,15 +221,19 @@ can differ. The cases are:
 
 The other blockers of the legacy gate (forbidden licenses, EPSS, KEV, end of
 life, incomplete scans, malicious packages) fail both, and an exception does
-not release them. With `GATE_FIELD_REFLECTS_EXCEPTIONS` on, `gate` reads exceptions too (see below).
+not release them. Whether `gate` reads exceptions too is a setting of the organization (see below).
 
 ## Exceptions in gate {#exceptions-in-gate}
 
-:::note Switched by a setting until 0.32.0
-`GATE_FIELD_REFLECTS_EXCEPTIONS=true` (`env.gateFieldReflectsExceptions=true`
-for Helm) turns this on. It is off by default in the 0.31 releases, and the
-0.32.0 release turns it on by default. It needs no other setting. It changes
-what `gate` counts and adds the field `released_by_exception`.
+:::note On for new organizations since 0.32.0
+Each organization has the setting `gate_reflects_exceptions`. It is on for an
+organization created on 0.32.0 or later. An organization from before keeps it
+off until a super admin turns it on through the
+[change settings](check-policies-api.md#settings).
+`GATE_FIELD_REFLECTS_EXCEPTIONS=true` or `=false`
+(`env.gateFieldReflectsExceptions` for Helm) decides for every organization of
+the deployment instead. The setting changes what `gate` counts and adds the
+field `released_by_exception`.
 :::
 
 With the setting on, the critical clause of `gate` counts what the SCA check
@@ -289,9 +293,9 @@ branch, is `fail`. They read the same scan, gate policy, license policy and
 settings, so a project whose only blocker was released is no longer listed.
 `GET /v1/dashboard/action-queue` gives the same counts and `reason` for each
 listed project, and `blocked_by` names what fails it. `gate_released_count` is
-the number of projects that pass because of an exception. With the setting off,
-the fields for the released number are absent and every place counts excepted
-findings.
+the number of projects that pass because of an exception. Where the setting is
+off, the fields for the released number are absent and every place counts
+excepted findings. A list over several organizations follows each project's own.
 
 The verdicts in this table are never stored (a verdict recorded for a commit
 with [`POST gate-verdicts`](gate-verdicts-api.md) is). The verdict of an older
@@ -347,7 +351,7 @@ before every 422, as in the table below. A value other than `snapshot` is a
 
 The [SARIF document](../ci-integration/github-actions.md#sarif-exceptions) of an
 older scan is answered with 200, with or without `view`, because uploading a
-document does not judge a build. With `GATE_FIELD_REFLECTS_EXCEPTIONS` on, it
+document does not judge a build. With the organization's setting on, it
 names its scan and says whether that is the current result. Its
 `properties.gate` is there to read, not to decide a build with.
 

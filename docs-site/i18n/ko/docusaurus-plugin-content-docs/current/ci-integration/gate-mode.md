@@ -114,8 +114,8 @@ https 주소일 때만 나오고, 예외 신청 링크는 탐지 결과 상태 �
 
 ## 승인된 예외 {#exceptions}
 
-[`GATE_FIELD_REFLECTS_EXCEPTIONS`](../reference/gate-result-checks.md#exceptions-in-gate)를
-켜면 `gate`, 풀 리퀘스트나 머지 요청 코멘트,
+조직의 [`gate_reflects_exceptions`](../reference/gate-result-checks.md#exceptions-in-gate)가
+켜져 있으면 `gate`, 풀 리퀘스트나 머지 요청 코멘트,
 [SARIF 문서](./github-actions.md#sarif-exceptions)가 같은 판정을 알립니다. 승인된 예외 때문에
 `gate`가 세지 않은 critical 결과는 코멘트의 치명 건수와 권장 업그레이드 목록에서 빠지고,
 코멘트에 그 건수가 적힙니다.

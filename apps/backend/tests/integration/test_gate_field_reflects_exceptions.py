@@ -172,7 +172,7 @@ async def test_the_switch_on_and_checks_agree_on_the_default_policy(
     assert body["excepted_count"] == 1
 
 
-@pytest.mark.parametrize("setting", ["false", "no", "", "maybe"])
+@pytest.mark.parametrize("setting", ["false", "no", "maybe"])
 async def test_any_other_value_leaves_the_gate_as_it_was(
     world, db_factory, client, monkeypatch, setting: str
 ) -> None:

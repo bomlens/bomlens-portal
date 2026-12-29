@@ -852,7 +852,7 @@ async def reflect_exceptions(
     current: CurrentScan | None = None,
 ) -> GateResult:
     """``result`` with its critical clause counted as the SCA check counts it
-    (unit 4-24, D4-10, behind ``GATE_FIELD_REFLECTS_EXCEPTIONS``).
+    (unit 4-24, D4-10, where ``services.stated_gate`` asks for it).
 
     The open critical rows ``evaluate_gate`` counted (with its reachable-only
     relaxation when it applied) that an exception in force releases leave

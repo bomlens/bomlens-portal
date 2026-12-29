@@ -66,6 +66,8 @@ def _env(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
     monkeypatch.setenv("SECURITY_CHECK_STORAGE_PATH", str(tmp_path / "security-checks"))
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    # The recorded answers count a critical that an exception released.
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", "false")
     for name in (
         "GATE_CHECKS_ENABLED",
         "GATE_EPSS_THRESHOLD",

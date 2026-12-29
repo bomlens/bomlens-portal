@@ -99,7 +99,7 @@ AUTHENTICATED_READ_MEASURED_STATEMENTS = 5
 #   action-queue  15 statements measured (5 projects, 1 policy-enabled team).
 #                 Was 16; DA-B folded the two KEV count queries into one.
 #   project list, gate=blocked
-#                 19 statements measured on the same fixture: the scoped ids,
+#                 23 statements measured on the same fixture: the scoped ids,
 #                 the queue's gate computation, then the ordinary list read
 #                 and its row enrichment over the narrowed set.
 #   trends         8 statements measured (1 project, 1 succeeded scan)
@@ -108,7 +108,7 @@ DASHBOARD_SUMMARY_BUDGET = 6
 DASHBOARD_ACTION_QUEUE_BUDGET = 19
 DASHBOARD_TRENDS_BUDGET = 11
 DASHBOARD_PORTFOLIO_BUDGET = 11
-PROJECT_LIST_QUEUE_FILTER_BUDGET = 22
+PROJECT_LIST_QUEUE_FILTER_BUDGET = 25
 
 
 @pytest.fixture(scope="module", autouse=True)

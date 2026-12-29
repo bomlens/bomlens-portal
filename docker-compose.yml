@@ -618,9 +618,10 @@ x-backend-env: &backend-env
   # since 0.32.0; `-`, not `:-`: an empty value reads as off. Off means GET
   # gate-result has no checks and a pin may name any succeeded scan.
   GATE_CHECKS_ENABLED: ${GATE_CHECKS_ENABLED-true}
-  # The 0.32.0 switch (unit 4-24): `gate` on GET gate-result leaves out what an
-  # exception released. Off by default; off means `gate` is what it was.
-  GATE_FIELD_REFLECTS_EXCEPTIONS: ${GATE_FIELD_REFLECTS_EXCEPTIONS:-false}
+  # Whether `gate` on GET gate-result leaves out what an exception released
+  # (unit 4-24), for every organization. Empty: each organization's own value,
+  # on for one created since 0.32.0.
+  GATE_FIELD_REFLECTS_EXCEPTIONS: ${GATE_FIELD_REFLECTS_EXCEPTIONS:-}
   # Excluded-scope components shown as such and left out of the gate.
   DEPENDENCY_SCOPE_EXCLUDED_ENABLED: ${DEPENDENCY_SCOPE_EXCLUDED_ENABLED:-false}
   # Priority threshold on the check policies (stage 4, unit 4-23). Off by

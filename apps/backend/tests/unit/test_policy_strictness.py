@@ -40,6 +40,7 @@ EXPECTED_RANKED: dict[str, tuple[object, ...]] = {
     "missing_run_mode": ("pending", "failed"),
     "policy_change_approval": ("off", "loosening_only", "all"),
     "gate_policy_floor": (False, True),
+    "gate_reflects_exceptions": (True, False),
 }
 
 #: Loosest first, where ``None`` (no threshold) is a real value and the
@@ -142,7 +143,11 @@ def test_strictness_table_covers_exactly_the_declared_fields() -> None:
         "missing_run_mode",
         "block_priority",
     }
-    assert ps.ORGANIZATION_SETTING_FIELDS == {"policy_change_approval", "gate_policy_floor"}
+    assert ps.ORGANIZATION_SETTING_FIELDS == {
+        "policy_change_approval",
+        "gate_policy_floor",
+        "gate_reflects_exceptions",
+    }
     # The three surfaces do not share a name, so a flat key is unambiguous.
     assert not ps.GATE_POLICY_FIELDS & ps.SECURITY_CHECK_POLICY_FIELDS
     assert not ps.GATE_POLICY_FIELDS & ps.ORGANIZATION_SETTING_FIELDS
@@ -297,6 +302,7 @@ Call = Callable[[str, object, object], object]
         # 1 == True in Python; the order must not accept an int as a boolean.
         ("malicious_blocks", 1),
         ("gate_policy_floor", "on"),
+        ("gate_reflects_exceptions", "on"),
         ("epss_threshold", 1.5),
         ("epss_threshold", -0.1),
         ("epss_threshold", float("nan")),

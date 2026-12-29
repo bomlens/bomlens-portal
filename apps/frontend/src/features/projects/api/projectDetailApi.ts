@@ -651,7 +651,7 @@ export interface GateResultResponse {
   scan_id: string | null;
   /**
    * Critical findings the verdict leaves out because an approved exception
-   * released them. Absent while `GATE_FIELD_REFLECTS_EXCEPTIONS` is off.
+   * released them. Absent while the organization's gate counts them.
    */
   released_by_exception?: number;
   /** Server timestamp at which the verdict was computed (UTC, ISO-8601). */

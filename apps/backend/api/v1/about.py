@@ -34,7 +34,7 @@ from core.config import (
     deployment_records_enabled,
     external_package_lookup_enabled,
     gate_checks_enabled,
-    gate_field_reflects_exceptions_enabled,
+    gate_reflects_exceptions_for_all,
     gate_verdicts_enabled,
     group_cascade_enabled,
     intake_requests_enabled,
@@ -124,12 +124,12 @@ async def get_about(
             "commit_status_guard": (
                 commit_status_pending_enabled() or commit_status_forgery_check_enabled()
             ),
-            # The 0.32.0 switch (unit 4-24): `gate` leaves out what an
-            # exception released. Left out entirely while off, so the answer
-            # is what it was.
+            # Unit 4-24: the deployment has `gate` leave out what an exception
+            # released in every organization. Absent when it does not, or when
+            # each organization decides.
             **(
                 {"gate_field_reflects_exceptions": True}
-                if gate_field_reflects_exceptions_enabled()
+                if gate_reflects_exceptions_for_all()
                 else {}
             ),
             # The components screen offers the "Excluded" usage filter. Left

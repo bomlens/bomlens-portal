@@ -8,10 +8,10 @@ comment. Stored code host connections (unit 4-07) already post commit
 statuses; PR comments still use only the environment token. The 0.32.0
 release announces that a later release moves PR comments to stored
 connections and removes the variables. The notice is a log line at startup,
-only while ``GATE_FIELD_REFLECTS_EXCEPTIONS`` (the 0.32.0 switch) is on, and
-only for a host that already has a stored connection, which is where the
-PR comment will move. A deployment with only the token is told by the
-release note and the docs, not by a warning on every start.
+unless ``GATE_FIELD_REFLECTS_EXCEPTIONS`` is set to off, and only for a host
+that already has a stored connection, which is where the PR comment will move.
+A deployment with only the token is told by the release note and the docs, not
+by a warning on every start.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.config import gate_field_reflects_exceptions_enabled
+from core.config import gate_reflects_exceptions_for_all
 from models import VcsConnection
 from services.sca_comment import GITHUB_API_BASE, gitlab_api_base
 
@@ -49,7 +49,7 @@ async def warn_deployment_default_tokens(session: AsyncSession) -> list[str]:
     """Log one warning per environment token whose host has a stored
     connection, and return the variable names warned about. Reads only;
     never raises for a missing token."""
-    if not gate_field_reflects_exceptions_enabled():
+    if gate_reflects_exceptions_for_all() is False:
         return []
     warned: list[str] = []
     for host_kind, names in TOKEN_VARIABLES.items():

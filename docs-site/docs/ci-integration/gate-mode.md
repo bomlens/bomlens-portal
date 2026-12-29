@@ -121,7 +121,8 @@ status description and the merge request comment.
 
 ## Approved exceptions {#exceptions}
 
-With [`GATE_FIELD_REFLECTS_EXCEPTIONS`](../reference/gate-result-checks.md#exceptions-in-gate)
+Where the organization has
+[`gate_reflects_exceptions`](../reference/gate-result-checks.md#exceptions-in-gate)
 on, `gate`, the pull request or merge request comment and the
 [SARIF document](./github-actions.md#sarif-exceptions) state one verdict. A
 critical finding that `gate` does not count because of an approved exception

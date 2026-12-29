@@ -60,6 +60,8 @@ name: Upgrade UAT (previous release to HEAD)
 #      organization; after step 6, the organizations from before the upgrade
 #      keep their value (off, or the value stored on the previous release) and
 #      a loosening applies at once, and one made afterwards is loosening_only.
+#      gate_reflects_exceptions (migration 0154) stays off, or as stored, on
+#      the first and is on for the second.
 #  11. backup.sh and restore.sh (#568, scripts/ci/backup-restore-smoke.sh).
 #      Before step 3, the previous release's own backup.sh backs it up, with
 #      its workspace on a host directory. After step 8, with a private CA

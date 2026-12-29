@@ -149,8 +149,9 @@ x-backend-env: &backend-env
   # Per-gate checks on GET gate-result, on unless .env says so (an
   # empty value is off).
   GATE_CHECKS_ENABLED: ${GATE_CHECKS_ENABLED-true}
-  # `gate` leaves out what an exception released, off unless .env says so.
-  GATE_FIELD_REFLECTS_EXCEPTIONS: ${GATE_FIELD_REFLECTS_EXCEPTIONS:-false}
+  # Whether `gate` leaves out what an exception released, for every
+  # organization; empty leaves it to each of them.
+  GATE_FIELD_REFLECTS_EXCEPTIONS: ${GATE_FIELD_REFLECTS_EXCEPTIONS:-}
   # The gate verdict endpoint, off unless .env says so.
   GATE_VERDICTS_ENABLED: ${GATE_VERDICTS_ENABLED:-false}
   # The finding episode record, on unless .env says so.

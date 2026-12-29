@@ -278,10 +278,10 @@ the project's vulnerabilities also appear in the
 [DevSecOps findings](./devsecops-findings.md) list, and a
 [finding exception](./devsecops-findings.md#exceptions) can cover them. An
 exception with a paused SLA stops the deadline shown here. Ask for one from the
-**Exception** section of the drawer or the CVE page. In the default setup the
-exit code mode's `gate` field does not read exceptions: an excepted finding
-counts as its status says (the operator setting `GATE_FIELD_REFLECTS_EXCEPTIONS`
-changes this; see [Exceptions in gate](../reference/gate-result-checks.md#exceptions-in-gate)).
+**Exception** section of the drawer or the CVE page. Where the
+organization's `gate_reflects_exceptions` setting is off, the exit code mode's
+`gate` field does not read exceptions: an excepted finding counts as its status
+says (see [Exceptions in gate](../reference/gate-result-checks.md#exceptions-in-gate)).
 The merge gates of [commit status mode](./merge-gates.md#released) do read them.
 
 ### Set the default branch {#default-branch-hint}

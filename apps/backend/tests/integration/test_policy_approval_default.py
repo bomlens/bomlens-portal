@@ -179,6 +179,18 @@ def test_migration_0146_changes_the_default_no_row_and_the_bootstrap_uses_it() -
             ).scalar_one()
         assert made == "loosening_only"
 
+        # 0154: exceptions in the gate, off for the rows there are and on for
+        # the ones made afterwards.
+        upgrade("0154")
+        reads = sa.text("SELECT slug, gate_reflects_exceptions FROM organizations ORDER BY slug")
+        with engine.begin() as conn:
+            conn.execute(sa.text("INSERT INTO organizations (name, slug) VALUES ('z', 'z')"))
+            assert {slug: on for slug, on in conn.execute(reads)} == {
+                "a": False, "d": False, "l": False, "n": False, "o": False, "z": True,
+            }  # fmt: skip
+            kept = [tuple(row) for row in conn.execute(rows)]
+        assert [row for row in kept if row[0] not in ("n", "z")] == before
+
         # The installer's bootstrap makes the platform organization when none
         # exists, which only a database of its own can show.
         upgrade("head")
@@ -200,9 +212,11 @@ def test_migration_0146_changes_the_default_no_row_and_the_bootstrap_uses_it() -
         assert done.returncode == 0, done.stderr[-2000:]
         with engine.begin() as conn:
             stored = conn.execute(
-                sa.text("SELECT is_personal, policy_change_approval FROM organizations")
+                sa.text("SELECT is_personal, policy_change_approval, gate_reflects_exceptions "
+                    "FROM organizations"
+                )
             ).all()
-        assert [tuple(row) for row in stored] == [(False, "loosening_only")]
+        assert [tuple(row) for row in stored] == [(False, "loosening_only", True)]
     finally:
         engine.dispose()
         with admin.connect() as conn:

@@ -266,9 +266,25 @@ docker-compose up -d
 
 ## 0.32.0으로 업그레이드: 모든 화면에서 같은 게이트 판정 {#one-gate-verdict}
 
-`GATE_FIELD_REFLECTS_EXCEPTIONS`를 켜면 프로젝트 헤더, 릴리스 탭, 릴리스 비교가
-게이트 결과와 같은 판정을 보여 줍니다. 승인된 예외로 풀린 critical
-결과는 빌드를 막지 않습니다. 켜기 전에 다음을 확인하세요.
+승인된 예외로 풀린 critical 결과를 빌드 게이트가 세지 않을지를 이제 조직마다
+`gate_reflects_exceptions` 설정으로 정합니다. 마이그레이션 `0154`가 이 설정을 추가합니다.
+
+**기존 조직은 바뀌지 않습니다.** 기존 조직에서는 이 설정이 꺼져 있으므로, 예외가 있는 결과
+때문에 실패하던 빌드는 계속 실패합니다. 0.32.0부터 만든 조직은 처음부터 켜져 있으며, 새로
+가입한 사람이 받는 자기 조직도 마찬가지입니다.
+
+`GATE_FIELD_REFLECTS_EXCEPTIONS`는 그대로 쓸 수 있고 이 설정보다 우선합니다. `true`는 새
+조직을 포함한 모든 조직에서 켜고, `false`는 모두 끕니다. Helm에서 `--reuse-values`를 쓰면 이전
+차트의 `false`가 남습니다. 조직마다 정하게 하려면 `--reset-then-reuse-values`로
+업그레이드하십시오.
+
+기존 조직에서 켜려면 슈퍼 관리자가 [조직 설정](../reference/check-policies-api.md#settings)에
+`{"gate_reflects_exceptions": true}`를 보냅니다. 실패하던 빌드가 통과할 수 있는 변경이므로,
+완화에 승인을 요구하는 조직에서는 다른 슈퍼 관리자가 승인해야 합니다. `false`를 보내면 다시
+꺼집니다. 모든 변경에 승인을 요구하는 조직(`all`)에서만 이 변경도 승인을 기다립니다.
+
+설정이 켜진 조직에서는 프로젝트 헤더, 릴리스 탭, 릴리스 비교가 게이트 결과와 같은 판정을
+보여 줍니다. 켜기 전에 다음을 확인하세요.
 
 - **지난 릴리스의 표시가 차단에서 통과로 바뀔 수 있고**, 예외가 끝나면 다시 차단으로
   돌아갑니다. 릴리스의 게이트는 릴리스 당시의 기록이 아니라, 화면을 여는 시점의 정책과
@@ -299,7 +315,7 @@ docker-compose up -d
 
 `GET /v1/dashboard/action-queue`의 `gate_blocked_by`는 원인별 프로젝트 수를 주고,
 `gate_blocked`의 항목마다 `kev_gate_count`, `eol_gate_count`, `blocked_by`, `reason`이
-추가됩니다. `GATE_FIELD_REFLECTS_EXCEPTIONS`를 켜면 유일한 차단 사유가 승인된 예외로 풀린
+추가됩니다. 조직의 `gate_reflects_exceptions`가 켜져 있으면 유일한 차단 사유가 승인된 예외로 풀린
 프로젝트는 목록에서 빠지고, `gate_released_count`에 그 수가 나옵니다.
 
 ## 0.32.0으로 업그레이드: 대시보드와 프로젝트 목록이 현재 스캔을 집계 {#current-scan-counts}

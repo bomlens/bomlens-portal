@@ -64,7 +64,6 @@ from core.config import (
     deployment_priority_enabled,
     deployment_records_enabled,
     gate_checks_enabled,
-    gate_field_reflects_exceptions_enabled,
     gate_verdicts_enabled,
     priority_storage_enabled,
     risk_v2_enabled,
@@ -293,19 +292,6 @@ SWITCHED_FIELDS: tuple[tuple[str, str, Any, tuple[str, ...]], ...] = (
     # Looking at an older scan (unit Q1-13c), part of the pin rule of 4-09.
     ("GateResultResponse", "view", gate_checks_enabled, ()),
     ("GateResultResponse", "current", gate_checks_enabled, ()),
-    # The number an exception released, beside each gate verdict (unit
-    # Q1-13c). The models leave the field out while there is none.
-    *(
-        (model, field, gate_field_reflects_exceptions_enabled, ())
-        for model, field in (
-            ("ActionQueue", "gate_released_count"),
-            ("GateResultResponse", "released_by_exception"),
-            ("GovernanceGate", "released_by_exception"),
-            ("ReleaseSnapshot", "gate_released_by_exception"),
-            ("DiffGateDelta", "base_released_by_exception"),
-            ("DiffGateDelta", "target_released_by_exception"),
-        )
-    ),
     (
         "TransitionApprovalListOut",
         "change_requests",
@@ -486,8 +472,8 @@ def install_openapi(app: FastAPI) -> None:
         # ``VCS_CONNECTIONS_ENABLED``, see ``api.v1.admin.vcs_connections``;
         # ``DEPLOYMENT_RECORDS_ENABLED``, see ``api.v1.deployments`` and
         # :data:`SWITCHED_QUERY_VALUES`; ``GATE_VERDICTS_ENABLED``, see
-        # ``api.v1.gate_verdicts``; ``BLOCK_PRIORITY_ENABLED`` and
-        # ``GATE_FIELD_REFLECTS_EXCEPTIONS``, see :data:`SWITCHED_FIELDS`), so
+        # ``api.v1.gate_verdicts``; ``BLOCK_PRIORITY_ENABLED``,
+        # see :data:`SWITCHED_FIELDS`), so
         # a document built under one value is not served under the other.
         key = (
             services_enabled(),
@@ -500,7 +486,6 @@ def install_openapi(app: FastAPI) -> None:
             gate_checks_enabled(),
             vcs_connections_enabled(),
             deployment_records_enabled(),
-            gate_field_reflects_exceptions_enabled(),
             gate_verdicts_enabled(),
             commit_status_pending_enabled(),
             block_priority_enabled(),

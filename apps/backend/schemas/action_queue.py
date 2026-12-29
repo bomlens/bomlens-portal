@@ -172,7 +172,7 @@ class ActionQueue(BaseModel):
         description=(
             "Projects left out of those because approved exceptions released "
             "every finding the gate would have blocked them for. Absent where "
-            "the deployment counts excepted findings."
+            "the organization's gate counts excepted findings."
         ),
     )
     stale_projects: list[StaleProject] = Field(

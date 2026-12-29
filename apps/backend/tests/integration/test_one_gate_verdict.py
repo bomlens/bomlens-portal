@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
 """Unit Q1-13c: every place that states the build gate states the same verdict
-about approved exceptions, behind ``GATE_FIELD_REFLECTS_EXCEPTIONS``.
+about approved exceptions, where the organization's ``gate_reflects_exceptions``
+or ``GATE_FIELD_REFLECTS_EXCEPTIONS`` is on.
 
 Beside the three surfaces of Q1-13a (``gate-result``, its SARIF document, the
 PR comment) these are the project header, the release list, the release
@@ -47,11 +48,13 @@ from tests.integration._sca_verdict_world import (
 from tests.integration.test_exceptions_in_comment_and_sarif import (
     STATES,
     SWITCH,
+    TURNS,
     _block_too,
     _env,
     _put,
     critical_of,
     grant,
+    turn,
 )
 from tests.integration.test_gate_checks import exception, record_exception
 from tests.integration.test_gate_result_checks import (
@@ -151,12 +154,11 @@ def _path_exception(s: Scene, rows: Any, key: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("setting", [None, "false", "maybe"])
+@pytest.mark.parametrize("setting", ["organization-off", "false", "maybe"])
 async def test_off_the_answers_are_the_recorded_ones(
-    world, db_factory, client, monkeypatch, setting: str | None
+    world, db_factory, client, monkeypatch, setting: str
 ) -> None:
-    if setting is not None:
-        monkeypatch.setenv(SWITCH, setting)
+    assert turn(world, monkeypatch, setting) is False
     s = await scene(world, db_factory)
     base = f"/v1/projects/{s.project_id}"
     seen: dict[str, Any] = {}
@@ -190,18 +192,18 @@ async def test_off_the_answers_are_the_recorded_ones(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("switch", ["false", "true"])
+@pytest.mark.parametrize("switch", TURNS)
 @pytest.mark.parametrize("state", STATES)
 async def test_every_surface_states_one_verdict(
     world, db_factory, client, monkeypatch, state: str, switch: str
 ) -> None:
-    monkeypatch.setenv(SWITCH, switch)
+    reads = turn(world, monkeypatch, switch)
     s = await scene(world, db_factory, excepted=False)
     _put(s, state)
     releases, older = STATES[state]
     said = await surfaces(client, s, s.older if older else s.current, current=not older)
-    released = releases and switch == "true"
-    count = (1 if released else 0) if switch == "true" else None
+    released = releases and reads
+    count = (1 if released else 0) if reads else None
     expected = ("pass" if released else "fail", count)
     assert {k: v for k, v in said.items() if k != "blocked-list"} == {
         k: expected for k in said if k != "blocked-list"
@@ -355,19 +357,20 @@ async def test_the_dashboard_says_how_many_projects_an_exception_released(
     }  # fmt: skip
 
 
-@pytest.mark.parametrize("switch", ["false", "true"])
+@pytest.mark.parametrize("switch", ["false", "true", "mixed"])
 async def test_the_portfolio_verdicts_are_the_single_ones(
     sync_session, db_factory, monkeypatch, switch: str
 ) -> None:
-    """Projects under different policies, asked together and one by one."""
+    """Projects under different policies, asked together and one by one.
+    ``mixed``: each organization decides, and every other one says no."""
     from services.stated_gate import (
         stated_current_verdicts,
         stated_verdict,
         verdict_snapshot,
     )
 
-    monkeypatch.setenv(SWITCH, switch)
-    scenes = []
+    monkeypatch.setenv(SWITCH, "" if switch == "mixed" else switch)
+    scenes: list[Scene] = []
     for policy in (
         {},
         {"epss_threshold": 0.5},
@@ -376,6 +379,8 @@ async def test_the_portfolio_verdicts_are_the_single_ones(
         {"epss_threshold": 0.5, "reachable_critical_only": True},
     ):
         one = World(sync_session)
+        if switch == "mixed":
+            turn(one, monkeypatch, f"organization-{'off' if len(scenes) % 2 else 'on'}")
         s = await scene(one, db_factory, excepted=policy != {"epss_threshold": 0.95})
         one.set_vulnerability(one.cve(CRITICAL), epss_score=0.9)
         if policy.get("reachable_critical_only"):
@@ -411,13 +416,14 @@ async def test_the_portfolio_verdicts_are_the_single_ones(
     assert {p: timeless(v) for p, v in together.items()} == {
         p: timeless(v) for p, v in alone.items()
     }
-    expected: list[int | None] = [1, 0, 1, 1, 0] if switch == "true" else [None] * 5
-    assert [together[p].released_by_exception for p in ids] == expected
-    assert [together[p].result.gate for p in ids] == (
-        ["pass", "fail", "pass", "pass", "fail"]
-        if switch == "true"
-        else ["fail"] * 5
-    )
+    reads = [switch == "true" or (switch == "mixed" and n % 2 == 0) for n in range(5)]
+    assert [together[p].released_by_exception for p in ids] == [
+        count if on else None for on, count in zip(reads, (1, 0, 1, 1, 0), strict=True)
+    ]
+    assert [together[p].result.gate for p in ids] == [
+        gate if on else "fail"
+        for on, gate in zip(reads, ("pass", "fail", "pass", "pass", "fail"), strict=True)
+    ]
 
 
 async def test_the_verdict_of_a_release_follows_its_exception(

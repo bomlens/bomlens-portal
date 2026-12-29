@@ -48,7 +48,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Subquery
 
-from core.config import gate_field_reflects_exceptions_enabled
 from core.security import CurrentUser
 from models import (
     ComponentApproval,
@@ -127,7 +126,7 @@ class BlockedBuilds(NamedTuple):
     #: this list is the exact count the dashboard reports.
     projects: list[GateBlockedProject]
     #: How many pass only because exceptions released their critical findings.
-    #: None while the gate counts excepted findings.
+    #: None where the gate counts excepted findings in every one of them.
     released: int | None
     #: The scans the verdicts are on: one per project that has one.
     scan_ids: list[uuid.UUID]
@@ -142,13 +141,13 @@ async def _blocked_builds(
         stated = await stated_current_verdicts(session, project_ids)
         verdicts = {p: v.result for p, v in stated.items() if v.result.gate == "fail"}
         projects = await _blocked_projects(session, verdicts, project_ids=project_ids)
-    released = None
-    if gate_field_reflects_exceptions_enabled():
-        # A critical finding fails the gate, so a pass with one released is
-        # a pass because of the exception.
-        released = sum(
-            1 for v in stated.values() if v.result.gate == "pass" and v.released_by_exception
-        )
+    # A critical finding fails the gate, so a pass with one released is a pass
+    # because of the exception.
+    released = (
+        sum(1 for v in stated.values() if v.result.gate == "pass" and v.released_by_exception)
+        if any(v.released_by_exception is not None for v in stated.values())
+        else None
+    )
     scan_ids = [v.result.scan_id for v in stated.values() if v.result.scan_id is not None]
     return BlockedBuilds(projects, released, scan_ids)
 

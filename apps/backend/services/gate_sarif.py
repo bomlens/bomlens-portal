@@ -45,7 +45,7 @@ decision that does not change the code's exposure; code scanning is asking
 triaged is how a scanner trains people to ignore it. The two answers differ on
 purpose, and `_CLOSED_FINDING_STATUSES` is the shared vocabulary for it.
 
-With ``GATE_FIELD_REFLECTS_EXCEPTIONS`` on, a finding the gate does not count
+Where the gate reads exceptions, a finding the gate does not count
 because of an approved exception is left out too, not marked with
 ``suppressions``. GitHub's list of supported SARIF properties does not have
 that one and says others are ignored, so a marked result would stay an open

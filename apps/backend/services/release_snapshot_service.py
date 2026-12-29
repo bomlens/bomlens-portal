@@ -58,7 +58,6 @@ from sqlalchemy import String, and_, case, cast, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.authz import assert_team_access
-from core.config import gate_field_reflects_exceptions_enabled
 from core.security import CurrentUser
 from models import (
     License as LicenseModel,
@@ -74,7 +73,7 @@ from services import risk_score
 from services.gate_checks import CurrentScan
 from services.project_service import ProjectForbidden, ProjectNotFound
 from services.scan_resolution import latest_succeeded_scan_id
-from services.stated_gate import stated_verdict, verdict_snapshot
+from services.stated_gate import reads_exceptions, stated_verdict, verdict_snapshot
 
 log = structlog.get_logger("release_snapshot.service")
 
@@ -424,9 +423,10 @@ async def _build_release_rows(
 
     # One lookup for the page: which scan is the project's current one decides
     # where a path exception releases, and only while exceptions are read.
+    reflects = await reads_exceptions(session, project_id)
     current = (
         CurrentScan(await latest_succeeded_scan_id(session, project_id))
-        if gate_field_reflects_exceptions_enabled()
+        if reflects
         else None
     )
     items: list[dict[str, Any]] = []
@@ -440,7 +440,9 @@ async def _build_release_rows(
         # succeeded scan — impossible here since we pass a known succeeded id, so
         # gate_status is always 'pass' / 'fail' for a real snapshot. We still map
         # the no-verdict shape to None to keep the contract honest.
-        verdict = await stated_verdict(session, project_id, scan_id=scan.id, current=current)
+        verdict = await stated_verdict(
+            session, project_id, scan_id=scan.id, current=current, reflects=reflects
+        )
         gate_result = verdict.result
         gate_status: str | None = gate_result.gate if gate_result.scan_id is not None else None
 

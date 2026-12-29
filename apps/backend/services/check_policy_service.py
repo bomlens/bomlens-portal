@@ -1055,6 +1055,9 @@ def validate_settings(changes: Mapping[str, Any]) -> dict[str, Any]:
     floor = clean.get("gate_policy_floor")
     if floor is not None and not isinstance(floor, bool):
         raise CheckPolicyInvalid("gate_policy_floor is a boolean")
+    reflects = clean.get("gate_reflects_exceptions")
+    if reflects is not None and not isinstance(reflects, bool):
+        raise CheckPolicyInvalid("gate_reflects_exceptions is a boolean")
     return clean
 
 
@@ -1066,7 +1069,7 @@ async def write_settings(
     changes: Mapping[str, Any],
     justification: str | None = None,
 ) -> WriteResult:
-    """Change ``policy_change_approval`` and/or ``gate_policy_floor``."""
+    """Change the organization settings named in ``changes``."""
     await _see_organization(session, actor, organization_id)
     await _authorize_super_admin(session, actor)
     clean = validate_settings(changes)

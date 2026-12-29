@@ -36,7 +36,7 @@ The order to turn them on in is in
 
 | CI job mode | What it reads | Which gates can stop a merge | Exceptions |
 |---|---|---|---|
-| Exit code (default) | `GET gate-result`, field `gate` | The SCA build gate (critical vulnerabilities, forbidden licenses and its other conditions) | By default `gate` does not read them (`GATE_FIELD_REFLECTS_EXCEPTIONS`, off by default; see [Exceptions in gate](../reference/gate-result-checks.md#exceptions-in-gate)) |
+| Exit code (default) | `GET gate-result`, field `gate` | The SCA build gate (critical vulnerabilities, forbidden licenses and its other conditions) | `gate` reads them in an organization created on 0.32.0 or later. In an older one it does not until a super admin turns it on (see [Exceptions in gate](../reference/gate-result-checks.md#exceptions-in-gate)) |
 | Commit status | The portal's verdict, posted on the commit | SCA only, in this release | An approved exception takes that finding out of the count; other blocking reasons, such as a forbidden license, still fail the status |
 
 In commit status mode the other five gates (secret detection, SAST, IaC,
@@ -169,9 +169,10 @@ the verdict page name the reason that is left.
   forbidden licenses, EPSS, KEV, end of life, incomplete scans and malicious
   packages. License and malicious package exceptions are part of the
   [license policies](../reference/license-policies.md).
-- By default the exit code mode's `gate` field does not read these exceptions.
-  A job that fails the build on `gate` keeps failing, unless the operator turned
-  on `GATE_FIELD_REFLECTS_EXCEPTIONS` (see
+- The exit code mode's `gate` field reads these exceptions only where the
+  organization's setting is on: from the start in one created on 0.32.0 or
+  later, and in an older one once a super admin turns it on. Where it is off, a
+  job that fails the build on `gate` keeps failing (see
   [Exceptions in gate](../reference/gate-result-checks.md#exceptions-in-gate)).
 
 ## Asking for an exception {#request-exception}
