@@ -6,8 +6,8 @@
  * the same gates for a person: which deciding gates fail and why (findings
  * still counted at the block severity or by their priority, other blockers
  * such as a forbidden license, results an exception released). When the
- * stored answer is a failure no gate explains, the evidence was removed and
- * the line says so.
+ * stored answer is a failure no gate explains, the evidence was removed; when
+ * it is pending and no gate explains it, there was none. The line says so.
  */
 import type { TFunction } from "i18next";
 
@@ -79,6 +79,8 @@ export function plainReason(verdict: VerdictDetail, t: TFunction): string {
   if (waiting.length > 0) {
     return t("devsecops:verdicts.plain.waiting", { gates: waiting.map(named).join("; ") });
   }
+  // Pending while no deciding gate is: there was no scan or upload to judge.
+  if (verdict.overall === "pending") return t("devsecops:verdicts.plain.no_evidence");
   return verdict.excepted_count > 0
     ? t("devsecops:verdicts.plain.passed_released", { count: verdict.excepted_count })
     : t("devsecops:verdicts.plain.passed");

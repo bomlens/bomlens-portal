@@ -497,6 +497,51 @@ async def test_observe_and_warn_keep_success_and_say_why(
     assert host.posts[0]["state"] == "success"
 
 
+@pytest.mark.parametrize("in_flight", [False, True])
+@pytest.mark.parametrize("mode", ["observe", "warn"])
+async def test_without_a_scan_or_an_upload_nothing_passes_until_one_is_there(
+    world: World,
+    client: AsyncClient,
+    host: Host,
+    db_factory: async_sessionmaker[Any],
+    mode: str,
+    in_flight: bool,
+) -> None:
+    """No gate blocks, and nothing was judged: pending, never success. The
+    finished scan then decides."""
+    policy(world, "sca", enforcement_mode=mode)
+    if in_flight:
+        scan_of(world, SHA, status="running")
+    response = await post(client, world)
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert (body["target_state"], body["overall"]) == ("pending", "pending")
+    assert body["description"].startswith(
+        "Waiting: no finished scan or upload of this commit; finish a scan or upload results"
+    )
+    assert (body["evidence_scan_id"], body["evidence_run_ids"]) == (None, [])
+    assert [p["state"] for p in host.posts] == ["pending"]
+    [row] = await heads(db_factory, world.project.id)
+    assert (row.target_state, row.overall) == ("pending", "pending")
+
+    scan_id = scan_of(world, SHA)
+    body = (await post(client, world)).json()
+    assert (body["target_state"], body["overall"]) == ("success", "pass")
+    assert body["evidence_scan_id"] == str(scan_id)
+    assert [p["state"] for p in host.posts] == ["pending", "success"]
+
+
+async def test_an_upload_ends_the_wait_for_evidence(
+    world: World, client: AsyncClient, host: Host
+) -> None:
+    policy(world, "sca", enforcement_mode="observe")
+    assert (await post(client, world)).json()["target_state"] == "pending"
+    run_id = upload(world, EMPTY_SARIF, received_at=datetime.now(tz=UTC))
+    body = (await post(client, world)).json()
+    assert (body["target_state"], body["overall"]) == ("success", "pass")
+    assert body["evidence_run_ids"] == [str(run_id)]
+
+
 async def test_a_blocking_upload_gate_is_capped_at_observe_for_the_status(
     world: World, client: AsyncClient, host: Host
 ) -> None:

@@ -113,7 +113,7 @@ The commit status on the code host links to this page. Its name is
 |---|---|
 | `success` | No blocking gate failed. A description with `Warning:` names a gate in warn mode that failed. |
 | `failed` | A blocking gate failed, or a run it needs is missing (the description starts with `Blocked:`). |
-| `pending` | A blocking gate is still waiting for a run, or the pipeline started and no verdict is in yet. |
+| `pending` | A blocking gate is still waiting for a run, the commit has [no finished scan or upload](../reference/gate-verdicts-api.md#status) to judge, or the pipeline started and no verdict is in yet. |
 
 The description names each blocking gate's reasons first, then a warned gate,
 then how many gates in observe mode would block, labelled as not enforced. For

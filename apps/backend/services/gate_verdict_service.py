@@ -28,7 +28,8 @@ The caller owns the commit.
 
 Evidence must belong to the project. A ``success`` needs evidence that still
 exists (:class:`EvidenceMissing`), and at least some unless every gate is
-``not_applicable`` (:class:`EvidenceRequired`). Any other state is stored
+``not_applicable`` (:class:`EvidenceRequired`; :func:`lacks_evidence` tells a
+caller beforehand). Any other state is stored
 whatever is gone: the ids stay in ``checks`` and the gone ones are left out
 of the evidence columns.
 """
@@ -629,6 +630,16 @@ def _all_not_applicable(records: Sequence[dict[str, Any]]) -> bool:
     return bool(records) and all(r.get("state") == NOT_APPLICABLE for r in records)
 
 
+def lacks_evidence(checks: Sequence[CheckResult]) -> bool:
+    """Whether a ``success`` on ``checks`` would be refused
+    (:class:`EvidenceRequired`): no gate read a scan or a run, and a gate
+    applies. A caller that plans a status asks this first."""
+    scans, runs = _evidence_in([check_record(check) for check in checks])
+    if scans or runs:
+        return False
+    return any(c.state != NOT_APPLICABLE for c in checks) or not checks
+
+
 # ---------------------------------------------------------------------------
 # Write and read
 # ---------------------------------------------------------------------------
@@ -1132,6 +1143,7 @@ __all__ = [
     "EvidenceForeign",
     "EvidenceMissing",
     "EvidenceRequired",
+    "lacks_evidence",
     "ProjectMissing",
     "StatusNameTaken",
     "StatusNameUnavailable",

@@ -68,6 +68,10 @@ gates are capped at ``observe`` until a protected verdict key exists):
 - ``observe``: a failing gate leaves ``success`` and the description counts
   the gates that would block.
 
+What would be ``success`` without a scan or a run of the commit behind it is
+``pending`` (``lacks_evidence``), unless every gate is ``not_applicable``: the
+next verdict after a scan finished or results came in decides.
+
 The stored ``overall`` is :func:`enforced_overall`: the build's answer with
 the same cap, so a newer upload replacing an older one for the commit (the
 newest usable run of a target counts) changes neither the status nor the
@@ -154,6 +158,7 @@ from services.gate_verdict_service import (
     check_record,
     head_verdict,
     hold_head_lock,
+    lacks_evidence,
     lock_head,
     mark_sending,
     record_delivery,
@@ -415,6 +420,10 @@ def plan_status(
         target, word, decisive = "failure", t["blocked"], blocking
     elif waiting:
         target, word, decisive = "pending", t["waiting"], waiting
+    elif lacks_evidence(checks):
+        # No deciding gate waits or fails, but nothing was judged either: not
+        # a pass (the store refuses it), so it waits for a scan or a run.
+        target, word, decisive = "pending", f"{t['waiting']}: {t['no_evidence']}", []
     else:
         target, word, decisive = "success", t["passed"], []
     codes = sorted({int(code) for code in rejection_codes})
@@ -459,11 +468,12 @@ def enforced_overall(checks: Sequence[CheckResult]) -> Overall:
     ``gate_checks.overall_verdict`` with the commit status cap, so a gate
     capped at ``observe`` (an upload gate until a protected verdict key
     exists) changes neither the status nor the stored answer, whichever run
-    of the commit counts."""
+    of the commit counts. Without any scan or run (``lacks_evidence``) what
+    would be a pass is ``pending``."""
     deciding = [c.verdict for c in checks if c.policy.commit_status_enforcement_mode == "block"]
     if "fail" in deciding:
         return "fail"
-    if "pending" in deciding:
+    if "pending" in deciding or lacks_evidence(checks):
         return "pending"
     return "pass"
 

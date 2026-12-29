@@ -193,7 +193,9 @@ pipeline for the merge request then; running the job again fails.
 ## Waiting for a decided verdict {#waiting}
 
 The verdict is pending while a gate in `block` mode waits for a run that has
-not finished. The job then asks again every `TRUSTEDOSS_POLL_INTERVAL` seconds
+not finished, and when the commit has
+[no finished scan or upload](../reference/gate-verdicts-api.md#status) and no
+gate in `block` mode fails. The job then asks again every `TRUSTEDOSS_POLL_INTERVAL` seconds
 (`poll-interval-seconds` in the Action) until the verdict is decided, for at
 most `TRUSTEDOSS_VERDICT_TIMEOUT` seconds (`verdict-timeout-seconds`, default
 600). When the portal answers that another verdict of the same commit is being

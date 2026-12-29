@@ -283,6 +283,30 @@ describe("GateVerdictPage", () => {
     },
   );
 
+  it("says a commit without a scan or an upload waits for one", async () => {
+    detail = () => ({
+      data: {
+        ...verdict,
+        overall: "pending",
+        target_state: "pending",
+        excepted_count: 0,
+        checks: [
+          check({
+            state: "no_run",
+            verdict: "fail",
+            blocking_count: 0,
+            excepted_count: 0,
+            policy: { ...check({}).policy, commit_status_enforcement_mode: "observe" },
+          }),
+        ],
+      },
+    });
+    mount(<GateVerdictPage />);
+    const reason = (await screen.findByTestId("verdict-reason")).textContent;
+    expect(reason).toContain("no finished scan or upload");
+    expect(reason).not.toContain("passed");
+  });
+
   it("says why the last re-evaluation left the verdict", async () => {
     detail = () => ({ data: { ...verdict, reevaluation_note: "scan_commit_changed" } });
     mount(<GateVerdictPage />);

@@ -423,6 +423,7 @@ async def test_the_write_switch_does_not_change_the_commit_status(
         monkeypatch.setenv("CHECK_POLICIES_WRITE_ENABLED", value)
         answers.append(await verdict())
     assert answers[0] == answers[1]
-    # The stored row decided in both.
+    # The stored row decided in both: the gate no longer fails the commit,
+    # which waits for a scan or an upload instead.
     assert (without_a_row[0], without_a_row[2]) == ("failure", "fail")
-    assert (answers[0][0], answers[0][2]) == ("success", "pass")
+    assert (answers[0][0], answers[0][2]) == ("pending", "pending")

@@ -239,7 +239,7 @@ class GateVerdictDetailOut(GateVerdictSummaryOut):
         default=None,
         description=(
             "When a re-evaluation last looked at this verdict without writing a new "
-            "one; null when none has."
+            "one, one that failed in the periodic run included; null when none has."
         ),
     )
     reevaluation_note: ReevaluationNote | None = Field(

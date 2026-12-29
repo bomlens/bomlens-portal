@@ -42,6 +42,9 @@ TEXT: dict[str, dict[str, str]] = {
         "blocker_malicious": "malicious package",
         "upload_refused": "Upload refused: HTTP {codes}",
         "scope_excluded": "Scope-excluded components left out: {count}",
+        "no_evidence": (
+            "no finished scan or upload of this commit; finish a scan or upload results"
+        ),
         "evidence_removed": (
             "Blocked: the scan or runs this verdict was judged on were removed; "
             "run the pipeline again"
@@ -105,6 +108,9 @@ TEXT: dict[str, dict[str, str]] = {
         "blocker_malicious": "악성 패키지",
         "upload_refused": "업로드 거절: HTTP {codes}",
         "scope_excluded": "범위 제외로 뺀 컴포넌트: {count}개",
+        "no_evidence": (
+            "이 커밋의 완료된 스캔이나 업로드가 없습니다. 스캔을 끝내거나 결과를 업로드하세요"
+        ),
         "evidence_removed": (
             "차단: 이 판정의 근거인 스캔이나 실행이 삭제되었습니다. 파이프라인을 다시 실행하세요"
         ),
