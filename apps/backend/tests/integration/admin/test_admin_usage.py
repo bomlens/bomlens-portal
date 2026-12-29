@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from core.security import create_access_token
@@ -109,11 +109,33 @@ async def _next_block() -> int:
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _own_years(_migrate_once: None) -> None:
+def _own_years(_migrate_once: None) -> Iterator[None]:
     global _years, _far_years
     block = asyncio.run(_next_block())
     _years = itertools.count(1000 + (block % 10) * _BLOCK, 2)
     _far_years = itertools.count(3000 + (block % 69) * _BLOCK, 2)
+    yield
+    asyncio.run(_delete_scans_of_other_centuries())
+
+
+async def _delete_scans_of_other_centuries() -> None:
+    """Other files read every scan in the database: a far future one counts as
+    recent there, and one of the year 1000 as the oldest."""
+    from core.config import database_url
+
+    engine = create_async_engine(database_url())
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                delete(Scan).where(
+                    or_(
+                        Scan.created_at < datetime(1970, 1, 1, tzinfo=UTC),
+                        Scan.created_at >= datetime(3000, 1, 1, tzinfo=UTC),
+                    )
+                )
+            )
+    finally:
+        await engine.dispose()
 
 
 def _a_month(month: int = 5) -> datetime:
