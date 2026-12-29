@@ -460,7 +460,12 @@ async def _gate_result_with_checks(
         # The pinned scan was found in this snapshot by the same predicates,
         # so evaluating it cannot raise ChecksScanNotFound.
         evaluation = await evaluate_checks_in_snapshot(
-            session, project_id, commit_sha=commit, scan_id=scan_id, ref=ref
+            session,
+            project_id,
+            commit_sha=commit,
+            scan_id=scan_id,
+            ref=ref,
+            evaluated=gate_verdict.evaluated,
         )
 
     body = _build_response_body(gate_verdict)

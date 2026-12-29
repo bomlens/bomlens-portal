@@ -578,12 +578,12 @@ async def _sca_counts(
     relax_unreachable_criticals: bool,
     current_scan: bool,
     with_priority: bool = False,
-) -> list[_CountRow]:
+) -> tuple[list[_CountRow], tuple[uuid.UUID, ...]]:
     """Open findings of the scan by the gate's verdict, by severity and
     whether an exception releases them, and with ``with_priority`` by the
-    stored priority of the finding's identity (unit 4-23). One statement; a
-    second one (:func:`_sca_exception_ids`) only when an exception released
-    any.
+    stored priority of the finding's identity (unit 4-23); and the ids of
+    the exceptions that released any. One statement for both: a severity
+    has one row per exception, which the readers add up.
 
     The exception is the one recorded on the finding's identity. A
     ``path_pattern`` exception was matched on the identity's latest
@@ -591,39 +591,18 @@ async def _sca_counts(
     path. So for an older scan the caller names, path exceptions release
     nothing (finding and rule exceptions still do)."""
     identity = aliased(SecurityFinding, name="sca_identity")
-    excepted = case(
-        (gate_exception_in_force(identity, path_patterns=current_scan), True), else_=False
-    )
+    released_by = gate_exception_in_force_id(identity, path_patterns=current_scan)
     severity = cast(VulnerabilityModel.severity, String)
-    # Without a priority threshold the statement is the one before unit 4-23.
-    groups: list[ColumnElement[Any]] = [severity, excepted]
+    groups: list[ColumnElement[Any]] = [severity, released_by.label("exception_id")]
     if with_priority:
         groups.append(_tier_to_judge(identity, project_id))
     stmt = _sca_open_rows(
         select(*groups, func.count()), scan_id, identity, relax_unreachable_criticals
     ).group_by(*groups)
-    return [_count_row(row) for row in (await session.execute(stmt)).all()]
-
-
-async def _sca_exception_ids(
-    session: AsyncSession,
-    scan_id: uuid.UUID,
-    *,
-    relax_unreachable_criticals: bool,
-    current_scan: bool,
-) -> tuple[uuid.UUID, ...]:
-    """The exceptions that released the findings :func:`_sca_counts` counts
-    as excepted, on the same rows and the same rule."""
-    identity = aliased(SecurityFinding, name="sca_identity")
-    released_by = gate_exception_in_force_id(identity, path_patterns=current_scan)
-    stmt = _sca_open_rows(
-        select(released_by.label("exception_id")).distinct(),
-        scan_id,
-        identity,
-        relax_unreachable_criticals,
-    )
-    rows = (await session.execute(stmt)).scalars()
-    return tuple(sorted((r for r in rows if r is not None), key=str))
+    rows = (await session.execute(stmt)).all()
+    released = {row[1] for row in rows if row[1] is not None}
+    counts = [_count_row((row[0], row[1] is not None, *row[2:])) for row in rows]
+    return counts, tuple(sorted(released, key=str))
 
 
 def _sca_open_rows(stmt: Any, scan_id: Any, identity: Any, relax: Any) -> Any:
@@ -728,6 +707,7 @@ async def _sca_check(
     project_id: uuid.UUID,
     policy: ResolvedCheckPolicy,
     resolved: _ScaScan,
+    evaluated: GateResult | None = None,
 ) -> CheckResult:
     base: dict[str, Any] = {
         "check_type": SCA,
@@ -743,20 +723,20 @@ async def _sca_check(
             **base,
         )
     assert resolved.scan_id is not None
-    gate = await evaluate_gate(session, project_id, scan_id=resolved.scan_id)
+    if evaluated is not None and evaluated.scan_id == resolved.scan_id:
+        gate = evaluated
+    else:
+        gate = await evaluate_gate(session, project_id, scan_id=resolved.scan_id)
     current = await latest_succeeded_scan_id(session, project_id)
     threshold = priority_threshold(policy)
     rows_read = {
         "relax_unreachable_criticals": gate.reachable_relaxation_applied,
         "current_scan": resolved.scan_id == current,
     }
-    rows = await _sca_counts(
+    rows, exception_ids = await _sca_counts(
         session, project_id, resolved.scan_id, with_priority=threshold is not None, **rows_read
     )
     counts, excepted = _split(rows)
-    exception_ids = (
-        await _sca_exception_ids(session, resolved.scan_id, **rows_read) if excepted.total else ()
-    )
     by_priority = _priority_only(rows, policy.block_severity, threshold)
     unjudged = _unjudged(rows, policy.block_severity, threshold)
     blocking = counts.at_or_above(policy.block_severity) + by_priority
@@ -1665,10 +1645,11 @@ async def _evaluate(
     commit_sha: str | None,
     scan_id: uuid.UUID | None,
     ref: str | None,
+    evaluated: GateResult | None,
 ) -> tuple[CheckResult, ...]:
     policies = await resolve_check_policies(session, project_id)
     resolved = await _resolve_sca_scan(session, project_id, commit_sha, scan_id, ref)
-    sca = await _sca_check(session, project_id, policies[SCA], resolved)
+    sca = await _sca_check(session, project_id, policies[SCA], resolved, evaluated)
     # Without a commit asked for, the upload gates read the commit the
     # scan's worker verified, if it recorded one.
     upload_commit = commit_sha if commit_sha is not None else resolved.scanned_sha
@@ -1716,6 +1697,9 @@ async def checks_snapshot(session: AsyncSession) -> AsyncIterator[None]:
     await session.connection(
         execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True}
     )
+    # Compiling the counting statements (JIT) takes longer than running them.
+    # For this transaction only.
+    await session.execute(select(func.set_config("jit", "off", True)))
     try:
         yield
     finally:
@@ -1729,14 +1713,18 @@ async def evaluate_checks_in_snapshot(
     commit_sha: str | None = None,
     scan_id: uuid.UUID | None = None,
     ref: str | None = None,
+    evaluated: GateResult | None = None,
 ) -> ChecksEvaluation:
     """:func:`evaluate_checks` inside a :func:`checks_snapshot` the caller
     holds, so it can read other things (the legacy gate, which scan may be
-    pinned) from the same snapshot. ``commit_sha`` must be normalised."""
+    pinned) from the same snapshot. ``commit_sha`` must be normalised.
+    ``evaluated`` is what ``evaluate_gate`` answered for the project in this
+    snapshot, for a caller that asked already: it is not asked again when it
+    is about the scan judged here. Never a result with exceptions reflected."""
     assert session.in_transaction(), "call inside checks_snapshot"
     commit = commit_sha
     evaluated_at = datetime.now(tz=UTC)
-    checks = await _evaluate(session, project_id, commit, scan_id, ref)
+    checks = await _evaluate(session, project_id, commit, scan_id, ref, evaluated)
     log.info(
         "gate_checks.evaluated",
         project_id=str(project_id),

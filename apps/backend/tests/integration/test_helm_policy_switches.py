@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
 """
-Guard: the two policy switches of configmap-env.yaml, on by default since
+Guard: the policy switches of configmap-env.yaml, on by default since
 0.32.0, for the ways a release's values can hold them: missing, null, empty
 or set.
 
@@ -22,7 +22,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from core.config import change_requests_enabled, check_policies_write_enabled
+from core.config import (
+    change_requests_enabled,
+    check_policies_write_enabled,
+    gate_checks_enabled,
+)
 from tests.integration.test_helm_check_config_job import _BASE_SET, CHART_DIR, HELM
 
 pytestmark = pytest.mark.skipif(HELM is None, reason="helm binary not available")
@@ -30,11 +34,13 @@ pytestmark = pytest.mark.skipif(HELM is None, reason="helm binary not available"
 SWITCHES = {
     "changeRequests": "CHANGE_REQUESTS_ENABLED",
     "checkPoliciesWrite": "CHECK_POLICIES_WRITE_ENABLED",
+    "gateChecks": "GATE_CHECKS_ENABLED",
 }
 
 READS = {
     "changeRequests": change_requests_enabled,
     "checkPoliciesWrite": check_policies_write_enabled,
+    "gateChecks": gate_checks_enabled,
 }
 
 
@@ -54,7 +60,7 @@ def _render(chart: Path, *args: str) -> dict[str, str]:
 
 @pytest.fixture
 def chart_without_the_keys(tmp_path: Path) -> Path:
-    """The chart with values.yaml as 0.30.1 had it: neither key."""
+    """The chart with values.yaml as 0.30.1 had it: none of the keys."""
     chart = tmp_path / "trustedoss"
     shutil.copytree(CHART_DIR, chart)
     values = chart / "values.yaml"
@@ -80,9 +86,8 @@ def test_a_value_that_is_set_is_kept(chart_without_the_keys: Path, key: str, val
     for chart in (CHART_DIR, chart_without_the_keys):
         data = _render(chart, "--set", f"env.{key}={value}")
         assert data[SWITCHES[key]] == value
-        # The other switch does not follow.
-        other = next(name for k, name in SWITCHES.items() if k != key)
-        assert data[other] == "true"
+        # The other switches do not follow.
+        assert {data[name] for k, name in SWITCHES.items() if k != key} == {"true"}
 
 
 @pytest.mark.parametrize("key", SWITCHES)

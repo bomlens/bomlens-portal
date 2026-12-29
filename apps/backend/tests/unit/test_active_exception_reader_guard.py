@@ -205,14 +205,15 @@ WALKED_PACKAGES = ("services", "api", "core", "integrations", "tasks")
 #: ``reflect_exceptions`` and ``released_finding_ids`` below.
 GATE_READER_CALLERS: dict[str, dict[str, frozenset[str]]] = {
     "services/gate_checks.py": {
-        "_sca_counts": frozenset({"gate_exception_in_force"}),
+        # Counts and, for the gate verdict (unit 4-13), which exceptions
+        # released what is counted: one statement.
+        "_sca_counts": frozenset({"gate_exception_in_force_id"}),
         # The judged occurrences the counts and the list of the worst
         # findings share (unit 4-19).
         "_per_finding": frozenset({"gate_occurrence_released"}),
         "_upload_checks": frozenset({"gate_exception_candidates"}),
         # Unit 4-13: which exceptions released what was counted, for the
         # gate verdict; the same rules as the two readers above.
-        "_sca_exception_ids": frozenset({"gate_exception_in_force_id"}),
         "_upload_exception_ids": frozenset({"gate_occurrence_releasing_ids"}),
         # The findings named in the comment and job log (unit 4-19): what an
         # exception releases is left out as in the counts.
@@ -390,8 +391,8 @@ def _plant(root: Path, files: dict[str, str]) -> None:
 
 
 _CLEAN_ENTRY = (
-    "from services.security_finding_read_service import gate_exception_in_force\n"
-    "def _sca_counts(F):\n    return gate_exception_in_force(F)\n"
+    "from services.security_finding_read_service import gate_exception_in_force_id\n"
+    "def _sca_counts(F):\n    return gate_exception_in_force_id(F)\n"
 )
 
 
@@ -430,10 +431,10 @@ def test_a_clean_planted_tree_has_no_problem(tmp_path: Path) -> None:
         (
             {
                 "services/gate_checks.py": (
-                    _CLEAN_ENTRY + "def _other(F):\n    return gate_exception_in_force(F)\n"
+                    _CLEAN_ENTRY + "def _other(F):\n    return gate_exception_in_force_id(F)\n"
                 ),
             },
-            "services/gate_checks.py: _other calls ['gate_exception_in_force']",
+            "services/gate_checks.py: _other calls ['gate_exception_in_force_id']",
         ),
         (
             {

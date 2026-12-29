@@ -2960,16 +2960,17 @@ def gate_checks_enabled() -> bool:
     """``GATE_CHECKS_ENABLED``: per-gate checks on the build gate (stage 4,
     unit 4-09).
 
-    Off by default until the release that turns it on. While it is off
-    ``GET /v1/projects/{id}/gate-result`` answers exactly as before: no
-    ``checks``, ``overall`` or ``excepted_count``, ``commit_sha`` is ignored
-    as any unknown parameter is, and a pinned ``scan_id`` or ``release`` may
-    name any succeeded scan of the project. While it is on the response adds
-    those fields and a pinned scan must be the current result or a scan of
-    the given commit. Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on.
+    On by default since 0.32.0. While it is on
+    ``GET /v1/projects/{id}/gate-result`` adds ``checks``, ``overall`` and
+    ``excepted_count``, and a pinned ``scan_id`` or ``release`` must be the
+    current result or a scan of the given commit. ``gate`` and the other
+    fields keep their values. While it is off those fields are absent,
+    ``commit_sha`` is ignored as any unknown parameter is, and a pin may name
+    any succeeded scan of the project. Only ``true`` / ``1`` / ``yes`` /
+    ``on`` keep it on; any other value, an empty one included, turns it off.
     Read at call time (rule #11).
     """
-    raw = os.getenv("GATE_CHECKS_ENABLED", "false").strip().lower()
+    raw = os.getenv("GATE_CHECKS_ENABLED", "true").strip().lower()
     return raw in ("1", "true", "yes", "on")
 
 

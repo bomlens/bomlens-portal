@@ -614,9 +614,10 @@ x-backend-env: &backend-env
   # and webhooks alike; off means a scan request naming commit_sha is a 422.
   COMMIT_PINNED_SCANS_ENABLED: ${COMMIT_PINNED_SCANS_ENABLED:-false}
   COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS: ${COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS:-10000}
-  # Per-gate checks on the build gate (stage 4, unit 4-09). Off by default;
-  # off means GET gate-result answers exactly as before.
-  GATE_CHECKS_ENABLED: ${GATE_CHECKS_ENABLED:-false}
+  # Per-gate checks on the build gate (stage 4, unit 4-09). On by default
+  # since 0.32.0; `-`, not `:-`: an empty value reads as off. Off means GET
+  # gate-result has no checks and a pin may name any succeeded scan.
+  GATE_CHECKS_ENABLED: ${GATE_CHECKS_ENABLED-true}
   # The 0.32.0 switch (unit 4-24): `gate` on GET gate-result leaves out what an
   # exception released. Off by default; off means `gate` is what it was.
   GATE_FIELD_REFLECTS_EXCEPTIONS: ${GATE_FIELD_REFLECTS_EXCEPTIONS:-false}

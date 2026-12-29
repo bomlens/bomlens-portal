@@ -776,7 +776,8 @@ async def _calls(
         "gate": await client.get(f"/v1/projects/{project_id}/gate-result", headers=headers),
         "pinned": await client.get(
             f"/v1/projects/{project_id}/gate-result",
-            params={"scan_id": str(scan_id)},
+            # The scan is the current result of its own ref.
+            params={"scan_id": str(scan_id), "ref": "pr-12"},
             headers=headers,
         ),
         "sarif": await client.get(f"/v1/projects/{project_id}/gate-result/sarif", headers=headers),

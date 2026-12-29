@@ -180,7 +180,7 @@ The request itself is described under
 
 ## Reading the result per gate {#gate-checks}
 
-With `GATE_CHECKS_ENABLED=true` on the server, the build gate also answers
+With `GATE_CHECKS_ENABLED` on (the default since 0.32.0), the build gate also answers
 for every gate on the commit the job built. Pass the same commit the upload
 step reported:
 

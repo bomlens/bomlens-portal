@@ -146,8 +146,9 @@ x-backend-env: &backend-env
   # Stored finding priorities and risk model v2, both off unless .env says so.
   PRIORITY_STORAGE_ENABLED: ${PRIORITY_STORAGE_ENABLED:-false}
   RISK_V2_ENABLED: ${RISK_V2_ENABLED:-false}
-  # Per-gate checks on GET gate-result, off unless .env says so.
-  GATE_CHECKS_ENABLED: ${GATE_CHECKS_ENABLED:-false}
+  # Per-gate checks on GET gate-result, on unless .env says so (an
+  # empty value is off).
+  GATE_CHECKS_ENABLED: ${GATE_CHECKS_ENABLED-true}
   # `gate` leaves out what an exception released, off unless .env says so.
   GATE_FIELD_REFLECTS_EXCEPTIONS: ${GATE_FIELD_REFLECTS_EXCEPTIONS:-false}
   # The gate verdict endpoint, off unless .env says so.

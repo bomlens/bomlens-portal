@@ -66,9 +66,9 @@ def _env(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
     monkeypatch.setenv("SECURITY_CHECK_STORAGE_PATH", str(tmp_path / "security-checks"))
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", "false")
     for name in (
         SWITCH,
-        "GATE_CHECKS_ENABLED",
         "GATE_EPSS_THRESHOLD",
         "GATE_EPSS_ON_MISSING_DATA",
         "GATE_KEV_ENABLED",
@@ -105,9 +105,9 @@ async def client() -> AsyncIterator[AsyncClient]:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("checks", [None, "true"])
+@pytest.mark.parametrize("checks", ["false", "true"])
 async def test_the_golden_difference_is_the_excepted_count(
-    world, db_factory, client, monkeypatch, checks: str | None
+    world, db_factory, client, monkeypatch, checks: str
 ) -> None:
     """Every 4-09 golden request with the switch on. The current scan's one
     critical is released by a finding exception, and the older scan's
@@ -115,8 +115,7 @@ async def test_the_golden_difference_is_the_excepted_count(
     Nothing else in any answer moves (with ``GATE_CHECKS_ENABLED`` on too,
     the legacy part of each answer)."""
     monkeypatch.setenv(SWITCH, "true")
-    if checks is not None:
-        monkeypatch.setenv("GATE_CHECKS_ENABLED", checks)
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", checks)
     s = await scene(world, db_factory)
     golden = json.loads(GOLDEN.read_text())
     moved: dict[str, int] = {}
@@ -124,11 +123,11 @@ async def test_the_golden_difference_is_the_excepted_count(
     for name, headers, params in _golden_requests(s):
         response = await client.get(s.url, headers=headers, params=params)
         before = golden[name]
-        if checks is None:
+        if checks == "false":
             assert response.status_code == before["status"], name
         if response.status_code != 200 or before["status"] != 200:
             # Refusals are the checks switch's own (4-09) or, off, unchanged.
-            if checks is None:
+            if checks == "false":
                 assert _normalised(s, response.text) == before["body"], name
             continue
         answered.add(name)
@@ -287,17 +286,16 @@ def _set_malicious(world: World, scan_id: uuid.UUID, state: str | None) -> None:
     world.s.commit()
 
 
-@pytest.mark.parametrize("checks", [None, "true"])
+@pytest.mark.parametrize("checks", ["false", "true"])
 @pytest.mark.parametrize("pinned", [False, True])
 async def test_a_scan_finishing_mid_request_cannot_release_the_older_scan(
-    world, db_factory, client, monkeypatch, checks: str | None, pinned: bool
+    world, db_factory, client, monkeypatch, checks: str, pinned: bool
 ) -> None:
     """PR #886 review: a new scan records a path exception on the finding right
     after the request read which scan is current. The older scan's critical
     is still the same row, so the counts agree, and it was released."""
     monkeypatch.setenv(SWITCH, "true")
-    if checks is not None:
-        monkeypatch.setenv("GATE_CHECKS_ENABLED", checks)
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", checks)
     s = await scene(world, db_factory, excepted=False)
     target = world.link(world.rows(s.current))[_critical(world, s.current)]
     path = exception(world, days=10, check_type="sca", scope_kind="path_pattern", path_pattern="**")

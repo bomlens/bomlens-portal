@@ -112,8 +112,9 @@ env:
   # commit is looked for; a commit further back fails the scan.
   commitPinnedScanMaxAncestryCommits: 10000
   # GATE_CHECKS_ENABLED: per-gate checks on GET gate-result (checks, overall,
-  # excepted_count, commit_sha). Off by default; off answers as before.
-  gateChecks: false
+  # excepted_count, commit_sha). On by default since 0.32.0; while false the
+  # fields are absent and a pinned scan may be any succeeded one.
+  gateChecks: true
   # GATE_FIELD_REFLECTS_EXCEPTIONS: the gate field of GET gate-result (and the
   # CI exit code) leaves out critical findings an exception released, as
   # checks does. The PR comment, the SARIF document and the portal's screens

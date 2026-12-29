@@ -522,7 +522,7 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 | `env.checkPoliciesWrite` | `true` | 게이트별 정책 API인 `CHECK_POLICIES_WRITE_ENABLED`입니다. 0.32.0부터 기본으로 켜져 있습니다. `false`인 동안 [검사 정책 API](../reference/check-policies-api.md)는 404로 응답합니다. |
 | `env.commitPinnedScans` | `false` | [커밋 고정 스캔](../reference/commit-pinned-scans.md)인 `COMMIT_PINNED_SCANS_ENABLED`입니다. `false`인 동안 `commit_sha`를 담은 스캔 요청은 422로 거절됩니다. |
 | `env.commitPinnedScanMaxAncestryCommits` | `10000` | `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`입니다. 고정한 커밋을 ref의 몇 커밋 전까지 찾을지 정합니다([커밋 고정 스캔](../reference/commit-pinned-scans.md#request)). |
-| `env.gateChecks` | `false` | `GET gate-result`의 [게이트별 결과](../reference/gate-result-checks.md)인 `GATE_CHECKS_ENABLED`입니다. `false`인 동안 응답은 이전과 똑같습니다. |
+| `env.gateChecks` | `true` | `GET gate-result`의 [게이트별 결과](../reference/gate-result-checks.md)인 `GATE_CHECKS_ENABLED`입니다. 0.32.0부터 기본으로 켜져 있습니다([업그레이드 전에 볼 것](./upgrade.md#gate-checks-default)). `false`인 동안 이 필드가 없고, 성공한 스캔이면 무엇이든 지정할 수 있습니다. |
 | `env.gateFieldReflectsExceptions` | `false` | `GATE_FIELD_REFLECTS_EXCEPTIONS`입니다. `GET gate-result`의 `gate`와 이를 읽는 CI 종료 코드가 승인된 예외로 풀린 critical 결과를 세지 않습니다([자세히](../reference/gate-result-checks.md#exceptions-in-gate)). PR 코멘트와 SARIF 문서도 같은 판정을 알립니다. `false`인 동안 셋 다 이전과 같습니다. 0.32.0 릴리스에서 켭니다. |
 | `env.dependencyScopeExcluded` | `false` | `DEPENDENCY_SCOPE_EXCLUDED_ENABLED`, [제외 컴포넌트](../user-guide/components-and-licenses.md#excluded-scope)를 `제외`로 표시합니다. BomLens 엔진 스캔이 그렇게 표시한 Go 모듈은 빌드 게이트 판정에서 뺍니다. |
 | `env.blockPriority` | `false` | 게이트별 검사 정책의 [우선순위 기준](../reference/check-policies-api.md#block-priority)인 `BLOCK_PRIORITY_ENABLED`입니다. `false`인 동안 검사는 심각도로만 세고, 검사 정책 API는 `block_priority`를 거절합니다. |

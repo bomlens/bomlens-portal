@@ -2,10 +2,10 @@
 # Copyright 2026 BomLens Portal contributors
 """``GATE_CHECKS_ENABLED`` and the ``overall`` rule of unit 4-09.
 
-The switch is off by default in the code, in both compose files, in the Helm
-chart, in the template and in both references, and read on every call (rule
-#11). With it off the OpenAPI document has neither the parameter nor the
-fields; with it on it has both. ``overall_verdict`` is held over every
+The switch is on by default in the code, in both compose files, in the Helm
+chart, in the template and in both references, an empty value turns it off,
+and it is read on every call (rule #11). With it off the OpenAPI document has
+neither the parameter nor the fields; with it on it has both. ``overall_verdict`` is held over every
 combination of enforcement mode and verdict for two gates.
 """
 
@@ -32,7 +32,7 @@ NEW_COMPONENTS = ("GateCheck", "GateCheckCounts", "GateCheckPolicy", "GateCheckP
 @pytest.mark.parametrize(
     ("raw", "on"),
     [
-        (None, False),
+        (None, True),
         ("", False),
         ("false", False),
         ("ture", False),
@@ -60,42 +60,50 @@ def test_it_is_read_at_call_time(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("compose", ["docker-compose.yml", "docker-compose.dev.yml"])
-def test_both_compose_files_pass_it_off_by_default(compose: str) -> None:
+def test_both_compose_files_pass_it_on_by_default(compose: str) -> None:
     loaded = yaml.safe_load((REPO / compose).read_text())
-    assert loaded["x-backend-env"]["GATE_CHECKS_ENABLED"] == "${GATE_CHECKS_ENABLED:-false}"
+    assert loaded["x-backend-env"]["GATE_CHECKS_ENABLED"] == "${GATE_CHECKS_ENABLED-true}"
 
 
-def test_the_helm_chart_passes_it_off_by_default() -> None:
+def test_the_helm_chart_passes_it_on_by_default() -> None:
     chart = REPO / "charts" / "trustedoss"
     values = yaml.safe_load((chart / "values.yaml").read_text())
-    assert values["env"]["gateChecks"] is False
+    assert values["env"]["gateChecks"] is True
     configmap = (chart / "templates" / "configmap-env.yaml").read_text()
-    assert "GATE_CHECKS_ENABLED: {{ .Values.env.gateChecks | quote }}" in configmap
-    assert "| `env.gateChecks` | `false` |" in (chart / "README.md").read_text()
+    line = next(row for row in configmap.splitlines() if "GATE_CHECKS_ENABLED:" in row)
+    assert 'include "trustedoss.onUnlessSet"' in line and '"gateChecks"' in line
+    assert "| `env.gateChecks` | `true` |" in (chart / "README.md").read_text()
 
 
-def test_the_template_and_every_reference_document_it_off() -> None:
+def test_the_template_and_every_reference_document_it_on() -> None:
     template = (REPO / ".env.example").read_text()
-    assert re.search(r"^# GATE_CHECKS_ENABLED=false$", template, re.M)
+    assert re.search(r"^# GATE_CHECKS_ENABLED=true$", template, re.M)
     for reference in (
         REPO / "docs-site" / "docs" / "reference" / "env-variables.md",
         KO / "reference" / "env-variables.md",
     ):
         assert re.search(
-            r"^\| `GATE_CHECKS_ENABLED` \| `false` \|", reference.read_text(), re.M
+            r"^\| `GATE_CHECKS_ENABLED` \| `true` \|", reference.read_text(), re.M
         ), reference
     for helm in (
         REPO / "docs-site" / "docs" / "installation" / "helm.md",
         KO / "installation" / "helm.md",
     ):
-        assert "| `env.gateChecks` | `false` |" in helm.read_text(), helm
+        assert "| `env.gateChecks` | `true` |" in helm.read_text(), helm
     for page in (
         REPO / "docs-site" / "docs" / "reference" / "gate-result-checks.md",
         KO / "reference" / "gate-result-checks.md",
     ):
         text = page.read_text()
-        assert "GATE_CHECKS_ENABLED=true" in text, page
+        assert "GATE_CHECKS_ENABLED=false" in text, page
         assert "gate-scan-not-selectable" in text and "invalid-commit-sha" in text, page
+    for page in (
+        REPO / "docs-site" / "docs" / "installation" / "upgrade.md",
+        KO / "installation" / "upgrade.md",
+    ):
+        section = page.read_text().split("{#gate-checks-default}")[1].split("\n## ")[0]
+        assert "GATE_CHECKS_ENABLED=false" in section and "422" in section, page
+        assert "#disagree" in section and "#pinning" in section, page
 
 
 def _document(monkeypatch: pytest.MonkeyPatch, on: bool) -> dict:

@@ -40,6 +40,8 @@ from models import (
     ScanComponent,
     SecurityCheckPolicy,
 )
+from services import gate_checks, stated_gate
+from services.policy_gate import evaluate_gate
 from tests._db_required import migrate_to_head
 from tests._security_check_ingest import ingest_run, seed_upload
 from tests._security_check_upload import build_app, issue_key, jwt_for
@@ -282,18 +284,26 @@ async def _snapshot(client: AsyncClient, s: Scene) -> dict[str, Any]:
     return out
 
 
-@pytest.mark.parametrize("setting", [None, "false", "no"])
+@pytest.mark.parametrize("setting", ["false", "", "no"])
 async def test_the_switch_off_answers_as_before(
-    world, db_factory, client, monkeypatch, setting: str | None
+    world, db_factory, client, monkeypatch, setting: str
 ) -> None:
-    if setting is not None:
-        monkeypatch.setenv("GATE_CHECKS_ENABLED", setting)
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", setting)
     s = await scene(world, db_factory)
     snapshot = await _snapshot(client, s)
-    if os.getenv("UPDATE_GOLDEN") == "1" and setting is None:
+    if os.getenv("UPDATE_GOLDEN") == "1" and setting == "false":
         GOLDEN.write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\n")
     expected = json.loads(GOLDEN.read_text())
     assert snapshot == expected
+
+
+async def test_without_a_setting_the_answer_has_the_checks(world, db_factory, client) -> None:
+    s = await scene(world, db_factory)
+    body = (await get(client, s)).json()
+    assert [c["check_type"] for c in body["checks"]] == CHECK_ORDER
+    assert {"overall", "excepted_count"} <= set(body)
+    older = await get(client, s, scan_id=str(s.older))
+    assert (older.status_code, older.json()["type"]) == (422, NOT_SELECTABLE)
 
 
 # ---------------------------------------------------------------------------
@@ -862,3 +872,34 @@ async def test_a_scan_landing_before_the_snapshot_is_seen_by_the_pin_check(
     monkeypatch.setattr(route, "checks_snapshot", landing_first)
     response = await get(client, s, scan_id=str(s.older), commit_sha=OTHER_SHA)
     assert (response.status_code, response.json()["type"]) == (422, NOT_SELECTABLE)
+
+
+async def test_one_request_evaluates_the_gate_once(world, db_factory, client, on, monkeypatch):
+    """The checks take the answer ``gate`` was made from, and only when it is
+    about the scan they judge."""
+    s = await scene(world, db_factory)
+    asked: list[uuid.UUID | None] = []
+
+    def counted(original: Any) -> Any:
+        async def evaluate(session: Any, project_id: uuid.UUID, **kw: Any) -> Any:
+            asked.append(kw.get("scan_id"))
+            return await original(session, project_id, **kw)
+
+        return evaluate
+
+    monkeypatch.setattr(stated_gate, "evaluate_gate", counted(stated_gate.evaluate_gate))
+    monkeypatch.setattr(gate_checks, "evaluate_gate", counted(gate_checks.evaluate_gate))
+    response = await client.get(s.url, headers=s.member())
+    assert response.status_code == 200 and "checks" in response.json()
+    assert len(asked) == 1
+
+    async with db_factory() as session:
+        older = await evaluate_gate(session, s.project_id, scan_id=s.older)
+    asked.clear()
+    async with db_factory() as session, gate_checks.checks_snapshot(session):
+        evaluation = await gate_checks.evaluate_checks_in_snapshot(
+            session, s.project_id, scan_id=s.current, evaluated=older
+        )
+    assert asked == [s.current]
+    (sca,) = [check for check in evaluation.checks if check.check_type == "sca"]
+    assert sca.gate_result is not None and sca.gate_result.scan_id == s.current

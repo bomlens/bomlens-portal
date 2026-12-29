@@ -59,9 +59,9 @@ def _env(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
     monkeypatch.setenv("SECURITY_CHECK_STORAGE_PATH", str(tmp_path / "security-checks"))
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", "false")
     for name in (
         SWITCH,
-        "GATE_CHECKS_ENABLED",
         "GATE_VERDICTS_ENABLED",
         "GATE_EPSS_THRESHOLD",
         "GATE_EPSS_ON_MISSING_DATA",
