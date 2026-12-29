@@ -21,7 +21,7 @@ Docker API에 접근할 수 있는 워커는 이제 BomLens 엔진 작업 외에
 
 | 실행기 | 빌드를 실행하는 주체 | 사용 시점 |
 |---|---|---|
-| `inprocess`(기본) | 스캔 워커가 소스를 **`worker-build`**에 보내고 CycloneDX SBOM을 돌려받습니다. `worker-build`는 같은 이미지로 띄우지만 포털 설정이 하나도 없는 컨테이너입니다. [빌드 작업자](./scan-engine.md#build-worker)를 참고하십시오. | 워커 이미지 안에서 빌드되는 모든 경우(npm, Maven, 워커 toolchain의 pip). |
+| `inprocess`(기본) | 스캔 워커가 소스를 `worker-build`에 보내고 CycloneDX SBOM을 돌려받습니다. `worker-build`는 같은 이미지로 띄우지만 포털 설정이 하나도 없는 컨테이너입니다. [빌드 작업자](./scan-engine.md#build-worker)를 참고하십시오. | 워커 이미지 안에서 빌드되는 모든 경우(npm, Maven, 워커 toolchain의 pip). |
 | `local_docker` | 워커가 호스트 Docker 소켓으로 환경별 **사이드카** 컨테이너(현재 Android SDK 이미지 `sbom-scanner-android-sdk<API>`)를 띄워 그 안에서 build-prep + cdxgen을 실행하고, 생성된 CycloneDX SBOM을 수집합니다. | 워커 이미지에 없는 toolchain이 프로젝트에 필요한 온프레미스 환경. |
 
 `local_docker`를 켜도 라우팅된 이미지가 없는 환경의 빌드는 `worker-build`에서 실행합니다. 워커에 Docker CLI, Docker Engine 26 이상, `SCAN_WORKSPACE_VOLUME`, `SCAN_SIDECAR_NETWORK` 가운데 하나라도 없을 때도 같습니다. 무엇이 없는지는 워커 로그에 남습니다.
