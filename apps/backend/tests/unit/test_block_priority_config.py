@@ -473,7 +473,11 @@ def test_while_off_the_document_is_the_one_from_before(monkeypatch: pytest.Monke
     assert {n: off_parts[n] for n in SWITCHED} == before
     named = re.compile(r"block_priority|BLOCK_PRIORITY|priority_(blocking|unjudged|pending)")
     assert not named.search(json.dumps(off))
-    assert {n for n, part in off_parts.items() if named.search(json.dumps(part))} == set(STORED)
+    assert {n for n, part in off_parts.items() if named.search(json.dumps(part))} == {
+        *STORED,
+        # Lists the switch by name, among all the others.
+        "DiagnosticsSwitchSetting",
+    }
 
 
 def test_the_document_has_every_field_while_on(monkeypatch: pytest.MonkeyPatch) -> None:

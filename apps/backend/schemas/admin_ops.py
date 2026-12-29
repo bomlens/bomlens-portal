@@ -71,6 +71,7 @@ AuditTargetTable = Literal[
     "component_versions",
     "components",
     "deployment_records",
+    "diagnostics",
     "eol_sync_state",
     "epss_sync_state",
     "finding_exceptions",

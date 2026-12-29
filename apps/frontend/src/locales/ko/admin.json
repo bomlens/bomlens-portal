@@ -546,6 +546,52 @@
       "actions": {
         "refresh": "새로 고침"
       },
+      "diagnostics": {
+        "open": "진단 자료 내려받기",
+        "title": "진단 자료 내려받기",
+        "description": "문제를 함께 찾는 사람에게 건넬 수 있도록 이 설치의 상태를 JSON 파일 하나로 만듭니다.",
+        "included_title": "들어가는 내용",
+        "included": {
+          "versions": "제품, 데이터베이스 스키마, PostgreSQL, Redis, Python의 버전",
+          "state": "이 화면의 컴포넌트별 상태와 작업 큐, 워커, 볼륨의 상태",
+          "tasks": "예약 작업별 상태, 마지막 실행 시각과 결과",
+          "scans": "대기, 실행, 실패, 취소된 스캔 수와 중간에 그친 스캔 단계",
+          "settings": "주요 설정. 선택, 숫자, 켜고 끄는 설정은 값을, 주소와 비밀번호는 설정했는지만 표시",
+          "scale": "주요 테이블의 크기(자릿수만)"
+        },
+        "excluded_title": "들어가지 않는 내용",
+        "excluded": {
+          "secrets": "비밀번호, 토큰, 키, 주소, 호스트 이름, 경로",
+          "names": "사람, 팀, 프로젝트, 저장소, 컴포넌트의 이름과 이메일 주소",
+          "text": "오류 메시지. 실패의 종류만 들어가므로 서버 로그가 따로 필요할 수 있습니다",
+          "logs": "서버 로그"
+        },
+        "check": "건네기 전에 파일을 열어 내용을 확인하세요. 내려받은 기록은 감사 로그에 남습니다.",
+        "submit": "만들어 내려받기",
+        "making": "만드는 중(최대 20초)",
+        "close": "닫기",
+        "done": "파일을 내려받았습니다. 건네기 전에 열어 확인하세요.",
+        "incomplete": "파일을 내려받았지만 아래 항목은 전부 읽지 못했습니다. 파일에도 같은 내용이 적혀 있습니다.",
+        "busy": "다른 진단 자료를 만들고 있습니다. {{seconds}}초 뒤에 다시 시도하세요.",
+        "failed": "여기서는 파일을 만들지 못했습니다. 서버의 docker-compose.yml이 있는 디렉터리에서 아래 명령으로 만드세요. 데이터베이스가 멈춰 있어도 동작합니다.",
+        "command": "명령",
+        "other_installs": "Helm으로 설치했거나 backend 컨테이너가 계속 재시작하면 다음 문서를 참고하세요.",
+        "guide": "가이드: 서버에서 만들기",
+        "section": {
+          "versions": "버전",
+          "health": "컴포넌트 상태",
+          "vulnerability_database": "취약점 데이터베이스",
+          "scheduled_tasks": "예약 작업",
+          "queues": "작업 큐",
+          "workers": "워커",
+          "disk": "볼륨",
+          "scans": "대기와 실행 중인 스캔",
+          "finished_scans": "끝난 스캔",
+          "scan_stages": "스캔 단계",
+          "settings": "설정",
+          "scale": "테이블 크기"
+        }
+      },
       "component": {
         "postgres": "PostgreSQL",
         "redis": "Redis",

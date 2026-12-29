@@ -38,6 +38,8 @@ Sub-routers:
     pending webhooks that stopped arriving, check runs the host refused)
   - ``webhook_deliveries`` (``/v1/admin/webhook-deliveries``, inbound
     Git webhook history)
+  - ``diagnostics``: ``/v1/admin/diagnostics`` (one JSON file with the
+    installation's state, fit to hand on)
   - ``vcs_connections`` (``/v1/admin/vcs-connections/*`` and the app
     credential commit-status switch, stage 4-07, behind
     ``VCS_CONNECTIONS_ENABLED``)
@@ -62,6 +64,7 @@ from . import (
     backup,
     commit_status_hooks,
     database,
+    diagnostics,
     disk,
     eol,
     health,
@@ -117,6 +120,7 @@ router.include_router(commit_status_hooks.router)
 router.include_router(webhook_deliveries.router)
 router.include_router(tasks.router)
 router.include_router(report_downloads.router)
+router.include_router(diagnostics.router)
 
 
 __all__ = ["router"]

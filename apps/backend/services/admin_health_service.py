@@ -10,7 +10,7 @@ Aggregates the per-component probes the ops dashboard polls every 30s:
   - celery          - which queues some worker consumes (``active_queues``).
   - disk            - :func:`services.admin_disk_service.read_volumes`.
   - active_scans    — count of ``status IN ('queued', 'running')``.
-  - last_24h_errors — count of ``status='failed' AND finished_at > now()-24h``.
+  - last_24h_errors - count of ``status='failed'`` that ended in the last 24h.
 
 W6-#43a (ADR-0001): the DT breaker probe was removed when DT was replaced
 by Trivy; the Trivy DB health panel is a separate W6-#43e follow-up.
@@ -48,6 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import audit_export_url, gate_verdicts_enabled, redis_url
 from core.plural import count_noun, noun
+from core.sqlstate import sqlstate_of
 from models import Scan
 from schemas.admin_ops import (
     AdminDiskItem,
@@ -105,7 +106,11 @@ async def _probe_postgres(database: DatabaseReads) -> HealthComponent:
         # This process's own limit, which says nothing about the server.
         return checks.unreadable("postgres", exc)
     except Exception as exc:  # noqa: BLE001
-        log.warning("admin.health.postgres_failed", error=str(exc))
+        log.warning(
+            "admin.health.postgres_failed",
+            error_type=type(exc).__name__,
+            sqlstate=sqlstate_of(exc),
+        )
         return HealthComponent(
             name="postgres",
             status="down",
@@ -118,24 +123,23 @@ async def _probe_postgres(database: DatabaseReads) -> HealthComponent:
 _REDIS_TIMEOUT_SECONDS = 1.0
 
 
-def _probe_redis() -> HealthComponent:
+def redis_client() -> Any:
+    """A client for one question, with limits on its sockets."""
+    return _redis.Redis.from_url(
+        redis_url(),
+        decode_responses=True,
+        socket_timeout=_REDIS_TIMEOUT_SECONDS,
+        socket_connect_timeout=_REDIS_TIMEOUT_SECONDS,
+    )
+
+
+def ping_redis() -> HealthComponent:
+    """The ``redis`` row of a server that answered. Raises when none did."""
+    client = redis_client()
     try:
-        client = _redis.Redis.from_url(
-            redis_url(),
-            decode_responses=True,
-            socket_timeout=_REDIS_TIMEOUT_SECONDS,
-            socket_connect_timeout=_REDIS_TIMEOUT_SECONDS,
-        )
         ok = bool(client.ping())
-        client.close()  # type: ignore[no-untyped-call]
-    except Exception as exc:  # noqa: BLE001
-        log.warning("admin.health.redis_failed", error=str(exc))
-        return HealthComponent(
-            name="redis",
-            status="down",
-            detail=_strip_credentials(f"{type(exc).__name__}: {exc}"),
-            value=None,
-        )
+    finally:
+        client.close()
     return HealthComponent(
         name="redis",
         status="ok" if ok else "down",
@@ -143,6 +147,19 @@ def _probe_redis() -> HealthComponent:
         detail_code=None if ok else "redis.ping_false",
         value=None,
     )
+
+
+def _probe_redis() -> HealthComponent:
+    try:
+        return ping_redis()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("admin.health.redis_failed", error_type=type(exc).__name__)
+        return HealthComponent(
+            name="redis",
+            status="down",
+            detail=_strip_credentials(f"{type(exc).__name__}: {exc}"),
+            value=None,
+        )
 
 
 def _asking_app() -> Any:
@@ -218,16 +235,27 @@ def _probe_disk(volumes: list[AdminDiskItem]) -> HealthComponent:
     )
 
 
+def _scan_count(env_var: str, default: int) -> int:
+    raw = os.getenv(env_var, "").strip()
+    try:
+        return int(raw) if raw else default
+    except ValueError:
+        log.warning(
+            "admin.health.threshold_invalid", env_var=env_var, fell_back_to=default
+        )
+        return default
+
+
 def _active_scans_warn() -> int:
     """Queued+running count at/above which the queue is flagged ``degraded``."""
-    return int(os.getenv("HEALTH_ACTIVE_SCANS_WARN", "50"))
+    return _scan_count("HEALTH_ACTIVE_SCANS_WARN", 50)
 
 
 def _active_scans_crit() -> int:
     """Queued+running count at/above which the queue is flagged ``down`` —
     a backlog this large almost always means stuck / zombie scans rather than
     legitimate load (worker concurrency is small)."""
-    return int(os.getenv("HEALTH_ACTIVE_SCANS_CRIT", "200"))
+    return _scan_count("HEALTH_ACTIVE_SCANS_CRIT", 200)
 
 
 async def _probe_active_scans(session: AsyncSession) -> HealthComponent:
@@ -257,14 +285,16 @@ async def _probe_active_scans(session: AsyncSession) -> HealthComponent:
 
 
 async def _probe_last_24h_errors(session: AsyncSession) -> HealthComponent:
-    cutoff = _now() - timedelta(hours=24)
-    stmt = (
-        select(func.count())
-        .select_from(Scan)
-        .where(Scan.status == "failed", Scan.completed_at > cutoff)
-    )
-    count = int((await session.execute(stmt)).scalar_one())
+    # The same window as the diagnostics file, by the database's clock.
+    cutoff = func.now() - timedelta(hours=24)
+    # A scan that could not be put on the queue failed without ever running,
+    # and its row has no ``completed_at``.
+    ended = func.coalesce(Scan.completed_at, Scan.created_at)
+    stmt = select(func.count()).select_from(Scan).where(Scan.status == "failed", ended >= cutoff)
+    return judge_last_24h_errors(int((await session.execute(stmt)).scalar_one()))
 
+
+def judge_last_24h_errors(count: int) -> HealthComponent:
     # No fixed threshold — the operator decides what "too many" means. We
     # report ok for any count and surface the number; the UI colours the
     # card based on local heuristics if it wants to.
@@ -283,24 +313,31 @@ async def _probe_last_24h_errors(session: AsyncSession) -> HealthComponent:
 GATE_VERDICT_REPOST_STALE_MINUTES = 15
 
 
-def _probe_gate_verdict_repost() -> HealthComponent:
-    """When the gate verdict repost beat last finished a run. Without it a
-    status whose post timed out or failed stays wrong on the code host, so a
-    run older than :data:`GATE_VERDICT_REPOST_STALE_MINUTES` (or none in the
-    last day) is ``degraded``. Shown only while ``GATE_VERDICTS_ENABLED`` is
-    on."""
+def read_repost_run() -> datetime | None:
     from services.gate_verdict_triggers import last_repost_run
 
+    return last_repost_run()
+
+
+def _probe_gate_verdict_repost() -> HealthComponent:
     try:
-        last = last_repost_run()
+        return judge_repost(read_repost_run())
     except Exception as exc:  # noqa: BLE001
-        log.warning("admin.health.gate_verdict_repost_failed", error=str(exc))
+        log.warning("admin.health.gate_verdict_repost_failed", error_type=type(exc).__name__)
         return HealthComponent(
             name="gate_verdict_repost",
             status="down",
             detail=_strip_credentials(f"{type(exc).__name__}: {exc}"),
             value=None,
         )
+
+
+def judge_repost(last: datetime | None) -> HealthComponent:
+    """When the gate verdict repost beat last finished a run. Without it a
+    status whose post timed out or failed stays wrong on the code host, so a
+    run older than :data:`GATE_VERDICT_REPOST_STALE_MINUTES` (or none in the
+    last day) is ``degraded``. Shown only while ``GATE_VERDICTS_ENABLED`` is
+    on."""
     if last is None:
         return HealthComponent(
             name="gate_verdict_repost",
@@ -437,6 +474,7 @@ def _row(
 
 
 def _read_queues() -> dict[str, int]:
+    """Every queue's length, the engine's included. Raises when unreadable."""
     from tasks.celery_app import _ENGINE_QUEUE
 
     return read_queue_lengths([*checks.queue_thresholds(), _ENGINE_QUEUE])
@@ -510,19 +548,20 @@ async def _collect() -> SystemHealthOut:
         ) -> HealthComponent:
             return _row(name, await _query(database, name, probe))
 
+        # Clients read rows by position: put a new one after these.
         components = [
             await _probe_postgres(database),
             redis,
             await _workers_row(database, replies, lengths, beat_status),
+            _probe_disk(volumes),
+            await query("active_scans", _probe_active_scans),
+            await query("last_24h_errors", _probe_last_24h_errors),
+            await query("vulnerability_rematch", _probe_vulnerability_rematch),
             (
                 checks.unreadable("beat", beat)
                 if isinstance(beat, Exception)
                 else checks.judge_beat(beat, _now())
             ),
-            _probe_disk(volumes),
-            await query("active_scans", _probe_active_scans),
-            await query("last_24h_errors", _probe_last_24h_errors),
-            await query("vulnerability_rematch", _probe_vulnerability_rematch),
             await query("backup", checks.probe_backup),
             await query("migrations", checks.probe_migrations),
             (
@@ -572,5 +611,10 @@ async def get_system_health() -> SystemHealthOut:
 
 
 __all__ = [
+    "ask_workers",
     "get_system_health",
+    "judge_repost",
+    "ping_redis",
+    "read_repost_run",
+    "redis_client",
 ]

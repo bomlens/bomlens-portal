@@ -46,11 +46,11 @@ sidebar_label: 디스크와 상태
 | `postgres` | 애플리케이션의 풀이 아니라 이 확인을 위해 새로 연 연결로 `SELECT 1`을 실행합니다. 실패하거나 5초 안에 응답하지 않으면 `down`입니다. |
 | `redis` | 동기 redis 클라이언트로 보내는 `PING`. |
 | `celery` | 2초 안에 응답한 워커가 어떤 큐(`scan`, `default`, `security_check`)를 처리하는지 확인합니다. 응답한 워커 가운데 처리하는 워커가 없는 큐가 있거나 어떤 워커도 응답하지 않으면 `degraded`입니다. 바쁜 워커는 제때 응답하지 못할 수 있어 무응답만으로는 `down`으로 보지 않습니다. 응답한 워커가 없고 다른 근거가 함께 있으면 `down`입니다. 이 큐에 메시지가 대기하고 있거나, beat가 15분 넘게 작업을 보내고 있는데 최근 15분 동안 시작된 작업이 없는 경우입니다. 엔진 워커는 제어 명령에 응답하지 않으므로 묻지 않습니다. 스캔 워커를 0개까지 줄이는 설정이라면 스캔이 없는 동안 `scan`이 처리하는 워커가 없는 큐로 표시됩니다. |
-| `beat` | 스케줄러가 마지막으로 작업을 보낸 시각입니다. [예약 작업](./scheduled-tasks.md) 화면 위쪽과 같은 기준으로 판단합니다. 15분 동안 보낸 것이 없거나, 시작한 뒤 가장 짧은 주기가 지나도록 보낸 것이 없으면 `down`입니다. 방금 시작한 beat는 `ok`이고, 기록이 아예 없으면(새 설치, Redis를 비운 뒤) `down`이 아니라 `degraded`입니다. |
 | `disk` | 작업 공간, Trivy 데이터베이스 볼륨, 컨테이너의 루트 파일 시스템, Redis 메모리(`maxmemory`를 설정한 경우)를 warn / critical 임계와 비교해 가장 나쁜 것을 표시합니다. |
 | `active_scans` | 현재 `queued` 또는 `running` 상태인 스캔 수. 정보성입니다. 50개부터 `degraded`, 200개부터 `down`입니다(`HEALTH_ACTIVE_SCANS_WARN`, `HEALTH_ACTIVE_SCANS_CRIT`). 이만큼 쌓였다면 대개 멈춘 스캔이 있는 것입니다. |
-| `last_24h_errors` | 최근 24시간 안에 종료 시각 기준으로 실패한 스캔 수. 정보성입니다. 이름은 과거 명칭이라 세는 대상과 맞지 않습니다. |
+| `last_24h_errors` | 최근 24시간 안에 실패한 스캔 수. 종료 시각을 기준으로 세고, 큐에 넣지 못해 실패한 스캔은 생성 시각을 기준으로 셉니다. 정보성입니다. 이름은 과거 명칭이라 세는 대상과 맞지 않습니다. |
 | `vulnerability_rematch` | 소스 스캔과 업로드한 SBOM의 현재 결과를 [자동 재매칭](./vulnerability-data.md#re-detection)이 제때 처리하는지 보여 줍니다. 차례를 너무 오래 기다리는 스캔이 있으면 `degraded`입니다. 새 취약점 데이터베이스가 도착한 지 72시간이 지나도 그 데이터베이스와 비교하지 못했거나, 마지막 비교가 데이터베이스보다 오래됐고 96시간(`TRIVY_DB_BOOTSTRAP_ON_START=false`이면 72시간에 `TRIVY_DB_REFRESH_HOURS`를 더한 시간)도 지난 경우입니다. 데이터베이스가 도착한 시각을 알 수 없으면 마지막 비교 뒤 지난 시간으로만 판단합니다. 시도했지만 결과가 없는 스캔은 "재매칭하지 못함"으로 따로 보이며, 두 개 이상이면서 전체의 절반 이상일 때만 `degraded`가 됩니다. `VULN_REMATCH_INTERVAL_HOURS`가 48보다 크면 72시간 대신 그 값에 24를 더한 시간을 씁니다. [대처 방법](#cve-re-matching)을 참고하십시오. |
+| `beat` | 스케줄러가 마지막으로 작업을 보낸 시각입니다. [예약 작업](./scheduled-tasks.md) 화면 위쪽과 같은 기준으로 판단합니다. 15분 동안 보낸 것이 없거나, 시작한 뒤 가장 짧은 주기가 지나도록 보낸 것이 없으면 `down`입니다. 방금 시작한 beat는 `ok`이고, 기록이 아예 없으면(새 설치, Redis를 비운 뒤) `down`이 아니라 `degraded`입니다. |
 | `gate_verdict_repost` | [게이트 판정 재게시](../reference/gate-verdicts-api.md#reevaluation) beat가 마지막으로 실행을 마친 뒤 지난 분 수로, Redis에서 읽습니다. 마지막 실행이 15분 이상 지났거나 최근 하루 동안 실행 기록이 없으면 `degraded`입니다. 그동안 제한 시간을 넘기거나 실패한 커밋 상태는 다시 게시되지 않습니다. `GATE_VERDICTS_ENABLED`가 켜져 있을 때만 보입니다. |
 | `backup` | 마지막으로 끝난 **자동** 백업을 감사 로그에서 확인합니다. 직접 실행한 백업은 세지 않습니다. 최근 예약 실행이 6시간 지나도록 완료되지 않았거나, 마지막 성공 뒤에 실패가 있거나, 기록이 없으면 `degraded`입니다. 새 설치의 첫 백업 시각 전과, 복원(앱 또는 `scripts/restore.sh`) 뒤 다음 백업 시각 전에는 알리지 않습니다. |
 | `audit_export` | 설정된 목적지에 대한 [감사 로그 내보내기](./audit-log.md)의 위치를 봅니다. 보낼 행이 있거나 작업이 실행되지 않아 15분 동안 전달하지 못했거나, 보낼 행이 있는데 위치가 그대로면 `degraded`입니다. 목적지가 거절하는 경우와 작업이 실행되지 않는 경우는 이 행에서 똑같이 보이므로 [예약 작업](./scheduled-tasks.md)에서 실행 기록과 오류를 확인하십시오. 목적지 주소는 표시하지 않습니다. |
@@ -222,6 +222,78 @@ GRANT pg_read_all_stats TO trustedoss_app;
 되돌리려면 같은 명령에 `REVOKE pg_read_all_stats FROM trustedoss_app;`를 넣어 실행합니다.
 
 `track_activities`가 꺼진 서버는 어느 계정에서도 세션 상태와 트랜잭션이 열린 시간을 기록하지 않습니다. 화면이 그렇다고 알려 주며, 권한을 부여해도 달라지지 않습니다.
+
+## 진단 자료 {#diagnostics}
+
+**/admin/health**의 **진단 자료 내려받기**는 설치의 상태를 JSON 파일 하나로 만듭니다. 문제를 함께 찾는 사람에게 건네는 용도입니다. Super Admin만 만들 수 있고, 만들기 전에 들어가는 내용을 창에서 알려 줍니다.
+
+| 들어가는 내용 | 들어가지 않는 내용 |
+|---|---|
+| 제품, 데이터베이스 스키마, PostgreSQL, Redis, Python의 버전 | 비밀번호, 토큰, 키, 주소, 호스트 이름, 경로 |
+| 컴포넌트별 상태와 상태 코드 | 컴포넌트 옆에 나오는 설명과 그 밖의 모든 오류 메시지 |
+| 취약점 데이터베이스가 갱신된 시각, 큐 길이, 응답한 워커 수, 디스크 사용량 | 워커 이름, 볼륨 경로, 취약점 데이터베이스를 받는 주소 |
+| 예약 작업별 상태, 마지막 실행 시각과 결과, 정해진 목록에 있는 건너뛴 이유 | 작업이 프로젝트에 대해 남긴 내용과 오류 메시지 |
+| 대기, 실행, 완료된 스캔 수와 중간에 그친 스캔 단계 수 | 사람, 팀, 프로젝트, 저장소, 컴포넌트의 이름과 이메일 주소 |
+| backend 컨테이너가 읽은 주요 설정. 선택, 숫자, 켜고 끄는 설정은 값도 표시 | 주소, 이름, 비밀값의 내용. 설정했는지만 표시 |
+| 주요 테이블의 크기(자릿수만) | 정확한 행 수 |
+
+파일에는 모든 설정이 아니라 포털이 정한 목록에 있는 설정만 들어갑니다. 파일에 이름이 없는 설정도 값이 있을 수 있습니다. `NPM_CONFIG_USERCONFIG`처럼 워커에만 전달하는 설정도 마찬가지입니다. 이런 설정은 `.env`나 차트의 values에서 확인하세요.
+
+값을 표시하는 설정에는 상태도 함께 적힙니다.
+
+| 상태 | 뜻 |
+|---|---|
+| `default` | 적용된 값이 코드의 기본값과 같음 |
+| `set` | 기본값과 다른 값이 적용됨. `.env`를 고치지 않았더라도 `docker-compose.yml`이나 Helm 차트가 넣은 값이면 `set` |
+| `overridden` | 올바른 값이지만 다른 설정 때문에 적용되지 않음. 대신 실제로 적용되는 값을 표시하며, 켜고 끄는 설정은 `false`, 쓰이는 값이 없는 설정은 빈 값 |
+| `invalid`, `out_of_range` | 포털이 쓸 수 없는 값이거나 파일에 표시하는 범위를 벗어난 값. 입력한 값은 표시하지 않음 |
+| `not_shown` | 한도를 두 개 적은 경우처럼 파일에 풀어 쓰지 않는 형식의 요청 한도 |
+
+다음 설정은 다른 설정과 함께일 때만 쓰입니다. 조건이 맞지 않으면 아무도 바꾸지 않은 기본값이라도 `overridden`으로 나옵니다. 그래서 어느 파일에나 몇 개는 있는 것이 정상입니다.
+
+| 설정 | 함께 필요한 설정 |
+|---|---|
+| `COMMIT_STATUS_PENDING_ENABLED`, `COMMIT_STATUS_FORGERY_CHECK_ENABLED` | `GATE_VERDICTS_ENABLED` |
+| `DEPLOYMENT_RECORDS_ENABLED` | `SERVICES_ENABLED` |
+| `EOL_REFRESH_ENABLED` | `EOL_ENABLED` |
+| `MALICIOUS_REFRESH_ENABLED` | `MALICIOUS_ENABLED` |
+| `LOGIN_THROTTLE_FAILURES` | `LOGIN_THROTTLE_ENABLED` |
+| `QUEUE_BACKLOG_ALERT_ENABLED`, `SCAN_QUEUE_SLOT_COUNT` | `QUEUE_BACKLOG_METRICS_ENABLED` |
+| `REACHABILITY_ENABLED` | `SCAN_SOURCE_RETENTION=latest` |
+| `SCAN_SCOPE_FILTER_NON_DEPLOYABLE_ENABLED` | `SCAN_SCOPE_FILTER_ENABLED` |
+| `SCAN_SCOPE_FILTER_MAVEN_ENABLED`, `SCAN_SCOPE_FILTER_NODE_ENABLED` | `SCAN_SCOPE_FILTER_ENABLED`와 `SCAN_ENGINE=inprocess` |
+| `SCAN_EXECUTOR`, `SCANOSS_ENABLED` | `SCAN_ENGINE=inprocess` |
+| `SCAN_BOMLENS_STAGE1_READ_ONLY_ROOT` | `SCAN_ENGINE=bomlens` |
+
+`SCAN_SOFT_TIME_LIMIT_SECONDS` 때문에 `SCAN_HARD_TIME_LIMIT_SECONDS`가 늘어난 경우에도 `overridden`이며, 이때는 늘어난 숫자를 표시합니다. `RATELIMIT_DISABLED`를 켜면 요청 한도가 모두 `overridden`으로 나옵니다.
+
+주소, 이름, 비밀값은 `configured`만 나옵니다. 변수에 값이 있는지를 뜻하며 `docker-compose.yml`이 넣은 값도 포함합니다. 백분율은 소수점 한 자리로 반올림합니다. 포털이 정한 목록에 없는 값은 `other`로 나옵니다. 테이블 크기는 PostgreSQL이 통계를 모으기 전에는 `unknown`이며, 작거나 새로 만든 설치에서 흔합니다.
+
+**건네기 전에 파일을 열어 내용을 확인하고, 믿을 수 있는 사람에게만 건네세요.** 파일에는 보안 설정의 상태와 정확한 버전이 들어 있습니다. 파일은 그대로 읽을 수 있는 JSON입니다. 짧은 값은 그대로 나오므로, 숫자로만 된 비밀값을 숫자 설정에 잘못 넣었고 그 값이 설정의 범위 안에 있으면 파일에 보일 수 있습니다.
+
+제한 시간 안에 읽지 못한 항목이 있어도 파일은 만들어집니다. `incomplete_sections`에 그 항목의 이름이 있고, 항목에는 `timeout`, `busy`, `error` 중 하나가 적힙니다. PostgreSQL과 Redis 컴포넌트에는 `refused`와 `auth_failed`, 그리고 호스트 이름을 찾지 못했다는 뜻의 `unresolved`도 쓰입니다. Docker Compose에서 `unresolved`는 대개 그 컨테이너가 실행 중이 아니라는 뜻입니다. 취약점 데이터베이스의 `metadata.json`이 손상되면 `error`가 적히고, 받은 적이 없으면 `freshness`가 `unknown`입니다. 화면도 내려받은 뒤 해당 항목을 알려 줍니다. 서버 프로세스 하나는 파일을 한 번에 하나만 만들며, 그 사이의 두 번째 요청에는 `Retry-After`와 함께 `429`로 응답합니다.
+
+화면에서 파일을 만들면 보내기 전에 감사 로그에 `diagnostics.exported` 행을 남깁니다. 이 행을 쓰지 못하면 파일을 보내지 않습니다. 이 행은 파일을 내보냈다는 기록이며, 상대가 받았는지는 알 수 없습니다. `503`으로 응답한 경우에도 이 행이 남을 수 있습니다.
+
+### 서버에서 만들기 {#diagnostics-command}
+
+PostgreSQL이 멈추면 로그인 확인과 감사 기록을 할 수 없어 화면에서는 파일을 받을 수 없습니다. 이때는 서버에서 같은 파일을 만듭니다. PostgreSQL이나 Redis가 멈춰 있어도 동작합니다.
+
+<!-- docs-uat: id=diagnostics-command kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+# Docker Compose: docker-compose.yml이 있는 디렉터리에서 실행
+docker-compose -f docker-compose.yml exec -T backend python -m scripts.diagnostics > diagnostics.json
+# Helm
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.diagnostics > diagnostics.json
+```
+
+backend 컨테이너가 계속 종료되면 이 명령만 실행할 컨테이너를 띄웁니다. `docker-compose -f docker-compose.yml run --rm --no-deps -T --entrypoint python backend -m scripts.diagnostics > diagnostics.json`
+
+이 명령은 감사 로그에 행을 남기지 않습니다. 실행하는 사람이 이미 서버에 접근할 수 있기 때문입니다. 읽지 못한 항목은 파일과 별도로 터미널에 표시합니다.
+
+### 로그도 필요한 경우
+
+파일에는 실패했다는 사실과 실패의 종류만 있고 메시지는 없습니다. 스캔이 실패하거나, 작업이 `failed`로 끝나거나, 컴포넌트가 `error`로 나오면 해당 컨테이너의 로그도 확인하세요([로그](./logs.md) 참고). 로그에는 이름, 경로, 주소가 들어 있으므로 건네기 전에 따로 확인해야 합니다.
 
 ## 디스크 대시보드 {#disk}
 

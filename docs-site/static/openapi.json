@@ -7240,6 +7240,1570 @@
         "title": "DevSecOpsDashboard",
         "type": "object"
       },
+      "Diagnostics": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "disk": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticsVolume"
+            },
+            "title": "Disk",
+            "type": "array"
+          },
+          "finished_scans": {
+            "$ref": "#/components/schemas/Read_list_DiagnosticsFinishedScans__"
+          },
+          "format_version": {
+            "const": 1,
+            "title": "Format Version",
+            "type": "integer"
+          },
+          "health": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticsComponent"
+            },
+            "title": "Health",
+            "type": "array"
+          },
+          "incomplete_sections": {
+            "items": {
+              "enum": [
+                "versions",
+                "health",
+                "vulnerability_database",
+                "scheduled_tasks",
+                "queues",
+                "workers",
+                "disk",
+                "scans",
+                "finished_scans",
+                "scan_stages",
+                "settings",
+                "scale"
+              ],
+              "type": "string"
+            },
+            "title": "Incomplete Sections",
+            "type": "array"
+          },
+          "queues": {
+            "$ref": "#/components/schemas/Read_list_DiagnosticsQueue__"
+          },
+          "scale": {
+            "$ref": "#/components/schemas/Read_DiagnosticsScale_"
+          },
+          "scan_stages": {
+            "$ref": "#/components/schemas/DiagnosticsScanStages"
+          },
+          "scans": {
+            "$ref": "#/components/schemas/Read_DiagnosticsCurrentScans_"
+          },
+          "scheduled_tasks": {
+            "$ref": "#/components/schemas/DiagnosticsScheduledTasks"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Read_DiagnosticsSettings_"
+          },
+          "versions": {
+            "$ref": "#/components/schemas/DiagnosticsVersions"
+          },
+          "vulnerability_database": {
+            "$ref": "#/components/schemas/Read_DiagnosticsVulnerabilityDatabase_"
+          },
+          "workers": {
+            "$ref": "#/components/schemas/Read_DiagnosticsWorkers_"
+          }
+        },
+        "required": [
+          "format_version",
+          "created_at",
+          "incomplete_sections",
+          "versions",
+          "health",
+          "vulnerability_database",
+          "scheduled_tasks",
+          "queues",
+          "workers",
+          "disk",
+          "scans",
+          "finished_scans",
+          "scan_stages",
+          "settings",
+          "scale"
+        ],
+        "title": "Diagnostics",
+        "type": "object"
+      },
+      "DiagnosticsBeat": {
+        "additionalProperties": false,
+        "properties": {
+          "last_published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Published At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "started",
+              "stale",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "unlisted": {
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Unlisted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "last_published_at",
+          "started_at",
+          "unlisted"
+        ],
+        "title": "DiagnosticsBeat",
+        "type": "object"
+      },
+      "DiagnosticsChoiceSetting": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "enum": [
+              "APP_ENV",
+              "LOG_LEVEL",
+              "TRUSTEDOSS_SCAN_BACKEND",
+              "SCAN_EXECUTOR",
+              "SCAN_ENGINE",
+              "SCAN_CONTAINER_ENGINE",
+              "SCAN_SOURCE_RETENTION"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "default",
+              "set",
+              "invalid",
+              "out_of_range",
+              "overridden",
+              "not_shown"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CRITICAL",
+                  "DEBUG",
+                  "ERROR",
+                  "INFO",
+                  "WARNING",
+                  "bomlens",
+                  "demo",
+                  "dev",
+                  "inprocess",
+                  "k8s_job",
+                  "latest",
+                  "local_docker",
+                  "mock",
+                  "none",
+                  "prod",
+                  "real",
+                  "sbom-only",
+                  "staging",
+                  "test"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "value"
+        ],
+        "title": "DiagnosticsChoiceSetting",
+        "type": "object"
+      },
+      "DiagnosticsComponent": {
+        "additionalProperties": false,
+        "properties": {
+          "detail_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active_scans.count",
+                  "audit_export.behind_capped",
+                  "audit_export.never_delivered",
+                  "audit_export.not_delivering",
+                  "audit_export.ok",
+                  "audit_export.stuck",
+                  "audit_export.waiting_first_run",
+                  "backup.after_restore",
+                  "backup.failed",
+                  "backup.failed_none_completed",
+                  "backup.none_recorded",
+                  "backup.not_due_yet",
+                  "backup.ok",
+                  "backup.overdue",
+                  "backup.unreadable",
+                  "beat.never_published",
+                  "beat.no_record",
+                  "beat.ok",
+                  "beat.starting",
+                  "beat.stopped",
+                  "beat.unreadable",
+                  "celery.no_reply",
+                  "celery.queues_unconsumed",
+                  "celery.stopped_idle",
+                  "celery.stopped_waiting",
+                  "celery.workers_responded",
+                  "disk.worst_mount",
+                  "disk.worst_mount_unknown",
+                  "engine.backlog",
+                  "engine.not_picked_up",
+                  "engine.not_reading",
+                  "engine.unreadable",
+                  "engine.waiting",
+                  "gate_verdict_repost.last_run",
+                  "gate_verdict_repost.never",
+                  "gate_verdict_repost.stale",
+                  "last_24h_errors.count",
+                  "migrations.ahead",
+                  "migrations.at_head",
+                  "migrations.behind",
+                  "migrations.unknown",
+                  "probe.unreadable",
+                  "queues.backlog",
+                  "queues.unreadable",
+                  "queues.waiting",
+                  "redis.ping_false",
+                  "vulnerability_rematch.failing",
+                  "vulnerability_rematch.failing_and_no_sbom",
+                  "vulnerability_rematch.no_sbom",
+                  "vulnerability_rematch.overdue",
+                  "vulnerability_rematch.overdue_and_failing",
+                  "vulnerability_rematch.overdue_and_failing_and_no_sbom",
+                  "vulnerability_rematch.overdue_and_no_sbom",
+                  "vulnerability_rematch.up_to_date",
+                  "vulnerability_rematch.up_to_date_and_no_sbom",
+                  "vulnerability_rematch.upload_lost",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail Code"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error",
+                  "auth_failed",
+                  "refused",
+                  "unresolved"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "name": {
+            "enum": [
+              "postgres",
+              "redis",
+              "celery",
+              "beat",
+              "disk",
+              "active_scans",
+              "last_24h_errors",
+              "vulnerability_rematch",
+              "backup",
+              "migrations",
+              "queues",
+              "engine",
+              "audit_export",
+              "gate_verdict_repost"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "down"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "detail_code",
+          "value",
+          "failure"
+        ],
+        "title": "DiagnosticsComponent",
+        "type": "object"
+      },
+      "DiagnosticsCurrentScans": {
+        "additionalProperties": false,
+        "properties": {
+          "longest_queued_seconds": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longest Queued Seconds"
+          },
+          "longest_running_seconds": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longest Running Seconds"
+          },
+          "queued": {
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Queued",
+            "type": "integer"
+          },
+          "running": {
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Running",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued",
+          "running",
+          "longest_queued_seconds",
+          "longest_running_seconds"
+        ],
+        "title": "DiagnosticsCurrentScans",
+        "type": "object"
+      },
+      "DiagnosticsDegradedStage": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "failed",
+              "timeout",
+              "not_installed",
+              "too_large",
+              "fallback",
+              "unavailable",
+              "budget_exhausted",
+              "no_components",
+              "unmatched_distribution",
+              "login_withheld",
+              "unknown"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "scans": {
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Scans",
+            "type": "integer"
+          },
+          "stage": {
+            "enum": [
+              "generate",
+              "prep",
+              "cocoapods",
+              "scope_filter",
+              "normalize",
+              "enrich",
+              "document_metadata",
+              "sign",
+              "attest",
+              "scancode",
+              "detected_licenses",
+              "approvals",
+              "scanoss",
+              "preserve",
+              "reachability",
+              "matching",
+              "unknown"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "reason",
+          "scans"
+        ],
+        "title": "DiagnosticsDegradedStage",
+        "type": "object"
+      },
+      "DiagnosticsFinishedScans": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "source",
+              "container",
+              "sbom"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_24_hours": {
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Last 24 Hours",
+            "type": "integer"
+          },
+          "last_7_days": {
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Last 7 Days",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "status",
+          "last_24_hours",
+          "last_7_days"
+        ],
+        "title": "DiagnosticsFinishedScans",
+        "type": "object"
+      },
+      "DiagnosticsLastRun": {
+        "additionalProperties": false,
+        "properties": {
+          "detail_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "security_finding_sla_sweep.complete",
+                  "task_run.cancelled",
+                  "task_run.expired",
+                  "task_run.redelivered",
+                  "vuln_sla_sweep.complete",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail Code"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "outcome": {
+            "enum": [
+              "running",
+              "succeeded",
+              "failed",
+              "skipped",
+              "retrying",
+              "interrupted"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "skipped_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "disabled",
+                  "refresh_disabled",
+                  "feed_unavailable",
+                  "feed_below_sanity_floor",
+                  "below_relative_floor",
+                  "no_dataset",
+                  "no_products_mapped",
+                  "snapshot_too_large",
+                  "invalid_scan_id",
+                  "locked_or_not_succeeded",
+                  "metrics_disabled",
+                  "refused_empty_replacement_malformed",
+                  "sbom_file_missing",
+                  "trivy_failed",
+                  "trivy_not_installed",
+                  "trivy_timeout",
+                  "not_armed",
+                  "not_configured",
+                  "ignored",
+                  "unexpected",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Reason"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "started_at",
+          "finished_at",
+          "outcome",
+          "duration_seconds",
+          "skipped_reason",
+          "detail_code"
+        ],
+        "title": "DiagnosticsLastRun",
+        "type": "object"
+      },
+      "DiagnosticsLicenseLookupsSkipped": {
+        "additionalProperties": false,
+        "properties": {
+          "lookups": {
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Lookups",
+            "type": "integer"
+          },
+          "reason": {
+            "enum": [
+              "budget_exhausted",
+              "breaker_open",
+              "both",
+              "unknown"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "lookups"
+        ],
+        "title": "DiagnosticsLicenseLookupsSkipped",
+        "type": "object"
+      },
+      "DiagnosticsMigrations": {
+        "items": {
+          "pattern": "^([0-9]{4}|other)$",
+          "type": "string"
+        },
+        "maxItems": 10,
+        "type": "array"
+      },
+      "DiagnosticsNumberSetting": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "enum": [
+              "ACCESS_TOKEN_EXPIRE_MINUTES",
+              "REFRESH_TOKEN_EXPIRE_DAYS",
+              "PERMISSION_CACHE_TTL_SECONDS",
+              "LOGIN_THROTTLE_FAILURES",
+              "UVICORN_WORKERS",
+              "DB_POOL_SIZE",
+              "DB_MAX_OVERFLOW",
+              "DB_POOL_TIMEOUT",
+              "SCAN_CONCURRENCY_CAP_PER_TEAM",
+              "SCAN_QUEUE_SLOT_COUNT",
+              "SCAN_SOFT_TIME_LIMIT_SECONDS",
+              "SCAN_HARD_TIME_LIMIT_SECONDS",
+              "VULN_REMATCH_INTERVAL_HOURS",
+              "VULN_REMATCH_BATCH_SIZE",
+              "TRIVY_DB_REFRESH_HOURS",
+              "TASK_RUN_RETENTION_DAYS",
+              "AUDIT_LOG_RETENTION_DAYS",
+              "AUDIT_EXPORT_LAG_SECONDS",
+              "QUEUE_BACKLOG_ALERT_SCAN_QUEUE_THRESHOLD",
+              "QUEUE_BACKLOG_ALERT_DEFAULT_QUEUE_THRESHOLD",
+              "QUEUE_BACKLOG_ALERT_SECURITY_CHECK_QUEUE_THRESHOLD",
+              "HEALTH_ACTIVE_SCANS_WARN",
+              "HEALTH_ACTIVE_SCANS_CRIT",
+              "DISK_THRESHOLD_WARNING_PCT",
+              "DISK_THRESHOLD_CRITICAL_PCT",
+              "DISK_HARD_LIMIT_PCT"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "default",
+              "set",
+              "invalid",
+              "out_of_range",
+              "overridden",
+              "not_shown"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "value"
+        ],
+        "title": "DiagnosticsNumberSetting",
+        "type": "object"
+      },
+      "DiagnosticsPresenceSetting": {
+        "additionalProperties": false,
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "name": {
+            "enum": [
+              "API_KEY_HMAC_SECRET",
+              "AUDIT_EXPORT_TOKEN",
+              "AUDIT_EXPORT_URL",
+              "AUDIT_HASH_KEY",
+              "BACKUPS_ROOT",
+              "CORS_ALLOWED_ORIGINS",
+              "COSIGN_KEY_PATH",
+              "DATABASE_URL",
+              "DATABASE_URL_APP",
+              "EPSS_FEED_URL",
+              "GITHUB_API_URL",
+              "GITHUB_APP_ENCRYPTION_KEY",
+              "GITHUB_CLIENT_ID",
+              "GITHUB_CLIENT_SECRET",
+              "GITLAB_API_BASE",
+              "GOOGLE_CLIENT_ID",
+              "GOOGLE_CLIENT_SECRET",
+              "HTTPS_PROXY",
+              "HTTP_PROXY",
+              "KEV_FEED_URL",
+              "METRICS_TOKEN",
+              "NO_PROXY",
+              "OIDC_CLIENT_ID",
+              "OIDC_CLIENT_SECRET",
+              "OIDC_GROUP_ROLE_MAP",
+              "OIDC_ISSUER",
+              "PORTAL_PUBLIC_URL",
+              "REDIS_URL",
+              "SCANOSS_API_KEY",
+              "SCANOSS_API_URL",
+              "SCAN_BOMLENS_IMAGE",
+              "SECRET_KEY",
+              "SECURITY_CHECK_STORAGE_PATH",
+              "SLACK_WEBHOOK_URL",
+              "SMTP_HOST",
+              "SMTP_PASSWORD",
+              "SMTP_USER",
+              "SSL_CERT_FILE",
+              "TEAMS_WEBHOOK_URL",
+              "TICKET_WEBHOOK_TOKEN",
+              "TICKET_WEBHOOK_URL",
+              "TRIVY_CACHE_DIR",
+              "TRIVY_DB_REPOSITORY",
+              "WORKSPACE_HOST_PATH"
+            ],
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "configured"
+        ],
+        "title": "DiagnosticsPresenceSetting",
+        "type": "object"
+      },
+      "DiagnosticsQueue": {
+        "additionalProperties": false,
+        "properties": {
+          "length": {
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Length",
+            "type": "integer"
+          },
+          "name": {
+            "enum": [
+              "trustedoss.scan",
+              "trustedoss.default",
+              "trustedoss.security_check",
+              "trustedoss.engine"
+            ],
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "length"
+        ],
+        "title": "DiagnosticsQueue",
+        "type": "object"
+      },
+      "DiagnosticsRateSetting": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "enum": [
+              "API_READ_RATE_LIMIT",
+              "CSV_EXPORT_RATE_LIMIT",
+              "PASSWORD_RESET_RATE_LIMIT",
+              "REFRESH_RATE_LIMIT",
+              "REGISTRATION_RATE_LIMIT",
+              "SCAN_TRIGGER_RATE_LIMIT",
+              "SEARCH_RATE_LIMIT",
+              "WEBHOOK_RATE_LIMIT"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "per": {
+            "anyOf": [
+              {
+                "enum": [
+                  "second",
+                  "minute",
+                  "hour",
+                  "day"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per"
+          },
+          "requests": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests"
+          },
+          "state": {
+            "enum": [
+              "default",
+              "set",
+              "invalid",
+              "out_of_range",
+              "overridden",
+              "not_shown"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "requests",
+          "per"
+        ],
+        "title": "DiagnosticsRateSetting",
+        "type": "object"
+      },
+      "DiagnosticsScale": {
+        "additionalProperties": false,
+        "properties": {
+          "projects": {
+            "enum": [
+              "0",
+              "1-9",
+              "10-99",
+              "100-999",
+              "1000-9999",
+              "10000-99999",
+              "100000-999999",
+              "1000000-9999999",
+              "10000000+",
+              "unknown"
+            ],
+            "title": "Projects",
+            "type": "string"
+          },
+          "scans": {
+            "enum": [
+              "0",
+              "1-9",
+              "10-99",
+              "100-999",
+              "1000-9999",
+              "10000-99999",
+              "100000-999999",
+              "1000000-9999999",
+              "10000000+",
+              "unknown"
+            ],
+            "title": "Scans",
+            "type": "string"
+          },
+          "teams": {
+            "enum": [
+              "0",
+              "1-9",
+              "10-99",
+              "100-999",
+              "1000-9999",
+              "10000-99999",
+              "100000-999999",
+              "1000000-9999999",
+              "10000000+",
+              "unknown"
+            ],
+            "title": "Teams",
+            "type": "string"
+          },
+          "users": {
+            "enum": [
+              "0",
+              "1-9",
+              "10-99",
+              "100-999",
+              "1000-9999",
+              "10000-99999",
+              "100000-999999",
+              "1000000-9999999",
+              "10000000+",
+              "unknown"
+            ],
+            "title": "Users",
+            "type": "string"
+          },
+          "vulnerabilities": {
+            "enum": [
+              "0",
+              "1-9",
+              "10-99",
+              "100-999",
+              "1000-9999",
+              "10000-99999",
+              "100000-999999",
+              "1000000-9999999",
+              "10000000+",
+              "unknown"
+            ],
+            "title": "Vulnerabilities",
+            "type": "string"
+          }
+        },
+        "required": [
+          "users",
+          "teams",
+          "projects",
+          "scans",
+          "vulnerabilities"
+        ],
+        "title": "DiagnosticsScale",
+        "type": "object"
+      },
+      "DiagnosticsScanStages": {
+        "additionalProperties": false,
+        "description": "Of the scans that finished in the last 7 days.",
+        "properties": {
+          "degraded": {
+            "$ref": "#/components/schemas/Read_list_DiagnosticsDegradedStage__"
+          },
+          "license_lookups_skipped": {
+            "$ref": "#/components/schemas/Read_list_DiagnosticsLicenseLookupsSkipped__"
+          },
+          "scancode_skipped": {
+            "$ref": "#/components/schemas/Read_list_DiagnosticsScancodeSkipped__"
+          }
+        },
+        "required": [
+          "degraded",
+          "scancode_skipped",
+          "license_lookups_skipped"
+        ],
+        "title": "DiagnosticsScanStages",
+        "type": "object"
+      },
+      "DiagnosticsScancodeSkipped": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "not_installed",
+              "failed",
+              "timeout",
+              "too_large",
+              "unknown"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "scans": {
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Scans",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reason",
+          "scans"
+        ],
+        "title": "DiagnosticsScancodeSkipped",
+        "type": "object"
+      },
+      "DiagnosticsScheduledTask": {
+        "additionalProperties": false,
+        "properties": {
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticsLastRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "late_cause": {
+            "anyOf": [
+              {
+                "enum": [
+                  "beat_not_publishing",
+                  "not_published",
+                  "no_reply",
+                  "no_worker",
+                  "queue_backlog",
+                  "no_record",
+                  "queue_unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Late Cause"
+          },
+          "name": {
+            "enum": [
+              "anonymisation-expiry-sweep-daily",
+              "audit-export-every-five-minutes",
+              "audit-log-retention-report-daily",
+              "auth-token-retention-daily",
+              "bomlens-engine-reaper-five-minutely",
+              "change-request-expiry-hourly",
+              "commit-status-guard-five-minutely",
+              "daily-auto-backup",
+              "deployment-record-retention-daily",
+              "eol-catalog-refresh-weekly",
+              "epss-catalog-refresh-daily",
+              "finding-episode-retention-daily",
+              "finding-episode-seed-hourly",
+              "finding-priority-backfill-daily",
+              "finding-priority-catch-up-five-minutely",
+              "gate-verdict-repost-five-minutely",
+              "gate-verdict-retention-daily",
+              "kev-catalog-refresh-daily",
+              "malicious-catalog-refresh-weekly",
+              "operational-retention-daily",
+              "posture-snapshot-hourly",
+              "posture-snapshot-retention-daily",
+              "queue-backlog-alert-every-five-minutes",
+              "sca-identity-backfill-quarter-hourly",
+              "sca-verdict-consistency-daily",
+              "scan-retention-six-hourly",
+              "scan-schedule-poll-15-minutes",
+              "scan-source-cleaner-six-hourly",
+              "security-check-alerts-daily",
+              "security-check-reclaim-ten-minutely",
+              "security-check-retention-six-hourly",
+              "security-check-unit-retire-sweep-daily",
+              "security-finding-exception-expiry-daily",
+              "security-finding-initial-calc-quarter-hourly",
+              "security-finding-sla-refresh-hourly",
+              "security-finding-sla-sweep-daily",
+              "source-archive-cleaner-six-hourly",
+              "stale-scan-reaper-half-hourly",
+              "toolchain-cache-cleaner-default-six-hourly",
+              "toolchain-cache-cleaner-scan-six-hourly",
+              "trivy-db-refresh-weekly",
+              "vuln-sla-sweep-daily",
+              "vulnerability-rematch-six-hourly",
+              "workspace-cleaner-half-hourly"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "late",
+              "missed",
+              "stalled",
+              "failed",
+              "interrupted",
+              "skipped",
+              "retrying",
+              "unknown",
+              "never_ran",
+              "running",
+              "ok",
+              "off",
+              "unlisted"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "late_cause",
+          "last_run"
+        ],
+        "title": "DiagnosticsScheduledTask",
+        "type": "object"
+      },
+      "DiagnosticsScheduledTasks": {
+        "additionalProperties": false,
+        "properties": {
+          "beat": {
+            "$ref": "#/components/schemas/Read_DiagnosticsBeat_"
+          },
+          "tasks": {
+            "$ref": "#/components/schemas/Read_list_DiagnosticsScheduledTask__"
+          }
+        },
+        "required": [
+          "beat",
+          "tasks"
+        ],
+        "title": "DiagnosticsScheduledTasks",
+        "type": "object"
+      },
+      "DiagnosticsSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "addresses_names_and_secrets": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticsPresenceSetting"
+            },
+            "title": "Addresses Names And Secrets",
+            "type": "array"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticsChoiceSetting"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "numbers": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticsNumberSetting"
+            },
+            "title": "Numbers",
+            "type": "array"
+          },
+          "rate_limits": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticsRateSetting"
+            },
+            "title": "Rate Limits",
+            "type": "array"
+          },
+          "switches": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticsSwitchSetting"
+            },
+            "title": "Switches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "choices",
+          "numbers",
+          "switches",
+          "rate_limits",
+          "addresses_names_and_secrets"
+        ],
+        "title": "DiagnosticsSettings",
+        "type": "object"
+      },
+      "DiagnosticsSwitchSetting": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "enum": [
+              "AUTH_AUTO_REGISTER",
+              "AUTH_SELF_REGISTRATION",
+              "BLOCK_PRIORITY_ENABLED",
+              "BOMLENS_FORMAT_COMPAT_ENABLED",
+              "CDXGEN_FETCH_LICENSE",
+              "CELERY_WORKER_REMOTE_CONTROL",
+              "CHANGE_REQUESTS_ENABLED",
+              "CHECK_POLICIES_WRITE_ENABLED",
+              "COMMIT_PINNED_SCANS_ENABLED",
+              "COMMIT_STATUS_FORGERY_CHECK_ENABLED",
+              "COMMIT_STATUS_PENDING_ENABLED",
+              "COSIGN_KEYLESS",
+              "DEMO_ALLOW_SANDBOX_SCANS",
+              "DEMO_READ_ONLY",
+              "DEPENDENCY_SCOPE_EXCLUDED_ENABLED",
+              "DEPLOYMENT_RECORDS_ENABLED",
+              "EOL_ENABLED",
+              "EOL_REFRESH_ENABLED",
+              "EPSS_REFRESH_ENABLED",
+              "EXTERNAL_PACKAGE_LOOKUP_ENABLED",
+              "FINDING_HISTORY_ENABLED",
+              "GATE_CHECKS_ENABLED",
+              "GATE_FIELD_REFLECTS_EXCEPTIONS",
+              "GATE_VERDICTS_ENABLED",
+              "GROUP_CASCADE_ENABLED",
+              "INTAKE_REQUESTS_ENABLED",
+              "KEV_REFRESH_ENABLED",
+              "LICENSE_FETCH_ENABLED",
+              "LOGIN_THROTTLE_ENABLED",
+              "MALICIOUS_ENABLED",
+              "MALICIOUS_REFRESH_ENABLED",
+              "METRICS_ENABLED",
+              "POSTURE_SNAPSHOTS_ENABLED",
+              "PRIORITY_STORAGE_ENABLED",
+              "QUEUE_BACKLOG_ALERT_ENABLED",
+              "QUEUE_BACKLOG_METRICS_ENABLED",
+              "REACHABILITY_ENABLED",
+              "RISK_V2_ENABLED",
+              "SCANCODE_ENABLED",
+              "SCANOSS_ENABLED",
+              "SCAN_BOMLENS_STAGE1_READ_ONLY_ROOT",
+              "SCAN_LOG_PERSIST_ENABLED",
+              "SCAN_SCOPE_FILTER_ENABLED",
+              "SCAN_SCOPE_FILTER_MAVEN_ENABLED",
+              "SCAN_SCOPE_FILTER_NODE_ENABLED",
+              "SCAN_SCOPE_FILTER_NON_DEPLOYABLE_ENABLED",
+              "SECURITY_CHECK_REPORTED_SERVICE_ENABLED",
+              "SECURITY_FINDING_STATES_ENABLED",
+              "SERVICES_ENABLED",
+              "SMTP_USE_STARTTLS",
+              "TRIVY_DB_BOOTSTRAP_ON_START",
+              "VCS_CONNECTIONS_ENABLED",
+              "VULN_SLA_ALERTS_ENABLED",
+              "WEBHOOK_CAPACITY_RETRY_ENABLED"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "default",
+              "set",
+              "invalid",
+              "out_of_range",
+              "overridden",
+              "not_shown"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "value"
+        ],
+        "title": "DiagnosticsSwitchSetting",
+        "type": "object"
+      },
+      "DiagnosticsVersionNumbers": {
+        "additionalProperties": false,
+        "properties": {
+          "major": {
+            "maximum": 999.0,
+            "minimum": 0.0,
+            "title": "Major",
+            "type": "integer"
+          },
+          "minor": {
+            "maximum": 999.0,
+            "minimum": 0.0,
+            "title": "Minor",
+            "type": "integer"
+          },
+          "patch": {
+            "anyOf": [
+              {
+                "maximum": 999.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patch"
+          }
+        },
+        "required": [
+          "major",
+          "minor"
+        ],
+        "title": "DiagnosticsVersionNumbers",
+        "type": "object"
+      },
+      "DiagnosticsVersions": {
+        "additionalProperties": false,
+        "properties": {
+          "code_migration": {
+            "$ref": "#/components/schemas/Read_DiagnosticsMigrations_"
+          },
+          "commit": {
+            "pattern": "^([0-9a-f]{7}|[0-9a-f]{40}|unknown|other)$",
+            "title": "Commit",
+            "type": "string"
+          },
+          "database_migration": {
+            "$ref": "#/components/schemas/Read_DiagnosticsMigrations_"
+          },
+          "postgresql": {
+            "$ref": "#/components/schemas/Read_DiagnosticsVersionNumbers_"
+          },
+          "product": {
+            "pattern": "^([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}(-rc\\.[0-9]{1,2})?|unknown|other)$",
+            "title": "Product",
+            "type": "string"
+          },
+          "python": {
+            "$ref": "#/components/schemas/DiagnosticsVersionNumbers"
+          },
+          "redis": {
+            "$ref": "#/components/schemas/Read_DiagnosticsVersionNumbers_"
+          }
+        },
+        "required": [
+          "product",
+          "commit",
+          "python",
+          "postgresql",
+          "redis",
+          "code_migration",
+          "database_migration"
+        ],
+        "title": "DiagnosticsVersions",
+        "type": "object"
+      },
+      "DiagnosticsVolume": {
+        "additionalProperties": false,
+        "properties": {
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          },
+          "name": {
+            "enum": [
+              "workspace",
+              "trivy_db",
+              "root_fs",
+              "postgres",
+              "redis"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "degraded",
+                  "down"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "total_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1e+18,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Bytes"
+          },
+          "used_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1e+18,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Bytes"
+          },
+          "used_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Pct"
+          }
+        },
+        "required": [
+          "name",
+          "failure",
+          "status",
+          "total_bytes",
+          "used_bytes",
+          "used_pct"
+        ],
+        "title": "DiagnosticsVolume",
+        "type": "object"
+      },
+      "DiagnosticsVulnerabilityDatabase": {
+        "additionalProperties": false,
+        "properties": {
+          "freshness": {
+            "enum": [
+              "fresh",
+              "stale",
+              "very_stale",
+              "unknown"
+            ],
+            "title": "Freshness",
+            "type": "string"
+          },
+          "refresh_interval_hours": {
+            "anyOf": [
+              {
+                "maximum": 9000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Interval Hours"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "updated_at",
+          "freshness",
+          "refresh_interval_hours"
+        ],
+        "title": "DiagnosticsVulnerabilityDatabase",
+        "type": "object"
+      },
+      "DiagnosticsWorkers": {
+        "additionalProperties": false,
+        "properties": {
+          "answered": {
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Answered",
+            "type": "integer"
+          },
+          "queues_without_worker": {
+            "items": {
+              "enum": [
+                "trustedoss.scan",
+                "trustedoss.default",
+                "trustedoss.security_check",
+                "trustedoss.engine"
+              ],
+              "type": "string"
+            },
+            "title": "Queues Without Worker",
+            "type": "array"
+          }
+        },
+        "required": [
+          "answered",
+          "queues_without_worker"
+        ],
+        "title": "DiagnosticsWorkers",
+        "type": "object"
+      },
       "DiffComponentAdded": {
         "description": "A component_version in target that base lacks and that no change pairs.",
         "properties": {
@@ -18381,6 +19945,492 @@
           "needs_default_branch"
         ],
         "title": "ProjectVerdictCutover",
+        "type": "object"
+      },
+      "Read_DiagnosticsBeat_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticsBeat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[DiagnosticsBeat]",
+        "type": "object"
+      },
+      "Read_DiagnosticsCurrentScans_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticsCurrentScans"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[DiagnosticsCurrentScans]",
+        "type": "object"
+      },
+      "Read_DiagnosticsMigrations_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticsMigrations"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[DiagnosticsMigrations]",
+        "type": "object"
+      },
+      "Read_DiagnosticsScale_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticsScale"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[DiagnosticsScale]",
+        "type": "object"
+      },
+      "Read_DiagnosticsSettings_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticsSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[DiagnosticsSettings]",
+        "type": "object"
+      },
+      "Read_DiagnosticsVersionNumbers_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticsVersionNumbers"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[DiagnosticsVersionNumbers]",
+        "type": "object"
+      },
+      "Read_DiagnosticsVulnerabilityDatabase_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticsVulnerabilityDatabase"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[DiagnosticsVulnerabilityDatabase]",
+        "type": "object"
+      },
+      "Read_DiagnosticsWorkers_": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticsWorkers"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[DiagnosticsWorkers]",
+        "type": "object"
+      },
+      "Read_list_DiagnosticsDegradedStage__": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiagnosticsDegradedStage"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[list[DiagnosticsDegradedStage]]",
+        "type": "object"
+      },
+      "Read_list_DiagnosticsFinishedScans__": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiagnosticsFinishedScans"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[list[DiagnosticsFinishedScans]]",
+        "type": "object"
+      },
+      "Read_list_DiagnosticsLicenseLookupsSkipped__": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiagnosticsLicenseLookupsSkipped"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[list[DiagnosticsLicenseLookupsSkipped]]",
+        "type": "object"
+      },
+      "Read_list_DiagnosticsQueue__": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiagnosticsQueue"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[list[DiagnosticsQueue]]",
+        "type": "object"
+      },
+      "Read_list_DiagnosticsScancodeSkipped__": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiagnosticsScancodeSkipped"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[list[DiagnosticsScancodeSkipped]]",
+        "type": "object"
+      },
+      "Read_list_DiagnosticsScheduledTask__": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DiagnosticsScheduledTask"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "busy",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure"
+          }
+        },
+        "title": "Read[list[DiagnosticsScheduledTask]]",
         "type": "object"
       },
       "RecentFailure": {
@@ -29596,6 +31646,7 @@
                     "component_versions",
                     "components",
                     "deployment_records",
+                    "diagnostics",
                     "eol_sync_state",
                     "epss_sync_state",
                     "finding_exceptions",
@@ -29922,6 +31973,7 @@
                     "component_versions",
                     "components",
                     "deployment_records",
+                    "diagnostics",
                     "eol_sync_state",
                     "epss_sync_state",
                     "finding_exceptions",
@@ -30659,6 +32711,94 @@
           }
         ],
         "summary": "Database diagnostics (admin): connections, long transactions, lock waits, tables",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/diagnostics": {
+      "get": {
+        "description": "The installation's state as one JSON file: versions, health, scheduled\ntasks, queues, disk, scan counts and a list of settings. Addresses, names,\npaths, secrets, error messages and logs are left out. A part that could not\nbe read says so, and its section is named in `incomplete_sections`.\n\nLeaves an audit row (`diagnostics.exported`) before the file is sent.",
+        "operationId": "download_diagnostics_v1_admin_diagnostics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Diagnostics"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "This server process is already making one. See `Retry-After`."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The file could not be made, or did not pass its own check."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The audit row could not be written, so nothing was sent."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Download the diagnostics file (super admin)",
         "tags": [
           "admin",
           "admin"
@@ -36151,6 +38291,7 @@
                     "component_versions",
                     "components",
                     "deployment_records",
+                    "diagnostics",
                     "eol_sync_state",
                     "epss_sync_state",
                     "finding_exceptions",

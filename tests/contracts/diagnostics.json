@@ -1,0 +1,7 @@
+{
+  "$comment": "Vocabulary of GET /v1/admin/diagnostics that nothing else pins. tests/unit/test_diagnostics_schema.py compares it with schemas/diagnostics.py, and a frontend test asks for an EN and KO name of every section. Schedule names and health codes are compared with task-schedules.json and health-detail-codes.json.",
+  "sections": ["versions", "health", "vulnerability_database", "scheduled_tasks", "queues", "workers", "disk", "scans", "finished_scans", "scan_stages", "settings", "scale"],
+  "failures": ["timeout", "busy", "error"],
+  "health_failures": ["timeout", "busy", "error", "auth_failed", "refused", "unresolved"],
+  "task_detail_codes": ["security_finding_sla_sweep.complete", "task_run.cancelled", "task_run.expired", "task_run.redelivered", "vuln_sla_sweep.complete"]
+}

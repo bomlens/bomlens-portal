@@ -176,8 +176,12 @@ class DatabaseReads:
                 # A held lock gives up first, and leaves time to say so.
                 {"statement": str(milliseconds), "lock": str(max(milliseconds // 2, 1))},
             )
-            # Leaving the block rolls back.
-            return await work(session)
+            result = await work(session)
+            await self._end(session)
+            return result
+
+    async def _end(self, session: AsyncSession) -> None:
+        """Nothing: leaving the session's block rolls back."""
 
     async def _open(self, budget: float) -> AsyncConnection:
         # The runtime role's address, as the request pool uses: an install
@@ -228,6 +232,26 @@ class DatabaseReads:
         _leaving.add(task)
         task.add_done_callback(_leaving.discard)
         return task
+
+
+class _DatabaseWrite(DatabaseReads):
+    """One transaction that is committed. Takes no slot from the reads."""
+
+    async def _take_slot(self, seconds: float) -> None:
+        return None
+
+    async def _end(self, session: AsyncSession) -> None:
+        await session.commit()
+
+
+async def bounded_write(work: Callable[[AsyncSession], Awaitable[T]], *, seconds: float) -> T:
+    """Commit what ``work`` did, or raise, within ``seconds`` and the grace.
+
+    For a write that has to be on record before an answer leaves. When it runs
+    out of time during the commit, whether the row is there is not known.
+    """
+    async with _DatabaseWrite(each=seconds, total=seconds) as database:
+        return await database.read(work)
 
 
 _threads_lock = threading.Lock()
@@ -292,4 +316,5 @@ __all__ = [
     "DatabaseReads",
     "NoFreeConnection",
     "blocking_read",
+    "bounded_write",
 ]

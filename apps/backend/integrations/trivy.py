@@ -811,14 +811,15 @@ def trivy_db_refresh_interval_hours() -> int:
     try:
         value = int(raw)
     except ValueError:
-        log.warning("trivy_db_refresh_hours_invalid", raw=raw)
+        log.warning("trivy_db_refresh_hours_invalid", env_var="TRIVY_DB_REFRESH_HOURS")
         return _DEFAULT_DB_REFRESH_HOURS
     # Lower bound 1h: anything below that is almost certainly a misconfig
     # (Trivy itself caps to 24h cadence in production guidance). There is no
-    # upper bound here: the panel still surfaces "next refresh" for an
-    # over-spaced cadence. The BomLens engine caps the database age it derives
-    # from this value on its own (integrations.bomlens.engine).
-    return max(1, value)
+    # judgment of an over-spaced cadence here: the panel still surfaces "next
+    # refresh" for it. Ten years only keeps the date arithmetic in range.
+    # The BomLens engine caps the database age it derives from this value on
+    # its own (integrations.bomlens.engine).
+    return min(max(1, value), 87_600)
 
 
 @dataclass(frozen=True)
@@ -849,6 +850,10 @@ class TrivyDbStatus:
     cache_dir: str
     repository: str
     freshness: TrivyDbFreshness
+
+    metadata_unusable: bool = False
+    """``metadata.json`` is there and does not say when the database is from:
+    a damaged file or a download that never finished, not a missing one."""
 
 
 def _classify_freshness(last_update: datetime | None, *, now: datetime) -> TrivyDbFreshness:
@@ -889,8 +894,7 @@ def _parse_trivy_metadata(metadata_path: Path) -> dict[str, Any] | None:
     except (OSError, json.JSONDecodeError) as exc:
         log.warning(
             "trivy_db_metadata_unreadable",
-            path=str(metadata_path),
-            error=str(exc),
+            error_type=type(exc).__name__,
         )
         return None
 
@@ -914,7 +918,7 @@ def _parse_iso(value: Any) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(normalised)
     except ValueError:
-        log.warning("trivy_db_metadata_bad_timestamp", value=value)
+        log.warning("trivy_db_metadata_bad_timestamp")
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
@@ -957,7 +961,7 @@ def _sum_db_size(db_dir: Path) -> int | None:
             if entry.is_file():
                 total += entry.stat().st_size
     except OSError as exc:
-        log.warning("trivy_db_size_unreadable", path=str(db_dir), error=str(exc))
+        log.warning("trivy_db_size_unreadable", error_type=type(exc).__name__)
         return None
     return total
 
@@ -985,10 +989,7 @@ def get_trivy_db_status(*, now: datetime | None = None) -> TrivyDbStatus:
         # testing-hardening-plan-2026-08.md type E): treat it exactly like
         # "no metadata.json yet" so this panel doesn't disagree with the CLI
         # and report an unusable DB as fresh.
-        log.warning(
-            "trivy_db_metadata_zero_downloaded_at",
-            path=str(metadata_path),
-        )
+        log.warning("trivy_db_metadata_zero_downloaded_at")
         metadata = None
 
     last_update: datetime | None = None
@@ -1027,6 +1028,7 @@ def get_trivy_db_status(*, now: datetime | None = None) -> TrivyDbStatus:
         cache_dir=str(cache_dir),
         repository=repository,
         freshness=freshness,
+        metadata_unusable=last_update is None and metadata_path.exists(),
     )
 
 

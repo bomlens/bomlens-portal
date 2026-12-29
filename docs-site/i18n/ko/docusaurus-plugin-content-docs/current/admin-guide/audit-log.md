@@ -98,7 +98,7 @@ SELECT count(*)
 
 ## 무엇이 기록되는가 {#what-gets-logged}
 
-인증된 `POST`, `PATCH`, `PUT`, `DELETE`는 바뀐 데이터베이스 행마다 항목 하나를 만듭니다. 행이 여러 개 바뀌면 항목도 여럿이고, 아무것도 바꾸지 않은 요청은 항목이 없습니다. 읽기 엔드포인트(`GET`)는 기록하지 않습니다. `security_check_results`, `report_downloads`, `audit_export_cursors` 등 11개 테이블은 제외됩니다. SBOM 내보내기는 structlog `sbom_exported` 이벤트를 발신하지만 현재 릴리스에서는 `audit_logs` 행을 **생성하지 않습니다** — 내보내기를 감사 테이블에 통합하는 것은 로드맵 항목입니다.
+인증된 `POST`, `PATCH`, `PUT`, `DELETE`는 바뀐 데이터베이스 행마다 항목 하나를 만듭니다. 행이 여러 개 바뀌면 항목도 여럿이고, 아무것도 바꾸지 않은 요청은 항목이 없습니다. 읽기 요청(`GET`)은 보통 기록하지 않습니다. 다만 화면에서 [진단 자료](./disk-and-health.md#diagnostics)를 만들면 `diagnostics.exported`와 항목 이름을 기록합니다. `security_check_results`, `report_downloads`, `audit_export_cursors` 등 11개 테이블은 제외됩니다. SBOM 내보내기는 structlog `sbom_exported` 이벤트를 발신하지만 현재 릴리스에서는 `audit_logs` 행을 **생성하지 않습니다** — 내보내기를 감사 테이블에 통합하는 것은 로드맵 항목입니다.
 
 :::note 감사하지 **않는** 항목
 다음 사용자 가시 작업은 `structlog` 이벤트를 발신하지만 이번 릴리스에서는
@@ -129,6 +129,7 @@ SELECT count(*)
 | `backup.requested`, `backup.completed`, `backup.failed`, `backup.deleted`, `backup.pruned` | 백업 수명 주기 | `backups` |
 | `backup.restore_requested`, `backup.restored`, `backup.restore_failed` | 복원 수명 주기 | `backups` |
 | `commit_status.forged` | 포털이 게시하지 않은 상태를 위조 검사가 발견 | `commit_statuses` |
+| `diagnostics.exported` | 상태 화면에서 진단 자료를 만듦. `diff`에 항목 이름을 기록 | `diagnostics` |
 | `oauth.identity.unlinked` | 로그인 신원 연결 해제 | `oauth_identities` |
 | `sca_pr_comment.posted`, `sca_pr_comment.updated` | 풀 리퀘스트나 머지 리퀘스트의 스캔 댓글 | `projects` |
 | `service.moved_in` | 프로젝트가 서비스로 이동 | `services` |
@@ -144,7 +145,7 @@ SELECT count(*)
 - `target_table=notifications&action=update`(알림 하나를 읽음으로 표시함)
 
 :::note 필터에 쓸 수 있는 `target_table` 값
-필터는 포털이 기록하는 모든 이름을 받습니다. 감사하는 모든 테이블, 자체 테이블 없이 기록하는 이벤트(`backups`), 그리고 `groups`의 이름을 바꾸기 전 이름인 `teams`입니다. 업그레이드 전에 기록한 행은 고칠 수 없으므로 `target_table=groups`와 `target_table=teams`는 어느 쪽을 써도 두 이름의 행을 모두 돌려줍니다. 그 밖의 값은 `422`를 반환합니다. 이전 버전이 지금 목록에 없는 이름으로 남긴 행은 `action`, 날짜 범위, `q`로 찾습니다.
+필터는 포털이 기록하는 모든 이름을 받습니다. 감사하는 모든 테이블, 자체 테이블 없이 기록하는 이벤트(`backups`, `diagnostics`), 그리고 `groups`의 이름을 바꾸기 전 이름인 `teams`입니다. 업그레이드 전에 기록한 행은 고칠 수 없으므로 `target_table=groups`와 `target_table=teams`는 어느 쪽을 써도 두 이름의 행을 모두 돌려줍니다. 그 밖의 값은 `422`를 반환합니다. 이전 버전이 지금 목록에 없는 이름으로 남긴 행은 `action`, 날짜 범위, `q`로 찾습니다.
 :::
 
 ## 감사 로그 페이지

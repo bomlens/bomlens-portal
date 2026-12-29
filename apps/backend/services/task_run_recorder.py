@@ -66,7 +66,16 @@ def task_run_retention_days() -> int:
     precedent for "operational history an admin might look back through".
     Read at call time rather than cached (CLAUDE.md rule 11).
     """
-    return max(int(os.getenv("TASK_RUN_RETENTION_DAYS", "90")), 0)
+    raw = os.getenv("TASK_RUN_RETENTION_DAYS", "90").strip()
+    try:
+        # A hundred years at most, which date arithmetic can still take.
+        return min(max(int(raw), 0), 36_500) if raw else 90
+    except ValueError:
+        # Also read by the scheduled-tasks screen, which it must not take down.
+        log.warning(
+            "task_run.retention_days_invalid", env_var="TASK_RUN_RETENTION_DAYS", fell_back_to=90
+        )
+        return 90
 
 
 def record_start(

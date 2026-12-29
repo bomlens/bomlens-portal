@@ -85,7 +85,7 @@ def get_trivy_db_health() -> TrivyDbStatusOut:
     try:
         snapshot = get_trivy_db_status_cached()
     except Exception as exc:  # noqa: BLE001 — last-resort graceful degrade
-        log.warning("trivy_db_status_failed", error=str(exc))
+        log.warning("trivy_db_status_failed", error_type=type(exc).__name__)
         # Build a minimum-viable response so the FE renders the EmptyState
         # rather than the page-level error alert. We import lazily to keep
         # the happy path import cost flat.

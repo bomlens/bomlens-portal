@@ -40,6 +40,7 @@ from core.config import (
 from integrations.trivy import trivy_db_downloaded_at, trivy_db_refresh_interval_hours
 from models import Project, Scan
 from models.scan import current_result_candidate
+from services.bounded_reads import blocking_read
 from services.gate_verdict_retention import scan_pinned_by_verdict
 from services.ingested_sbom_store import sbom_ingest_path
 from services.source_preservation_service import scan_source_tarball_path
@@ -287,6 +288,8 @@ def _record_turn(
 _CATCH_UP_HOURS: Final = 72
 #: Trivy fetches a newer database by itself once its copy is a day old.
 _TRIVY_SELF_REFRESH_HOURS: Final = 24
+#: A local file of a few hundred bytes, unless its volume hangs.
+_METADATA_SECONDS: Final = 2.0
 
 
 def catch_up_hours() -> int:
@@ -403,7 +406,14 @@ async def rematch_state_counts(session: AsyncSession) -> dict[str, int]:
     ones are only refreshed by a new scan. One scan per branch is counted, so
     the older scans a project keeps do not add up.
     """
-    behind = behind_before(datetime.now(UTC), trivy_db_downloaded_at())
+    try:
+        # In a thread: a volume that hangs must not stop the event loop.
+        downloaded_at = await blocking_read(
+            "rematch.trivy_db_downloaded_at", trivy_db_downloaded_at, seconds=_METADATA_SECONDS
+        )
+    except TimeoutError:
+        downloaded_at = None
+    behind = behind_before(datetime.now(UTC), downloaded_at)
     matched = func.coalesce(Scan.last_rematched_at, Scan.completed_at, Scan.created_at)
     state = case(
         (Scan.kind == "container", STATE_CONTAINER),

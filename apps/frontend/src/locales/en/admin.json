@@ -546,6 +546,52 @@
       "actions": {
         "refresh": "Refresh"
       },
+      "diagnostics": {
+        "open": "Download diagnostics",
+        "title": "Download diagnostics",
+        "description": "One JSON file about the state of this installation, for somebody who helps you find a problem.",
+        "included_title": "What is in it",
+        "included": {
+          "versions": "Versions of the product, the database schema, PostgreSQL, Redis and Python",
+          "state": "The state of each component on this page, the task queues, the workers and the volumes",
+          "tasks": "Each scheduled task's state, when it last ran and how that run ended",
+          "scans": "How many scans wait, run, failed or were cancelled, and which scan stages were cut short",
+          "settings": "The main settings. A choice, a number or on/off with its value; for addresses and passwords, only whether one is set",
+          "scale": "How large the main tables are, as a range"
+        },
+        "excluded_title": "What is left out",
+        "excluded": {
+          "secrets": "Passwords, tokens, keys, addresses, host names and paths",
+          "names": "Names and email addresses of people, teams, projects, repositories and components",
+          "text": "Error messages. The file has only the kind of failure, so the server log may still be needed",
+          "logs": "Server logs"
+        },
+        "check": "Open the file and check it before you hand it over. The download is recorded in the audit log.",
+        "submit": "Make and download",
+        "making": "Making the file, up to 20 seconds",
+        "close": "Close",
+        "done": "The file is downloaded. Open and check it before you hand it over.",
+        "incomplete": "The file is downloaded, but these parts could not be read in full. The file says which ones too.",
+        "busy": "Another diagnostics file is being made. Try again in {{seconds}} seconds.",
+        "failed": "The file could not be made here. Make it on the server, in the directory of docker-compose.yml, with this command. It works while the database is down.",
+        "command": "command",
+        "other_installs": "For Helm, or when the backend container keeps restarting, see",
+        "guide": "making it on the server",
+        "section": {
+          "versions": "Versions",
+          "health": "Component state",
+          "vulnerability_database": "Vulnerability database",
+          "scheduled_tasks": "Scheduled tasks",
+          "queues": "Task queues",
+          "workers": "Workers",
+          "disk": "Volumes",
+          "scans": "Waiting and running scans",
+          "finished_scans": "Finished scans",
+          "scan_stages": "Scan stages",
+          "settings": "Settings",
+          "scale": "Table sizes"
+        }
+      },
       "component": {
         "postgres": "PostgreSQL",
         "redis": "Redis",

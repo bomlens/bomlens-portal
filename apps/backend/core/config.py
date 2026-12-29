@@ -284,12 +284,10 @@ def _int_env(name: str, default: int, *, minimum: int = 0, maximum: int | None =
     if value < minimum:
         # A minimum of 0 is a floor for "off" (-1 included), not a typo.
         if minimum > 0:
-            _warn_env(
-                "config.int_env_clamped_to_min", name, requested=value, clamped_to=minimum
-            )
+            _warn_env("config.int_env_clamped_to_min", name, clamped_to=minimum)
         value = minimum
     if maximum is not None and value > maximum:
-        _warn_env("config.int_env_clamped_to_max", name, requested=value, clamped_to=maximum)
+        _warn_env("config.int_env_clamped_to_max", name, clamped_to=maximum)
         value = maximum
     return value
 
@@ -351,7 +349,8 @@ def _float_env(name: str, default: float, *, minimum: float, maximum: float) -> 
     Junk and out-of-range values both emit a WARNING naming the variable. An
     operator who typed the value needs to learn that the deployment is not
     running what they wrote: silently falling back is how a misconfiguration
-    survives to the next incident.
+    survives to the next incident. The value itself is not logged: what lands
+    in the wrong variable is sometimes a password.
     """
     raw = os.getenv(name)
     if raw is None or raw.strip() == "":
@@ -372,10 +371,10 @@ def _float_env(name: str, default: float, *, minimum: float, maximum: float) -> 
         _warn("config.float_env_invalid", fell_back_to=default)
         return default
     if value < minimum:
-        _warn("config.float_env_clamped_to_min", requested=value, clamped_to=minimum)
+        _warn("config.float_env_clamped_to_min", clamped_to=minimum)
         return minimum
     if value > maximum:
-        _warn("config.float_env_clamped_to_max", requested=value, clamped_to=maximum)
+        _warn("config.float_env_clamped_to_max", clamped_to=maximum)
         return maximum
     return value
 
@@ -2795,7 +2794,6 @@ def _deletion_env(name: str, default: int, *, minimum: int, maximum: int) -> int
     structlog.get_logger("config").warning(
         "config.int_env_below_minimum_default_used",
         env_var=name,
-        requested=value,
         minimum=minimum,
         used=default,
     )
@@ -4635,10 +4633,10 @@ def login_throttle_windows() -> tuple[int, ...]:
     try:
         parsed = tuple(int(part) for part in raw.split(",") if part.strip())
     except ValueError:
-        _warn_invalid("LOGIN_THROTTLE_WINDOWS", raw)
+        _warn_invalid("LOGIN_THROTTLE_WINDOWS")
         return default
     if not parsed or any(seconds < 1 for seconds in parsed):
-        _warn_invalid("LOGIN_THROTTLE_WINDOWS", raw)
+        _warn_invalid("LOGIN_THROTTLE_WINDOWS")
         return default
     if any(seconds > _MAX_THROTTLE_WINDOW_SECONDS for seconds in parsed):
         # Bounded at both ends on purpose. Rejecting values below 1 stops the
@@ -4647,7 +4645,7 @@ def login_throttle_windows() -> tuple[int, ...]:
         # value is the ceiling" and sets a day, or adds a zero by accident, has
         # locked out everybody whose address anyone chooses to guess at, and the
         # only ways back are an administrator or a password reset.
-        _warn_invalid("LOGIN_THROTTLE_WINDOWS", raw)
+        _warn_invalid("LOGIN_THROTTLE_WINDOWS")
         return default
     return parsed
 
@@ -4668,21 +4666,21 @@ def _positive_int_setting(name: str, *, default: int, maximum: int | None = None
     try:
         value = int(raw)
     except ValueError:
-        _warn_invalid(name, raw)
+        _warn_invalid(name)
         return default
     if value < 1 or (maximum is not None and value > maximum):
-        _warn_invalid(name, raw)
+        _warn_invalid(name)
         return default
     return value
 
 
-def _warn_invalid(name: str, raw: str) -> None:
+def _warn_invalid(name: str) -> None:
     """Say that a setting was ignored. Silence here reads as "it is working"."""
     # Local import keeps config import-time free of the logging stack, matching
     # the other helpers in this module.
     import structlog
 
-    structlog.get_logger("config").warning("config.invalid_setting", env_var=name, value=raw)
+    structlog.get_logger("config").warning("config.invalid_setting", env_var=name)
 
 
 def refresh_rate_limit() -> str:
@@ -4865,13 +4863,8 @@ def default_member_role() -> str | None:
     # whatever the operator was reaching for by writing the setting at all, and
     # nothing would say so. The floor is the safe reading of an unreadable
     # instruction.
-    import structlog
-
-    structlog.get_logger("config").warning(
-        "config.default_member_role_unrecognised",
-        env_var="DEFAULT_MEMBER_ROLE",
-        value=raw,
-        fell_back_to="viewer",
+    _warn_env(
+        "config.default_member_role_unrecognised", "DEFAULT_MEMBER_ROLE", fell_back_to="viewer"
     )
     return "viewer"
 
@@ -5292,7 +5285,6 @@ def permission_cache_ttl_seconds() -> int:
         structlog.get_logger("config").warning(
             "config.permission_cache_ttl_invalid",
             env_var="PERMISSION_CACHE_TTL_SECONDS",
-            value=raw,
             fell_back_to=0,
         )
         return 0
@@ -5375,7 +5367,7 @@ def oidc_group_role_map() -> dict[str, str]:
     if not raw:
         return {}
     mapping: dict[str, str] = {}
-    for pair in raw.split(","):
+    for entry, pair in enumerate(raw.split(","), start=1):
         group, _, grade = pair.partition(":")
         group = group.strip()
         grade = grade.strip()
@@ -5387,14 +5379,9 @@ def oidc_group_role_map() -> dict[str, str]:
             # group to the floor on their next sign-in with nothing in the
             # log to say why. A stale pre-rename value (e.g. "team_admin",
             # from before the group_admin role rename) is exactly the case
-            # this is for.
-            import structlog
-
-            structlog.get_logger("config").warning(
-                "config.oidc_group_role_map_unrecognised",
-                env_var="OIDC_GROUP_ROLE_MAP",
-                group=group,
-                value=grade,
+            # this is for. By its place in the list: the log quotes no setting.
+            _warn_env(
+                "config.oidc_group_role_map_unrecognised", "OIDC_GROUP_ROLE_MAP", entry=entry
             )
             continue
         mapping[group] = grade

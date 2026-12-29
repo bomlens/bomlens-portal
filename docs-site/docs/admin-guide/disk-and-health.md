@@ -46,11 +46,11 @@ Each row maps to a real probe in `services/admin_health_service.py`:
 | `postgres` | `SELECT 1` over a connection opened for this check, not one from the application's pool. `down` when it fails or does not answer in 5 seconds. |
 | `redis` | `PING` through the synchronous redis client. |
 | `celery` | Which queues the workers that answer within 2 seconds consume (`scan`, `default`, `security_check`). `degraded` when none of those that answered consumes one of them, and when no worker answers: a busy worker may not reply in time, so silence alone is not read as "down". `down` when no worker answers and there is a second sign: messages are waiting in those queues, or beat has been publishing for more than 15 minutes and no task has started in the last 15. The engine worker answers no control command and is not asked. Where the scan worker scales to zero, `scan` is listed as not consumed while nothing runs. |
-| `beat` | The last publish of the scheduler, judged the same way as the header of [Scheduled tasks](./scheduled-tasks.md). `down` when it has not published for 15 minutes, or has published nothing since it started although its shortest interval has passed. A beat that has just started is `ok`; with no publish on record (new install, emptied Redis) the row is `degraded`, not `down`. |
 | `disk` | The workspace, the Trivy database volume, the container's root filesystem and Redis memory (when `maxmemory` is set) compared to the warn / critical thresholds. The worst one is shown. |
 | `active_scans` | Count of scans currently `queued` or `running`. Informational. The row is `degraded` from 50 and `down` from 200 (`HEALTH_ACTIVE_SCANS_WARN`, `HEALTH_ACTIVE_SCANS_CRIT`): a backlog that large usually means stuck scans. |
-| `last_24h_errors` | Count of scans that **failed** in the last 24 h, counted by completion time. Informational. The name is historical and does not describe what is counted. |
+| `last_24h_errors` | Count of scans that **failed** in the last 24 h, counted by completion time, or by creation time for a scan that could not be put on the queue. Informational. The name is historical and does not describe what is counted. |
 | `vulnerability_rematch` | How the [automatic re-match](./vulnerability-data.md#re-detection) keeps up with the current results of source scans and SBOM uploads. `degraded` when a scan waits too long for its turn: 72 hours after a new vulnerability database arrived it has not been matched with it, or its last match is more than 96 hours old (72 hours plus `TRIVY_DB_REFRESH_HOURS` with `TRIVY_DB_BOOTSTRAP_ON_START=false`) and older than the database. Only the age counts when the portal cannot tell when the database arrived. Scans that were tried without a result are reported as "could not be matched"; they make the row `degraded` only when there are at least two and they are half of the scans or more. With `VULN_REMATCH_INTERVAL_HOURS` above 48, the 72 hours become that interval plus 24. See [what to do](#cve-re-matching). |
+| `beat` | The last publish of the scheduler, judged the same way as the header of [Scheduled tasks](./scheduled-tasks.md). `down` when it has not published for 15 minutes, or has published nothing since it started although its shortest interval has passed. A beat that has just started is `ok`; with no publish on record (new install, emptied Redis) the row is `degraded`, not `down`. |
 | `gate_verdict_repost` | Minutes since the [gate verdict repost](../reference/gate-verdicts-api.md#reevaluation) beat last finished a run, read from Redis. `degraded` when the last run is 15 minutes old or more, or when no run is recorded in the last day: commit statuses whose post timed out or failed are not posted again meanwhile. Shown only while `GATE_VERDICTS_ENABLED` is on. |
 | `backup` | The last finished **automatic** backup, from the audit log. A backup you take by hand does not count. `degraded` when the latest scheduled run, plus six hours, has no completed backup, when a failure is newer than the last success, or when none is recorded. Not flagged before the first night of a new install, or after a restore (from the app or with `scripts/restore.sh`) until the next run is due. |
 | `audit_export` | The position of the [audit export](./audit-log.md) for the configured destination. `degraded` when nothing was delivered for 15 minutes although the export had rows to send or did not run, or when rows wait and the position does not move. A destination that refuses the rows reads the same as an export that does not run, so look at its runs and their errors in [Scheduled tasks](./scheduled-tasks.md). The address is never shown. |
@@ -226,6 +226,78 @@ The account can then read the statistics views in full, including the query text
 To undo it, run the same command with `REVOKE pg_read_all_stats FROM trustedoss_app;`.
 
 A server with `track_activities` turned off records no session states or transaction ages for any account. The page says so, and the grant does not change it.
+
+## Diagnostics file {#diagnostics}
+
+**Download diagnostics** on **/admin/health** makes one JSON file about the state of the installation, to hand to whoever helps you find a problem. Only a super admin can make it. The dialog says what is in the file before you make it.
+
+| In the file | Left out |
+|---|---|
+| Versions of the product, the database schema, PostgreSQL, Redis and Python | Passwords, tokens, keys, addresses, host names and paths |
+| The state of each health component, with its code | The text beside a component, and every other error message |
+| Vulnerability database age, queue lengths, how many workers answered, disk use | Worker names, volume paths, the address of the vulnerability database |
+| Each scheduled task's state, its last run, how that run ended and the listed reason it was skipped | What a task recorded about projects, and its error text |
+| Counts of waiting, running and finished scans, and of scan stages that were cut short | Names and email addresses of people, teams, projects, repositories and components |
+| The main settings, as the backend container has them. One that is a choice, a number or on/off comes with its value | The value of an address, a name or a secret. The file says only whether it is set |
+| The size of the main tables, as an order of magnitude | Exact row counts |
+
+The file has the settings on the portal's own list, not all of them. One it does not name may still be set, and so may one that only a worker gets, such as `NPM_CONFIG_USERCONFIG`. Look for those in `.env` or in the values of the chart.
+
+Each setting that comes with its value has a state beside it:
+
+| State | Meaning |
+|---|---|
+| `default` | The value that applies is the default in the code |
+| `set` | Another value applies. One that `docker-compose.yml` or the Helm chart fills in counts as `set` too, even when nobody changed `.env` |
+| `overridden` | The value is valid, but another setting decides. The file shows what applies instead: `false` for a switch, and no value where none is in use |
+| `invalid`, `out_of_range` | The portal cannot use what was written, or it is outside the range the file shows. What was typed is not shown |
+| `not_shown` | A rate limit in a form the file does not write out, such as two limits at once |
+
+These settings are used only together with another one. While that one does not allow it they read `overridden`, a default that nobody changed included, so a few of them are normal in every file:
+
+| Setting | Used only with |
+|---|---|
+| `COMMIT_STATUS_PENDING_ENABLED`, `COMMIT_STATUS_FORGERY_CHECK_ENABLED` | `GATE_VERDICTS_ENABLED` |
+| `DEPLOYMENT_RECORDS_ENABLED` | `SERVICES_ENABLED` |
+| `EOL_REFRESH_ENABLED` | `EOL_ENABLED` |
+| `MALICIOUS_REFRESH_ENABLED` | `MALICIOUS_ENABLED` |
+| `LOGIN_THROTTLE_FAILURES` | `LOGIN_THROTTLE_ENABLED` |
+| `QUEUE_BACKLOG_ALERT_ENABLED`, `SCAN_QUEUE_SLOT_COUNT` | `QUEUE_BACKLOG_METRICS_ENABLED` |
+| `REACHABILITY_ENABLED` | `SCAN_SOURCE_RETENTION=latest` |
+| `SCAN_SCOPE_FILTER_NON_DEPLOYABLE_ENABLED` | `SCAN_SCOPE_FILTER_ENABLED` |
+| `SCAN_SCOPE_FILTER_MAVEN_ENABLED`, `SCAN_SCOPE_FILTER_NODE_ENABLED` | `SCAN_SCOPE_FILTER_ENABLED`, and `SCAN_ENGINE=inprocess` |
+| `SCAN_EXECUTOR`, `SCANOSS_ENABLED` | `SCAN_ENGINE=inprocess` |
+| `SCAN_BOMLENS_STAGE1_READ_ONLY_ROOT` | `SCAN_ENGINE=bomlens` |
+
+`SCAN_HARD_TIME_LIMIT_SECONDS` also reads `overridden` when `SCAN_SOFT_TIME_LIMIT_SECONDS` raises it, with the raised number. All rate limits read `overridden` while `RATELIMIT_DISABLED` is on.
+
+For addresses, names and secrets the file has only `configured`: whether the variable holds anything, a value from `docker-compose.yml` included. A percentage is rounded to one decimal. A value that is not on the portal's own list reads `other`. The size of a table reads `unknown` until PostgreSQL has collected statistics about it, which is common on a small or new installation.
+
+**Open the file and check it before you hand it over, and give it only to someone you trust.** It has the state of security settings and exact versions. It is plain JSON. Short values are shown as they are, so a value made of digits only that somebody put into a number setting by mistake can appear when it fits that setting's range.
+
+If a part cannot be read in time, the file is still made. `incomplete_sections` names those parts, and the part itself says `timeout`, `busy` or `error`. The PostgreSQL and Redis components can also say `refused`, `auth_failed`, or `unresolved` when their host name is not known, which with Docker Compose usually means that the container is not running. A vulnerability database whose `metadata.json` is damaged reads `error`; one that was never downloaded has the freshness `unknown`. The screen names them after the download. One server process makes one file at a time; a second request gets a `429` with `Retry-After`.
+
+Every file made on the screen leaves an audit row (`diagnostics.exported`) before it is sent. If that row cannot be written, no file is sent. The row records that the file was sent out, not that it arrived, and a row can remain even when the answer was a `503`.
+
+### On the server {#diagnostics-command}
+
+The screen cannot give you the file while PostgreSQL is down, because the sign-in check and the audit row need it. The same file can be made on the server, whatever is down:
+
+<!-- docs-uat: id=diagnostics-command kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+# Docker Compose, in the directory of docker-compose.yml
+docker-compose -f docker-compose.yml exec -T backend python -m scripts.diagnostics > diagnostics.json
+# Helm
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.diagnostics > diagnostics.json
+```
+
+When the backend container does not stay up, start one for the command: `docker-compose -f docker-compose.yml run --rm --no-deps -T --entrypoint python backend -m scripts.diagnostics > diagnostics.json`.
+
+The command writes no audit row: whoever runs it already has access to the server. What could not be read is listed on the terminal, not in place of the file.
+
+### When you need the logs too
+
+The file says that something failed and what kind of failure it was, not the message. For a scan that fails, a task that ends in `failed`, or a component that reads `error`, look at the logs of that container as well (see [Logs](./logs.md)). Logs hold names, paths and addresses, so check them separately before you hand them over.
 
 ## Disk dashboard {#disk}
 

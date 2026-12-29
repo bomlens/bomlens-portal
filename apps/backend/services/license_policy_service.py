@@ -132,7 +132,7 @@ def _max_waive_days() -> int:
 
     Read at call time from ``LICENSE_WAIVE_MAX_DAYS`` (CLAUDE.md rule #11 — no
     module-level env caching). Unset / unparseable / non-positive → the default
-    (90); a bad value is logged and ignored rather than crashing a waive.
+    (90); a bad value is ignored with a warning rather than crashing a waive.
     """
     raw = os.getenv("LICENSE_WAIVE_MAX_DAYS")
     if raw is None or raw.strip() == "":
@@ -140,10 +140,10 @@ def _max_waive_days() -> int:
     try:
         value = int(raw.strip())
     except (TypeError, ValueError):
-        log.warning("license_policy.max_waive_days_unparseable", raw=raw)
+        log.warning("license_policy.max_waive_days_unparseable", env_var="LICENSE_WAIVE_MAX_DAYS")
         return _DEFAULT_MAX_WAIVE_DAYS
     if value <= 0:
-        log.warning("license_policy.max_waive_days_out_of_range", value=value)
+        log.warning("license_policy.max_waive_days_out_of_range", env_var="LICENSE_WAIVE_MAX_DAYS")
         return _DEFAULT_MAX_WAIVE_DAYS
     return value
 
@@ -195,10 +195,10 @@ def _max_malicious_waive_days() -> int:
     try:
         value = int(raw.strip())
     except (TypeError, ValueError):
-        log.warning("license_policy.bad_malicious_waive_days", raw=raw)
+        log.warning("license_policy.bad_malicious_waive_days", env_var="MALICIOUS_WAIVE_MAX_DAYS")
         return _DEFAULT_MALICIOUS_WAIVE_DAYS
     if value <= 0:
-        log.warning("license_policy.bad_malicious_waive_days", raw=raw)
+        log.warning("license_policy.bad_malicious_waive_days", env_var="MALICIOUS_WAIVE_MAX_DAYS")
         return _DEFAULT_MALICIOUS_WAIVE_DAYS
     return value
 
