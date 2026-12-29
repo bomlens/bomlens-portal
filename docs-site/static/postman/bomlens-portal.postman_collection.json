@@ -6155,6 +6155,541 @@
           }
         },
         {
+          "id": "46327795-1e37-59bb-b6a5-1fb207393a3c",
+          "name": "List live app credentials with their posting switch (admin)",
+          "request": {
+            "name": "List live app credentials with their posting switch (admin)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "github-app-credentials",
+                "commit-statuses"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "bbc936ea-0ccb-5c5c-8f1c-8479caf9ad62",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "github-app-credentials",
+                    "commit-statuses"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"items\": [\n    {\n      \"credential_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"post_commit_statuses\": false,\n      \"commit_status_namespaces\": [\n        \"string\",\n        \"string\"\n      ],\n      \"app_id\": \"string\",\n      \"app_slug\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"group_name\": \"string\"\n    },\n    {\n      \"credential_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"post_commit_statuses\": false,\n      \"commit_status_namespaces\": [\n        \"string\",\n        \"string\"\n      ],\n      \"app_id\": \"string\",\n      \"app_slug\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"group_name\": \"string\"\n    }\n  ]\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "8ca60684-aae2-5741-b385-a0749981d9ba",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "github-app-credentials",
+                    "commit-statuses"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "c04eb7e4-660f-5217-897a-f5c6c9a70b4e",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "github-app-credentials",
+                    "commit-statuses"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "a8e8fae0-d3fe-5e6a-b789-334cbba7aa53",
+              "name": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "github-app-credentials",
+                    "commit-statuses"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "beac9e06-a465-5865-bebd-b24e051b2df7",
+          "name": "Allow or stop a GitHub App credential posting commit statuses (admin)",
+          "request": {
+            "name": "Allow or stop a GitHub App credential posting commit statuses (admin)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "github-app-credentials",
+                ":credential_id",
+                "commit-statuses"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "credential_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"namespaces\": [\n    \"string\",\n    \"string\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "id": "d7abe318-e907-5a85-bd7a-e044b8286ddd",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "github-app-credentials",
+                    ":credential_id",
+                    "commit-statuses"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "credential_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"enabled\": false,\n  \"namespaces\": [\n    \"string\",\n    \"string\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"credential_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"post_commit_statuses\": false,\n  \"commit_status_namespaces\": [\n    \"string\",\n    \"string\"\n  ]\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "af541ced-19d0-5d75-977a-9101a9302218",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "github-app-credentials",
+                    ":credential_id",
+                    "commit-statuses"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "credential_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"enabled\": false,\n  \"namespaces\": [\n    \"string\",\n    \"string\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "804266f6-bd7e-5336-b60f-1027a15e088d",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "github-app-credentials",
+                    ":credential_id",
+                    "commit-statuses"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "credential_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"enabled\": false,\n  \"namespaces\": [\n    \"string\",\n    \"string\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "66698985-9538-54f6-b470-dd65fc1fb3ed",
+              "name": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "github-app-credentials",
+                    ":credential_id",
+                    "commit-statuses"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "credential_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"enabled\": false,\n  \"namespaces\": [\n    \"string\",\n    \"string\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "274b322b-20ea-5b1f-8dfe-a190b09b8e21",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "github-app-credentials",
+                    ":credential_id",
+                    "commit-statuses"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "credential_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"enabled\": false,\n  \"namespaces\": [\n    \"string\",\n    \"string\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
           "id": "23f2515a-2310-5ba0-994b-c6c06920de33",
           "name": "System health summary (admin): postgres / redis / celery / disk",
           "request": {
@@ -19736,6 +20271,1805 @@
                 ],
                 "method": "POST",
                 "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "7a240349-6384-5bd6-8b8f-da67a2215f80",
+          "name": "List code host connections (admin), never the tokens",
+          "request": {
+            "name": "List code host connections (admin), never the tokens",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "vcs-connections"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "302f6f9c-ff82-5655-a536-78247d2dd24d",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"items\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"host_kind\": \"string\",\n      \"name\": \"string\",\n      \"base_url\": \"string\",\n      \"api_base_url\": \"string\",\n      \"token_user_id\": \"string\",\n      \"token_username\": \"string\",\n      \"token_rotated_at\": \"1986-01-01T00:00:00.500Z\",\n      \"group_ids\": [\n        \"88888888-8888-8888-8888-888888888888\",\n        \"88888888-8888-8888-8888-888888888888\"\n      ],\n      \"bindings\": [\n        {\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"allowed_namespaces\": [\n            \"string\",\n            \"string\"\n          ]\n        },\n        {\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"allowed_namespaces\": [\n            \"string\",\n            \"string\"\n          ]\n        }\n      ],\n      \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"host_kind\": \"string\",\n      \"name\": \"string\",\n      \"base_url\": \"string\",\n      \"api_base_url\": \"string\",\n      \"token_user_id\": \"string\",\n      \"token_username\": \"string\",\n      \"token_rotated_at\": \"1986-01-01T00:00:00.500Z\",\n      \"group_ids\": [\n        \"88888888-8888-8888-8888-888888888888\",\n        \"88888888-8888-8888-8888-888888888888\"\n      ],\n      \"bindings\": [\n        {\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"allowed_namespaces\": [\n            \"string\",\n            \"string\"\n          ]\n        },\n        {\n          \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n          \"allowed_namespaces\": [\n            \"string\",\n            \"string\"\n          ]\n        }\n      ],\n      \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"created_at\": \"1986-01-01T00:00:00.500Z\",\n      \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n    }\n  ]\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "cf6bf177-420f-5793-8354-654483713081",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "143b8362-0710-570f-a70f-bd55e9dd11e6",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "312c0a4c-688f-5d02-97b5-dc95707acbca",
+              "name": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "379329cf-11e8-55d0-b765-80d8fddf4719",
+          "name": "Create a code host connection (admin)",
+          "request": {
+            "name": "Create a code host connection (admin)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "vcs-connections"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "POST",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"host_kind\": \"gitlab\",\n  \"name\": \"string\",\n  \"base_url\": \"string\",\n  \"token\": \"string\",\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "id": "253dbc80-7ad0-51a2-818e-94bb71075b4f",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"host_kind\": \"gitlab\",\n  \"name\": \"string\",\n  \"base_url\": \"string\",\n  \"token\": \"string\",\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"host_kind\": \"string\",\n  \"name\": \"string\",\n  \"base_url\": \"string\",\n  \"api_base_url\": \"string\",\n  \"token_user_id\": \"string\",\n  \"token_username\": \"string\",\n  \"token_rotated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ],\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "629839d0-03bd-5598-bf83-a077cd18c5cb",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"host_kind\": \"gitlab\",\n  \"name\": \"string\",\n  \"base_url\": \"string\",\n  \"token\": \"string\",\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "db48f8d5-f1b1-551a-9b4a-4f8c9395fe1c",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"host_kind\": \"gitlab\",\n  \"name\": \"string\",\n  \"base_url\": \"string\",\n  \"token\": \"string\",\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "4a1ffcad-523b-5f7e-973a-d6901feff531",
+              "name": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"host_kind\": \"gitlab\",\n  \"name\": \"string\",\n  \"base_url\": \"string\",\n  \"token\": \"string\",\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "5dba02d2-7ef4-5823-b6fd-93f58c79ad20",
+              "name": "Name taken or group already bound.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"host_kind\": \"gitlab\",\n  \"name\": \"string\",\n  \"base_url\": \"string\",\n  \"token\": \"string\",\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "731afa5a-d11c-50cb-b427-fd9e651d3572",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"host_kind\": \"gitlab\",\n  \"name\": \"string\",\n  \"base_url\": \"string\",\n  \"token\": \"string\",\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "c9ef4cd0-9117-504c-a29d-51133b74c578",
+          "name": "Delete a code host connection (admin)",
+          "request": {
+            "name": "Delete a code host connection (admin)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "vcs-connections",
+                ":connection_id"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "connection_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/problem+json"
+              }
+            ],
+            "method": "DELETE",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "0c4f75b2-4f94-59f7-b2a0-13ab0f98e48b",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "method": "DELETE",
+                "body": {}
+              },
+              "status": "No Content",
+              "code": 204,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain"
+                }
+              ],
+              "body": "",
+              "cookie": [],
+              "_postman_previewlanguage": "text"
+            },
+            {
+              "id": "53541777-746c-5d38-af45-9369b70485e0",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "DELETE",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "487e557a-c34d-513a-84b1-d9109272b4e2",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "DELETE",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "2ed53a32-59e9-5d6f-b8e8-f69d189e40b9",
+              "name": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "DELETE",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "99ecfb3b-82af-5353-8ea6-aecb8cc76f60",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "DELETE",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "fb795712-22d6-56dd-ab64-1b258dd8164b",
+          "name": "Read one code host connection (admin), never the token",
+          "request": {
+            "name": "Read one code host connection (admin), never the token",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "vcs-connections",
+                ":connection_id"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "connection_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "030234b3-4b88-5d57-8dec-cac5405da756",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"host_kind\": \"string\",\n  \"name\": \"string\",\n  \"base_url\": \"string\",\n  \"api_base_url\": \"string\",\n  \"token_user_id\": \"string\",\n  \"token_username\": \"string\",\n  \"token_rotated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ],\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "90aeee85-4410-5ac4-bbcd-f8812dab17cb",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "55054422-8130-5519-b5f8-7a2a771301e3",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "c76d9b68-24e0-53f2-a95e-5de821726ddd",
+              "name": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "383843d7-3622-5830-ae83-77ba933df207",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "e31968cb-7484-54fc-a7af-ae91fb0caa5d",
+          "name": "Rename a code host connection or replace its bindings (admin)",
+          "request": {
+            "name": "Rename a code host connection or replace its bindings (admin)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "vcs-connections",
+                ":connection_id"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "connection_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "PATCH",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ],\n  \"name\": \"string\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "id": "2ab6779b-0cf5-5af7-ad5f-f8826ea91548",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "PATCH",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ],\n  \"name\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"host_kind\": \"string\",\n  \"name\": \"string\",\n  \"base_url\": \"string\",\n  \"api_base_url\": \"string\",\n  \"token_user_id\": \"string\",\n  \"token_username\": \"string\",\n  \"token_rotated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ],\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "ceecc8f4-fa80-526a-9910-1efef8fb8c73",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PATCH",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ],\n  \"name\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "fd0e8931-5e9e-5259-a7ed-74b3756da9f4",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PATCH",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ],\n  \"name\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "be2c2842-3a64-5197-81b4-c3bad44d9a53",
+              "name": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PATCH",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ],\n  \"name\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "fae9b50b-31ef-5bed-9f04-bd74790bcd09",
+              "name": "Name taken or group already bound.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PATCH",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ],\n  \"name\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "65cc5948-6028-5ce4-b82a-df94712074c3",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PATCH",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ],\n  \"name\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "1d213d32-32ab-52b9-9177-ad2f8881f68a",
+          "name": "Rotate a code host connection's token (admin)",
+          "request": {
+            "name": "Rotate a code host connection's token (admin)",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "vcs-connections",
+                ":connection_id",
+                "token"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "connection_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "PUT",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"string\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "id": "dcae5de0-d7ce-56da-a33b-dd413d3e4d5c",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id",
+                    "token"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"token\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"host_kind\": \"string\",\n  \"name\": \"string\",\n  \"base_url\": \"string\",\n  \"api_base_url\": \"string\",\n  \"token_user_id\": \"string\",\n  \"token_username\": \"string\",\n  \"token_rotated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"group_ids\": [\n    \"88888888-8888-8888-8888-888888888888\",\n    \"88888888-8888-8888-8888-888888888888\"\n  ],\n  \"bindings\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"allowed_namespaces\": [\n        \"string\",\n        \"string\"\n      ]\n    }\n  ],\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "13918e8f-ed97-5cf2-ae3c-0897f0fe2573",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id",
+                    "token"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"token\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "f40a0cc0-2027-5821-8067-7d7eb4db4b0e",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id",
+                    "token"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"token\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "6691608d-82d6-5a86-b587-d3703a8eabae",
+              "name": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id",
+                    "token"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"token\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "30f4d8a1-f800-532c-8782-01f90ca6f4ea",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "vcs-connections",
+                    ":connection_id",
+                    "token"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "connection_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"token\": \"string\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
               },
               "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
               "code": 422,
@@ -58053,6 +60387,287 @@
                     }
                   ]
                 }
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "8bdafc6a-67fb-59eb-8285-649044d7b72e",
+          "name": "Which connection would post commit statuses for the project",
+          "request": {
+            "name": "Which connection would post commit statuses for the project",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "projects",
+                ":project_id",
+                "status-publisher"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "project_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "9212c964-fa70-5f81-865c-d07980db19ef",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "projects",
+                    ":project_id",
+                    "status-publisher"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "project_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"would_post\": false,\n  \"reason\": \"no_binding\",\n  \"base_url\": \"string\",\n  \"hook_deliveries\": \"recent\",\n  \"host_kind\": \"string\",\n  \"last_hook_delivery_at\": \"1986-01-01T00:00:00.500Z\",\n  \"name\": \"string\",\n  \"posting_account\": \"string\",\n  \"repo_full_name\": \"string\",\n  \"source\": \"connection\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "11bd9e65-af10-5f31-bf45-a3c81ea26b2c",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "projects",
+                    ":project_id",
+                    "status-publisher"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "project_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "5612ef00-d8e6-59e7-8cea-185c8e0a611e",
+              "name": "Not a member of the project's group.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "projects",
+                    ":project_id",
+                    "status-publisher"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "project_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "db525afc-11fc-51f1-acab-f442e8c38b3a",
+              "name": "No such project, or VCS_CONNECTIONS_ENABLED is off.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "projects",
+                    ":project_id",
+                    "status-publisher"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "project_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "b64d7064-aba4-59b7-9232-ce0d0441fbd2",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "projects",
+                    ":project_id",
+                    "status-publisher"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "project_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
               },
               "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
               "code": 422,

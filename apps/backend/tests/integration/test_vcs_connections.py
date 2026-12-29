@@ -191,7 +191,10 @@ ROUTES = [
 
 
 @pytest.mark.parametrize(("method", "path"), ROUTES)
-async def test_switched_off_every_route_is_absent(client, method: str, path: str) -> None:
+async def test_switched_off_every_route_is_absent(
+    client, monkeypatch, method: str, path: str
+) -> None:
+    monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "false")
     _, _, _, admin, _ = await _seed(client)
     for headers in (_bearer(admin), {}):
         response = await client.request(method, path, headers=headers, json={"enabled": True})
@@ -199,15 +202,15 @@ async def test_switched_off_every_route_is_absent(client, method: str, path: str
 
 
 async def test_switched_off_the_document_has_no_connection_routes(app, monkeypatch) -> None:
-    monkeypatch.delenv("VCS_CONNECTIONS_ENABLED", raising=False)
+    monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "false")
     off = app.openapi()
     assert not [p for p in off["paths"] if "vcs-connections" in p or "commit-statuses" in p]
     assert "post_commit_statuses" not in json.dumps(off)
-    monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "true")
+    monkeypatch.delenv("VCS_CONNECTIONS_ENABLED")
     on = app.openapi()
     assert f"{BASE}/{{connection_id}}/token" in on["paths"]
     assert "/v1/admin/github-app-credentials/{credential_id}/commit-statuses" in on["paths"]
-    monkeypatch.delenv("VCS_CONNECTIONS_ENABLED")
+    monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "")
     assert app.openapi()["paths"].keys() == off["paths"].keys()
 
 
@@ -1419,6 +1422,33 @@ async def test_a_real_mint_with_a_malformed_encryption_key_is_credential_unavail
             await target.open(session)
     assert refused.value.reason == "credential_unavailable"
     assert type(refused.value.__cause__).__name__ == "SecretEncryptionError"
+
+
+@pytest.mark.usefixtures("enabled")
+async def test_a_token_that_cannot_be_stored_is_not_sent_to_the_host(
+    client, host, monkeypatch
+) -> None:
+    """Create and rotate both end before the host call when the encryption key
+    cannot be used, and the stored connection keeps its token."""
+    _, group, _, admin, _ = await _seed(client)
+    created = await client.post(BASE, headers=_bearer(admin), json=_create_body([group.id]))
+    assert created.status_code == 201, created.text
+    assert host["requests"], "the host confirms a token that can be stored"
+    before = len(host["requests"])
+
+    monkeypatch.setenv("GITHUB_APP_ENCRYPTION_KEY", "not-a-fernet-key")
+    refused = [
+        await client.post(BASE, headers=_bearer(admin), json=_create_body([group.id])),
+        await client.put(
+            f"{BASE}/{created.json()['id']}/token", headers=_bearer(admin), json={"token": TOKEN_B}
+        ),
+    ]
+    for response in refused:
+        assert response.status_code == 422, response.text
+        assert "GITHUB_APP_ENCRYPTION_KEY" in response.json()["detail"]
+    assert len(host["requests"]) == before
+    kept = await client.get(f"{BASE}/{created.json()['id']}", headers=_bearer(admin))
+    assert kept.json()["token_user_id"] == created.json()["token_user_id"]
 
 
 # -- the account name in the audit trail ------------------------------------

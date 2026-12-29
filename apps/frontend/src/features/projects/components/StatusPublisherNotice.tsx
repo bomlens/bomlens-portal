@@ -3,7 +3,9 @@
 /**
  * Read-only: which connection would post commit statuses for this project,
  * or why none would. Drawn only while the server reports
- * `features.vcs_connections`.
+ * `features.vcs_connections` and `features.gate_verdicts`: without verdicts
+ * nothing is posted. A project with no connection or no Git URL is set up as
+ * intended until someone adds one, so that is information, not a warning.
  *
  * While pending statuses are on and the project posts verdicts, one more
  * line says whether the pipeline webhook's deliveries arrive (unit 4-14),
@@ -28,7 +30,7 @@ import { problemMessage } from "@/lib/problemMessage";
 
 export function StatusPublisherNotice({ projectId }: { projectId: string }) {
   const features = useDeploymentFeatures();
-  if (features.vcs_connections !== true) return null;
+  if (features.vcs_connections !== true || features.gate_verdicts !== true) return null;
   return <Publisher projectId={projectId} />;
 }
 
@@ -55,7 +57,7 @@ function Publisher({ projectId }: { projectId: string }) {
   const hookLine = hooks ? describeHooks(publisher, t, i18n.language) : null;
   return (
     <Notice
-      tone={publisher.would_post && (hooks === null || hooks === "recent") ? "info" : "warning"}
+      tone={tone(publisher)}
       data-testid="status-publisher"
       data-would-post={publisher.would_post}
       data-source={publisher.source ?? ""}
@@ -67,6 +69,16 @@ function Publisher({ projectId }: { projectId: string }) {
       {hookLine ? <p data-testid="status-publisher-hooks">{hookLine}</p> : null}
     </Notice>
   );
+}
+
+function tone(publisher: StatusPublisher): "info" | "warning" {
+  if (!publisher.would_post) {
+    return publisher.reason === "no_binding" || publisher.reason === "no_git_url"
+      ? "info"
+      : "warning";
+  }
+  const hooks = publisher.hook_deliveries ?? null;
+  return hooks === null || hooks === "recent" ? "info" : "warning";
 }
 
 function describe(publisher: StatusPublisher, t: TFunction<"project_detail">): string {

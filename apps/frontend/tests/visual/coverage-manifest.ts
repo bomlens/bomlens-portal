@@ -233,7 +233,7 @@ export const VISUAL_COVERAGE: Record<string, VisualCoverage> = {
   },
   AdminConnectionsPage: {
     exempt:
-      "Off by default (VCS_CONNECTIONS_ENABLED) and drawn from data a super " +
+      "Empty on the capture stack, and otherwise drawn from data a super " +
       "admin entered. vcs_connections.spec.ts covers it on a stub, with axe.",
   },
   AdminBackupPage: { exempt: "Backup inventory is environment-dependent." },

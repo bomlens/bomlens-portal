@@ -275,7 +275,7 @@ SWITCHES: Final[dict[str, Switch]] = {
     "SERVICES_ENABLED": Switch(False, config.services_enabled),
     "SMTP_USE_STARTTLS": Switch(True, config.smtp_use_starttls),
     "TRIVY_DB_BOOTSTRAP_ON_START": Switch(True, config.trivy_db_bootstrap_on_start),
-    "VCS_CONNECTIONS_ENABLED": Switch(False, config.vcs_connections_enabled),
+    "VCS_CONNECTIONS_ENABLED": Switch(True, config.vcs_connections_enabled),
     "VULN_SLA_ALERTS_ENABLED": Switch(True, config.vuln_sla_alerts_enabled),
     "WEBHOOK_CAPACITY_RETRY_ENABLED": Switch(True, config.webhook_capacity_retry_enabled),
 }

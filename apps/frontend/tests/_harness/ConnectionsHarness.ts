@@ -50,6 +50,18 @@ export class ConnectionsHarness extends PortalPage {
         .then((text) => this.responses.push(text))
         .catch(() => {});
     });
+    await this.answerSwitch(true);
+    await this.page.route(
+      (url) =>
+        /\/v1\/admin\/(vcs-connections|github-app-credentials\/commit-statuses)/.test(
+          url.pathname,
+        ),
+      async (route: Route) => this.answer(route),
+    );
+  }
+
+  /** Answers `/v1/about` with `features.vcs_connections` as given. */
+  async answerSwitch(on: boolean): Promise<void> {
     await this.page.route(
       (url) => url.pathname.endsWith("/v1/about"),
       async (route: Route) => {
@@ -59,16 +71,9 @@ export class ConnectionsHarness extends PortalPage {
         };
         await route.fulfill({
           response,
-          json: { ...body, features: { ...body.features, vcs_connections: true } },
+          json: { ...body, features: { ...body.features, vcs_connections: on } },
         });
       },
-    );
-    await this.page.route(
-      (url) =>
-        /\/v1\/admin\/(vcs-connections|github-app-credentials\/commit-statuses)/.test(
-          url.pathname,
-        ),
-      async (route: Route) => this.answer(route),
     );
   }
 

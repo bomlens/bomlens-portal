@@ -132,9 +132,9 @@ env:
   # per-gate check policies. Off by default; off counts by severity only.
   blockPriority: false
   # VCS_CONNECTIONS_ENABLED: code host connections (tokens a super_admin
-  # binds to groups) and the GitHub App commit-status switch. Off by default;
-  # off means those admin routes answer 404.
-  vcsConnections: false
+  # binds to groups) and the GitHub App commit-status switch. On by default
+  # since 0.32.0; while false those admin routes answer 404.
+  vcsConnections: true
   # DEPLOYMENT_RECORDS_ENABLED: deployment records (which scan of a project a
   # service runs) and priority model p2. Off by default; off means the
   # deployment routes answer 404 and priorities stay on model p1.

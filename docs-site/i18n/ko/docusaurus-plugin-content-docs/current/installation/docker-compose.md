@@ -172,7 +172,7 @@ bash scripts/install.sh
 
 ### 마법사 직후에 정할 두 가지 {#after-the-wizard}
 
-- **`GITHUB_APP_ENCRYPTION_KEY`.** 마법사는 이 키를 만들지 않으며, 운영 설치는 이 키가 설정되기 전에는 비공개 저장소 토큰, 웹훅 비밀값, 레지스트리 자격증명, 다중 인증 비밀값의 저장을 거부합니다(이름과 달리 이 모두를 덮습니다. [하드닝](../admin-guide/hardening.md) 참고). 한 번 생성해 `.env`에 넣고 [`.env` 변경 적용](#apply-env-changes)대로 컨테이너를 다시 만드십시오. 키 사본은 `.env` 백업과 함께 보관합니다.
+- **`GITHUB_APP_ENCRYPTION_KEY`.** 마법사는 이 키를 만들지 않으며, 운영 설치는 이 키가 설정되기 전에는 비공개 저장소 토큰, [코드 호스트 연결](../admin-guide/vcs-connections.md) 토큰, 웹훅 비밀값, 레지스트리 자격증명, 다중 인증 비밀값의 저장을 거부합니다(이름과 달리 이 모두를 덮습니다. [하드닝](../admin-guide/hardening.md) 참고). 한 번 생성해 `.env`에 넣고 [`.env` 변경 적용](#apply-env-changes)대로 컨테이너를 다시 만드십시오. 키 사본은 `.env` 백업과 함께 보관합니다.
 
   ```bash
   docker-compose exec -T backend python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"

@@ -258,6 +258,42 @@ you can do this at any time. An empty value also turns it off. On Helm,
 `--reuse-values` keeps the old chart's `false`; use `--reset-then-reuse-values`
 to take the new default.
 
+## Upgrading to 0.32.0: code host connections are on {#vcs-connections-default}
+
+`VCS_CONNECTIONS_ENABLED` is on by default. Super admins get the **Code
+connections** screen and its API for
+[connections](../admin-guide/vcs-connections.md). Nothing is posted until a
+connection is registered and `GATE_VERDICTS_ENABLED` is on, and that setting
+stays off by default. Merge request comments keep using `GITHUB_TOKEN` and
+`GITLAB_TOKEN`.
+
+- **You had turned it on once and off again.** Connections stored then, and
+  GitHub App credentials allowed to post, are used again. With
+  `GATE_VERDICTS_ENABLED` on, the portal starts to post commit statuses after the
+  upgrade, and a branch rule that requires the status blocks merges while it is
+  failing. An install whose `.env` no longer has the line is turned on by the
+  upgrade. Follow the steps below.
+- **A `false` you wrote stays.** `VCS_CONNECTIONS_ENABLED=false` in `.env`, or an
+  empty value, keeps it off. So does `env.vcsConnections=false` for Helm. On Helm,
+  `--reuse-values` keeps the old chart's `false`; use `--reset-then-reuse-values`
+  to take the new default.
+- **A token needs an encryption key.** A production install stores a connection
+  only once
+  [`GITHUB_APP_ENCRYPTION_KEY`](./docker-compose.md#after-the-wizard) is set.
+
+If connections were ever on, check what is stored before statuses are posted. To
+keep connections off instead, write `VCS_CONNECTIONS_ENABLED=false` before the
+upgrade.
+
+1. Set `GATE_VERDICTS_ENABLED=false` in `.env` (`env.gateVerdicts=false` for
+   Helm), then upgrade. Nothing is posted in this state.
+2. On the **Code connections** screen, check each connection, its groups and
+   allowed namespaces, and which GitHub Apps may post.
+3. Delete the connections you no longer use, and revoke their tokens on the code
+   host. Deleting a connection does not revoke its token.
+4. Set `GATE_VERDICTS_ENABLED` back to its earlier value and restart the backend,
+   workers and beat process.
+
 ## Upgrading to 0.32.0: the approvals queue answers in pages {#approval-queue-pages}
 
 `GET /v1/transition-approvals` used to return every waiting request in one
