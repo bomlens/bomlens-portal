@@ -339,12 +339,14 @@ groups:
     rules:
       - alert: TrustedOSSBuildWorkerNotAnswering
         # Published only where source scans run on the in-process engine, which
-        # fail without worker-build. The scan workers look for it every minute;
-        # a restart or an upgrade is over within the `for:`. With the BomLens
+        # fail without worker-build. The scan workers look for it every minute.
+        # A last report of 0 is published for five minutes and read for five
+        # more, so the `for:` is longer than both: a few minutes without
+        # worker-build before worker-scan stops as well do not fire it. With the BomLens
         # engine only the Go reachability analysis needs it: that is counted in
         # bomlens_portal_scan_stages_degraded_24h{stage="reachability"}.
         expr: last_over_time(bomlens_portal_worker_build_answering[5m]) == 0
-        for: 10m
+        for: 15m
         labels:
           severity: critical
         annotations:

@@ -17,7 +17,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from celery import Celery
 from celery.exceptions import SoftTimeLimitExceeded
+from kombu import Queue
 
 from integrations._subprocess_env import scrubbed_env_for_git
 from integrations.build_worker import client, server
@@ -116,6 +118,45 @@ def test_only_a_worker_told_where_it_is_reports(
         monkeypatch.setenv("WORKER_BUILD_URL", setting)
     build_worker_report._on_worker_ready()
     assert len(threads) == started
+
+
+@pytest.mark.parametrize(
+    ("engine", "queues", "started"),
+    [
+        ("inprocess", ["trustedoss.scan", "trustedoss.default"], 1),
+        ("inprocess", ["trustedoss.default"], 0),
+        ("bomlens", ["trustedoss.scan"], 0),
+    ],
+)
+def test_a_scan_worker_without_an_address_reports_where_scans_need_one(
+    engine: str, queues: list[str], started: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    threads: list[str] = []
+
+    def thread(**kwargs: Any) -> Any:
+        threads.append(kwargs["name"])
+        return SimpleNamespace(start=lambda: None)
+
+    app = Celery("t")
+    app.conf.task_queues = [Queue("trustedoss.scan"), Queue("trustedoss.default")]
+    app.amqp.queues.select(queues)
+    monkeypatch.setattr("tasks.build_worker_report.threading.Thread", thread)
+    monkeypatch.delenv("WORKER_BUILD_URL", raising=False)
+    monkeypatch.setenv("SCAN_ENGINE", engine)
+    build_worker_report._on_worker_ready(sender=SimpleNamespace(app=app))
+    assert len(threads) == started
+
+
+@pytest.mark.parametrize("address", [None, "", "https://worker-build:8090"])
+def test_an_address_that_is_missing_or_wrong_counts_as_no_answer(
+    address: str | None, monkeypatch: pytest.MonkeyPatch, redis_server: dict[str, tuple[str, int]]
+) -> None:
+    monkeypatch.delenv("WORKER_BUILD_URL", raising=False)
+    if address is not None:
+        monkeypatch.setenv("WORKER_BUILD_URL", address)
+    assert build_worker_report.report_once() == 0
+    report = build_worker_status.last_report()
+    assert report is not None and report.answering == 0
 
 
 # --- a scan whose worker process keeps ending -------------------------------

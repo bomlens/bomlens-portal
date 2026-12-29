@@ -541,7 +541,7 @@ SBOM을 다시 올리거나 백업에서 워크스페이스를 복원합니다([
 ## 시나리오 13 - 빌드 작업자가 응답하지 않음 {#build-worker-not-answering}
 
 ### 증상
-`TrustedOSSBuildWorkerNotAnswering`. `worker-scan`이 10분 동안
+`TrustedOSSBuildWorkerNotAnswering`. `worker-scan`이 15분 동안
 [`worker-build`](./scan-engine.md#build-worker)에 연결하지 못했습니다. **관리 > 시스템 상태**의
 `worker_build`가 `down`입니다. 이 규칙은 `SCAN_ENGINE=inprocess`에서만 적용됩니다.
 
@@ -555,13 +555,13 @@ SBOM을 다시 올리거나 백업에서 워크스페이스를 복원합니다([
 docker-compose -f docker-compose.yml ps worker-build
 docker-compose -f docker-compose.yml logs --tail=100 worker-build
 # 2. worker-scan이 본 상태
-docker-compose -f docker-compose.yml logs --tail=500 worker-scan | grep build_worker
+docker-compose -f docker-compose.yml logs --since=1h worker-scan | grep build_worker
 ```
 
 ### 복구
 1. **멈춰 있음**: `docker-compose up -d worker-build`를 실행합니다.
 2. **시작하지 않음**: 로그에 이유가 나옵니다. 예를 들어 `worker-build`에 두면 안 되는 포털 설정이 있는 경우입니다. 덮어쓰기 파일의 `worker-build`에서 그 설정을 빼고 컨테이너를 다시 만듭니다. `docker-compose rm -sf worker-build`를 실행한 뒤 `docker-compose up -d worker-build`를 실행합니다.
-3. **실행 중이지만 쓰이지 않음**: 다른 `SECRET_KEY`로 만든 요청 키가 등록돼 있거나, 여러 개 가운데 하나를 `WORKER_BUILD_PUBLIC_KEY` 없이 시작한 경우입니다. 실패한 스캔의 오류에 어느 쪽인지 나옵니다. [빌드를 여러 개 함께 실행하기](../installation/docker-compose.md#build-worker-capacity)를 참고하십시오.
+3. **실행 중이지만 쓰이지 않음**: `worker-scan`의 `WORKER_BUILD_URL`이 비어 있거나 없는 경우, 다른 `SECRET_KEY`로 만든 요청 키가 등록돼 있는 경우, 여러 개 가운데 하나를 `WORKER_BUILD_PUBLIC_KEY` 없이 시작한 경우입니다. 실패한 스캔의 오류에 어느 쪽인지 나옵니다. [빌드를 여러 개 함께 실행하기](../installation/docker-compose.md#build-worker-capacity)를 참고하십시오.
 4. 실패한 스캔을 다시 시작합니다.
 
 ## Kubernetes에서의 명령 {#kubernetes}

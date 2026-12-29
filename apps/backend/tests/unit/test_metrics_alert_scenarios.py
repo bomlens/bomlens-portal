@@ -26,6 +26,7 @@ import pytest
 import yaml
 
 from services.admin_task_service import _STALE_INTERVALS
+from services.build_worker_status import _REPORT_TTL_SECONDS
 from services.task_health import _CLOCK_SLACK
 from tasks.celery_app import _build_beat_schedule
 
@@ -822,6 +823,23 @@ def test_a_restart_of_the_build_worker_is_not_reported() -> None:
         return _with(_s("worker_build_answering", 0 if gone else 1))(now)
 
     assert not fires("TrustedOSSBuildWorkerNotAnswering", restarted, until=3 * 3600)
+
+
+@pytest.mark.parametrize("reports", [1, 2, 3, 4, 5])
+def test_a_build_worker_that_stops_shortly_before_the_scan_worker_is_not_reported(
+    reports: int,
+) -> None:
+    """The last report is published until it expires, then the series is gone."""
+    begun = _T0 + 600
+    expires = begun + (reports - 1) * 60 + _REPORT_TTL_SECONDS
+
+    def stopping(now: float) -> Samples:
+        if now < begun:
+            return _healthy(now)
+        samples = _with(_s("worker_build_answering", 0))(now)
+        return samples if now < expires else _without(samples, "worker_build_answering")
+
+    assert not fires("TrustedOSSBuildWorkerNotAnswering", stopping, until=2 * 3600)
 
 
 def test_the_evaluator_refuses_what_it_does_not_know() -> None:

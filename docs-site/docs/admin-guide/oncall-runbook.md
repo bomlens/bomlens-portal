@@ -549,7 +549,7 @@ Upload the SBOM again, or restore the workspace from a backup ([Backup and resto
 
 ### Symptom
 `TrustedOSSBuildWorkerNotAnswering`. `worker-scan` has not reached
-[`worker-build`](./scan-engine.md#build-worker) for ten minutes. **Administration >
+[`worker-build`](./scan-engine.md#build-worker) for fifteen minutes. **Administration >
 System Health** shows `worker_build` as `down`. The rule applies with
 `SCAN_ENGINE=inprocess` only.
 
@@ -563,13 +563,13 @@ New source scans fail and name `worker-build`. Container and SBOM scans go on.
 docker-compose -f docker-compose.yml ps worker-build
 docker-compose -f docker-compose.yml logs --tail=100 worker-build
 # 2. What worker-scan sees
-docker-compose -f docker-compose.yml logs --tail=500 worker-scan | grep build_worker
+docker-compose -f docker-compose.yml logs --since=1h worker-scan | grep build_worker
 ```
 
 ### Recover
 1. **It is stopped**: `docker-compose up -d worker-build`.
 2. **It does not start**: its log names the reason, for example a setting of the portal that it must not have. Remove the setting from `worker-build` in your override file, then create the container again: `docker-compose rm -sf worker-build`, then `docker-compose up -d worker-build`.
-3. **It runs but is not used**: it has the request key of another `SECRET_KEY`, or one of several was started without `WORKER_BUILD_PUBLIC_KEY`. The error of a failed scan says which. See [more than one build at a time](../installation/docker-compose.md#build-worker-capacity).
+3. **It runs but is not used**: `WORKER_BUILD_URL` is empty or missing on `worker-scan`, `worker-build` has the request key of another `SECRET_KEY`, or one of several was started without `WORKER_BUILD_PUBLIC_KEY`. The error of a failed scan says which. See [more than one build at a time](../installation/docker-compose.md#build-worker-capacity).
 4. Start the failed scans again.
 
 ## Commands on Kubernetes {#kubernetes}
