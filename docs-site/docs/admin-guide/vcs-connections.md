@@ -302,7 +302,7 @@ the comment needs the variable, so keep it set.
 To prepare, register a connection for each host the variables point at (the
 public GitHub API for `GITHUB_TOKEN`, `GITLAB_API_BASE` for `GITLAB_TOKEN`)
 and bind it to the groups that use it. From
-0.32.0, unless `GATE_FIELD_REFLECTS_EXCEPTIONS` is `false`, the backend logs
+0.32.0, while `GATE_FIELD_REFLECTS_EXCEPTIONS` is `true`, the backend logs
 `vcs.deployment_default_token_deprecated` at startup for each variable whose
 host already has a stored connection. A deployment with only the variable
 gets no warning.

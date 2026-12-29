@@ -6,7 +6,7 @@ Empty in both compose files, the Helm chart, the template and both references,
 which leaves the choice to each organization; a value decides for all of them.
 Read on every call. The OpenAPI document is the same either way. The startup
 deprecation warning for the environment tokens needs a token set and a stored
-connection for that token's host, and is silent when the variable says off.
+connection for that token's host, and is silent unless the variable says on.
 """
 
 from __future__ import annotations
@@ -141,7 +141,7 @@ def tokens(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     for name in TOKENS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("GITLAB_API_BASE", raising=False)
-    monkeypatch.delenv(NAME, raising=False)
+    monkeypatch.setenv(NAME, "true")
     return monkeypatch
 
 
@@ -163,8 +163,12 @@ async def test_a_token_whose_host_has_a_connection_is_warned(tokens) -> None:
     assert "PR comments still use GITHUB_TOKEN" in logs[0]["detail"]
 
 
-async def test_nothing_where_the_deployment_says_off(tokens) -> None:
-    tokens.setenv(NAME, "false")
+@pytest.mark.parametrize("value", [None, "", "false"])
+async def test_nothing_unless_the_deployment_says_on(tokens, value: str | None) -> None:
+    if value is None:
+        tokens.delenv(NAME)
+    else:
+        tokens.setenv(NAME, value)
     tokens.setenv("GITHUB_TOKEN", "ghp_x")
     session = _Session({"github": ["https://api.github.com"]})
     assert await _warned(session) == ([], [])
