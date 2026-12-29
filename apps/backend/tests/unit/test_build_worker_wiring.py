@@ -145,6 +145,8 @@ def _reach(monkeypatch: pytest.MonkeyPatch, error: Exception, retries: int) -> d
         raise _Retry
 
     monkeypatch.setattr(scan_reachability, "_run", run)
+    # The scan has Go findings, so what did not complete is shown on it.
+    monkeypatch.setattr(scan_reachability, "_leaves_a_finding_open", lambda *_a: True)
     monkeypatch.setattr(
         scan_reachability,
         "record_stage_outcome",
@@ -201,6 +203,7 @@ def test_reachability_that_ran_out_of_time_is_shown_as_not_done(
         "_safe_extract_tarball": lambda **_k: True,
         "_find_go_module_dir": lambda folder: folder,
         "analyse_go_module": late,
+        "_leaves_a_finding_open": lambda *_a: True,
         "record_stage_outcome": lambda _scan, *outcome: outcomes.append(outcome),
     }.items():
         monkeypatch.setattr(scan_reachability, name, value)
