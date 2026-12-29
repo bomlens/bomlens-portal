@@ -180,7 +180,7 @@ The wizard does the following in order:
 
 ### Two settings to make right after the wizard {#after-the-wizard}
 
-- **`GITHUB_APP_ENCRYPTION_KEY`.** The wizard does not generate it, and a production install refuses to store private-repository tokens, webhook secrets, registry credentials and multi-factor secrets until it is set (despite the name it covers all of them; see [Hardening](../admin-guide/hardening.md)). Generate it once, put it in `.env`, and create the containers again as described in [Apply a change to `.env`](#apply-env-changes). Save a copy of the key with your `.env` backup.
+- **`GITHUB_APP_ENCRYPTION_KEY`.** The wizard does not generate it, and a production install refuses to store private-repository tokens, [code host connection](../admin-guide/vcs-connections.md) tokens, webhook secrets, registry credentials and multi-factor secrets until it is set (despite the name it covers all of them; see [Hardening](../admin-guide/hardening.md)). Generate it once, put it in `.env`, and create the containers again as described in [Apply a change to `.env`](#apply-env-changes). Save a copy of the key with your `.env` backup.
 
   ```bash
   docker-compose exec -T backend python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"

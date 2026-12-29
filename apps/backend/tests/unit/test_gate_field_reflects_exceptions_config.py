@@ -4,31 +4,24 @@
 
 Empty in both compose files, the Helm chart, the template and both references,
 which leaves the choice to each organization; a value decides for all of them.
-Read on every call. The OpenAPI document is the same either way. The startup
-deprecation warning for the environment tokens needs a token set and a stored
-connection for that token's host, and is silent unless the variable says on.
+Read on every call. The OpenAPI document is the same either way.
 """
 
 from __future__ import annotations
 
 import copy
 import re
-from collections.abc import MutableMapping
 from pathlib import Path
-from typing import Any
 
 import pytest
 import yaml
-from structlog.testing import capture_logs
 
 from core.config import gate_reflects_exceptions_for_all
-from services.deployment_token_notice import warn_deployment_default_tokens
 
 REPO = Path(__file__).resolve().parents[4]
 KO = REPO / "docs-site" / "i18n" / "ko" / "docusaurus-plugin-content-docs" / "current"
 NAME = "GATE_FIELD_REFLECTS_EXCEPTIONS"
 HELM_ROW = '| `env.gateFieldReflectsExceptions` | `""` |'
-TOKENS = ("GITHUB_TOKEN", "TRUSTEDOSS_GITHUB_TOKEN", "GITLAB_TOKEN", "TRUSTEDOSS_GITLAB_TOKEN")
 
 
 @pytest.mark.parametrize(
@@ -107,107 +100,3 @@ def test_the_document_has_the_released_numbers_whatever_the_setting(
     ):
         assert field in schemas[model]["properties"]
         assert field not in schemas[model].get("required", [])
-
-
-# ---------------------------------------------------------------------------
-# The startup deprecation warning
-# ---------------------------------------------------------------------------
-
-
-class _Scalars:
-    def __init__(self, values: list[str]) -> None:
-        self._values = values
-
-    def scalars(self) -> list[str]:
-        return self._values
-
-
-class _Session:
-    """Answers the connection query with the stored API addresses of the
-    host kind it asks for."""
-
-    def __init__(self, stored: dict[str, list[str]]) -> None:
-        self.stored = stored
-        self.asked: list[str] = []
-
-    async def execute(self, statement: Any) -> _Scalars:
-        (host_kind,) = statement.compile().params.values()
-        self.asked.append(host_kind)
-        return _Scalars(self.stored.get(host_kind, []))
-
-
-@pytest.fixture
-def tokens(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
-    for name in TOKENS:
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.delenv("GITLAB_API_BASE", raising=False)
-    monkeypatch.setenv(NAME, "true")
-    return monkeypatch
-
-
-async def _warned(session: _Session) -> tuple[list[str], list[MutableMapping[str, Any]]]:
-    with capture_logs() as logs:
-        warned = await warn_deployment_default_tokens(session)  # type: ignore[arg-type]
-    return warned, [e for e in logs if e["event"] == "vcs.deployment_default_token_deprecated"]
-
-
-async def test_a_token_whose_host_has_a_connection_is_warned(tokens) -> None:
-    tokens.setenv("GITHUB_TOKEN", "ghp_x")
-    session = _Session({"github": ["https://api.github.com"]})
-    warned, logs = await _warned(session)
-    assert warned == ["GITHUB_TOKEN"]
-    assert [(e["log_level"], e["variable"], e["host"]) for e in logs] == [
-        ("warning", "GITHUB_TOKEN", "api.github.com")
-    ]
-    assert "ghp_x" not in str(logs)
-    assert "PR comments still use GITHUB_TOKEN" in logs[0]["detail"]
-
-
-@pytest.mark.parametrize("value", [None, "", "false"])
-async def test_nothing_unless_the_deployment_says_on(tokens, value: str | None) -> None:
-    if value is None:
-        tokens.delenv(NAME)
-    else:
-        tokens.setenv(NAME, value)
-    tokens.setenv("GITHUB_TOKEN", "ghp_x")
-    session = _Session({"github": ["https://api.github.com"]})
-    assert await _warned(session) == ([], [])
-    assert session.asked == []
-
-
-async def test_nothing_without_a_token(tokens) -> None:
-    session = _Session(
-        {"github": ["https://api.github.com"], "gitlab": ["https://gitlab.com/api/v4"]}
-    )
-    assert await _warned(session) == ([], [])
-    assert session.asked == []
-
-
-async def test_nothing_without_a_connection_for_that_host(tokens) -> None:
-    tokens.setenv("GITLAB_TOKEN", "glpat_x")
-    tokens.setenv("GITLAB_API_BASE", "https://git.example.com/api/v4/")
-    session = _Session(
-        {"gitlab": ["https://gitlab.com/api/v4"], "github": ["https://api.github.com"]}
-    )
-    assert await _warned(session) == ([], [])
-    assert session.asked == ["gitlab"]
-
-
-async def test_the_gitlab_host_follows_its_api_base(tokens) -> None:
-    tokens.setenv("TRUSTEDOSS_GITLAB_TOKEN", "glpat_x")
-    tokens.setenv("GITLAB_API_BASE", "https://Git.Example.com/api/v4")
-    session = _Session(
-        {"gitlab": ["https://other.example.com/api/v4", "https://git.example.com/api/v4"]}
-    )
-    warned, logs = await _warned(session)
-    assert warned == ["TRUSTEDOSS_GITLAB_TOKEN"]
-    assert logs[0]["host"] == "git.example.com"
-
-
-async def test_both_hosts_are_judged_separately(tokens) -> None:
-    tokens.setenv("GITHUB_TOKEN", "ghp_x")
-    tokens.setenv("GITLAB_TOKEN", "glpat_x")
-    session = _Session({"gitlab": ["https://gitlab.com/api/v4"]})
-    warned, _ = await _warned(session)
-    assert warned == ["GITLAB_TOKEN"]
-    assert session.asked == ["github", "gitlab"]

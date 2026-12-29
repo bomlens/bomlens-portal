@@ -526,7 +526,7 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 | `env.gateFieldReflectsExceptions` | `""` | `GATE_FIELD_REFLECTS_EXCEPTIONS`입니다. `GET gate-result`의 `gate`와 이를 읽는 CI 종료 코드가 승인된 예외로 풀린 critical 결과를 세지 않습니다([자세히](../reference/gate-result-checks.md#exceptions-in-gate)). PR 코멘트와 SARIF 문서도 같은 판정을 알립니다. 비워 두면 조직마다 자기 [설정](../reference/check-policies-api.md#settings)을 따르며, 0.32.0부터 만든 조직은 켜져 있습니다. `true`나 `false`를 적으면 모든 조직에 적용됩니다. |
 | `env.dependencyScopeExcluded` | `false` | `DEPENDENCY_SCOPE_EXCLUDED_ENABLED`, [제외 컴포넌트](../user-guide/components-and-licenses.md#excluded-scope)를 `제외`로 표시합니다. BomLens 엔진 스캔이 그렇게 표시한 Go 모듈은 빌드 게이트 판정에서 뺍니다. |
 | `env.blockPriority` | `false` | 게이트별 검사 정책의 [우선순위 기준](../reference/check-policies-api.md#block-priority)인 `BLOCK_PRIORITY_ENABLED`입니다. `false`인 동안 검사는 심각도로만 세고, 검사 정책 API는 `block_priority`를 거절합니다. |
-| `env.vcsConnections` | `false` | [코드 호스트 연결](../admin-guide/vcs-connections.md)을 켜는 `VCS_CONNECTIONS_ENABLED`입니다. `false`이면 연결 관리 경로가 404를 응답합니다. |
+| `env.vcsConnections` | `true` | [코드 호스트 연결](../admin-guide/vcs-connections.md)을 켜는 `VCS_CONNECTIONS_ENABLED`입니다. 0.32.0부터 기본으로 켜져 있습니다. `false`이면 연결 관리 경로가 404를 응답합니다. |
 | `env.deploymentRecords` | `false` | [배포 기록](../reference/deployment-records-api.md)과 우선순위 모델 p2를 켜는 `DEPLOYMENT_RECORDS_ENABLED`입니다. 모델 p2는 `env.services`도 켜져 있어야 합니다. `false`이면 배포 경로가 404를 응답하고 우선순위는 모델 p1 그대로입니다. |
 | `env.gateVerdicts` | `false` | 커밋의 판정을 저장하고 커밋 상태로 게시하는 [게이트 판정 엔드포인트](../reference/gate-verdicts-api.md)를 켜는 `GATE_VERDICTS_ENABLED`입니다(게시하려면 `env.vcsConnections`도 켜야 합니다). `false`인 동안 이 경로는 404로 답합니다. |
 | `env.portalPublicUrl` | `""` | 코드 호스트에 보내는 링크에 쓰는 포털 주소인 `PORTAL_PUBLIC_URL`입니다. 커밋 상태 링크는 https 주소가 필요합니다. 비어 있으면 링크가 없습니다. |

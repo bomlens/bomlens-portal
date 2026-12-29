@@ -98,6 +98,7 @@ jobs:
       CHECK_POLICIES_WRITE_ENABLED: "false"
       CHANGE_REQUESTS_ENABLED: "false"
       GATE_CHECKS_ENABLED: "false"
+      VCS_CONNECTIONS_ENABLED: "false"
     steps:
       # The calling run's own commit. No input chooses what is checked out:
       # a release is built from a run on its tag (demo-bundle.yml).

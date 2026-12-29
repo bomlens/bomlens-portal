@@ -1,8 +1,8 @@
 /**
  * Code host connections screen (stage 4, unit 4-18), against the
- * docker-compose dev stack. The stack runs with `VCS_CONNECTIONS_ENABLED` off,
- * so the first scenario checks the real switched-off behaviour; the lifecycle
- * runs on a stub in the harness (see `tests/_harness/ConnectionsHarness.ts`).
+ * docker-compose dev stack. The first scenario reads the real screen, which has
+ * no connection; the second one answers the switch off, and the lifecycle runs
+ * on a stub in the harness (see `tests/_harness/ConnectionsHarness.ts`).
  * Selectors live in the harness.
  */
 import AxeBuilder from "@axe-core/playwright";
@@ -28,9 +28,20 @@ test.describe("@connections code host connections", () => {
     await new AuthHarness(page).clearAuthState();
   });
 
+  test("a super admin finds the screen without turning anything on", async ({ page }) => {
+    const seed = seedE2eUser({ projectNames: ["connections-default"], superAdmin: true });
+    const connections = new ConnectionsHarness(page);
+    const auth = new AuthHarness(page);
+    await auth.gotoLogin();
+    await auth.login(seed.email, seed.password);
+    await connections.openFromSidebar();
+    await connections.expectEmpty();
+  });
+
   test("with the switch off the screen is not there", async ({ page }) => {
     const seed = seedE2eUser({ projectNames: ["connections-off"], superAdmin: true });
     const connections = new ConnectionsHarness(page);
+    await connections.answerSwitch(false);
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
     await auth.login(seed.email, seed.password);

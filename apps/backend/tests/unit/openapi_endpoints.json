@@ -17,6 +17,9 @@
     "team_id",
     "user_id"
   ],
+  "DELETE /v1/admin/vcs-connections/{connection_id}": [
+    "connection_id"
+  ],
   "DELETE /v1/api-keys/{api_key_id}": [
     "api_key_id"
   ],
@@ -143,6 +146,7 @@
   "GET /v1/admin/diagnostics": [],
   "GET /v1/admin/disk": [],
   "GET /v1/admin/eol/health": [],
+  "GET /v1/admin/github-app-credentials/commit-statuses": [],
   "GET /v1/admin/health": [],
   "GET /v1/admin/kev/health": [],
   "GET /v1/admin/malicious/health": [],
@@ -231,6 +235,10 @@
   ],
   "GET /v1/admin/users/{user_id}/sessions": [
     "user_id"
+  ],
+  "GET /v1/admin/vcs-connections": [],
+  "GET /v1/admin/vcs-connections/{connection_id}": [
+    "connection_id"
   ],
   "GET /v1/admin/webhook-deliveries": [
     "delivery_id",
@@ -767,6 +775,9 @@
     "scan_id",
     "size"
   ],
+  "GET /v1/projects/{project_id}/status-publisher": [
+    "project_id"
+  ],
   "GET /v1/projects/{project_id}/vex": [
     "format",
     "project_id",
@@ -906,6 +917,9 @@
   "PATCH /v1/admin/users/{user_id}/role": [
     "user_id"
   ],
+  "PATCH /v1/admin/vcs-connections/{connection_id}": [
+    "connection_id"
+  ],
   "PATCH /v1/api-keys/{api_key_id}": [
     "api_key_id"
   ],
@@ -987,6 +1001,7 @@
   "POST /v1/admin/users/{user_id}/unlock-sign-in": [
     "user_id"
   ],
+  "POST /v1/admin/vcs-connections": [],
   "POST /v1/api-keys": [],
   "POST /v1/approvals": [],
   "POST /v1/change-requests/{change_request_id}/cancel": [
@@ -1128,11 +1143,17 @@
     "X-Gitlab-Webhook-UUID",
     "webhook-id"
   ],
+  "PUT /v1/admin/github-app-credentials/{credential_id}/commit-statuses": [
+    "credential_id"
+  ],
   "PUT /v1/admin/organizations/{organization_id}/registry-credentials": [
     "organization_id"
   ],
   "PUT /v1/admin/organizations/{organization_id}/ticket-credentials": [
     "organization_id"
+  ],
+  "PUT /v1/admin/vcs-connections/{connection_id}/token": [
+    "connection_id"
   ],
   "PUT /v1/check-policies/groups/{group_id}/gates/{check_type}": [
     "check_type",

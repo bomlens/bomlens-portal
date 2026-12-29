@@ -2455,6 +2455,134 @@
         "title": "AnonymisationRequestOut",
         "type": "object"
       },
+      "AppCommitStatusListItem": {
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "app_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Slug"
+          },
+          "commit_status_namespaces": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Commit Status Namespaces",
+            "type": "array"
+          },
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "post_commit_statuses": {
+            "title": "Post Commit Statuses",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "credential_id",
+          "post_commit_statuses",
+          "commit_status_namespaces",
+          "app_id",
+          "app_slug",
+          "group_id",
+          "group_name"
+        ],
+        "title": "AppCommitStatusListItem",
+        "type": "object"
+      },
+      "AppCommitStatusListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppCommitStatusListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AppCommitStatusListOut",
+        "type": "object"
+      },
+      "AppCommitStatusesIn": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "namespaces": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Namespaces an account-wide installation of this credential may post to, compared like a binding's `allowed_namespaces`. Empty: an account-wide installation posts only to repositories linked to it by name. Omit to keep the stored list.",
+            "title": "Namespaces"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "AppCommitStatusesIn",
+        "type": "object"
+      },
+      "AppCommitStatusesOut": {
+        "properties": {
+          "commit_status_namespaces": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Commit Status Namespaces",
+            "type": "array"
+          },
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "post_commit_statuses": {
+            "title": "Post Commit Statuses",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "credential_id",
+          "post_commit_statuses",
+          "commit_status_namespaces"
+        ],
+        "title": "AppCommitStatusesOut",
+        "type": "object"
+      },
       "ApprovalCreateIn": {
         "description": "Request body for creating a new approval request.",
         "properties": {
@@ -4055,6 +4183,52 @@
           "stale_after_seconds"
         ],
         "title": "BeatStatusOut",
+        "type": "object"
+      },
+      "BindingIn": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_namespaces": {
+            "description": "Repository namespaces this binding serves, such as `platform` or `platform/api`. A project resolves the connection only when its repository equals one of them or sits under one, compared case-insensitively by whole path segments. Empty serves every repository the token reaches on the host: set it whenever the token reaches repositories beyond the group's own.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Allowed Namespaces",
+            "type": "array"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id"
+        ],
+        "title": "BindingIn",
+        "type": "object"
+      },
+      "BindingOut": {
+        "properties": {
+          "allowed_namespaces": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Namespaces",
+            "type": "array"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "allowed_namespaces"
+        ],
+        "title": "BindingOut",
         "type": "object"
       },
       "Body_import_project_vex_endpoint_v1_projects__project_id__vex_import_post": {
@@ -27370,6 +27544,136 @@
         "title": "StateCounts",
         "type": "object"
       },
+      "StatusPublisherOut": {
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "hook_deliveries": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "recent",
+                  "stale"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hook Deliveries"
+          },
+          "host_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Kind"
+          },
+          "last_hook_delivery_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Hook Delivery At"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "posting_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posting Account"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_git_url",
+                  "git_url_unsupported",
+                  "no_binding",
+                  "host_mismatch",
+                  "namespace_not_allowed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "repo_full_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Full Name"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "app_installation",
+                  "connection"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "would_post": {
+            "title": "Would Post",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "would_post",
+          "reason"
+        ],
+        "title": "StatusPublisherOut",
+        "type": "object"
+      },
       "SystemHealthOut": {
         "description": "Response of ``GET /v1/admin/health`` — aggregated probe set.",
         "properties": {
@@ -29556,6 +29860,266 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VcsConnectionCreateIn": {
+        "additionalProperties": false,
+        "description": "Write model. ``token`` is accepted and never returned.",
+        "properties": {
+          "base_url": {
+            "description": "The host's web address, such as `https://gitlab.example.com` or `https://github.com`, with a path only for an instance under a prefix. A project uses the connection only when its `git_url` is on this host. https only in production. The API address is derived from this and is not an input.",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Base Url",
+            "type": "string"
+          },
+          "bindings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BindingIn"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Groups with their namespace lists. Not together with `group_ids`.",
+            "title": "Bindings"
+          },
+          "group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Groups whose projects may use this connection, each with no namespace limit. Use `bindings` to set namespaces.",
+            "title": "Group Ids"
+          },
+          "host_kind": {
+            "enum": [
+              "github",
+              "gitlab"
+            ],
+            "title": "Host Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "token": {
+            "description": "Access token. The host is asked who it belongs to before it is stored; it is stored encrypted and never returned.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host_kind",
+          "name",
+          "base_url",
+          "token"
+        ],
+        "title": "VcsConnectionCreateIn",
+        "type": "object"
+      },
+      "VcsConnectionListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VcsConnectionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "VcsConnectionListOut",
+        "type": "object"
+      },
+      "VcsConnectionOut": {
+        "description": "Read model. Deliberately has no token field at all.",
+        "properties": {
+          "api_base_url": {
+            "title": "Api Base Url",
+            "type": "string"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/BindingOut"
+            },
+            "title": "Bindings",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By User Id"
+          },
+          "group_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Group Ids",
+            "type": "array"
+          },
+          "host_kind": {
+            "title": "Host Kind",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "token_rotated_at": {
+            "format": "date-time",
+            "title": "Token Rotated At",
+            "type": "string"
+          },
+          "token_user_id": {
+            "title": "Token User Id",
+            "type": "string"
+          },
+          "token_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Username"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "host_kind",
+          "name",
+          "base_url",
+          "api_base_url",
+          "token_user_id",
+          "token_username",
+          "token_rotated_at",
+          "group_ids",
+          "bindings",
+          "created_by_user_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "VcsConnectionOut",
+        "type": "object"
+      },
+      "VcsConnectionTokenIn": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "VcsConnectionTokenIn",
+        "type": "object"
+      },
+      "VcsConnectionUpdateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "bindings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BindingIn"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Replaces the bindings. Not together with `group_ids`.",
+            "title": "Bindings"
+          },
+          "group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Replaces the bindings with these groups, each with no namespace limit. Omit to keep them.",
+            "title": "Group Ids"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "VcsConnectionUpdateIn",
         "type": "object"
       },
       "VexOrigin": {
@@ -33839,6 +34403,152 @@
         ]
       }
     },
+    "/v1/admin/github-app-credentials/commit-statuses": {
+      "get": {
+        "operationId": "list_app_commit_statuses_endpoint_v1_admin_github_app_credentials_commit_statuses_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppCommitStatusListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List live app credentials with their posting switch (admin)",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/github-app-credentials/{credential_id}/commit-statuses": {
+      "put": {
+        "operationId": "set_app_commit_statuses_endpoint_v1_admin_github_app_credentials__credential_id__commit_statuses_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Credential Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppCommitStatusesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppCommitStatusesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Allow or stop a GitHub App credential posting commit statuses (admin)",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
     "/v1/admin/health": {
       "get": {
         "operationId": "get_health_endpoint_v1_admin_health_get",
@@ -37959,6 +38669,483 @@
           }
         ],
         "summary": "Clear a person's failed sign-in count",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/vcs-connections": {
+      "get": {
+        "operationId": "list_vcs_connections_endpoint_v1_admin_vcs_connections_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VcsConnectionListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List code host connections (admin), never the tokens",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "create_vcs_connection_endpoint_v1_admin_vcs_connections_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VcsConnectionCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VcsConnectionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Name taken or group already bound."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create a code host connection (admin)",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/vcs-connections/{connection_id}": {
+      "delete": {
+        "operationId": "delete_vcs_connection_endpoint_v1_admin_vcs_connections__connection_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Delete a code host connection (admin)",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      },
+      "get": {
+        "operationId": "get_vcs_connection_endpoint_v1_admin_vcs_connections__connection_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VcsConnectionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Read one code host connection (admin), never the token",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      },
+      "patch": {
+        "operationId": "update_vcs_connection_endpoint_v1_admin_vcs_connections__connection_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VcsConnectionUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VcsConnectionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Name taken or group already bound."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Rename a code host connection or replace its bindings (admin)",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/vcs-connections/{connection_id}/token": {
+      "put": {
+        "operationId": "rotate_vcs_connection_token_endpoint_v1_admin_vcs_connections__connection_id__token_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VcsConnectionTokenIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VcsConnectionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found, the caller is not a super_admin, or VCS_CONNECTIONS_ENABLED is off."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Rotate a code host connection's token (admin)",
         "tags": [
           "admin",
           "admin"
@@ -56014,6 +57201,84 @@
         "summary": "List immediate children of a directory in a scan's preserved source",
         "tags": [
           "source-tree"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/status-publisher": {
+      "get": {
+        "operationId": "get_status_publisher_endpoint_v1_projects__project_id__status_publisher_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusPublisherOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not a member of the project's group."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No such project, or VCS_CONNECTIONS_ENABLED is off."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Which connection would post commit statuses for the project",
+        "tags": [
+          "projects"
         ]
       }
     },

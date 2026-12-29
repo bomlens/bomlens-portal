@@ -20,13 +20,13 @@ allowed.
 
 ## Turn the settings on in order {#switches}
 
-All settings but the second and the third are off by default. Turn them on in this order, and restart the
-backend, workers and beat process after each change. With Helm, use the value in
+The first three settings are on by default since 0.32.0; the others are off. Turn them
+on in this order, and restart the backend, workers and beat process after each change. With Helm, use the value in
 the second column.
 
 | Setting | Helm value | What turns on | Needs |
 |---|---|---|---|
-| 1. `VCS_CONNECTIONS_ENABLED` | `env.vcsConnections` | [Code host connections](./vcs-connections.md) | A token or a GitHub App. Set `PORTAL_PUBLIC_URL` (`env.portalPublicUrl`) to the https address of the portal, so statuses link to the verdict page |
+| 1. `VCS_CONNECTIONS_ENABLED` | `env.vcsConnections` | [Code host connections](./vcs-connections.md). On by default since 0.32.0 | A token or a GitHub App. Set `PORTAL_PUBLIC_URL` (`env.portalPublicUrl`) to the https address of the portal, so statuses link to the verdict page |
 | 2. `CHECK_POLICIES_WRITE_ENABLED` and `CHANGE_REQUESTS_ENABLED` | `env.checkPoliciesWrite`, `env.changeRequests` | [Per-gate policies](../reference/check-policies-api.md) and approval of weakening changes. On by default since 0.32.0 | Two admins per group, or two super admins: an organization created on 0.32.0 or later [asks for approval from the start](../installation/upgrade.md#policy-change-approval) |
 | 3. `GATE_CHECKS_ENABLED` | `env.gateChecks` | Per-gate results in `gate-result`, and [observation counts](../reference/gate-result-checks.md#observation-counts). On by default since 0.32.0 | Nothing else |
 | 4. `COMMIT_PINNED_SCANS_ENABLED` | `env.commitPinnedScans` | Scans of exactly the commit CI built | Nothing else |

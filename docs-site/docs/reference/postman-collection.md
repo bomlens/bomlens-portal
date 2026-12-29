@@ -9,7 +9,7 @@ sidebar_label: Postman collection
 
 Download: [`bomlens-portal.postman_collection.json`](/postman/bomlens-portal.postman_collection.json)
 
-Generated from the same [OpenAPI spec](./api-overview.md) as the Swagger UI and Redoc reference, so every path of the default installation's schema is in here. Endpoints of features that are off by default (services, gate verdicts, deployment records, code host connections and similar) are not, because the schema is generated without them. This is for trying a call without writing a client first, not a replacement for the spec.
+Generated from the same [OpenAPI spec](./api-overview.md) as the Swagger UI and Redoc reference, so every path of the default installation's schema is in here. Endpoints of features that are off by default (services, gate verdicts, deployment records and similar) are not, because the schema is generated without them. This is for trying a call without writing a client first, not a replacement for the spec.
 
 :::note Audience
 Engineers exploring the API by hand, or building a Postman/Newman-based smoke test before writing real integration code.

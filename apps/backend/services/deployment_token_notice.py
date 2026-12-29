@@ -8,8 +8,8 @@ comment. Stored code host connections (unit 4-07) already post commit
 statuses; PR comments still use only the environment token. The 0.32.0
 release announces that a later release moves PR comments to stored
 connections and removes the variables. The notice is a log line at startup,
-only while ``GATE_FIELD_REFLECTS_EXCEPTIONS`` is set to on, and only for a host
-that already has a stored connection, which is where the PR comment will move.
+only while ``VCS_CONNECTIONS_ENABLED`` is on, and only for a host that already
+has a stored connection, which is where the PR comment will move.
 A deployment with only the token is told by the release note and the docs, not
 by a warning on every start.
 """
@@ -23,7 +23,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.config import gate_reflects_exceptions_for_all
+from core.config import vcs_connections_enabled
 from models import VcsConnection
 from services.sca_comment import GITHUB_API_BASE, gitlab_api_base
 
@@ -49,7 +49,7 @@ async def warn_deployment_default_tokens(session: AsyncSession) -> list[str]:
     """Log one warning per environment token whose host has a stored
     connection, and return the variable names warned about. Reads only;
     never raises for a missing token."""
-    if gate_reflects_exceptions_for_all() is not True:
+    if not vcs_connections_enabled():
         return []
     warned: list[str] = []
     for host_kind, names in TOKEN_VARIABLES.items():
@@ -71,7 +71,7 @@ async def warn_deployment_default_tokens(session: AsyncSession) -> list[str]:
             host=host,
             detail=(
                 f"{name} (the deployment default connection) is deprecated. A code host "
-                f"connection for {host} is stored, and commit statuses already use it. "
+                f"connection for {host} is stored; commit statuses use it when they are posted. "
                 f"PR comments still use {name} until a later release moves them to "
                 "stored connections, so keep it set until that release."
             ),
