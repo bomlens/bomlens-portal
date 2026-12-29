@@ -359,6 +359,10 @@ standard library's `net` package. From the next source scan of such a project,
 Go findings that were **Not analyzed** can read **Reachable** or **Not
 reachable**. Nothing changes until that scan.
 
+- **Several Go modules.** In a repository with more than one Go module, **Not
+  reachable** is no longer stored, because one module is analyzed. Values from
+  earlier scans stay until the next scan of the project, and those findings then
+  read **Not analyzed**.
 - **Priorities.** Where finding priorities are on, a reachable finding can move
   up and an unreachable one can move down.
 - **The build gate.** With `GATE_REACHABLE_CRITICAL_ONLY` or the policy's

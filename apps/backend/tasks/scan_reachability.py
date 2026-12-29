@@ -45,6 +45,8 @@ import os
 import shutil
 import tarfile
 import uuid
+from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -72,6 +74,7 @@ from models import (
 )
 from services.finding_priority_store import request_recompute
 from services.priority_debt import inputs_changed, pairs_read_from
+from services.scan_outcome import PARTIAL_REASON
 from services.source_preservation_service import scan_source_tarball_path
 from tasks._scan_pipeline import record_stage_outcome
 from tasks.celery_app import celery_app
@@ -200,7 +203,13 @@ def _run(*, scan_uuid: uuid.UUID, workspace: Path) -> None:
         log.info("reachability_not_analysed", scan_id=str(scan_uuid), reason=result.reason)
         record_stage_outcome(scan_uuid, "reachability", result.reason or "failed")
         return
-    if result.reason and _concerns_a_finding(scan_uuid, result.left_out):
+    if _has_other_go_modules(source_dir, module_dir):
+        # One module's "not reachable" says nothing about the others.
+        reached = {key: True for key, reachable in result.verdicts.items() if reachable}
+        result = replace(result, verdicts=reached, reason=None)
+        if _leaves_a_finding_open(scan_uuid, reached):
+            record_stage_outcome(scan_uuid, "reachability", PARTIAL_REASON)
+    elif result.reason and _concerns_a_finding(scan_uuid, result.left_out):
         # A standard library package of every networked program has cgo files,
         # so this is said only where it leaves a finding of the scan open.
         record_stage_outcome(scan_uuid, "reachability", result.reason)
@@ -246,6 +255,13 @@ def _go_findings(scan_uuid: uuid.UUID) -> Select[tuple[uuid.UUID, str]]:
         .where(VulnerabilityFinding.scan_id == scan_uuid)
         .where(Component.purl.like(f"{_GO_PURL_PREFIX}%"))
     )
+
+
+def _leaves_a_finding_open(scan_uuid: uuid.UUID, verdicts: dict[str, bool]) -> bool:
+    """Whether a Go finding of the scan has no verdict."""
+    with sync_session_scope() as session:
+        rows = session.execute(_go_findings(scan_uuid)).all()
+    return any(_lookup_verdict(external_id, verdicts) is None for _, external_id in rows)
 
 
 def _concerns_a_finding(scan_uuid: uuid.UUID, ids: frozenset[str]) -> bool:
@@ -354,19 +370,24 @@ def _find_go_module_dir(source_dir: Path) -> Path | None:
 
     best: Path | None = None
     best_depth = 1_000_000
-    skip = {"vendor", "testdata", "node_modules", ".git"}
-    for go_mod in source_dir.rglob("go.mod"):
-        if not go_mod.is_file():
-            continue
-        rel = go_mod.relative_to(source_dir)
-        parts = rel.parts
-        if any(p in skip for p in parts):
-            continue
-        depth = len(parts)
+    for folder in _go_module_dirs(source_dir):
+        depth = len(folder.relative_to(source_dir).parts)
         if depth < best_depth:
             best_depth = depth
-            best = go_mod.parent
+            best = folder
     return best
+
+
+def _go_module_dirs(source_dir: Path) -> Iterator[Path]:
+    """Every folder with a ``go.mod``, without vendored and testdata copies."""
+    skip = {"vendor", "testdata", "node_modules", ".git"}
+    for go_mod in source_dir.rglob("go.mod"):
+        if go_mod.is_file() and not skip.intersection(go_mod.relative_to(source_dir).parts):
+            yield go_mod.parent
+
+
+def _has_other_go_modules(source_dir: Path, module_dir: Path) -> bool:
+    return any(folder != module_dir for folder in _go_module_dirs(source_dir))
 
 
 def _safe_extract_tarball(*, tarball: Path, target_dir: Path) -> bool:

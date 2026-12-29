@@ -70,7 +70,7 @@ Reachability는 현재 **Go에 대해** 제공됩니다. 성공한 소스 스캔
 
 각 **Go** finding(`govulncheck`가 보고한 CVE / GHSA / GO id를 지닌 `pkg:golang/` 컴포넌트)에 분석기가 판정을 찍습니다: `reachable = true`(콜 그래프에서 취약 심볼에 도달 가능), `reachable = false`(분석기는 실행됐으나 심볼에 도달 불가), `reachable = null`(미분석). 이 신호는 reachability 배지, `?reachable=true|false|unknown` 필터, `sort=reachable` 순위로 노출되며, 정책·빌드 게이트에도 반영될 수 있습니다.
 
-분석은 cgo를 끄고 실행하므로, C와 함께만 빌드되는 코드(`import "C"`, `//go:build cgo`)는 보지 못합니다. 그래서 분석 전에 모듈과 모든 의존성에서 cgo를 켤 때와 끌 때 빌드되는 파일을 비교합니다. 파일이 다르거나 비교하지 못하면 `reachable = true`만 저장하고 나머지는 "not analysed"로 둡니다. 이 때문에 판정이 없는 Go 취약점이 있으면 스캔의 **개요**에 끝까지 실행되지 않은 단계로 도달 가능성 분석이 "코드 일부를 분석하지 못함"이라는 원인과 함께 나옵니다. 저장소마다 Go 모듈 하나를 분석하며, 루트에 있는 모듈이나 루트에 가장 가까운 모듈이 대상입니다.
+분석은 cgo를 끄고 실행하므로, C와 함께만 빌드되는 코드(`import "C"`, `//go:build cgo`)는 보지 못합니다. 그래서 분석 전에 모듈과 모든 의존성에서 cgo를 켤 때와 끌 때 빌드되는 파일을 비교합니다. 파일이 다르거나 비교하지 못하면 `reachable = true`만 저장하고 나머지는 "not analysed"로 둡니다. 이 때문에 판정이 없는 Go 취약점이 있으면 스캔의 **개요**에 끝까지 실행되지 않은 단계로 도달 가능성 분석이 "코드 일부를 분석하지 못함"이라는 원인과 함께 나옵니다. 저장소마다 Go 모듈 하나를 분석하며, 루트에 있는 모듈이나 루트에 가장 가까운 모듈이 대상입니다. 저장소에 다른 Go 모듈이 더 있으면 `reachable = true`만 저장합니다. 분석하지 않은 모듈에서 나머지 취약점에 도달할 수 있기 때문입니다.
 
 **다른 생태계(Java, JS/TS, Python 등)의 finding은 아직 분석되지 않습니다** — `reachable = null`로 남으며 "영향 가능"으로 표시됩니다. BomLens Portal은 `govulncheck`로 Go 전용 reachability를 제공합니다.
 :::

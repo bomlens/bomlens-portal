@@ -818,3 +818,62 @@ def test_only_a_go_finding_of_the_scan_is_concerned(session: object) -> None:
     assert not sr._concerns_a_finding(other, ids)
     assert not sr._concerns_a_finding(scan_id, frozenset({npm_ext.upper()}))
     assert not sr._concerns_a_finding(scan_id, frozenset())
+
+
+@pytest.mark.parametrize(
+    ("folder", "expected"),
+    [("tools", True), ("a/b", True), ("vendor/x", False), ("testdata/x", False), (None, False)],
+)
+def test_other_go_modules_are_noticed(tmp_path: Path, folder: str | None, expected: bool) -> None:
+    (tmp_path / "go.mod").write_text("module x\n")
+    if folder:
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "go.mod").write_text("module y\n")
+    assert sr._has_other_go_modules(tmp_path, tmp_path) is expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("modules", "stored", "recorded"),
+    [
+        # Both modules use the second vulnerability and only the one that is
+        # not analysed reaches it.
+        (["", "service"], [True, None], ["partial"]),
+        ([""], [True, False], []),
+    ],
+)
+def test_not_reachable_is_stored_for_the_only_module(
+    session: object,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    modules: list[str],
+    stored: list[bool | None],
+    recorded: list[str],
+) -> None:
+    from models import Scan, VulnerabilityFinding
+    from services.scan_outcome import degraded_stages
+
+    scan_id = _seed_scan(session)
+    seeded = [
+        _seed_finding(
+            session,
+            scan_id=scan_id,
+            purl=f"pkg:golang/example.com/{n}",
+            external_id=f"CVE-2023-{n}",
+        )
+        for n in ("1001", "1002")
+    ]
+    tarball = tmp_path / "source.tar.gz"
+    _make_tarball(tarball, {f"{m}/go.mod".lstrip("/"): "module x\n" for m in modules})
+    monkeypatch.setattr(sr, "scan_source_tarball_path", lambda *_a: tarball)
+    verdicts = {seeded[0][1].upper(): True, seeded[1][1].upper(): False}
+    found = gv.ReachabilityResult(verdicts=verdicts, analysed=True)
+    monkeypatch.setattr(sr, "analyse_go_module", lambda **_k: found)
+
+    sr._run(scan_uuid=scan_id, workspace=tmp_path / "ws")
+
+    session.expire_all()  # type: ignore[attr-defined]
+    rows = [session.get(VulnerabilityFinding, finding) for finding, _ in seeded]  # type: ignore[attr-defined]
+    assert [row.reachable for row in rows] == stored
+    entries = degraded_stages(session.get(Scan, scan_id).scan_metadata)  # type: ignore[attr-defined]
+    assert [e["reason"] for e in entries if e["stage"] == "reachability"] == recorded
