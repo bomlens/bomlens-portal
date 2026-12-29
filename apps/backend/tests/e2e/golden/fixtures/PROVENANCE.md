@@ -72,6 +72,11 @@ Product changes since the old recording, not investigated:
 `source_tree_root_entries` is one higher for `maven`, `gradle`, `gradle-kts`
 and `python-poetry`, and two higher for `multi-component`.
 
+In 0.31.2 the count went down by one for the same five fixtures. The build
+tools now run in worker-build, and only the SBOM and the lockfiles come back, so
+the source tree no longer lists the other files the scan itself wrote. Nothing
+else in these baselines changed.
+
 The four `scancode-*` baselines and `multi-component` were regenerated after
 the worker image's scancode was repaired (issue 487). The four `scancode-*`
 baselines are identical to the old recording, so those fixtures produce the same
