@@ -41,6 +41,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from models.user_anonymisation_request import ANONYMISATION_SCOPE
 from tests._db_required import migrate_to_head, no_app_role, require_database_url
 from tests._helpers import make_user
 
@@ -269,10 +270,11 @@ async def test_scrub_refuses_until_a_second_person_has_approved(
     await session.execute(
         text(
             "UPDATE user_anonymisation_requests "
-            "SET state = 'approved', approved_by_user_id = :a, approved_at = now() "
+            "SET state = 'approved', approved_by_user_id = :a, approved_at = now(), "
+            "    approved_scope = :scope "
             "WHERE subject_user_id = :s"
         ),
-        {"a": approver_id, "s": subject_id},
+        {"a": approver_id, "s": subject_id, "scope": ANONYMISATION_SCOPE},
     )
     await session.commit()
 

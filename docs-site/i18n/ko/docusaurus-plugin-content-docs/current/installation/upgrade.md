@@ -424,6 +424,12 @@ backend 컨테이너는 종료할 때 55초를 받습니다. 처리 중인 요�
 저장하는 시간입니다. backend의 `stop_grace_period`나 `terminationGracePeriodSeconds`를 직접
 지정했다면 이 값 이상으로 두십시오.
 
+## 0.32.0으로 올릴 때: 이미 익명화한 계정 {#anonymised-audit-rows}
+
+이제 사용자를 익명화하면 수행자가 없는 감사 기록 가운데 그 사람의 가입, 세션, 외부 로그인 연결, 비밀번호 재설정에 관한 행에서도 접속 주소와 브라우저 정보를 지웁니다. 업그레이드 자체는 감사 기록을 바꾸지 않습니다. 전에 익명화한 계정은 익명화 요청을 새로 열어 다른 슈퍼 관리자의 승인을 받은 뒤, 그 계정의 `SUBJECT_USER_ID`로 명령을 다시 실행하세요. 진행 중인 조사가 있으면 필요한 행을 먼저 따로 보관하세요. [수행자가 없는 감사 기록](../admin-guide/user-anonymisation.md#rows-without-an-actor)을 참고하세요.
+
+업그레이드 전에 승인받고 아직 실행하지 않은 요청은 업그레이드한 뒤 거부됩니다. 그 승인은 새로 지우는 행까지 포함하지 않기 때문입니다. 이런 요청은 `GET /v1/user-anonymisation/awaiting-execution`으로 확인합니다. 미룰 수 있는 요청은 [취소](../admin-guide/user-anonymisation.md#cancelling)하고, 업그레이드한 뒤 새 요청을 열어 승인받으세요. 그러면 명령을 한 번만 실행해도 모두 지워집니다. 미룰 수 없는 요청은 업그레이드하기 전에 명령을 실행하세요. 이 계정은 위에서 설명한 전에 익명화한 계정과 같으므로, 남은 행을 지우려면 업그레이드한 뒤 새 요청이 필요합니다. 아직 결정되지 않은 요청에는 영향이 없습니다.
+
 ## 0.31.2로 올릴 때 {#upgrade-0-31-2}
 
 0.31.2에는 데이터베이스 마이그레이션이 없습니다. 기존 방식 소스 스캔의 빌드 도구와 Go 도달 가능성 분석을 실행하는 컨테이너 `worker-build`([빌드 작업자](../admin-guide/scan-engine.md#build-worker))와 Docker 네트워크 `trustedoss-scan-build`가 하나씩 늘어납니다. Docker가 이 네트워크를 만들 수 없으면 `scripts/upgrade.sh`는 실행 중인 서비스를 건드리기 전에 멈춥니다.

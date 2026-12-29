@@ -31,9 +31,11 @@ Erased: the account's email and name, its password and second factor (secret
 and recovery codes), its OAuth links (which carry the provider's own copy of
 the address), its sessions and reset tokens, its saved searches, its counts of
 failed sign-ins, its in-app notifications, the ip and user_agent on its audit
-rows, and the client_ip and user_agent on its report downloads. A personal team
-named or described after the person is renamed. ``services.user_data_inventory`` lists every column
-with its answer, and tests hold this command to it.
+rows (the ones that name it as the actor, and the ones that name nobody and are
+about its own sign-up, sessions, provider links and password resets), and the
+client_ip and user_agent on its report downloads. A personal team named or
+described after the person is renamed. ``services.user_data_inventory`` lists
+every column with its answer, and tests hold this command to it.
 
 Retained, and stated rather than hidden: the audit rows themselves, including
 their ``diff``. A diff records what a change contained, and rows written
@@ -61,6 +63,16 @@ request with the audit record of being opened and approved, and an account
 that is deactivated and carries the placeholder address. The request row alone
 would not do, since the application can write one. See
 :func:`clean_already_anonymised`.
+
+It does not touch audit rows. The database clears those only under an
+``approved`` request, so for an account anonymised by an earlier version open a
+new request, have it approved, and run the command with ``SUBJECT_USER_ID``.
+
+Requests approved before an upgrade that erases more
+----------------------------------------------------
+Refused, with nothing changed: the approval was given for less. Cancel the
+request, open a new one, have it approved and run the command again. A request
+that was still undecided at the upgrade is approved as usual.
 """
 
 from __future__ import annotations
@@ -92,6 +104,7 @@ from models.saved_search import SavedSearch
 from models.sign_in_failure import SignInFailureCount
 from models.user_anonymisation_request import (
     ANONYMISATION_EXECUTED,
+    ANONYMISATION_SCOPE,
     UserAnonymisationRequest,
 )
 from services.oauth_service import personal_team_name
@@ -267,6 +280,16 @@ async def anonymise(session: AsyncSession, *, subject_id: uuid.UUID) -> dict[str
             "database looks like this. Refusing: confirm with the requester "
             f"({request.requested_by_user_id}) and the approver "
             f"({request.approved_by_user_id}) before going further."
+        )
+
+    # The database refuses this too, in audit_logs_scrub_pii, further down.
+    if request.approved_scope != ANONYMISATION_SCOPE:
+        raise SystemExit(
+            f"request {request.id} was approved before an upgrade that changed what "
+            "this command erases, so the approval does not cover it. Nothing was "
+            "changed. Cancel the request "
+            f"(DELETE /v1/user-anonymisation/{request.id}), open a new one, have it "
+            "approved, and run this command again."
         )
 
     # The account before anything that hangs off it, the order every sign-in and

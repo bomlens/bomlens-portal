@@ -48,7 +48,7 @@ The append-only contract is enforced **at two layers**:
 
 ### The one exception, and its shape
 
-Since migration `0080` there is exactly one UPDATE the trigger allows: clearing `ip` and `user_agent` on the rows of a user being anonymised. It is narrow by construction. The caller must be a member of the table's owner role; the two columns may only move toward NULL; every other column, `diff` included, must be unchanged; and the function that performs it refuses unless the request table holds an approved request for that subject.
+Since migration `0080` there is exactly one UPDATE the trigger allows: clearing `ip` and `user_agent` on the rows of a user being anonymised (from 0.32.0 including [rows about them that name no actor](./user-anonymisation.md#rows-without-an-actor)). It is narrow by construction. The caller must be a member of the table's owner role; the two columns may only move toward NULL; every other column, `diff` included, must be unchanged; and the function that performs it refuses unless the request table holds an approved request for that subject.
 
 **On a role-separated install the application role is not a member of the owner role, so none of this is reachable from the running portal. On a single-role install it is**, because there the runtime role and the owner are the same role: the membership check is trivially true, and the owner's implicit EXECUTE on the scrub function survives the REVOKE. The paragraph above about the same-role default applies here too. Role separation is what makes this exception a boundary rather than a formality; see [User anonymisation](./user-anonymisation.md).
 

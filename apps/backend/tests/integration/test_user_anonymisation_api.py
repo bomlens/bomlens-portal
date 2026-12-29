@@ -366,6 +366,7 @@ async def test_a_request_written_straight_to_the_database_is_refused(
 
     from models.user_anonymisation_request import (
         ANONYMISATION_APPROVED,
+        ANONYMISATION_SCOPE,
         UserAnonymisationRequest,
     )
     from scripts.anonymise_user import anonymise
@@ -389,6 +390,7 @@ async def test_a_request_written_straight_to_the_database_is_refused(
                 state=ANONYMISATION_APPROVED,
                 expires_at=datetime.now(UTC) + timedelta(days=7),
                 approved_at=datetime.now(UTC),
+                approved_scope=ANONYMISATION_SCOPE,
             )
         )
         await session.commit()

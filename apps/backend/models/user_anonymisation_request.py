@@ -45,6 +45,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     text,
 )
@@ -79,6 +80,11 @@ ANONYMISATION_STATES: tuple[str, ...] = (
     ANONYMISATION_EXPIRED,
 )
 
+#: What an approval given now covers. ``audit_logs_scrub_pii`` runs only for a
+#: request approved under its own number. When the erasure covers more, raise
+#: this and the function's number together, in one migration.
+ANONYMISATION_SCOPE = 2
+
 
 class UserAnonymisationRequest(Base):
     """One request to anonymise one user, and who agreed to it.
@@ -90,6 +96,9 @@ class UserAnonymisationRequest(Base):
             enforced different from the requester and from the subject by
             ``ck_user_anonymisation_requests_distinct_parties``.
         state: One of ``ANONYMISATION_STATES``.
+        approved_scope: ``ANONYMISATION_SCOPE`` at the time of the approval.
+            NULL until then, and on a request approved before the column
+            existed (0155), which cannot be executed.
         expires_at: When an undecided request stops being approvable. Set by
             the service to a fixed window rather than a configurable one: a
             deployment that widened it would be widening the window in which
@@ -132,6 +141,7 @@ class UserAnonymisationRequest(Base):
     approved_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    approved_scope: Mapped[int | None] = mapped_column(Integer, nullable=True)
     executed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -175,6 +185,7 @@ __all__ = [
     "ANONYMISATION_EXECUTED",
     "ANONYMISATION_EXPIRED",
     "ANONYMISATION_PENDING",
+    "ANONYMISATION_SCOPE",
     "ANONYMISATION_STATES",
     "UserAnonymisationRequest",
 ]
