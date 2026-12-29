@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 from structlog.testing import capture_logs
 
 from core.config import sbom_ingest_max_components
@@ -1063,6 +1064,7 @@ class _Clock:
         self.now = 0.0
         self.said: list[tuple[float, str]] = []
         self.cancelled = False
+        self.failing: tuple[float, Exception] | None = None
         monkeypatch.setattr(client, "_MISSING_SECONDS", 30)
         monkeypatch.setattr(client, "_BUSY_POLL_SECONDS", 3)
         monkeypatch.setattr(client, "_look", lambda: looks(self.now))
@@ -1082,14 +1084,49 @@ class _Clock:
             "0" * 64,
             0,
             wait_seconds=wait_seconds,
-            cancelled=lambda: self.cancelled,
+            cancelled=self.is_cancelled,
             say=lambda text: self.said.append((self.now, text)),
         )
+
+    def is_cancelled(self) -> bool:
+        if self.failing is not None and self.now < self.failing[0]:
+            raise self.failing[1]
+        return self.cancelled
 
 
 _BUSY = ([client.Status("192.0.2.1", 1, "a", busy=True, key=None, preset=False)], False)
 _SILENT: tuple[list[client.Status], bool] = ([], True)
 _GONE: tuple[list[client.Status], bool] = ([], False)
+
+
+def test_a_cancel_check_that_fails_does_not_end_the_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = _Clock(monkeypatch, lambda _now: _BUSY)
+    clock.failing = (700, ConnectionError("the database restarts"))
+    clock.cancelled = True
+    with capture_logs() as logs, pytest.raises(client.BuildWorkerCancelled):
+        clock.offer(wait_seconds=3600)
+    assert 700 <= clock.now < 710
+    failed = [entry for entry in logs if entry["event"] == "build_worker_cancel_check_failed"]
+    assert len(failed) == 3 and {entry["error"] for entry in failed} == {"ConnectionError"}
+
+
+def test_the_time_limit_of_the_scan_ends_the_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = _Clock(monkeypatch, lambda _now: _BUSY)
+    clock.failing = (700, SoftTimeLimitExceeded())
+    with pytest.raises(SoftTimeLimitExceeded):
+        clock.offer(wait_seconds=3600)
+    assert clock.now == 0
+
+
+@pytest.mark.parametrize(
+    ("wait", "raised"), [(0, client.BuildWorkerBusy), (60, client._NoAnswer)]
+)
+def test_silence_counts_as_no_answer_only_after_a_while(
+    wait: float, raised: type[Exception], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = _Clock(monkeypatch, lambda _now: _SILENT)
+    with pytest.raises(raised):
+        clock.offer(wait_seconds=wait)
 
 
 def test_what_a_scan_waits_for_is_said_at_once_and_every_few_minutes(

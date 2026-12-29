@@ -25,6 +25,7 @@ from typing import IO, Any, Final
 from urllib.parse import urlsplit
 
 import structlog
+from celery.exceptions import SoftTimeLimitExceeded
 
 from core.config import secret_key, worker_build_url
 from integrations import cdxgen, json_size
@@ -330,6 +331,27 @@ def _waiting_for(*, found: bool, problem: Exception | None) -> str:
     return "worker-build is busy with other builds. The scan waits for its turn."
 
 
+def _asked(cancelled: CancelCheck) -> CancelCheck:
+    """``cancelled``, with a check that fails taken as "not cancelled": a scan
+    goes on waiting while the database restarts."""
+    logged_at: float | None = None
+
+    def ask() -> bool:
+        nonlocal logged_at
+        try:
+            return cancelled()
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the next look asks again
+            now = time.monotonic()
+            if logged_at is None or now - logged_at >= _SAY_SECONDS:
+                log.warning("build_worker_cancel_check_failed", error=type(exc).__name__)
+                logged_at = now
+            return False
+
+    return ask
+
+
 def _offer(
     job: str,
     body: Path,
@@ -349,6 +371,7 @@ def _offer(
     hung = False
     unanswered = 0
     said, said_at = "", begun
+    is_cancelled = _asked(cancelled)
     while True:
         found, silent = _look()
         problem: Exception | None = None
@@ -389,9 +412,9 @@ def _offer(
         elif now - last_good >= _MISSING_SECONDS:
             raise problem
         if (found or silent) and now - begun >= wait_seconds:
-            # Silent for a moment after it answered is a restart, not a hang.
+            # Silent for a moment is a restart, not a hang.
             silent_for = now - (begun if answered is None else answered)
-            if not found and (answered is None or silent_for >= _MISSING_SECONDS):
+            if not found and silent_for >= _MISSING_SECONDS:
                 raise _NoAnswer(
                     "worker-build takes connections but did not answer for "
                     f"{int(silent_for)} s. See its log and replace the container"
@@ -401,7 +424,7 @@ def _offer(
                 "worker-build containers (Docker Compose installation guide, Tuning) or fewer "
                 "scans at a time (CELERY_CONCURRENCY)"
             )
-        if cancelled():
+        if is_cancelled():
             raise BuildWorkerCancelled("the scan was cancelled")
         waiting = _waiting_for(found=bool(found), problem=problem)
         gap = _SAY_SECONDS if waiting == said else _SAY_CHANGE_SECONDS
