@@ -146,7 +146,6 @@ def run(
             ]
         )
 
-    captured_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
     problems: list[str] = []
     results: dict[str, RoleCapture] = {}
     samples: dict[str, list[dict[str, Any]]] = {}
@@ -169,6 +168,9 @@ def run(
     if problems:
         raise CaptureError(problems)
 
+    # Taken after the last response: the browser moves every captured time to
+    # "now" by this instant, so an earlier one leaves later answers in the future.
+    captured_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
     if out.exists():
         shutil.rmtree(out)
     files = write_bundle(out, results, captured_at)

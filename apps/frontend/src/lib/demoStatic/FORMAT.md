@@ -14,6 +14,11 @@ bundle (the capture script). Both sides test against `key-vectors.json`.
   dev/<sha256>.json       responses as the developer
 ```
 
+`captured_at` is taken after the last response was received. The browser moves
+every captured time forward by the time since `captured_at`, so an earlier value
+would leave later responses dated in the future. The list engine also uses it as
+the "now" of the `unused_days` filters.
+
 The folder names are the role names in `src/lib/staticDemo.ts`
 (`STATIC_DEMO_ROLES`). Each role folder must contain that role's `GET /auth/me`
 response; signing in reads the user id from it.

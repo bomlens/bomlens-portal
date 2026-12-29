@@ -154,6 +154,46 @@ describe("AdminHealthPage", () => {
     }
   });
 
+  it("leaves the worker rows out of the static demo and says why", async () => {
+    mockedGet.mockResolvedValue(
+      fixture([
+        component("postgres"),
+        component("celery", { status: "degraded" }),
+        component("worker_build", { status: "down" }),
+        component("redis"),
+      ]),
+    );
+    vi.stubEnv("VITE_DEMO_DATA_BASE", "/demo-data");
+    try {
+      renderPage();
+      await screen.findAllByTestId("admin-health-card");
+      expect(
+        screen.getAllByTestId("admin-health-card").map((c) => c.dataset.component),
+      ).toEqual(["postgres", "redis"]);
+      expect(screen.getByTestId("admin-health-static-demo-note")).toHaveTextContent(
+        /switched off/,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps the worker rows, and no note, outside the static demo", async () => {
+    mockedGet.mockResolvedValue(
+      fixture([
+        component("postgres"),
+        component("celery", { status: "degraded" }),
+        component("worker_build", { status: "down" }),
+      ]),
+    );
+    renderPage();
+    await screen.findAllByTestId("admin-health-card");
+    expect(
+      screen.getAllByTestId("admin-health-card").map((c) => c.dataset.component),
+    ).toEqual(["worker_build", "celery", "postgres"]);
+    expect(screen.queryByTestId("admin-health-static-demo-note")).toBeNull();
+  });
+
   it("renders one card per backend component", async () => {
     mockedGet.mockResolvedValue(
       fixture([

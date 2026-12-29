@@ -544,6 +544,7 @@
     "health": {
       "title": "System health",
       "subtitle": "Aggregated probe status for every infrastructure component.",
+      "static_demo": "The workers were switched off while this demo's data was captured, so the Celery worker and Build worker rows are left out.",
       "actions": {
         "refresh": "Refresh"
       },

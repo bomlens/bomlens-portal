@@ -184,6 +184,37 @@ def _stored(out: Path, role: str, target: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def test_the_capture_time_is_taken_after_the_last_response(
+    server: FakeServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The browser moves captured times to "now" by this instant, so a time
+    # from before the last response would show that answer in the future.
+    from datetime import UTC, datetime, timedelta
+
+    base = datetime(2026, 12, 1, tzinfo=UTC)
+    ticks = {"requests": 0, "at_last_request": 0}
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> Clock:  # type: ignore[override]
+            return cls.fromtimestamp((base + timedelta(seconds=ticks["requests"])).timestamp(), tz)
+
+    def counted(request: httpx.Request) -> httpx.Response:
+        ticks["requests"] += 1
+        if request.url.path != "/health":
+            ticks["at_last_request"] = ticks["requests"]
+        return server(request)
+
+    monkeypatch.setattr(cli, "datetime", Clock)
+    out = tmp_path / "bundle"
+    with httpx.Client(base_url="http://backend", transport=httpx.MockTransport(counted)) as client:
+        cli.run(client, out, "fixture-password-1", ["FAKE_SECRET", "FAKE_DB_URL"])
+
+    captured = json.loads((out / "manifest.json").read_text(encoding="utf-8"))["captured_at"]
+    last_response = base + timedelta(seconds=ticks["at_last_request"])
+    assert datetime.fromisoformat(captured) >= last_response
+
+
 def test_a_run_writes_every_planned_answer(server: FakeServer, tmp_path: Path) -> None:
     out = tmp_path / "bundle"
     summary = _run(server, out)
