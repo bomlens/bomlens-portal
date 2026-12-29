@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from typing import Any
 
+import asyncpg
 import structlog
 from fastapi import Request
 from sqlalchemy import Engine, create_engine, event
@@ -60,7 +61,20 @@ def build_engine() -> AsyncEngine:
         pool_recycle=db_pool_recycle_seconds(),
     )
     event.listen(engine.sync_engine, "connect", _set_server_keepalives_async)
+    _recognise_ending_connections(engine)
     return engine
+
+
+def _recognise_ending_connections(engine: AsyncEngine) -> None:
+    """Treat a connection the server is closing as a lost one.
+
+    A statement sent after the server's closing message was read, and before
+    the closed socket was, fails with asyncpg's ``InternalClientError``. asyncpg
+    drops the connection then, but SQLAlchemy does not know the error as the
+    driver's, so the pre-ping would fail the request instead of reconnecting.
+    """
+    dbapi: Any = engine.sync_engine.dialect.loaded_dbapi
+    dbapi._asyncpg_error_translate[asyncpg.InternalClientError] = dbapi.InterfaceError
 
 
 def build_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

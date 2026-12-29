@@ -11,13 +11,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import select
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from typing import Any
 
+import asyncpg
 import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from core.db import build_engine, build_sync_engine
 from services.admin_user_service import _is_duplicate_email
@@ -159,16 +162,58 @@ async def test_a_duplicate_address_is_recognised(async_engine: AsyncEngine) -> N
     assert email not in str(caught.value)
 
 
-async def test_a_lost_async_connection_is_recognised(async_engine: AsyncEngine) -> None:
-    async with async_engine.connect() as lost, async_engine.connect() as other:
-        pid = await lost.scalar(text("SELECT pg_backend_pid()"))
-        await other.execute(text(_END_BACKEND), {"pid": pid})
-        with pytest.raises(DBAPIError) as caught:
-            for _ in range(20):
+async def _backend(connection: AsyncConnection) -> tuple[int, Any]:
+    """The backend's pid and the driver's socket to it."""
+    driver: Any = (await connection.get_raw_connection()).driver_connection
+    pid = await connection.scalar(text("SELECT pg_backend_pid()"))
+    return pid, driver._transport.get_extra_info("socket")
+
+
+async def _end_backend(sync_engine: Engine, pid: int, socket: Any, turns: int) -> None:
+    """End it, wait for the server's closing message, then run the loop ``turns`` times.
+
+    The wait does not yield to the loop, so the driver has read nothing before.
+    """
+    with sync_engine.connect() as other:
+        other.execute(text(_END_BACKEND), {"pid": pid})
+    assert select.select([socket], [], [], 30)[0]
+    for _ in range(turns):
+        await asyncio.sleep(0)
+
+
+#: Turns of the event loop between the server's closing message and the next
+#: statement. The driver reads the message in one turn and the closed socket in
+#: a later one, so these cover before, between and after.
+_TURNS = range(7)
+
+
+async def test_a_lost_async_connection_is_recognised(
+    async_engine: AsyncEngine, sync_engine: Engine
+) -> None:
+    causes = set()
+    for turns in _TURNS:
+        async with async_engine.connect() as lost:
+            pid, socket = await _backend(lost)
+            await _end_backend(sync_engine, pid, socket, turns)
+            with pytest.raises(DBAPIError) as caught:
                 await lost.execute(text("SELECT 1"))
-                await asyncio.sleep(0.1)
-        assert caught.value.connection_invalidated
-        assert lost.invalidated
+            assert caught.value.connection_invalidated, turns
+            assert lost.invalidated, turns
+            assert caught.value.orig is not None
+            causes.add(type(caught.value.orig.__cause__))
+        async with async_engine.connect() as again:
+            assert await again.scalar(text("SELECT pg_backend_pid()")) != pid
+    # The moment between the two was among them.
+    assert asyncpg.InternalClientError in causes
+
+
+@pytest.mark.parametrize("turns", _TURNS)
+async def test_a_pooled_connection_that_was_lost_is_replaced(
+    async_engine: AsyncEngine, sync_engine: Engine, turns: int
+) -> None:
+    async with async_engine.connect() as connection:
+        pid, socket = await _backend(connection)
+    await _end_backend(sync_engine, pid, socket, turns)
     async with async_engine.connect() as again:
         assert await again.scalar(text("SELECT pg_backend_pid()")) != pid
 
