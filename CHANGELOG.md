@@ -83,6 +83,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   250,000 components fails the scan, with the number found.
 - The development compose file publishes PostgreSQL and Redis on 127.0.0.1.
 
+### Security
+
+- Build tools of an in-process scan no longer run in the scan worker, where they
+  could read its secrets (GHSA-pq2c-xqhx-pxqv).
+- A `team` API key issued by a super admin is limited to its team
+  (GHSA-h37j-rrrv-m9px).
+- Pull request comments go only to repositories allowed for the project's group
+  (GHSA-586j-mpch-jg36).
+
 ## [0.31.1] - 2026-12-28
 
 ### Upgrade notes
@@ -409,6 +418,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   restoring the database.
 - A restore from the portal that reaches its time limit is recorded in the audit
   log as `backup.restore_failed`, with the stage it was in.
+
+### Security
+
+- Fixes GHSA-99c6-24c4-f966, GHSA-wf2g-52rg-vc7q and GHSA-744q-cw76-gj68.
 
 ## [0.31.0] - 2026-12-26
 
