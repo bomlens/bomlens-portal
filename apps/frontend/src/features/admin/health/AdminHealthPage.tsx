@@ -99,6 +99,15 @@ const COMPONENT_LINKS: Partial<
   disk: { to: "/admin/disk", label: "disk" },
 };
 
+/**
+ * Rows the static demo leaves out: its data is captured with the workers
+ * switched off, so these two would read as a fault that is not there.
+ */
+const STATIC_DEMO_OMITTED: readonly HealthComponentName[] = [
+  "worker_build",
+  "celery",
+];
+
 const STATUS_ORDER: Record<HealthStatus, number> = {
   down: 0,
   degraded: 1,
@@ -211,9 +220,10 @@ export function AdminHealthPage() {
   const healthQuery = useAdminHealth();
 
   // What is wrong comes first; within a status the server's order stays.
-  const components = [...(healthQuery.data?.components ?? [])].sort(
-    (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status],
-  );
+  const staticDemo = isStaticDemo();
+  const components = [...(healthQuery.data?.components ?? [])]
+    .filter((c) => !(staticDemo && STATIC_DEMO_OMITTED.includes(c.name)))
+    .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]);
 
   return (
     <div className="flex h-full flex-col" data-testid="admin-health-page">
@@ -289,6 +299,15 @@ export function AdminHealthPage() {
             refused. Draws nothing while pending statuses are off, which is
             what the static demo answers. */}
         <CommitStatusHooksPanel />
+
+        {staticDemo ? (
+          <p
+            className="text-xs text-muted-foreground"
+            data-testid="admin-health-static-demo-note"
+          >
+            {t("admin.health.static_demo")}
+          </p>
+        ) : null}
 
         <div
           className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"

@@ -45,6 +45,10 @@ server.
   (scans, audit entries, notifications) are moved forward by the time since
   the capture, so they read as recent. External dates such as CVE publication
   dates are left as captured.
+- **System health**: the workers are switched off while the demo is captured.
+  The **Celery worker** and **Build worker** cards on the System health screen
+  are left out, with a note saying so, instead of showing a fault that is not
+  there.
 
 To scan your own code, [install BomLens Portal](docker-compose.md) or follow the
 [Quickstart](../quickstart.md).
