@@ -410,6 +410,18 @@ describe("OverviewTab", () => {
     expect(item.textContent).toContain("Not matched: rpm 3, apk 5");
   });
 
+  it("tells an analysis that was partly done from one that was not done", async () => {
+    mockedGet.mockResolvedValueOnce(
+      overview({ degraded_stages: [{ stage: "reachability", reason: "partial" }] }),
+    );
+    renderTab();
+    const alert = await screen.findByTestId("overview-degraded-stages");
+    const [item] = Array.from(alert.querySelectorAll("li"));
+    expect(item.textContent).toContain("some code was not analyzed");
+    expect(item.textContent).toContain("part of the code not analyzed");
+    expect(item.textContent).not.toContain("it was not done");
+  });
+
   it("draws neither scan-gap notice when nothing was skipped", async () => {
     // The empty-scan notice is the marker that the data has rendered: absence is
     // only asserted after something that comes from the same response appears.

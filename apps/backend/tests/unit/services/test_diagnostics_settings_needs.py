@@ -31,6 +31,7 @@ from core import config, login_throttle
 from integrations import sbom_scope_filter
 from integrations.bomlens import engine as bomlens_engine
 from integrations.build_worker import client as build_worker
+from integrations.govulncheck import ReachabilityResult
 from integrations.scan_executor import factory
 from integrations.scan_executor.inprocess import InProcessExecutor
 from services import diagnostics_settings as settings
@@ -258,12 +259,13 @@ def _analyses_reachability(tmp_path: Path) -> bool:
 
     def _analyse(*, module_dir: Path, **_: Any) -> Any:
         analysed.append(module_dir)
-        return SimpleNamespace(analysed=False)
+        return ReachabilityResult(verdicts={}, analysed=False)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
         patch.setattr(scan_reachability, "sync_session_scope", _session)
         patch.setattr(scan_reachability, "analyse_go_module", _analyse)
+        patch.setattr(scan_reachability, "_record", lambda *_: None)
         patch.setattr(scan_reachability.scan_reachability_task, "apply_async", _run)
         source_preservation_service.preserve_scan_source(
             scan_id=scan_id,

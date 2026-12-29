@@ -315,7 +315,12 @@ export function OverviewTab({
           <ul className="mt-1 list-disc pl-5">
             {data.degraded_stages.map((entry) => (
               <li key={entry.stage} data-stage={entry.stage}>
-                {t(`overview.scan_gaps.stage_${entry.stage}`)} (
+                {t(
+                  entry.stage === "reachability" && entry.reason === "partial"
+                    ? "overview.scan_gaps.partial_reachability"
+                    : `overview.scan_gaps.stage_${entry.stage}`,
+                )}{" "}
+                (
                 {t(`overview.scan_gaps.reason_${entry.reason}`)})
                 {entry.left_out ? (
                   <span

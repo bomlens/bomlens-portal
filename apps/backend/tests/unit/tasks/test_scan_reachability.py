@@ -23,11 +23,14 @@ import tarfile
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 
 from integrations import govulncheck as gv
 from integrations.build_worker import client
+from services.source_preservation_service import GO_LINK_MEMBER_NAME
 from tasks import scan_reachability as sr
 from tests._db_required import migrate_to_head
 
@@ -143,6 +146,19 @@ def test_safe_extract_skips_symlink_member(tmp_path: Path) -> None:
     assert ok is True
     assert (target / "go.mod").is_file()
     assert not (target / "evil-link").exists()
+    assert not sr._has_left_out_a_go_link(target)
+
+
+@pytest.mark.parametrize("kind", [tarfile.SYMTYPE, tarfile.LNKTYPE])
+def test_a_go_file_left_out_of_the_unpacked_copy_is_noticed(tmp_path: Path, kind: bytes) -> None:
+    tarball = tmp_path / "link.tar.gz"
+    with tarfile.open(tarball, mode="w:gz") as tar:
+        info = tarfile.TarInfo(name="svc/used.go")
+        info.type = kind
+        info.linkname = "main.go"
+        tar.addfile(info)
+    assert sr._safe_extract_tarball(tarball=tarball, target_dir=tmp_path / "out")
+    assert sr._has_left_out_a_go_link(tmp_path / "out")
 
 
 def test_safe_extract_bad_tar_returns_false(tmp_path: Path) -> None:
@@ -741,3 +757,254 @@ def test_apply_verdicts_is_idempotent(session: object) -> None:
         .where(VulnerabilityFinding.scan_id == scan_id)
     ).scalar_one()
     assert count == 1
+
+
+@pytest.mark.parametrize(
+    ("result", "recorded", "written"),
+    [
+        (gv.ReachabilityResult(verdicts={}, analysed=False, reason="timeout"), ["timeout"], False),
+        (gv.ReachabilityResult(verdicts={}, analysed=False), ["failed"], False),
+        (
+            gv.ReachabilityResult(
+                verdicts={}, analysed=True, reason="partial", left_out=frozenset({"CVE-2"})
+            ),
+            ["partial"],
+            False,
+        ),
+        (
+            gv.ReachabilityResult(
+                verdicts={"CVE-1": True},
+                analysed=True,
+                reason="partial",
+                left_out=frozenset({"CVE-2"}),
+            ),
+            ["partial"],
+            True,
+        ),
+        (
+            gv.ReachabilityResult(
+                verdicts={"CVE-1": True},
+                analysed=True,
+                reason="partial",
+                left_out=frozenset({"CVE-9"}),
+            ),
+            [],
+            True,
+        ),
+        (gv.ReachabilityResult(verdicts={"CVE-1": False}, analysed=True), [], True),
+    ],
+)
+def test_a_scan_says_what_was_not_analysed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    result: gv.ReachabilityResult,
+    recorded: list[str],
+    written: bool,
+) -> None:
+    scan_id = _patch_full_path(monkeypatch, tmp_path)
+    monkeypatch.setattr(sr, "analyse_go_module", lambda **_k: result)
+    applied: list[object] = []
+
+    def apply(**kw: object) -> tuple[int, int]:
+        applied.append(kw)
+        return (0, 0)
+
+    monkeypatch.setattr("tasks.scan_reachability._apply_verdicts", apply)
+    monkeypatch.setattr(sr, "_concerns_a_finding", lambda _scan, ids: "CVE-2" in ids)
+    outcomes: list[tuple[object, ...]] = []
+    monkeypatch.setattr(sr, "record_stage_outcome", lambda *args: outcomes.append(args))
+
+    sr._run(scan_uuid=scan_id, workspace=tmp_path / "ws")
+
+    assert outcomes == [(scan_id, "reachability", reason) for reason in recorded]
+    assert bool(applied) is written
+
+
+@pytest.mark.integration
+def test_only_a_go_finding_of_the_scan_is_concerned(session: object) -> None:
+    scan_id, other = _seed_scan(session), _seed_scan(session)
+    _, go_ext = _seed_finding(
+        session, scan_id=scan_id, purl="pkg:golang/github.com/vuln/pkg", external_id="CVE-2023-0001"
+    )
+    _, npm_ext = _seed_finding(
+        session, scan_id=scan_id, purl="pkg:npm/leftpad", external_id="CVE-2023-0002"
+    )
+    ids = frozenset({go_ext.upper()})
+    assert sr._concerns_a_finding(scan_id, ids)
+    assert not sr._concerns_a_finding(other, ids)
+    assert not sr._concerns_a_finding(scan_id, frozenset({npm_ext.upper()}))
+    assert not sr._concerns_a_finding(scan_id, frozenset())
+
+
+@pytest.mark.parametrize(
+    ("folder", "expected"),
+    [
+        ("tools", True),
+        ("a/b", True),
+        ("_tools", True),
+        ("vendor/x", False),
+        ("cmd/vendor", True),
+        ("testdata/x", False),
+        ("node_modules/x", False),
+        (None, False),
+    ],
+)
+def test_other_go_modules_are_noticed(tmp_path: Path, folder: str | None, expected: bool) -> None:
+    (tmp_path / "go.mod").write_text("module x\n")
+    if folder:
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "go.mod").write_text("module y\n")
+    assert sr._has_go_code_beside(tmp_path, tmp_path) is expected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("app/main.go", True),
+        ("main.go", True),
+        ("vendor/example.com/dep/dep.go", True),
+        ("svc/main.go", False),
+        ("svc/cmd/vendor/main.go", False),
+        ("svc/vendor/example.com/dep/dep.go", False),
+        ("app/main_test.go", False),
+        ("app/_old.go", False),
+        ("_app/main.go", False),
+        (".app/sub/main.go", False),
+        ("app/testdata/main.go", False),
+        ("node_modules/x/main.go", False),
+        ("app/main.py", False),
+    ],
+)
+def test_go_files_outside_the_module_are_noticed(
+    tmp_path: Path, path: str, expected: bool
+) -> None:
+    """What the module itself holds is compared where it is analysed."""
+    for name, text in (("svc/go.mod", "module x\n"), (path, "package main\n")):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert sr._find_go_module_dir(tmp_path) == tmp_path / "svc"
+    assert sr._has_go_code_beside(tmp_path, tmp_path / "svc") is expected
+
+
+def test_a_folder_that_cannot_be_read_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def walk(_top: Path, onerror: Any) -> Any:
+        onerror(PermissionError("no"))
+        return iter(())
+
+    monkeypatch.setattr("tasks.scan_reachability.os.walk", walk)
+    assert sr._has_go_code_beside(tmp_path, tmp_path) is True
+
+
+@pytest.mark.parametrize(("name", "expected"), [("go.work", True), ("vendor/x/go.work", False)])
+def test_a_workspace_counts_as_several_modules(tmp_path: Path, name: str, expected: bool) -> None:
+    (tmp_path / "go.mod").write_text("module x\n")
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text("go 1.22\nuse ./testdata/svc\n")
+    assert sr._has_go_code_beside(tmp_path, tmp_path) is expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("purl", "recorded"), [("pkg:golang/example.com/x", True), ("pkg:npm/leftpad", False)]
+)
+@pytest.mark.parametrize(
+    "case", ["unpack", "no_module", "not_analysed", "unavailable", "busy", "slow", "bug"]
+)
+def test_a_failure_is_shown_only_on_a_scan_with_go_findings(
+    session: object,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    purl: str,
+    recorded: bool,
+    case: str,
+) -> None:
+    from models import Scan
+    from services.scan_outcome import degraded_stages
+
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "work"))
+    scan_id = _seed_scan(session)
+    _seed_finding(session, scan_id=scan_id, purl=purl, external_id="CVE-2023-2001")
+    tarball = tmp_path / "source.tar.gz"
+    _make_tarball(tarball, {"go.mod": "module x\n"})
+    if case == "unpack":
+        tarball.write_bytes(b"not an archive")
+    if case == "no_module":
+        _make_tarball(tarball, {"main.go": "package main\n", GO_LINK_MEMBER_NAME: ""})
+    monkeypatch.setattr(sr, "scan_source_tarball_path", lambda *_a: tarball)
+    monkeypatch.setattr(sr, "_BUSY_RETRIES", 0)
+    raised = {
+        "unavailable": client.BuildWorkerError("gone"),
+        "busy": client.BuildWorkerBusy("busy"),
+        "slow": SoftTimeLimitExceeded(),
+        "bug": RuntimeError("bug"),
+    }
+
+    def analyse(**_kw: object) -> gv.ReachabilityResult:
+        if case in raised:
+            raise raised[case]
+        return gv.ReachabilityResult(verdicts={}, analysed=False)
+
+    monkeypatch.setattr(sr, "analyse_go_module", analyse)
+
+    sr.scan_reachability_task.apply(args=[str(scan_id)])
+
+    session.expire_all()  # type: ignore[attr-defined]
+    entries = degraded_stages(session.get(Scan, scan_id).scan_metadata)  # type: ignore[attr-defined]
+    reasons = [e["reason"] for e in entries if e["stage"] == "reachability"]
+    expected = {"unavailable": "unavailable", "busy": "timeout", "slow": "timeout"}
+    assert reasons == ([expected.get(case, "failed")] if recorded else [])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("modules", "extra", "stored", "recorded"),
+    [
+        # Both modules use the second vulnerability and only the one that is
+        # not analysed reaches it.
+        (["", "service"], None, [True, None], ["partial"]),
+        # A file of the module is a link, which the kept source does not hold.
+        ([""], GO_LINK_MEMBER_NAME, [True, None], ["partial"]),
+        # A program beside the module's folder.
+        (["svc"], "app/main.go", [True, None], ["partial"]),
+        ([""], None, [True, False], []),
+    ],
+)
+def test_not_reachable_is_stored_for_the_only_module(
+    session: object,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    modules: list[str],
+    extra: str | None,
+    stored: list[bool | None],
+    recorded: list[str],
+) -> None:
+    from models import Scan, VulnerabilityFinding
+    from services.scan_outcome import degraded_stages
+
+    scan_id = _seed_scan(session)
+    seeded = [
+        _seed_finding(
+            session,
+            scan_id=scan_id,
+            purl=f"pkg:golang/example.com/{n}",
+            external_id=f"CVE-2023-{n}",
+        )
+        for n in ("1001", "1002")
+    ]
+    tarball = tmp_path / "source.tar.gz"
+    files = {f"{m}/go.mod".lstrip("/"): "module x\n" for m in modules}
+    _make_tarball(tarball, {**files, **({extra: ""} if extra else {})})
+    monkeypatch.setattr(sr, "scan_source_tarball_path", lambda *_a: tarball)
+    verdicts = {seeded[0][1].upper(): True, seeded[1][1].upper(): False}
+    found = gv.ReachabilityResult(verdicts=verdicts, analysed=True)
+    monkeypatch.setattr(sr, "analyse_go_module", lambda **_k: found)
+
+    sr._run(scan_uuid=scan_id, workspace=tmp_path / "ws")
+
+    session.expire_all()  # type: ignore[attr-defined]
+    rows = [session.get(VulnerabilityFinding, finding) for finding, _ in seeded]  # type: ignore[attr-defined]
+    assert [row.reachable for row in rows] == stored
+    entries = degraded_stages(session.get(Scan, scan_id).scan_metadata)  # type: ignore[attr-defined]
+    assert [e["reason"] for e in entries if e["stage"] == "reachability"] == recorded

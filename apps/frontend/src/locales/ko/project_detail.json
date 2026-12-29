@@ -202,6 +202,7 @@
       "stage_scanoss": "복사된 코드 식별: 복사해 넣은 오픈소스 파일이 식별되지 않았을 수 있습니다.",
       "stage_preserve": "소스 보존: 스캔한 소스가 파일 보기용으로 보관되지 않았습니다.",
       "stage_reachability": "도달 가능성 분석: 분석하지 못했습니다. Go 모듈의 취약점에 코드 도달 여부가 표시되지 않습니다.",
+      "partial_reachability": "도달 가능성 분석: C 코드를 쓰는 부분(cgo)이나 다른 운영체제에서만 빌드되는 파일처럼 분석하지 못한 코드가 있습니다. 도달 가능한 취약점은 표시하고, 나머지는 도달 불가라고 확인할 수 없어 미분석으로 둡니다.",
       "stage_matching": "취약점 대조: 일부 배포판 패키지를 대조하지 않아 해당 취약점이 빠져 있습니다. SBOM 하나에서 운영체제는 하나만 대조합니다.",
       "reason_failed": "실패",
       "reason_timeout": "시간 초과",
@@ -214,6 +215,7 @@
       "reason_unmatched_distribution": "대조할 운영체제 없음",
       "left_out_label": "대조하지 않은 패키지: {{kinds}}",
       "reason_login_withheld": "패키지 저장소 로그인 정보가 전달되지 않음",
+      "reason_partial": "코드 일부를 분석하지 못함",
       "engine_detail_label": "스캔 엔진이 남긴 설명:",
       "merged_title": "이 스캔은 일부 작업을 끝내지 못했습니다"
     },

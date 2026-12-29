@@ -233,6 +233,10 @@ NO_COMPONENTS_REASON: Final = "no_components"
 #: own word: no engine reports it. The entry's ``cause`` says why.
 LOGIN_WITHHELD_REASON: Final = "login_withheld"
 
+#: The ``reachability`` reason for an analysis that did not see all of the
+#: code: what it found reachable is stored, "not reachable" is not.
+PARTIAL_REASON: Final = "partial"
+
 STAGE_REASONS: Final = (
     "failed",
     "timeout",
@@ -244,10 +248,15 @@ STAGE_REASONS: Final = (
     "no_components",
     "unmatched_distribution",
     "login_withheld",
+    "partial",
 )
 
 #: Reasons BomLens Portal records itself, outside the BomLens engine contract.
-PORTAL_STAGE_REASONS: Final = ("unmatched_distribution", LOGIN_WITHHELD_REASON)
+PORTAL_STAGE_REASONS: Final = (
+    "unmatched_distribution",
+    LOGIN_WITHHELD_REASON,
+    PARTIAL_REASON,
+)
 
 #: The distro package kinds a ``matching`` record counts.
 LEFT_OUT_KINDS: Final = ("rpm", "deb", "apk")

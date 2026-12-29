@@ -77,7 +77,13 @@ def _sbom(job: dict[str, Any]) -> None:
 def _govulncheck(job: dict[str, Any]) -> None:
     refuse_build_with_docker_access("govulncheck")
     result = run_govulncheck(module_dir=Path(job["project_root"]))
-    _say("verdicts", analysed=result.analysed, verdicts=result.verdicts)
+    _say(
+        "verdicts",
+        analysed=result.analysed,
+        verdicts=result.verdicts,
+        reason=result.reason,
+        left_out=sorted(result.left_out),
+    )
 
 
 def main() -> int:

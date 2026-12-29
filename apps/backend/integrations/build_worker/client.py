@@ -42,6 +42,7 @@ from integrations.scan_executor.base import (
     ScanExecutor,
     StageHook,
 )
+from services.scan_outcome import STAGE_REASONS
 
 log = structlog.get_logger("integrations.build_worker.client")
 
@@ -719,6 +720,8 @@ def analyse_go_module(
     verdicts = value.get("verdicts")
     if not isinstance(verdicts, dict) or len(verdicts) > protocol.MAX_VERDICTS * 65:
         raise BuildWorkerError("worker-build sent no usable analysis")
+    reason = value.get("reason")
+    left_out = value.get("left_out")
     return ReachabilityResult(
         verdicts={
             str(key)[:128].upper(): reached
@@ -726,6 +729,11 @@ def analyse_go_module(
             if isinstance(reached, bool)
         },
         analysed=value.get("analysed") is True,
+        reason=reason if reason in STAGE_REASONS else None,
+        left_out=frozenset(
+            str(key)[:128].upper()
+            for key in (left_out if isinstance(left_out, list) else [])[: protocol.MAX_VERDICTS]
+        ),
     )
 
 

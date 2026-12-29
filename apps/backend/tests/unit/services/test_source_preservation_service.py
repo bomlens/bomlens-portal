@@ -31,6 +31,7 @@ from pathlib import Path
 import pytest
 
 from services.source_preservation_service import (
+    GO_LINK_MEMBER_NAME,
     SBOM_MEMBER_NAME,
     SCANCODE_MEMBER_NAME,
     PreservationTooLarge,
@@ -726,3 +727,33 @@ def test_default_policy_still_keeps_the_source_tree(tmp_path: Path) -> None:
     assert result is not None
     names = _members(result)
     assert {"LICENSE", "pkg/app.py", SCANCODE_MEMBER_NAME, SBOM_MEMBER_NAME} <= names
+
+
+@pytest.mark.parametrize(
+    ("name", "noted"),
+    [("svc/used.go", True), ("go.work", True), ("svc/go.mod", True), ("README.md", False)],
+)
+def test_a_go_file_that_is_a_link_is_noted(tmp_path: Path, name: str, noted: bool) -> None:
+    """The link itself is not kept, and the analysis of the kept source has to
+    know that a file of the build is not in it."""
+    source = _make_source_tree(tmp_path)
+    (source / "real.txt").write_text("package main")
+    (source / name).parent.mkdir(parents=True, exist_ok=True)
+    (source / name).unlink(missing_ok=True)
+    (source / name).symlink_to(source / "real.txt")
+    kept = preserve_scan_source(
+        scan_id=uuid.uuid4(), project_id=uuid.uuid4(), source_dir=source, scancode_json_path=None
+    )
+    assert kept is not None
+    assert name not in _members(kept)
+    assert (GO_LINK_MEMBER_NAME in _members(kept)) is noted
+
+
+def test_a_project_cannot_bring_that_note_itself(tmp_path: Path) -> None:
+    source = _make_source_tree(tmp_path)
+    (source / GO_LINK_MEMBER_NAME).parent.mkdir(exist_ok=True)
+    (source / GO_LINK_MEMBER_NAME).write_text("x")
+    kept = preserve_scan_source(
+        scan_id=uuid.uuid4(), project_id=uuid.uuid4(), source_dir=source, scancode_json_path=None
+    )
+    assert kept is not None and GO_LINK_MEMBER_NAME not in _members(kept)

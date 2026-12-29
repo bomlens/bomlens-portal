@@ -45,13 +45,15 @@ import os
 import shutil
 import tarfile
 import uuid
+from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import select, update
+from sqlalchemy import Select, select, update
 
 from core.config import priority_storage_enabled, workspace_root
 from core.db import sync_session_scope
@@ -72,7 +74,12 @@ from models import (
 )
 from services.finding_priority_store import request_recompute
 from services.priority_debt import inputs_changed, pairs_read_from
-from services.source_preservation_service import scan_source_tarball_path
+from services.scan_outcome import PARTIAL_REASON
+from services.source_preservation_service import (
+    GO_LINK_MEMBER_NAME,
+    is_go_source,
+    scan_source_tarball_path,
+)
 from tasks._scan_pipeline import record_stage_outcome
 from tasks.celery_app import celery_app
 
@@ -121,14 +128,14 @@ def scan_reachability_task(self: Any, scan_id: str) -> None:
         # A build holds worker-build; analyse later instead of not at all.
         if self.request.retries >= _BUSY_RETRIES:
             log.warning("reachability_build_worker_busy", scan_id=str(scan_uuid))
-            record_stage_outcome(scan_uuid, "reachability", "timeout")
+            _record(scan_uuid, "timeout")
             return
         raise self.retry(countdown=_BUSY_RETRY_SECONDS, max_retries=_BUSY_RETRIES) from None
     except SoftTimeLimitExceeded:
         # Reachability is best-effort; a timeout just means "leave findings as
         # they are". We don't mark the scan failed — the scan already succeeded.
         log.warning("reachability_timed_out", scan_id=str(scan_uuid))
-        record_stage_outcome(scan_uuid, "reachability", "timeout")
+        _record(scan_uuid, "timeout")
     except Exception as exc:  # noqa: BLE001 — enrichment must never crash loudly
         # Any unexpected error degrades to "no reachability signal written".
         # Re-raising would have Celery retry; reachability is not worth a retry
@@ -136,6 +143,7 @@ def scan_reachability_task(self: Any, scan_id: str) -> None:
         log.warning(
             "reachability_unhandled_error", scan_id=str(scan_uuid), error=str(exc)[:300]
         )
+        _record(scan_uuid, "failed")
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
         structlog.contextvars.unbind_contextvars("scan_id", "task_id", "task_kind")
@@ -173,10 +181,14 @@ def _run(*, scan_uuid: uuid.UUID, workspace: Path) -> None:
     # 3. Extract into a fresh workspace and locate the Go module directory.
     source_dir = workspace / "source"
     if not _safe_extract_tarball(tarball=tarball, target_dir=source_dir):
+        _record(scan_uuid, "failed")
         return
     module_dir = _find_go_module_dir(source_dir)
     if module_dir is None:
         log.info("reachability_no_go_module", scan_id=str(scan_uuid))
+        if _has_left_out_a_go_link(source_dir):
+            # The ``go.mod`` itself may be the link.
+            _record(scan_uuid, "failed")
         return
 
     # 4. Run govulncheck. It loads the scanned module with the Go tools, so it
@@ -193,11 +205,23 @@ def _run(*, scan_uuid: uuid.UUID, workspace: Path) -> None:
     except BuildWorkerError as exc:
         log.error("reachability_build_worker_failed", error=str(exc)[:300])
         outcome = "timeout" if isinstance(exc, BuildWorkerTimeout) else "unavailable"
-        record_stage_outcome(scan_uuid, "reachability", outcome)
+        _record(scan_uuid, outcome)
         return
     if not result.analysed:
-        log.info("reachability_not_analysed", scan_id=str(scan_uuid))
+        log.info("reachability_not_analysed", scan_id=str(scan_uuid), reason=result.reason)
+        _record(scan_uuid, result.reason or "failed")
         return
+    if _has_go_code_beside(source_dir, module_dir) or _has_left_out_a_go_link(source_dir):
+        # "Not reachable" says nothing about the code that is not in the
+        # analysis: another module, files outside any module, or a file that is
+        # a link.
+        reached = {key: True for key, reachable in result.verdicts.items() if reachable}
+        result = replace(result, verdicts=reached, reason=None)
+        if _leaves_a_finding_open(scan_uuid, reached):
+            record_stage_outcome(scan_uuid, "reachability", PARTIAL_REASON)
+    elif result.reason and _concerns_a_finding(scan_uuid, result.left_out):
+        # Said only where it leaves a finding of the scan open.
+        record_stage_outcome(scan_uuid, "reachability", result.reason)
     if not result.verdicts:
         # Analysed cleanly but found nothing reachable / present. Nothing to
         # write — every finding legitimately stays NULL.
@@ -221,6 +245,55 @@ def _run(*, scan_uuid: uuid.UUID, workspace: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _go_findings(scan_uuid: uuid.UUID) -> Select[tuple[uuid.UUID, str]]:
+    """Each Go finding of the scan with the id of its vulnerability."""
+    return (
+        select(
+            VulnerabilityFinding.id,
+            Vulnerability.external_id,
+        )
+        .join(
+            ComponentVersion,
+            ComponentVersion.id == VulnerabilityFinding.component_version_id,
+        )
+        .join(Component, Component.id == ComponentVersion.component_id)
+        .join(
+            Vulnerability,
+            Vulnerability.id == VulnerabilityFinding.vulnerability_id,
+        )
+        .where(VulnerabilityFinding.scan_id == scan_uuid)
+        .where(Component.purl.like(f"{_GO_PURL_PREFIX}%"))
+    )
+
+
+def _record(scan_uuid: uuid.UUID, reason: str) -> None:
+    """Show on the scan that the analysis did not complete. Not on a scan
+    without Go findings, which has nothing to analyse. Never raises."""
+    try:
+        concerned = _leaves_a_finding_open(scan_uuid, {})
+    except Exception as exc:  # noqa: BLE001 - said once too often, not left out
+        log.warning("reachability_findings_not_read", error_type=type(exc).__name__)
+        concerned = True
+    if concerned:
+        record_stage_outcome(scan_uuid, "reachability", reason)
+
+
+def _leaves_a_finding_open(scan_uuid: uuid.UUID, verdicts: dict[str, bool]) -> bool:
+    """Whether a Go finding of the scan has no verdict."""
+    with sync_session_scope() as session:
+        rows = session.execute(_go_findings(scan_uuid)).all()
+    return any(_lookup_verdict(external_id, verdicts) is None for _, external_id in rows)
+
+
+def _concerns_a_finding(scan_uuid: uuid.UUID, ids: frozenset[str]) -> bool:
+    """Whether a Go finding of the scan has one of these vulnerability ids."""
+    if not ids:
+        return False
+    with sync_session_scope() as session:
+        rows = session.execute(_go_findings(scan_uuid)).all()
+    return any(str(external_id).strip().upper() in ids for _, external_id in rows)
+
+
 def _apply_verdicts(
     *, scan_uuid: uuid.UUID, verdicts: dict[str, bool]
 ) -> tuple[int, int]:
@@ -241,23 +314,7 @@ def _apply_verdicts(
         # Join finding → component_version → component (for the purl filter) and
         # → vulnerability (for the external_id → verdict lookup). One query; we
         # apply the per-row UPDATE by primary key so the write is unambiguous.
-        rows = session.execute(
-            select(
-                VulnerabilityFinding.id,
-                Vulnerability.external_id,
-            )
-            .join(
-                ComponentVersion,
-                ComponentVersion.id == VulnerabilityFinding.component_version_id,
-            )
-            .join(Component, Component.id == ComponentVersion.component_id)
-            .join(
-                Vulnerability,
-                Vulnerability.id == VulnerabilityFinding.vulnerability_id,
-            )
-            .where(VulnerabilityFinding.scan_id == scan_uuid)
-            .where(Component.purl.like(f"{_GO_PURL_PREFIX}%"))
-        ).all()
+        rows = session.execute(_go_findings(scan_uuid)).all()
 
         for finding_id, external_id in rows:
             verdict = _lookup_verdict(external_id, verdicts)
@@ -334,19 +391,58 @@ def _find_go_module_dir(source_dir: Path) -> Path | None:
 
     best: Path | None = None
     best_depth = 1_000_000
-    skip = {"vendor", "testdata", "node_modules", ".git"}
-    for go_mod in source_dir.rglob("go.mod"):
-        if not go_mod.is_file():
-            continue
-        rel = go_mod.relative_to(source_dir)
-        parts = rel.parts
-        if any(p in skip for p in parts):
-            continue
-        depth = len(parts)
+    for folder in _go_module_dirs(source_dir):
+        depth = len(folder.relative_to(source_dir).parts)
         if depth < best_depth:
             best_depth = depth
-            best = go_mod.parent
+            best = folder
     return best
+
+
+def _go_module_dirs(source_dir: Path) -> Iterator[Path]:
+    """Every folder with a ``go.mod``, without vendored and testdata copies."""
+    skip = {"vendor", "testdata", "node_modules", ".git"}
+    for found in source_dir.rglob("go.mod"):
+        if found.is_file() and not skip.intersection(found.relative_to(source_dir).parts):
+            yield found.parent
+
+
+def _has_go_code_beside(source_dir: Path, module_dir: Path) -> bool:
+    """Whether the repository has Go code that is not of the analysed module:
+    another module, a ``go.work``, which can name modules of a folder skipped
+    here, or a file outside the module that can be built. A folder that cannot
+    be read counts too."""
+
+    def stop(error: OSError) -> None:
+        raise error
+
+    try:
+        for at, below, names in os.walk(source_dir, onerror=stop):
+            folder = Path(at)
+            if "go.work" in names or ("go.mod" in names and folder != module_dir):
+                return True
+            hidden = any(part[0] in "_." for part in folder.relative_to(source_dir).parts)
+            if (
+                not hidden
+                and not folder.is_relative_to(module_dir)
+                and any(gv.may_be_built(name) for name in names)
+            ):
+                return True
+            aside = {"testdata", "node_modules", ".git"}
+            if "go.mod" in names:
+                # Only at a module's root does this hold dependencies.
+                aside.add("vendor")
+            below[:] = [name for name in below if name not in aside]
+    except OSError as exc:
+        log.warning("reachability_source_not_read", error_type=type(exc).__name__)
+        return True
+    return False
+
+
+def _has_left_out_a_go_link(source_dir: Path) -> bool:
+    """Whether a Go file was a link, which neither the preserved source nor its
+    unpacked copy holds."""
+    return (source_dir / GO_LINK_MEMBER_NAME).exists()
 
 
 def _safe_extract_tarball(*, tarball: Path, target_dir: Path) -> bool:
@@ -373,6 +469,10 @@ def _safe_extract_tarball(*, tarball: Path, target_dir: Path) -> bool:
                     return False
                 if not (member.isfile() or member.isdir()):
                     # Skip symlinks / hardlinks / devices / fifos entirely.
+                    if is_go_source(member.name):
+                        note = base / GO_LINK_MEMBER_NAME
+                        note.parent.mkdir(parents=True, exist_ok=True)
+                        note.touch()
                     continue
                 dest = (base / member.name).resolve()
                 if not _is_within(base, dest):

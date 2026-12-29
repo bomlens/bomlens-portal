@@ -351,6 +351,38 @@ the new branch once with its name in `metadata.ref`. Until that source scan has
 succeeded, scans that only receive the new name do not count as scans of the
 default branch.
 
+## Upgrading to 0.32.0: Go findings can change their reachability {#go-reachability}
+
+[Reachability analysis](../reference/analysis-types.md#reachability-detail) now
+runs without cgo and covers more Go modules, among them those that use the
+standard library's `net` package. From the next source scan of such a project,
+Go findings that were **Not analyzed** can read **Reachable** or **Not
+reachable**. Nothing changes until that scan.
+
+- **When Not reachable is stored.** It is stored when all of the
+  module's code was analyzed and the build holds an affected version. A finding
+  that read **Not reachable** can read **Not analyzed** after the next scan. This
+  is the case in many repositories: a module with files for another operating
+  system, a generator script marked `//go:build ignore` or a `tools.go` with a
+  build tag gets no **Not reachable**, and neither does a vulnerability in the Go
+  standard library.
+- **Several Go modules.** In a repository with more than one Go module or a
+  `go.work` file, or with Go files outside the module's folder, **Not reachable**
+  is no longer stored, because one module is analyzed. Values from earlier scans
+  stay until the next scan of the project, and those findings then read **Not
+  analyzed**.
+- **Priorities.** Where finding priorities are on, a reachable finding can move
+  up and an unreachable one can move down. One that goes from **Not reachable** to
+  **Not analyzed** can move up.
+- **The build gate.** With `GATE_REACHABLE_CRITICAL_ONLY` or the policy's
+  `reachable_critical_only`, a Critical finding that reads **Not reachable** no
+  longer blocks. One that was not analyzed still does, so a build that passed
+  can be blocked after the next scan when such a finding goes from **Not
+  reachable** to **Not analyzed**.
+- **The Overview** lists reachability analysis among the steps that did not
+  complete when it failed or timed out, or when a Go finding has no verdict
+  because only part of the code was seen.
+
 ## Upgrading to 0.31.2 {#upgrade-0-31-2}
 
 0.31.2 has no database migration. It adds one container, `worker-build`, which runs the build tools of in-process source scans and Go reachability analysis ([Build worker](../admin-guide/scan-engine.md#build-worker)), and one Docker network, `trustedoss-scan-build`. `scripts/upgrade.sh` stops before it touches the running services when Docker cannot create the network.
