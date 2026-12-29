@@ -14,7 +14,8 @@ import hashlib
 import os
 import stat
 import tarfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import IO, Any, Final
 
@@ -106,8 +107,13 @@ def pack_source(root: Path, target: Path) -> tuple[str, int]:
     return out.digest.hexdigest(), out.size
 
 
-def unpack_source(source: Any, target: Path) -> None:
-    """Unpack an archive :func:`pack_source` wrote. Runs in worker-build."""
+def unpack_source(
+    source: Any,
+    target: Path,
+    around_entry: Callable[[], AbstractContextManager[None]] = nullcontext,
+) -> None:
+    """Unpack an archive :func:`pack_source` wrote. Runs in worker-build.
+    Each entry is written inside ``around_entry``."""
     entries = 0
     with tarfile.open(fileobj=source, mode="r|") as tar:
         for member in tar:
@@ -117,7 +123,8 @@ def unpack_source(source: Any, target: Path) -> None:
             if not (member.isreg() or member.isdir() or member.issym()):
                 raise ArchiveRefused("the source holds an entry that is not a file")
             try:
-                tar.extract(member, target, filter="data")
+                with around_entry():
+                    tar.extract(member, target, filter="data")
             except tarfile.FilterError:
                 # A link the filter will not make; the build does without it.
                 if not member.issym():
