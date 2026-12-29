@@ -105,6 +105,11 @@ _SYSTEM_MOUNTS: Final = ("/proc", "/sys", "/dev/pts", "/dev/console", "/dev/term
 _SERVICE_ACCOUNT: Final = "/var/run/secrets/kubernetes.io"
 
 
+class _Stopping(ConnectionError):
+    """The container was told to stop. Its scan worker gets no more of the
+    answer and gives the job to the next container."""
+
+
 class Unsafe(RuntimeError):
     """The container does not give the conditions this process relies on."""
 
@@ -424,6 +429,8 @@ class Worker:
         self.preset = key is not None
         self._key_lock = threading.Lock()
         self.busy = threading.Lock()
+        #: Set when the container is told to stop, before anything is ended.
+        self.stopping = threading.Event()
         self._nonces: dict[str, float] = {}
         self._nonce_lock = threading.Lock()
         self._settings = _settings()
@@ -678,7 +685,7 @@ class Handler(BaseHTTPRequestHandler):
             {
                 "version": protocol.PROTOCOL_VERSION,
                 "instance": worker.instance,
-                "busy": worker.busy.locked(),
+                "busy": worker.busy.locked() or worker.stopping.is_set(),
                 "key": None if worker.key is None else protocol.fingerprint(worker.key),
                 "preset": worker.preset,
             },
@@ -701,6 +708,9 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(503, {"error": "busy"})
             return
         try:
+            if worker.stopping.is_set():
+                self._reply(503, {"error": "busy"})
+                return
             self.connection.settimeout(_REQUEST_TIMEOUT_SECONDS)
             worker.run(self, self.headers)
         finally:
@@ -745,6 +755,9 @@ class Handler(BaseHTTPRequestHandler):
         self._begun = True
 
     def send(self, data: bytes) -> None:
+        # What a build says after the stop is about the stop, not about itself.
+        if self.server.worker.stopping.is_set():
+            raise _Stopping("the container was told to stop")
         with self._send_lock:
             self.wfile.write(data)
 
@@ -904,6 +917,7 @@ def main() -> int:
     log.info("build_worker_ready", port=protocol.PORT, host=socket.gethostname())
     threading.Thread(target=server.serve_forever, daemon=True).start()
     wait_for_the_end()
+    worker.stopping.set()
     # What a build left does not stay on the disk with the stopped container.
     with contextlib.suppress(Exception):
         if kill_everything():

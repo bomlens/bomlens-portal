@@ -52,6 +52,10 @@ _BUSY_POLL_SECONDS: Final = 3
 _MISSING_SECONDS: Final = 30
 #: How often one job is begun when its container ends during it.
 _ATTEMPTS: Final = 2
+_ENDED: Final = (
+    "worker-build was restarted during the build, or the build used more memory than "
+    "WORKER_BUILD_MEMORY_LIMIT allows"
+)
 
 
 class BuildWorkerError(RuntimeError):
@@ -418,15 +422,20 @@ def _run(
     waited = 0.0
     for attempt in range(1, _ATTEMPTS + 1):
         begun = time.monotonic()
-        connection, answer = _offer(
-            described,
-            body,
-            sha256,
-            size,
-            # A second try gets what the first left of the wait, not a new one.
-            wait_seconds=max(0.0, wait_seconds - waited),
-            cancelled=cancelled or (lambda: False),
-        )
+        try:
+            connection, answer = _offer(
+                described,
+                body,
+                sha256,
+                size,
+                # A second try gets what the first left of the wait, not a new one.
+                wait_seconds=max(0.0, wait_seconds - waited),
+                cancelled=cancelled or (lambda: False),
+            )
+        except (BuildWorkerUnavailable, BuildWorkerBusy) as exc:
+            if attempt == 1:
+                raise
+            raise type(exc)(f"{_ENDED}, and could not be used again: {exc}") from exc
         waited += time.monotonic() - begun
         into = _Answer(folder=folder / f"answer-{attempt}", names=names)
         into.folder.mkdir()
@@ -437,7 +446,7 @@ def _run(
             # The container ended during the build: restarted, or out of memory.
             # A build that keeps ending it fails the scan.
             if attempt == _ATTEMPTS:
-                raise
+                raise BuildWorkerUnavailable(f"{_ENDED}, {_ATTEMPTS} times: {exc}") from exc
             log.warning("build_worker_lost", attempt=attempt, error=str(exc)[:300])
         finally:
             connection.close()

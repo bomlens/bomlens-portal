@@ -626,9 +626,105 @@ def test_a_worker_that_ends_during_the_build_is_tried_again_once(
     fake.answers = [broken, b"".join(_GOOD)]
     assert client.BuildWorkerExecutor().generate_sbom(request_).sbom["components"] == []
     fake.answers = [broken, broken, b"".join(_GOOD)]
-    with pytest.raises(client.BuildWorkerUnavailable):
+    with pytest.raises(client.BuildWorkerUnavailable, match="restarted during the build.*2 times"):
         client.BuildWorkerExecutor().generate_sbom(request_)
     assert len(fake.answers) == 1
+
+
+@pytest.mark.parametrize("then", ["missing", "busy"])
+def test_a_worker_that_does_not_come_back_is_said_to_have_restarted(
+    then: str, fake: _Fake, request_: SbomGenRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake.answers = [b"".join(_GOOD[:5])]
+    receive = client._receive
+
+    def and_then(*args: Any, **kwargs: Any) -> None:
+        try:
+            receive(*args, **kwargs)
+        finally:
+            if then == "busy":
+                fake.worker.stopping.set()
+            else:
+                monkeypatch.setattr(client, "_addresses", lambda: [])
+
+    monkeypatch.setattr(client, "_receive", and_then)
+    monkeypatch.setattr("core.config.scan_soft_time_limit_seconds", lambda: 0.2)
+    raised = client.BuildWorkerBusy if then == "busy" else client.BuildWorkerUnavailable
+    with pytest.raises(raised, match="restarted during the build.*not be used again"):
+        client.BuildWorkerExecutor().generate_sbom(request_)
+
+
+def test_a_build_ended_by_a_stop_of_the_container_is_done_again(
+    fake: _Fake, request_: SbomGenRequest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The first container is told to stop during the build and answers a while
+    longer; then the next one is there."""
+    (tmp_path / "work").mkdir()
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "work"))
+    monkeypatch.setattr(server, "kill_everything", lambda: True)
+    monkeypatch.setattr(server.Worker, "_clean_or_end", lambda _self: None)
+    old = server.Server(0, server.Worker(job_seconds=60))
+    looks_after_the_stop: list[int] = []
+    builds: list[int] = []
+
+    def told_to_stop(*_a: Any) -> Iterator[bytes]:
+        builds.append(1)
+        old.worker.stopping.set()
+        # What the build reports about the tools that were ended.
+        yield b'{"event": "outcome", "stage": "prep", "reason": "failed"}'
+        yield b'{"event": "error", "kind": "failed", "message": "cdxgen ended with -9"}'
+
+    def addresses() -> list[tuple[str, int]]:
+        if old.worker.stopping.is_set():
+            looks_after_the_stop.append(1)
+        port = fake.http if len(looks_after_the_stop) > 5 else old
+        return [("127.0.0.1", port.server_port)]
+
+    monkeypatch.setattr(server, "_lines", told_to_stop)
+    monkeypatch.setattr(client, "_addresses", addresses)
+    threading.Thread(target=old.serve_forever, daemon=True).start()
+    fake.answers = [b"".join([_GOOD[0], *_GOOD[2:]])]
+    reasons: list[str] = []
+    try:
+        result = client.BuildWorkerExecutor().generate_sbom(
+            request_, on_prep_outcome=reasons.append
+        )
+    finally:
+        old.shutdown()
+        old.server_close()
+    assert result.sbom["components"] == []
+    assert builds == [1] and reasons == []
+
+
+def test_a_container_that_stops_takes_no_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server.Worker, "_clean_or_end", lambda _self: None)
+    worker = server.Worker(job_seconds=60, key=protocol.public_key_text(_KEY))
+    old = server.Server(0, worker)
+    threading.Thread(target=old.serve_forever, daemon=True).start()
+    try:
+        assert _busy(old) is False
+        worker.stopping.set()
+        assert _busy(old) is True
+        assert _post(old, _headers(worker), b"0123456789")[0] == 503
+    finally:
+        old.shutdown()
+        old.server_close()
+
+
+def _busy(listening: server.Server) -> bool:
+    status = client._status("127.0.0.1", listening.server_port)
+    assert status is not None
+    return status.busy
+
+
+def _post(listening_server: server.Server, headers: dict[str, str], body: bytes) -> tuple[int, str]:
+    connection = http.client.HTTPConnection("127.0.0.1", listening_server.server_port, timeout=10)
+    try:
+        connection.request("POST", protocol.JOB_PATH, body=body, headers=headers)
+        answer = connection.getresponse()
+        return answer.status, answer.read().decode()
+    finally:
+        connection.close()
 
 
 def test_a_missing_worker_is_named(
