@@ -68,8 +68,8 @@ pytestmark = pytest.mark.integration
 #                          1 (selectinload to joinedload on _load_current_user's
 #                          User.memberships load), so the prior 6-statement measurement
 #                          is now 5.
-#   gate evaluation     31 statements measured, budget 34. The checks read the
-#                          scan's own rules again in a snapshot of their own.
+#   gate evaluation     22 statements measured, budget 25. The checks take
+#                          the answer `gate` was made from, in one snapshot.
 #                          With GATE_CHECKS_ENABLED=false it is 12, budget 15.
 #   status transition   22 statements measured, budget 25. Stage 2b-08a added
 #                          the pair's judgment lock (lock_timeout, the lock,
@@ -78,7 +78,7 @@ pytestmark = pytest.mark.integration
 #                          memberships), and reads the verdict for the reply
 #                          through the accessor; it was 13 before.
 AUTHENTICATED_READ_BUDGET = 7
-GATE_EVALUATION_BUDGET = 34
+GATE_EVALUATION_BUDGET = 25
 GATE_WITHOUT_CHECKS_BUDGET = 15
 STATUS_TRANSITION_BUDGET = 25
 

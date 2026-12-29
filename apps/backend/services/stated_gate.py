@@ -26,7 +26,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -52,6 +52,9 @@ class StatedVerdict:
     #: Those findings, for the surfaces that list findings beside the
     #: verdict. None while the switch is off, or when not asked for.
     left_out: frozenset[uuid.UUID] | None = None
+    #: What ``evaluate_gate`` answered, before any exception: the input of
+    #: ``evaluate_checks_in_snapshot(evaluated=...)``.
+    evaluated: GateResult | None = field(default=None, compare=False, repr=False)
 
 
 @asynccontextmanager
@@ -89,14 +92,14 @@ async def stated_verdict(
     judges several scans of one project in that snapshot."""
     result = await evaluate_gate(session, project_id, scan_id=scan_id, ref=ref)
     if not gate_field_reflects_exceptions_enabled():
-        return StatedVerdict(result)
+        return StatedVerdict(result, evaluated=result)
     today = datetime.now(tz=UTC).date()
     reflected = await reflect_exceptions(session, project_id, result, today=today, current=current)
     released = result.critical_cve_count - reflected.critical_cve_count
     if not listed:
-        return StatedVerdict(reflected, released)
+        return StatedVerdict(reflected, released, evaluated=result)
     left_out = await released_finding_ids(session, project_id, result, reflected, today=today)
-    return StatedVerdict(reflected, released, left_out)
+    return StatedVerdict(reflected, released, left_out, evaluated=result)
 
 
 async def stated_current_verdicts(
