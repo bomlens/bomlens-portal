@@ -72,6 +72,8 @@ Reachability ships today **for Go**. After every successful source scan, [`worke
 
 For each **Go** finding (a `pkg:golang/` component whose CVE / GHSA / GO id `govulncheck` reported), the analyser stamps a verdict: `reachable = true` (the vulnerable symbol is reachable on the call graph), `reachable = false` (the analyser ran but the symbol is not reachable), or `reachable = null` (not analysed). The signal is surfaced by the reachability badge, the `?reachable=true|false|unknown` filter, and the `sort=reachable` ranking, and it can inform the policy/build gate.
 
+The analysis runs without cgo, so it does not see code that is built only with C (`import "C"`, `//go:build cgo`). Before it runs, the files built with and without cgo are compared, for the module and all its dependencies. Where they differ, or cannot be compared, only `reachable = true` is stored and the rest stays "not analysed". If that leaves a Go finding without a verdict, the scan's **Overview** lists reachability analysis among the steps that did not complete, with the cause "part of the code not analyzed". One Go module per repository is analysed: the one at the root, or the one closest to it.
+
 **Findings in other ecosystems (Java, JS/TS, Python, and so on) are not yet analysed**: they stay `reachable = null` and are shown as "potentially affected".
 :::
 
@@ -89,7 +91,7 @@ Track the multi-language roadmap on the [roadmap](https://github.com/bomlens/bom
 
 - **"Which analysis do I run for licenses and CVEs?"** A source scan — it produces both in one run. The build gate then turns those results into a build verdict.
 - **"My container scan did not report a dependency of my application."** A container scan sees what is installed in the image: OS packages and the language packages it carries. Dependencies that exist only in your source tree, such as development dependencies, are not in the image. Run a source scan for the full dependency tree; the two are complementary.
-- **"The reachability badge is blank on every finding."** Expected on non-Go findings, and on Go findings when reachability could not run (source not preserved, `REACHABILITY_ENABLED=false`, or `govulncheck` missing or timed out): the finding stays "not analysed" and the compact list renders nothing for that state. Go findings that were analysed show a reachable / not-reachable badge. See the [status note](#reachability-detail).
+- **"The reachability badge is blank on every finding."** Expected on non-Go findings, and on Go findings when reachability could not run (source not preserved, `REACHABILITY_ENABLED=false`, or `govulncheck` missing or timed out) or saw only part of the code: the finding stays "not analysed" and the compact list renders nothing for that state. Go findings that were analysed show a reachable / not-reachable badge. See the [status note](#reachability-detail).
 
 ## See also
 

@@ -48,6 +48,20 @@ We tolerate unknown keys, missing keys, non-dict objects, and trailing garbage:
 adversarial / truncated output yields whatever clean verdicts we could parse
 (possibly none), never an exception that escapes the adapter.
 
+cgo
+---
+govulncheck runs with ``CGO_ENABLED=0``: the worker image has no C headers, and
+with cgo on, every module that uses ``net`` or ``os/user`` stops at the compile
+of a C file. Code behind ``import "C"`` or ``//go:build cgo`` is then not
+analysed, so ``go list`` compares the files of the module and all its
+dependencies with cgo on and off first. It compiles nothing and needs no
+headers. ``reachable=False`` is kept only when the files are the same; when they
+differ, or this cannot be told, only ``reachable=True`` is kept.
+
+Both commands run with the same environment and directory, so the toolchain a
+``go.mod`` asks for, a ``go.work`` above it, a ``vendor`` folder and the
+operator's ``GOFLAGS`` apply to both alike.
+
 Security
 --------
 ``govulncheck`` is a vetted local binary; the command is a hardcoded argv list
@@ -62,6 +76,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess  # noqa: S404 — vetted local binary, hardcoded argv, no shell
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,10 +101,30 @@ SOURCE_LABEL = "govulncheck"
 # this controlled, $PATH-resolved invocation, same as scancode/Trivy.
 _GOVULNCHECK_ARGV = ["govulncheck", "-json", "./..."]  # noqa: S607
 
+# The files of every package the module builds, dependencies included. Without
+# ``-compiled`` nothing is compiled. ``-buildvcs=false``: no version stamp.
+_GO_FILE_FIELDS = ("GoFiles", "CgoFiles", "SwigFiles", "SwigCXXFiles")
+_GO_LIST_ARGV = [
+    "go",
+    "list",
+    "-deps",
+    "-buildvcs=false",
+    "-json=ImportPath,Standard," + ",".join(_GO_FILE_FIELDS),
+    "./...",
+]
+
+# The part of the time limit the comparison may take. Its first command also
+# fetches the modules, which govulncheck then finds in the cache.
+_COMPARE_SHARE = 0.5
+
 # Cap on how many distinct OSV/alias ids we surface from one run, mirroring the
 # scancode adapter's detection cap: a pathological / hostile output cannot
 # balloon the verdict map the caller iterates and writes to the DB.
 _MAX_VERDICTS = 5000
+
+# Objects read from one stream. Verdicts of "not reachable" are not kept when a
+# stream has more: a finding among the rest could say otherwise.
+_MAX_OBJECTS = _MAX_VERDICTS * 4
 
 # Per-id cap on aliases we fan a verdict out to (a real OSV carries a handful of
 # CVE/GHSA aliases; an adversarial record could list thousands).
@@ -142,14 +177,32 @@ class ReachabilityResult:
     result (even if it found zero vulnerabilities). It is ``False`` for every
     graceful-skip path (binary missing, not a module, timeout, unusable output)
     so the caller can distinguish "ran, nothing reachable" from "did not run".
+
+    ``reason`` is a ``scan_outcome.STAGE_REASONS`` word: why it did not run, or
+    ``partial`` when it ran but some "not reachable" verdicts were left out
+    because part of the code was not seen. ``None`` for a full analysis.
+
+    ``left_out`` holds the ids those verdicts would have answered for.
     """
 
     verdicts: dict[str, bool]
     analysed: bool
+    reason: str | None = None
+    left_out: frozenset[str] = frozenset()
 
 
-# Sentinel for "we did not / could not analyse" — empty verdicts, analysed=False.
-_EMPTY = ReachabilityResult(verdicts={}, analysed=False)
+def _not_analysed(reason: str) -> ReachabilityResult:
+    return ReachabilityResult(verdicts={}, analysed=False, reason=reason)
+
+
+@dataclass(frozen=True)
+class _Unseen:
+    """What an analysis without cgo leaves out."""
+
+    #: Code of the module or a dependency, or it could not be told.
+    code: bool
+    #: Packages of the standard library that have other files without cgo.
+    standard: frozenset[str] = frozenset()
 
 
 # ---------------------------------------------------------------------------
@@ -165,8 +218,8 @@ def run_govulncheck(
 ) -> ReachabilityResult:
     """Run ``govulncheck -json ./...`` in ``module_dir`` and return verdicts.
 
-    Best-effort: ANY failure returns :data:`_EMPTY` (empty verdicts,
-    ``analysed=False``) after a WARNING log — it NEVER raises into the caller.
+    Best-effort: ANY failure returns empty verdicts with ``analysed=False``
+    and a ``reason`` after a WARNING log. It NEVER raises into the caller.
     The typed exceptions exist for unit-test assertions; the public contract is
     "you always get a ReachabilityResult".
 
@@ -188,16 +241,16 @@ def run_govulncheck(
         )
     except GovulncheckNotInstalled:
         log.warning("govulncheck_not_installed", module_dir=str(module_dir))
-        return _EMPTY
+        return _not_analysed("not_installed")
     except GovulncheckNotAModule:
         log.warning("govulncheck_not_a_module", module_dir=str(module_dir))
-        return _EMPTY
+        return _not_analysed("failed")
     except GovulncheckTimeout:
         log.warning("govulncheck_timeout", module_dir=str(module_dir))
-        return _EMPTY
+        return _not_analysed("timeout")
     except GovulncheckFailed as exc:
         log.warning("govulncheck_failed", module_dir=str(module_dir), error=str(exc)[:300])
-        return _EMPTY
+        return _not_analysed("failed")
     except Exception as exc:  # noqa: BLE001 — best-effort: never fail the caller
         # An unexpected bug in our own parsing must not break the reachability
         # task (which is itself best-effort). Log and degrade to "not analysed".
@@ -206,7 +259,78 @@ def run_govulncheck(
             module_dir=str(module_dir),
             error=str(exc)[:300],
         )
-        return _EMPTY
+        return _not_analysed("failed")
+
+
+def _list_go_files(
+    *, module_dir: Path, env: dict[str, str], timeout: float, cap: int
+) -> dict[str, tuple[bool, object]] | None:
+    """``{package: (in the standard library, its files)}``; ``None`` when any
+    part of the answer is missing."""
+    try:
+        proc = subprocess.run(  # noqa: S603 - vetted binary, fixed argv, no shell
+            _GO_LIST_ARGV,
+            cwd=str(module_dir),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            env=env,
+        )
+    except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
+        log.warning("go_list_not_run", module_dir=str(module_dir), error=type(exc).__name__)
+        return None
+    if proc.returncode != 0 or len(proc.stdout) > cap:
+        log.warning(
+            "go_list_failed",
+            module_dir=str(module_dir),
+            returncode=proc.returncode,
+            stderr=scrubbed_head(proc.stderr or "", 200),
+        )
+        return None
+    packages: dict[str, tuple[bool, object]] = {}
+    text = proc.stdout.strip()
+    decoder = json.JSONDecoder()
+    at = 0
+    try:
+        while at < len(text):
+            package, at = decoder.raw_decode(text, at)
+            packages[package["ImportPath"]] = (
+                package.get("Standard") is True,
+                [package.get(name) for name in _GO_FILE_FIELDS],
+            )
+            while at < len(text) and text[at].isspace():
+                at += 1
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        log.warning("go_list_not_understood", module_dir=str(module_dir))
+        return None
+    return packages or None
+
+
+def _unseen_without_cgo(
+    *, module_dir: Path, env: dict[str, str], seconds: float, cap: int
+) -> _Unseen:
+    """Compare what is built with cgo on and off."""
+    deadline = time.monotonic() + seconds
+    found: list[dict[str, tuple[bool, object]]] = []
+    for enabled in ("1", "0"):
+        packages = _list_go_files(
+            module_dir=module_dir,
+            env={**env, "CGO_ENABLED": enabled},
+            timeout=max(deadline - time.monotonic(), 0.1),
+            cap=cap,
+        )
+        if packages is None:
+            return _Unseen(code=True)
+        found.append(packages)
+    with_cgo, without = found
+    differ = {
+        name
+        for name in with_cgo.keys() | without.keys()
+        if with_cgo.get(name) != without.get(name)
+    }
+    standard = {name for name in differ if (with_cgo.get(name) or without[name])[0]}
+    return _Unseen(code=bool(differ - standard), standard=frozenset(standard))
 
 
 def _run(
@@ -223,6 +347,11 @@ def _run(
 
     timeout = timeout_seconds if timeout_seconds is not None else govulncheck_timeout_seconds()
     cap = max_output_bytes if max_output_bytes is not None else govulncheck_max_output_bytes()
+    env = scrubbed_env_for_prep()
+    started = time.monotonic()
+    unseen = _unseen_without_cgo(
+        module_dir=module_dir, env=env, seconds=timeout * _COMPARE_SHARE, cap=cap
+    )
 
     try:
         proc = subprocess.run(  # noqa: S603 — vetted binary, fixed argv, no shell
@@ -230,9 +359,9 @@ def _run(
             cwd=str(module_dir),
             capture_output=True,
             text=True,
-            timeout=timeout,
+            timeout=max(timeout - (time.monotonic() - started), 0.1),
             check=False,
-            env=scrubbed_env_for_prep(),
+            env={**env, "CGO_ENABLED": "0"},
         )
     except subprocess.TimeoutExpired as exc:
         raise GovulncheckTimeout(str(exc)) from exc
@@ -252,10 +381,14 @@ def _run(
         # still parse what fits — the streaming parser tolerates a broken final
         # object. Bound the slice in characters generously above the byte cap.
         stdout = stdout[: cap]
+        # A finding past the cut would have said "reachable".
+        unseen = _Unseen(code=True)
+    if proc.returncode not in (0, 3):
+        unseen = _Unseen(code=True)
 
-    verdicts = _parse_stream(stdout)
+    verdicts, left_out = _parse_stream(stdout, unseen=unseen)
 
-    if not verdicts and proc.returncode not in (0, 3):
+    if not verdicts and not left_out and proc.returncode not in (0, 3):
         raise GovulncheckFailed(
             f"exit={proc.returncode}, stderr={scrubbed_head(proc.stderr or '', 200)!r}"
         )
@@ -266,8 +399,14 @@ def _run(
         returncode=proc.returncode,
         verdict_count=len(verdicts),
         reachable_count=sum(1 for v in verdicts.values() if v),
+        left_out_count=len(left_out),
     )
-    return ReachabilityResult(verdicts=verdicts, analysed=True)
+    return ReachabilityResult(
+        verdicts=verdicts,
+        analysed=True,
+        reason="partial" if left_out else None,
+        left_out=left_out,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -275,8 +414,11 @@ def _run(
 # ---------------------------------------------------------------------------
 
 
-def _parse_stream(text: str) -> dict[str, bool]:
-    """Parse a govulncheck ``-json`` stream into an id → reachable verdict map.
+def _parse_stream(
+    text: str, *, unseen: _Unseen = _Unseen(code=False)  # noqa: B008 - frozen
+) -> tuple[dict[str, bool], frozenset[str]]:
+    """Parse a govulncheck ``-json`` stream into an id → reachable verdict map,
+    and the ids whose "not reachable" verdict ``unseen`` left out of it.
 
     Two passes over the decoded objects:
 
@@ -297,8 +439,12 @@ def _parse_stream(text: str) -> dict[str, bool]:
     # An OSV that appeared at all (osv record or finding) but for which we never
     # saw a call-level trace → eligible for a False verdict.
     seen_osv: set[str] = set()
+    # OSVs in a standard library package whose cgo files were not analysed.
+    in_unseen_standard: set[str] = set()
 
+    objects = 0
     for obj in _iter_json_objects(text):
+        objects += 1
         if not isinstance(obj, dict):
             continue
         if "osv" in obj and isinstance(obj["osv"], dict):
@@ -307,6 +453,8 @@ def _parse_stream(text: str) -> dict[str, bool]:
             if osv_id is None:
                 continue
             seen_osv.add(osv_id)
+            if unseen.standard and _may_be_in(entry, unseen.standard):
+                in_unseen_standard.add(osv_id)
             aliases = entry.get("aliases")
             if isinstance(aliases, list):
                 cleaned = [
@@ -333,7 +481,43 @@ def _parse_stream(text: str) -> dict[str, bool]:
     for osv_id in seen_osv:
         go_verdict.setdefault(osv_id, False)
 
-    return _fan_out_aliases(go_verdict, osv_aliases)
+    drop_all = unseen.code or objects >= _MAX_OBJECTS
+    uncertain = {
+        osv_id
+        for osv_id, reached in go_verdict.items()
+        if not reached and (drop_all or osv_id in in_unseen_standard)
+    }
+    for osv_id in uncertain:
+        del go_verdict[osv_id]
+    verdicts = _fan_out_aliases(go_verdict, osv_aliases)
+    # One CVE can be in two OSVs. The one that was left out may be the one that
+    # is reached, so the other does not answer for it.
+    left_out = set(uncertain)
+    for osv_id in uncertain:
+        for alias in osv_aliases.get(osv_id, ()):
+            if not verdicts.get(alias):
+                verdicts.pop(alias, None)
+                left_out.add(alias)
+    return verdicts, frozenset(sorted(left_out)[:_MAX_VERDICTS])
+
+
+def _may_be_in(entry: dict[str, object], packages: frozenset[str]) -> bool:
+    """Whether an OSV record names one of these standard library packages, or
+    names the standard library without saying which package."""
+    affected = entry.get("affected")
+    for item in affected if isinstance(affected, list) else ():
+        if not isinstance(item, dict):
+            continue
+        module = item.get("package")
+        if not isinstance(module, dict) or module.get("name") != "stdlib":
+            continue
+        specific = item.get("ecosystem_specific")
+        imports = specific.get("imports") if isinstance(specific, dict) else None
+        if not isinstance(imports, list) or not imports:
+            return True
+        if any(not isinstance(i, dict) or i.get("path") in packages for i in imports):
+            return True
+    return False
 
 
 def _iter_json_objects(text: str) -> Iterator[object]:
@@ -351,7 +535,7 @@ def _iter_json_objects(text: str) -> Iterator[object]:
     # Bound the number of objects so a hostile stream of millions of tiny
     # objects cannot pin the worker.
     emitted = 0
-    while idx < n and emitted < _MAX_VERDICTS * 4:
+    while idx < n and emitted < _MAX_OBJECTS:
         # Skip whitespace between objects.
         while idx < n and text[idx] in " \t\r\n":
             idx += 1

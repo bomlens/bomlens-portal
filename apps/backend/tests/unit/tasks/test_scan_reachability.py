@@ -741,3 +741,80 @@ def test_apply_verdicts_is_idempotent(session: object) -> None:
         .where(VulnerabilityFinding.scan_id == scan_id)
     ).scalar_one()
     assert count == 1
+
+
+@pytest.mark.parametrize(
+    ("result", "recorded", "written"),
+    [
+        (gv.ReachabilityResult(verdicts={}, analysed=False, reason="timeout"), ["timeout"], False),
+        (gv.ReachabilityResult(verdicts={}, analysed=False), ["failed"], False),
+        (
+            gv.ReachabilityResult(
+                verdicts={}, analysed=True, reason="partial", left_out=frozenset({"CVE-2"})
+            ),
+            ["partial"],
+            False,
+        ),
+        (
+            gv.ReachabilityResult(
+                verdicts={"CVE-1": True},
+                analysed=True,
+                reason="partial",
+                left_out=frozenset({"CVE-2"}),
+            ),
+            ["partial"],
+            True,
+        ),
+        (
+            gv.ReachabilityResult(
+                verdicts={"CVE-1": True},
+                analysed=True,
+                reason="partial",
+                left_out=frozenset({"CVE-9"}),
+            ),
+            [],
+            True,
+        ),
+        (gv.ReachabilityResult(verdicts={"CVE-1": False}, analysed=True), [], True),
+    ],
+)
+def test_a_scan_says_what_was_not_analysed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    result: gv.ReachabilityResult,
+    recorded: list[str],
+    written: bool,
+) -> None:
+    scan_id = _patch_full_path(monkeypatch, tmp_path)
+    monkeypatch.setattr(sr, "analyse_go_module", lambda **_k: result)
+    applied: list[object] = []
+
+    def apply(**kw: object) -> tuple[int, int]:
+        applied.append(kw)
+        return (0, 0)
+
+    monkeypatch.setattr("tasks.scan_reachability._apply_verdicts", apply)
+    monkeypatch.setattr(sr, "_concerns_a_finding", lambda _scan, ids: "CVE-2" in ids)
+    outcomes: list[tuple[object, ...]] = []
+    monkeypatch.setattr(sr, "record_stage_outcome", lambda *args: outcomes.append(args))
+
+    sr._run(scan_uuid=scan_id, workspace=tmp_path / "ws")
+
+    assert outcomes == [(scan_id, "reachability", reason) for reason in recorded]
+    assert bool(applied) is written
+
+
+@pytest.mark.integration
+def test_only_a_go_finding_of_the_scan_is_concerned(session: object) -> None:
+    scan_id, other = _seed_scan(session), _seed_scan(session)
+    _, go_ext = _seed_finding(
+        session, scan_id=scan_id, purl="pkg:golang/github.com/vuln/pkg", external_id="CVE-2023-0001"
+    )
+    _, npm_ext = _seed_finding(
+        session, scan_id=scan_id, purl="pkg:npm/leftpad", external_id="CVE-2023-0002"
+    )
+    ids = frozenset({go_ext.upper()})
+    assert sr._concerns_a_finding(scan_id, ids)
+    assert not sr._concerns_a_finding(other, ids)
+    assert not sr._concerns_a_finding(scan_id, frozenset({npm_ext.upper()}))
+    assert not sr._concerns_a_finding(scan_id, frozenset())

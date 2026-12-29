@@ -1215,7 +1215,15 @@ def test_go_verdicts_are_read_and_the_whole_source_is_sent(fake: _Fake, tmp_path
     module = tmp_path / "source" / "service"
     module.mkdir(parents=True)
     fake.answers = [
-        F(b"V", {"analysed": True, "verdicts": {"cve-2023-1": True, "GO-1": "yes"}})
+        F(
+            b"V",
+            {
+                "analysed": True,
+                "verdicts": {"cve-2023-1": True, "GO-1": "yes"},
+                "reason": "partial",
+                "left_out": ["cve-2023-2"],
+            },
+        )
         + protocol.frame(b"Z")
     ]
     found = client.analyse_go_module(
@@ -1225,6 +1233,7 @@ def test_go_verdicts_are_read_and_the_whole_source_is_sent(fake: _Fake, tmp_path
         wait_seconds=1,
     )
     assert found.analysed and found.verdicts == {"CVE-2023-1": True}
+    assert (found.reason, found.left_out) == ("partial", frozenset({"CVE-2023-2"}))
     assert fake.jobs[0]["project_root"] == "service"
 
 

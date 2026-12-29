@@ -51,7 +51,7 @@ from typing import Any
 
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import select, update
+from sqlalchemy import Select, select, update
 
 from core.config import priority_storage_enabled, workspace_root
 from core.db import sync_session_scope
@@ -136,6 +136,7 @@ def scan_reachability_task(self: Any, scan_id: str) -> None:
         log.warning(
             "reachability_unhandled_error", scan_id=str(scan_uuid), error=str(exc)[:300]
         )
+        record_stage_outcome(scan_uuid, "reachability")
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
         structlog.contextvars.unbind_contextvars("scan_id", "task_id", "task_kind")
@@ -196,8 +197,13 @@ def _run(*, scan_uuid: uuid.UUID, workspace: Path) -> None:
         record_stage_outcome(scan_uuid, "reachability", outcome)
         return
     if not result.analysed:
-        log.info("reachability_not_analysed", scan_id=str(scan_uuid))
+        log.info("reachability_not_analysed", scan_id=str(scan_uuid), reason=result.reason)
+        record_stage_outcome(scan_uuid, "reachability", result.reason or "failed")
         return
+    if result.reason and _concerns_a_finding(scan_uuid, result.left_out):
+        # A standard library package of every networked program has cgo files,
+        # so this is said only where it leaves a finding of the scan open.
+        record_stage_outcome(scan_uuid, "reachability", result.reason)
     if not result.verdicts:
         # Analysed cleanly but found nothing reachable / present. Nothing to
         # write — every finding legitimately stays NULL.
@@ -221,6 +227,36 @@ def _run(*, scan_uuid: uuid.UUID, workspace: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _go_findings(scan_uuid: uuid.UUID) -> Select[tuple[uuid.UUID, str]]:
+    """Each Go finding of the scan with the id of its vulnerability."""
+    return (
+        select(
+            VulnerabilityFinding.id,
+            Vulnerability.external_id,
+        )
+        .join(
+            ComponentVersion,
+            ComponentVersion.id == VulnerabilityFinding.component_version_id,
+        )
+        .join(Component, Component.id == ComponentVersion.component_id)
+        .join(
+            Vulnerability,
+            Vulnerability.id == VulnerabilityFinding.vulnerability_id,
+        )
+        .where(VulnerabilityFinding.scan_id == scan_uuid)
+        .where(Component.purl.like(f"{_GO_PURL_PREFIX}%"))
+    )
+
+
+def _concerns_a_finding(scan_uuid: uuid.UUID, ids: frozenset[str]) -> bool:
+    """Whether a Go finding of the scan has one of these vulnerability ids."""
+    if not ids:
+        return False
+    with sync_session_scope() as session:
+        rows = session.execute(_go_findings(scan_uuid)).all()
+    return any(str(external_id).strip().upper() in ids for _, external_id in rows)
+
+
 def _apply_verdicts(
     *, scan_uuid: uuid.UUID, verdicts: dict[str, bool]
 ) -> tuple[int, int]:
@@ -241,23 +277,7 @@ def _apply_verdicts(
         # Join finding → component_version → component (for the purl filter) and
         # → vulnerability (for the external_id → verdict lookup). One query; we
         # apply the per-row UPDATE by primary key so the write is unambiguous.
-        rows = session.execute(
-            select(
-                VulnerabilityFinding.id,
-                Vulnerability.external_id,
-            )
-            .join(
-                ComponentVersion,
-                ComponentVersion.id == VulnerabilityFinding.component_version_id,
-            )
-            .join(Component, Component.id == ComponentVersion.component_id)
-            .join(
-                Vulnerability,
-                Vulnerability.id == VulnerabilityFinding.vulnerability_id,
-            )
-            .where(VulnerabilityFinding.scan_id == scan_uuid)
-            .where(Component.purl.like(f"{_GO_PURL_PREFIX}%"))
-        ).all()
+        rows = session.execute(_go_findings(scan_uuid)).all()
 
         for finding_id, external_id in rows:
             verdict = _lookup_verdict(external_id, verdicts)
