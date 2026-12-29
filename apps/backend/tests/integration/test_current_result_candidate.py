@@ -321,9 +321,11 @@ async def test_rematch_picks_the_current_result_not_an_older_pin(
 #: purpose, and so do the modules that take the scans from ``current_scans``.
 #: ``tasks/scan_retention.py`` calls it to let the keep-last sweep retire
 #: older-commit pins.
+#: ``services/scan_resolution.py`` calls it once more than it queries: whether
+#: the project has a result that named its main line (``on_main_line``).
 CALL_SITES = {
     "services/baseline_scan.py": 1,
-    "services/scan_resolution.py": 3,
+    "services/scan_resolution.py": 4,
     "services/dashboard_trends_service.py": 4,
     "services/project_governance_service.py": 1,
     "services/security_check_self_scan.py": 1,

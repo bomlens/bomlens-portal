@@ -264,6 +264,7 @@
       "run_scan": "스캔 실행"
     },
     "gate_card": {
+      "judged_scan": "<scan>{{shortId}}</scan> 스캔으로 판정했습니다.",
       "incomplete_scan_term": "스캔 완전성",
       "incomplete_scan_incomplete": "이 스캔은 완전하지 않습니다. 컴포넌트, 의존성 또는 취약점 대조가 빠졌을 수 있어 위의 수치가 실제 위험보다 작을 수 있습니다.",
       "incomplete_scan_unknown": "이 스캔은 스스로 완전성을 보증하지 못합니다. 위의 수치가 실제보다 작을 수 있습니다.",
@@ -1438,6 +1439,7 @@
     "errors": {
       "load_failed": "릴리스를 불러오지 못했습니다. 다시 시도해 주세요."
     },
+    "branch_fetched": "{{branch}} (저장소 기본 브랜치)",
     "branch_none": "지정 없음"
   },
   "release_switcher": {

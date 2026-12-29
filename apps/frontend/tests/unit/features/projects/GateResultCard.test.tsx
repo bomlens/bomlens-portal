@@ -8,6 +8,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GateResultResponse } from "@/features/projects/api/projectDetailApi";
@@ -49,7 +50,9 @@ function renderCard(scanId?: string) {
   });
   return render(
     <QueryClientProvider client={client}>
-      <GateResultCard projectId={PROJECT_ID} scanId={scanId} />
+      <MemoryRouter>
+        <GateResultCard projectId={PROJECT_ID} scanId={scanId} />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -63,6 +66,23 @@ describe("GateResultCard", () => {
     mockedGet.mockReturnValue(new Promise(() => {})); // never resolves
     renderCard();
     expect(screen.getByTestId("gate-card-loading")).toBeInTheDocument();
+  });
+
+  it("links to the scan it judged, and to none before the first scan", async () => {
+    mockedGet.mockResolvedValueOnce(gate());
+    const { unmount } = renderCard();
+    const link = await screen.findByTestId("gate-judged-scan");
+    expect(link).toHaveAttribute(
+      "href",
+      "/scans/22222222-2222-2222-2222-222222222222",
+    );
+    expect(link.parentElement).toHaveTextContent("Judged on scan 22222222.");
+    unmount();
+
+    mockedGet.mockResolvedValueOnce(gate({ scan_id: null }));
+    renderCard();
+    await screen.findByTestId("gate-no-scan");
+    expect(screen.queryByTestId("gate-judged-scan")).toBeNull();
   });
 
   it("renders the pass badge with no reason and zeroed counts", async () => {

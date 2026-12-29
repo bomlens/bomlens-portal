@@ -80,6 +80,15 @@ class ReleaseSnapshot(BaseModel):
             "from and keeps moving, the label names a shipped unit and does not."
         ),
     )
+    fetched_branch: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "The branch the scan actually read when its request named no ref: the "
+            "repository's default branch at that moment. Absent for every other "
+            "scan, and for scans from before 0.32.0."
+        ),
+    )
     created_at: datetime = Field(
         description="When this scan was created (snapshots are ordered newest-first by this)."
     )

@@ -20939,6 +20939,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "fetched_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The branch the scan actually read when its request named no ref: the repository's default branch at that moment. Absent for every other scan, and for scans from before 0.32.0.",
+            "title": "Fetched Branch"
+          },
           "gate_status": {
             "anyOf": [
               {
@@ -22586,6 +22598,18 @@
               }
             ],
             "title": "Error Message"
+          },
+          "fetched_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The branch the scan actually read when its request named no ref: the repository's default branch at that moment. ``null`` for every other scan, also for one whose request sent ``metadata.ref`` as ``null`` or empty, and for scans from before 0.32.0. Not a ref the caller sent; that is ``ref``.",
+            "title": "Fetched Branch"
           },
           "id": {
             "format": "uuid",

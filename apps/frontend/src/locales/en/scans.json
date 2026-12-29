@@ -67,6 +67,8 @@
     "percent_label": "{{value}}%"
   },
   "detail": {
+    "branch": "Branch: {{branch}}",
+    "branch_fetched": "Branch: {{branch}} (repository default)",
     "title": "Scan {{shortId}}",
     "download": "Download log",
     "download_unavailable": "Scan log not available yet",

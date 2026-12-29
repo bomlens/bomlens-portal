@@ -56,6 +56,11 @@ export interface ReleaseSnapshot {
    * the code came from and keeps moving; the label names a shipped unit.
    */
   ref: string | null;
+  /**
+   * The branch the scan actually read when `ref` is `null` (the repository's
+   * default branch then). Absent when it is not known.
+   */
+  fetched_branch?: string;
   /** ISO-8601 instant the scan was created. */
   created_at: string;
   /** Computed 0..100 risk score for this snapshot, or `null` when unscored. */

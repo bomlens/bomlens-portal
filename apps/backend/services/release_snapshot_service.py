@@ -449,6 +449,7 @@ async def _build_release_rows(
                 "scan_id": scan.id,
                 "release": _release_label(scan),
                 "ref": scan.ref,
+                "fetched_branch": scan.fetched_branch,
                 "created_at": scan.created_at,
                 "risk_score": risk_score,
                 "severity_summary": {

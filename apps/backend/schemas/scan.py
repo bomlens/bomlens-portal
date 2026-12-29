@@ -1195,6 +1195,16 @@ class ScanPublic(BaseModel):
     # snapshot; the Releases tab / list enrichment hide superseded scans, but
     # the field is surfaced so detail views can label a historical scan.
     ref: str | None = None
+    fetched_branch: str | None = Field(
+        default=None,
+        description=(
+            "The branch the scan actually read when its request named no ref: the "
+            "repository's default branch at that moment. ``null`` for every other "
+            "scan, also for one whose request sent ``metadata.ref`` as ``null`` or "
+            "empty, and for scans from before 0.32.0. Not a ref the caller sent; "
+            "that is ``ref``."
+        ),
+    )
     superseded_at: datetime | None = None
     created_at: datetime
     updated_at: datetime

@@ -527,6 +527,14 @@ class Scan(Base):
     #: ancestor of. A pinned scan replaces the ref's current result only when
     #: it scanned that tip (tasks._scan_pipeline.mark_succeeded).
     ref_tip_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    #: 0150: the branch git actually checked out for a scan whose request named
+    #: no ref, i.e. the remote's default branch when it was fetched. NULL for
+    #: every other scan (one that named a ref, an upload, a container scan, an
+    #: SBOM), when git gave no usable name, and for scans before 0150. Not the
+    #: same thing as ``ref``, which is what the request named and the key of
+    #: retention, reuse and the one-active-scan rule; those never read this.
+    #: ``services.scan_resolution.on_main_line`` does.
+    fetched_branch: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )

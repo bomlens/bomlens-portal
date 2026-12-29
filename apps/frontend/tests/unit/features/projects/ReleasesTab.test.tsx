@@ -249,6 +249,19 @@ describe("ReleasesTab", () => {
     );
   });
 
+  it("says which branch a scan without a ref read", async () => {
+    mockedList.mockResolvedValue(
+      listResponse([snapshot("scan-fetched", { fetched_branch: "main" })]),
+    );
+    renderTab();
+    await waitFor(() => {
+      expect(screen.getByTestId("release-row-branch")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("release-row-branch").textContent).toBe(
+      "main (repository default)",
+    );
+  });
+
   it("labels an ad-hoc snapshot rather than leaving the branch cell blank", async () => {
     mockedList.mockResolvedValue(listResponse([snapshot("scan-adhoc")]));
     renderTab();

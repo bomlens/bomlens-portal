@@ -264,6 +264,7 @@
       "run_scan": "Run a scan"
     },
     "gate_card": {
+      "judged_scan": "Judged on scan <scan>{{shortId}}</scan>.",
       "incomplete_scan_term": "Scan completeness",
       "incomplete_scan_incomplete": "This scan is incomplete: components, dependencies or vulnerability matches may be missing, so the counts above can understate the risk.",
       "incomplete_scan_unknown": "This scan could not vouch for its own completeness, so the counts above may be smaller than the real ones.",
@@ -1438,6 +1439,7 @@
     "errors": {
       "load_failed": "Could not load releases. Try again."
     },
+    "branch_fetched": "{{branch}} (repository default)",
     "branch_none": "ad-hoc"
   },
   "release_switcher": {

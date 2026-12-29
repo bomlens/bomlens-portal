@@ -318,6 +318,8 @@ export function ScanDetailPage() {
         shortId={shortId}
         status={liveStatus}
         release={scan?.release ?? null}
+        gitRef={scan?.ref ?? null}
+        fetchedBranch={scan?.fetched_branch ?? null}
         projectName={scan?.project_name ?? null}
         projectHref={projectHref}
         onDownload={handleDownload}
@@ -532,6 +534,8 @@ interface PageHeaderProps {
   shortId: string;
   status: ScanStatus | undefined;
   release: string | null;
+  gitRef: string | null;
+  fetchedBranch: string | null;
   projectName: string | null;
   projectHref: string;
   onDownload: () => void;
@@ -544,6 +548,8 @@ function PageHeader({
   shortId,
   status,
   release,
+  gitRef,
+  fetchedBranch,
   projectName,
   projectHref,
   onDownload,
@@ -626,6 +632,17 @@ function PageHeader({
             title={t("release.chip_aria", { release })}
           >
             {release}
+          </span>
+        ) : null}
+
+        {gitRef ?? fetchedBranch ? (
+          <span
+            className="text-xs text-muted-foreground"
+            data-testid="scan-detail-page-branch"
+          >
+            {gitRef
+              ? t("detail.branch", { branch: gitRef })
+              : t("detail.branch_fetched", { branch: fetchedBranch })}
           </span>
         ) : null}
 

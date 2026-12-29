@@ -7,6 +7,7 @@ import {
 } from "@primer/octicons-react";
 import type { ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
@@ -203,6 +204,26 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
                   testId="gate-released"
                 />
                 {scanId ? <span data-testid="gate-basis">{t("gate_basis")}</span> : null}
+              </p>
+            ) : null}
+            {data.scan_id ? (
+              /* Which scan is judged follows the default branch, not the
+                 clock, so the card names it. The scan page has its branch. */
+              <p className="text-xs text-muted-foreground">
+                <Trans
+                  t={t}
+                  i18nKey="overview.gate_card.judged_scan"
+                  values={{ shortId: data.scan_id.slice(0, 8) }}
+                  components={{
+                    scan: (
+                      <Link
+                        to={`/scans/${data.scan_id}`}
+                        className="font-mono text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        data-testid="gate-judged-scan"
+                      />
+                    ),
+                  }}
+                />
               </p>
             ) : null}
             {emptyOutcome ? (
