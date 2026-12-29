@@ -63,7 +63,8 @@ class _Smtp(socketserver.StreamRequestHandler):
     def handle(self) -> None:
         mode = self.server.mode  # type: ignore[attr-defined]
         if mode == "slow":
-            time.sleep(1)
+            # Longer than the lowest timeout the setting accepts, one second.
+            time.sleep(2)
             return
         self.say("220 local")
         while line := self.rfile.readline().decode(errors="replace").strip():
@@ -285,7 +286,7 @@ async def test_mail_server_answers(
 ) -> None:
     servers[1].mode = mode
     if mode == "slow":
-        env.setenv("SMTP_TIMEOUT_SECONDS", "0.3")
+        env.setenv("SMTP_TIMEOUT_SECONDS", "1")
     for key, value in settings.items():
         env.setenv(key, value)
     _is(await _send("email", recipients=["a@example.test"]), state, code, status)
