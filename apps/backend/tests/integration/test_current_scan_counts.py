@@ -154,6 +154,8 @@ async def test_every_count_reads_the_scan_the_gate_reads(
 
     actor, project = await _project(db_session, scans, default_branch=default_branch)
     in_some_project = 1 if expected else 0
+    # The queue ends the transaction, which expires the loaded row.
+    project_id = project.id
 
     assert (await evaluate_gate(db_session, project.id)).critical_cve_count == expected
 
@@ -176,8 +178,8 @@ async def test_every_count_reads_the_scan_the_gate_reads(
     assert queue.gate_blocked_count == in_some_project
     assert queue.kev_sla.project_count == in_some_project
     assert queue.kev_sla.overdue == in_some_project
-    due = await filter_queue_projects(db_session, project_ids=[project.id], kev_due=True, now=NOW)
-    assert due == [project.id] * in_some_project
+    due = await filter_queue_projects(db_session, project_ids=[project_id], kev_due=True, now=NOW)
+    assert due == [project_id] * in_some_project
 
     # Every scan inside the window, then every one before it.
     for now in (NOW, NOW + timedelta(days=30)):
