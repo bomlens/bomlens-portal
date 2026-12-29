@@ -12,9 +12,18 @@ super_admin registers it and binds it to the groups whose projects may use it.
 The portal uses a connection to write to that host on a project's behalf:
 commit statuses for the build gate, and later the pull request comment.
 
-Off by default. Set `VCS_CONNECTIONS_ENABLED=true` on the backend (Helm: `env.vcsConnections`) to turn it
-on. While it is off every route on this page answers 404, nothing uses a
-connection, and the screen described next is not shown.
+On by default since 0.32.0. `VCS_CONNECTIONS_ENABLED=false` on the backend (Helm:
+`env.vcsConnections`) turns it off. While it is off every route on this page
+answers 404, nothing uses a connection, and the screen described next is not
+shown.
+
+A connection alone posts nothing. To post commit statuses you also need:
+
+- `GATE_VERDICTS_ENABLED`, which is off by default, and the Celery beat process
+  running its repost task ([Gate verdicts](../reference/gate-verdicts-api.md));
+- for GitLab, the `pipeline_id` in each verdict request;
+- on a production install, `GITHUB_APP_ENCRYPTION_KEY`. Without it no token can
+  be stored.
 
 ## Manage connections on screen {#screen}
 
@@ -164,6 +173,11 @@ on the repositories.
 | `GET /v1/admin/github-app-credentials/commit-statuses` | List the live app credentials with their switch and namespaces. |
 | `GET /v1/projects/{project_id}/status-publisher` | For anyone who can read the project: whether statuses would post, and if not why. Developers and above also get the connection; a viewer does not. No secret. |
 
+Deleting a connection, or turning the setting off, stops new statuses. It does
+not remove the ones already on the host: each commit keeps the last status it
+got, and the portal no longer updates it. If a branch rule requires the portal's
+status, remove the rule on the host too, or open merge requests stay blocked.
+
 To move a connection to another host, delete it and create a new one. The
 address is not editable, so a token is never sent to an address it was not
 checked against.
@@ -302,7 +316,7 @@ the comment needs the variable, so keep it set.
 To prepare, register a connection for each host the variables point at (the
 public GitHub API for `GITHUB_TOKEN`, `GITLAB_API_BASE` for `GITLAB_TOKEN`)
 and bind it to the groups that use it. From
-0.32.0, while `GATE_FIELD_REFLECTS_EXCEPTIONS` is `true`, the backend logs
+0.32.0, while `VCS_CONNECTIONS_ENABLED` is on, the backend logs
 `vcs.deployment_default_token_deprecated` at startup for each variable whose
 host already has a stored connection. A deployment with only the variable
 gets no warning.

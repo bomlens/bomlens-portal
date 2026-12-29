@@ -191,7 +191,10 @@ ROUTES = [
 
 
 @pytest.mark.parametrize(("method", "path"), ROUTES)
-async def test_switched_off_every_route_is_absent(client, method: str, path: str) -> None:
+async def test_switched_off_every_route_is_absent(
+    client, monkeypatch, method: str, path: str
+) -> None:
+    monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "false")
     _, _, _, admin, _ = await _seed(client)
     for headers in (_bearer(admin), {}):
         response = await client.request(method, path, headers=headers, json={"enabled": True})
@@ -199,15 +202,15 @@ async def test_switched_off_every_route_is_absent(client, method: str, path: str
 
 
 async def test_switched_off_the_document_has_no_connection_routes(app, monkeypatch) -> None:
-    monkeypatch.delenv("VCS_CONNECTIONS_ENABLED", raising=False)
+    monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "false")
     off = app.openapi()
     assert not [p for p in off["paths"] if "vcs-connections" in p or "commit-statuses" in p]
     assert "post_commit_statuses" not in json.dumps(off)
-    monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "true")
+    monkeypatch.delenv("VCS_CONNECTIONS_ENABLED")
     on = app.openapi()
     assert f"{BASE}/{{connection_id}}/token" in on["paths"]
     assert "/v1/admin/github-app-credentials/{credential_id}/commit-statuses" in on["paths"]
-    monkeypatch.delenv("VCS_CONNECTIONS_ENABLED")
+    monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "")
     assert app.openapi()["paths"].keys() == off["paths"].keys()
 
 

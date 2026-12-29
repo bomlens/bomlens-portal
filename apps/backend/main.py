@@ -322,7 +322,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log.info("gate.exceptions_decided_by_deployment", reflects_exceptions=_reflects)
 
     # Unit 4-24: the deprecation notice for GITHUB_TOKEN and GITLAB_TOKEN,
-    # only while GATE_FIELD_REFLECTS_EXCEPTIONS is on, and only when a stored
+    # only while VCS_CONNECTIONS_ENABLED is on, and only when a stored
     # connection exists for that host. Never fatal, like the censuses above.
     try:
         from services.deployment_token_notice import warn_deployment_default_tokens

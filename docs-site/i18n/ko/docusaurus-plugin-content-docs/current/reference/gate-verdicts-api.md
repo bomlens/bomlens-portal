@@ -12,7 +12,7 @@ sidebar_label: 게이트 판정
 (Helm은 `env.gateVerdicts=true`)로 켭니다. 꺼져 있는 동안
 `POST /v1/projects/{project_id}/gate-verdicts`는 404로 답하고 OpenAPI 문서에도
 나오지 않습니다. 상태를 게시하려면
-[코드 호스트 연결](../admin-guide/vcs-connections.md)(`VCS_CONNECTIONS_ENABLED=true`)도
+[코드 호스트 연결](../admin-guide/vcs-connections.md)(`VCS_CONNECTIONS_ENABLED`, 기본으로 켜져 있음)도
 필요합니다. 연결이 없으면 판정만 저장하고, 응답에 게시하지 않았다고 적습니다.
 
 이 설정을 쓰려면 Celery beat 프로세스가 재게시 작업 `trustedoss.gate_verdict_repost`를

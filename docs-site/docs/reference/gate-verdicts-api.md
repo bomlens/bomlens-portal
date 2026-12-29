@@ -13,7 +13,7 @@ The endpoint is off by default. `GATE_VERDICTS_ENABLED=true`
 `POST /v1/projects/{project_id}/gate-verdicts` answers 404 and the OpenAPI
 document leaves it out. Posting the status also needs a
 [code host connection](../admin-guide/vcs-connections.md)
-(`VCS_CONNECTIONS_ENABLED=true`); without one the verdict is stored and the
+(`VCS_CONNECTIONS_ENABLED`, on by default); without one the verdict is stored and the
 answer says it was not posted.
 
 The setting also needs the Celery beat process running the repost task

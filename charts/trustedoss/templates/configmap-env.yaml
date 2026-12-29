@@ -65,8 +65,8 @@ data:
   DEPENDENCY_SCOPE_EXCLUDED_ENABLED: {{ .Values.env.dependencyScopeExcluded | quote }}
   # Priority threshold on the check policies (stage 4). Off by default.
   BLOCK_PRIORITY_ENABLED: {{ .Values.env.blockPriority | quote }}
-  # Code host connections (stage 4). Off by default: the admin routes are 404.
-  VCS_CONNECTIONS_ENABLED: {{ .Values.env.vcsConnections | quote }}
+  # Code host connections (stage 4). On unless the values say otherwise.
+  VCS_CONNECTIONS_ENABLED: {{ include "trustedoss.onUnlessSet" (dict "env" .Values.env "key" "vcsConnections") | quote }}
   # Deployment records (stage 3). Off by default: the routes are 404.
   DEPLOYMENT_RECORDS_ENABLED: {{ .Values.env.deploymentRecords | quote }}
   # Links sent to a code host. Empty: no links.

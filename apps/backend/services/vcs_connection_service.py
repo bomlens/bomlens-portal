@@ -377,7 +377,7 @@ def _encrypt(token: str) -> str:
     except SecretEncryptionError as exc:
         raise VcsConnectionError(
             "connections cannot be stored because secret encryption is not "
-            "configured on this deployment"
+            "configured on this deployment: set GITHUB_APP_ENCRYPTION_KEY"
         ) from exc
 
 

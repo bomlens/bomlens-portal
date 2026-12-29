@@ -26,6 +26,7 @@ from core.config import (
     change_requests_enabled,
     check_policies_write_enabled,
     gate_checks_enabled,
+    vcs_connections_enabled,
 )
 from tests.integration.test_helm_check_config_job import _BASE_SET, CHART_DIR, HELM
 
@@ -35,12 +36,14 @@ SWITCHES = {
     "changeRequests": "CHANGE_REQUESTS_ENABLED",
     "checkPoliciesWrite": "CHECK_POLICIES_WRITE_ENABLED",
     "gateChecks": "GATE_CHECKS_ENABLED",
+    "vcsConnections": "VCS_CONNECTIONS_ENABLED",
 }
 
 READS = {
     "changeRequests": change_requests_enabled,
     "checkPoliciesWrite": check_policies_write_enabled,
     "gateChecks": gate_checks_enabled,
+    "vcsConnections": vcs_connections_enabled,
 }
 
 

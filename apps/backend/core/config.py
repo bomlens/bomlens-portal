@@ -3015,16 +3015,16 @@ def dependency_scope_excluded_enabled() -> bool:
 def vcs_connections_enabled() -> bool:
     """``VCS_CONNECTIONS_ENABLED``: code host connections (stage 4, unit 4-07).
 
-    Off by default. While it is off the ``/v1/admin/vcs-connections`` routes
+    On by default since 0.32.0. While it is off the ``/v1/admin/vcs-connections`` routes
     and the app credential commit-status switch answer 404 like a path that
     does not exist and are left out of the OpenAPI document, and nothing
     resolves a connection for a project. The PR comment endpoint goes through
     the code host adapters either way, with the deployment default connection
     (``GITHUB_TOKEN`` and ``GITLAB_TOKEN``), and its output does not change.
-    Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on. Read at call time
-    (rule #11).
+    Only ``true`` / ``1`` / ``yes`` / ``on`` keep it on; any other value, an
+    empty one included, turns it off. Read at call time (rule #11).
     """
-    raw = os.getenv("VCS_CONNECTIONS_ENABLED", "false").strip().lower()
+    raw = os.getenv("VCS_CONNECTIONS_ENABLED", "true").strip().lower()
     return raw in ("1", "true", "yes", "on")
 
 
