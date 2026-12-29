@@ -341,11 +341,11 @@ async def test_get_system_health_returns_its_components_in_order(
         "postgres",
         "redis",
         "celery",
-        "worker_build",
         "disk",
         "active_scans",
         "last_24h_errors",
         "vulnerability_rematch",
+        "worker_build",
     ]
 
 
@@ -472,7 +472,7 @@ async def test_get_system_health_shows_the_repost_only_while_gate_verdicts_are_o
 
     monkeypatch.setattr(admin_health_service, "gate_verdicts_enabled", lambda: True)
     on = await get_system_health(db_session)
-    assert on.components[-1] is probe
+    assert on.components[-2] is probe  # worker_build is last
     assert on.components.count(probe) == 3
 
 

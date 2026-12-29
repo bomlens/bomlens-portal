@@ -8,10 +8,10 @@ Aggregates the per-component probes the ops dashboard polls every 30s:
   - postgres        — ``SELECT 1``.
   - redis           — ``PING``.
   - celery          — ``celery_app.control.ping(timeout=2)``; worker count ≥ 1.
-  - worker_build    - what the scan workers last saw of ``worker-build``.
   - disk            — derived from :func:`services.admin_disk_service.get_disk_telemetry`.
   - active_scans    — count of ``status IN ('queued', 'running')``.
   - last_24h_errors — count of ``status='failed' AND finished_at > now()-24h``.
+  - worker_build    - what the scan workers last saw of ``worker-build``.
 
 W6-#43a (ADR-0001): the DT breaker probe was removed when DT was replaced
 by Trivy; the Trivy DB health panel is a separate W6-#43e follow-up.
@@ -455,7 +455,6 @@ async def get_system_health(session: AsyncSession) -> SystemHealthOut:
         await _probe_postgres(session),
         await asyncio.to_thread(_probe_redis),
         await asyncio.to_thread(_probe_celery),
-        await asyncio.to_thread(_probe_worker_build),
         await _probe_disk(session),
         await _probe_active_scans(session),
         await _probe_last_24h_errors(session),
@@ -463,6 +462,8 @@ async def get_system_health(session: AsyncSession) -> SystemHealthOut:
     ]
     if gate_verdicts_enabled():
         components.append(await asyncio.to_thread(_probe_gate_verdict_repost))
+    # Last, so that the rows before it keep their place for scripts that read by position.
+    components.append(await asyncio.to_thread(_probe_worker_build))
     return SystemHealthOut(components=components, updated_at=_now())
 
 
