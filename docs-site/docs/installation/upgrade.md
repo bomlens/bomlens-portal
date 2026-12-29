@@ -224,7 +224,7 @@ See [Build worker on Helm](./helm.md#build-worker).
 
 `PR_COMMENT_REPOSITORIES` lists the repositories the portal may comment on with its own token, each with the group its project is in. It is empty by default, and the portal then posts no comment. This applies if `GITHUB_TOKEN`, `GITLAB_TOKEN` or a `TRUSTEDOSS_` spelling of them is set. Add the setting to `.env` (on Helm, `env.extraEnv`):
 
-```bash
+```ini
 PR_COMMENT_REPOSITORIES=github:acme/shop=<group id>,gitlab:platform=<group id>
 ```
 

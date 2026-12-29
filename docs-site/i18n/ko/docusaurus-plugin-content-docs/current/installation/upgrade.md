@@ -203,7 +203,7 @@ docker-compose up -d
 docker volume ls --filter name=worker-scan-cache --filter name=worker-default-cache
 ```
 
-이전 릴리스로 되돌리려면 [롤백](#rollback)처럼 그 릴리스의 compose 파일과 `IMAGE_TAG`를 함께 쓰십시오. 0.31.2의 파일에 이전 이미지를 쓰면 `worker-build`가 시작하지 않고 그 이유를 로그에 남깁니다.
+이전 릴리스로 되돌리려면 [롤백](#롤백)처럼 그 릴리스의 compose 파일과 `IMAGE_TAG`를 함께 쓰십시오. 0.31.2의 파일에 이전 이미지를 쓰면 `worker-build`가 시작하지 않고 그 이유를 로그에 남깁니다.
 
 ### Helm의 네트워크 정책과 빌드 작업자 설정 {#helm-0-31-2}
 
@@ -226,7 +226,7 @@ docker volume ls --filter name=worker-scan-cache --filter name=worker-default-ca
 
 `PR_COMMENT_REPOSITORIES`에는 포털이 자체 토큰으로 코멘트할 수 있는 저장소와 프로젝트가 속한 그룹을 짝지어 적습니다. 기본값은 비어 있으며, 이때 포털은 코멘트를 게시하지 않습니다. `GITHUB_TOKEN`, `GITLAB_TOKEN`이나 `TRUSTEDOSS_`로 시작하는 같은 변수를 설정한 설치에 해당합니다. `.env`(Helm은 `env.extraEnv`)에 추가하십시오.
 
-```bash
+```ini
 PR_COMMENT_REPOSITORIES=github:acme/shop=<그룹 id>,gitlab:platform=<그룹 id>
 ```
 
