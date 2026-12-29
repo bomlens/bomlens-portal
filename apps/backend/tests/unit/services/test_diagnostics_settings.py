@@ -119,6 +119,10 @@ def test_a_secret_of_digits_is_not_shown(monkeypatch: pytest.MonkeyPatch, name: 
         ("LOG_LEVEL", "WARNINGS", ("invalid", None)),
         ("APP_ENV", "dev", ("default", "dev")),
         ("APP_ENV", "prod", ("set", "prod")),
+        ("GATE_FIELD_REFLECTS_EXCEPTIONS", "", ("default", "organization")),
+        ("GATE_FIELD_REFLECTS_EXCEPTIONS", "Yes", ("set", "true")),
+        ("GATE_FIELD_REFLECTS_EXCEPTIONS", "0", ("set", "false")),
+        ("GATE_FIELD_REFLECTS_EXCEPTIONS", "maybe", ("invalid", "false")),
     ],
 )
 def test_a_choice(
