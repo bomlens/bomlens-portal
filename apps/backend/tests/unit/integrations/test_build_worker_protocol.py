@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 
 from core.config import sbom_ingest_max_components
 from integrations import cdxgen
@@ -385,7 +386,7 @@ def test_a_job_shows_that_it_goes_on_while_the_source_is_unpacked(
     sink = _Sink()
     during: list[bytes] = []
 
-    def slow(_body: Any, _target: Path) -> None:
+    def slow(_body: Any, _target: Path, _around: Any) -> None:
         end = time.monotonic() + 5
         while not sink.sent and time.monotonic() < end:
             time.sleep(0.005)
@@ -737,7 +738,7 @@ def test_a_source_other_than_the_signed_one_is_not_built(
     monkeypatch.setattr(server.Worker, "_clean_or_end", lambda _self: None)
     unpacked: list[bytes] = []
 
-    def unpack(body: Any, _target: Path) -> None:
+    def unpack(body: Any, _target: Path, _around: Any) -> None:
         unpacked.append(body.read())
         raise archive.ArchiveRefused("enough")
 
@@ -809,6 +810,151 @@ def test_after_a_job_everything_is_removed_or_the_container_ends(
     if ended is not None:
         assert ended.value.args == (server._EXIT_UNCLEAN,)
     assert steps == done
+
+
+def test_a_job_leaves_the_cleaning_to_a_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The container is told to stop while a job cleans up: one after the other,
+    and a job that ends later ends and removes nothing."""
+    worker = server.Worker(job_seconds=60)
+    inside: list[str] = []
+    done: list[str] = []
+    waits = threading.Event()
+    goes_on = threading.Event()
+
+    def kill() -> bool:
+        name = threading.current_thread().name
+        inside.append(name)
+        assert inside == [name], "two threads clean at once"
+        if name == "job":
+            waits.set()
+            assert goes_on.wait(10)
+        done.append(name)
+        inside.remove(name)
+        return True
+
+    monkeypatch.setattr(server, "kill_everything", kill)
+    monkeypatch.setattr(server, "_mount_points", lambda: worker._mounts)
+    monkeypatch.setattr(server, "empty_folders", lambda: True)
+    monkeypatch.setattr(server, "_settings", lambda: worker._settings)
+    monkeypatch.setattr(server, "make_home", lambda: None)
+    monkeypatch.setattr(os, "_exit", _exit)
+    job = threading.Thread(target=worker._clean_or_end, name="job")
+    stop = threading.Thread(target=worker.stop, name="stop")
+    job.start()
+    assert waits.wait(10)
+    stop.start()
+    stop.join(0.3)
+    assert stop.is_alive() and done == []
+    goes_on.set()
+    job.join(10)
+    stop.join(10)
+    assert done == ["job", "stop"]
+    worker._clean_or_end()
+    with pytest.raises(OSError, match="told to stop"):
+        worker._end_build()
+    assert done == ["job", "stop"]
+
+
+def test_nothing_is_unpacked_or_started_after_a_stop(
+    job: dict[str, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The container is told to stop while the source is unpacked. What is there
+    then is removed, and the job adds nothing to it."""
+    source = tmp_path / "from"
+    source.mkdir()
+    for number in range(50):
+        (source / f"f{number}").write_text("x")
+    archive.pack_source(source, tmp_path / "source.tar")
+    packed = (tmp_path / "source.tar").read_bytes()
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "work"))
+    (tmp_path / "work").mkdir()
+    aside = tmp_path / "aside"
+    aside.mkdir()
+
+    def empty() -> bool:
+        for entry in list((tmp_path / "work").iterdir()):
+            entry.rename(aside / entry.name)
+        return True
+
+    class Sends(_Sink):
+        def receive(self, target: Any, _sha256: str) -> None:
+            target.write(packed)
+
+    started: list[Any] = []
+    monkeypatch.setattr(server, "empty_folders", empty)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **_k: started.append(a))
+    worker = server.Worker(job_seconds=60)
+    stop = threading.Thread(target=worker.stop)
+    extract = tarfile.TarFile.extract
+    written: list[str] = []
+
+    def extracting(tar: Any, member: Any, *args: Any, **kwargs: Any) -> None:
+        written.append(member.name)
+        if len(written) == 5:
+            stop.start()
+            assert worker.stopping.wait(5)
+        extract(tar, member, *args, **kwargs)
+
+    monkeypatch.setattr(tarfile.TarFile, "extract", extracting)
+    with pytest.raises(OSError, match="told to stop"):
+        worker._job(Sends(), job)  # type: ignore[arg-type]
+    stop.join(5)
+    assert len(written) == 5 and started == []
+    assert list((tmp_path / "work").iterdir()) == []
+
+
+def test_no_build_is_started_or_ended_after_a_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(server, "kill_everything", lambda: True)
+    monkeypatch.setattr(server, "empty_folders", lambda: True)
+    monkeypatch.setattr(server, "_kill_all", lambda: calls.append("kill"))
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: calls.append("start"))
+    worker = server.Worker(job_seconds=60)
+    worker._end_late_build()
+    assert calls == ["kill"]
+    worker.stop()
+    worker._end_late_build()
+    with pytest.raises(OSError, match="told to stop"):
+        worker._child(_Sink(), {"source_dir": "/workspace/a/source"}, SimpleNamespace())  # type: ignore[arg-type]
+    assert calls == ["kill"]
+
+
+@pytest.mark.parametrize(
+    ("killed", "emptied", "left"),
+    [
+        (True, True, None),
+        (False, True, "processes"),
+        (True, False, "files"),
+        (OSError, True, "OSError"),
+    ],
+)
+def test_a_stop_says_what_it_could_not_remove(
+    killed: Any, emptied: bool, left: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def kill() -> bool:
+        if killed is OSError:
+            raise OSError("no")
+        return bool(killed)
+
+    monkeypatch.setattr(server, "kill_everything", kill)
+    monkeypatch.setattr(server, "empty_folders", lambda: emptied)
+    with capture_logs() as logs:
+        server.Worker(job_seconds=60).stop()
+    assert [entry["left"] for entry in logs] == ([] if left is None else [left])
+
+
+def test_the_heartbeat_ends_nothing_after_a_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Stopping(_Sink):
+        def send(self, _data: bytes) -> None:
+            raise server._Stopping("the container was told to stop")
+
+    ended: list[int] = []
+    monkeypatch.setattr(protocol, "HEARTBEAT_SECONDS", 0.01)
+    pulse = server._Pulse(Stopping(), 60, lambda: ended.append(1))  # type: ignore[arg-type]
+    with pulse:
+        pulse._thread.join(5)
+        assert not pulse._thread.is_alive()
+    assert ended == []
 
 
 def test_the_container_closes_itself_first_and_says_that_it_stops(

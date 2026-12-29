@@ -32,7 +32,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import IO, Any, Final
@@ -388,8 +388,9 @@ class _Pulse:
     when its time is over or the scan worker went away. Closed before a file is
     sent: nothing else may come between the parts of one."""
 
-    def __init__(self, handler: Handler, seconds: int) -> None:
+    def __init__(self, handler: Handler, seconds: int, end: Callable[[], None]) -> None:
         self._handler = handler
+        self._end = end
         self._seconds = seconds
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -413,10 +414,12 @@ class _Pulse:
                 if not self.timed_out:
                     log.warning("build_worker_job_timeout", seconds=self._seconds)
                 self.timed_out = True
+            except _Stopping:
+                return  # ``Worker.stop`` ends the build.
             except OSError:
                 log.info("build_worker_caller_gone")
             # Again at every beat: the build may not have started yet.
-            _kill_all()
+            self._end()
 
 
 class Worker:
@@ -431,6 +434,9 @@ class Worker:
         self.busy = threading.Lock()
         #: Set when the container is told to stop, before anything is ended.
         self.stopping = threading.Event()
+        #: Held to end processes or empty folders. Two threads doing that would
+        #: end each other's commands and find each other's files.
+        self._cleaning = threading.Lock()
         self._nonces: dict[str, float] = {}
         self._nonce_lock = threading.Lock()
         self._settings = _settings()
@@ -502,8 +508,48 @@ class Worker:
         finally:
             self._clean_or_end()
 
+    def stop(self) -> None:
+        """Take no more jobs, end the one that runs and remove what it left.
+
+        Emptying has no time limit, so a large folder can outlast the 60 second
+        ``stop_grace_period`` and the container is then killed. The next start
+        empties the folders before it takes a job, so no build sees the rest."""
+        self.stopping.set()
+        with self._cleaning:
+            try:
+                left = "processes" if not kill_everything() else ""
+                if not left and not empty_folders():
+                    left = "files"
+            except Exception as exc:  # noqa: BLE001 - the container ends either way
+                left = type(exc).__name__
+        if left:
+            log.warning("build_worker_stop_not_clean", left=left)
+
+    @contextlib.contextmanager
+    def _unless_stopping(self) -> Iterator[None]:
+        """Around what starts, ends or writes something for a job. ``stop``
+        waits for it, and after ``stop`` it raises."""
+        with self._cleaning:
+            if self.stopping.is_set():
+                raise _Stopping("the container was told to stop")
+            yield
+
+    def _end_build(self) -> bool:
+        with self._unless_stopping():
+            return kill_everything()
+
+    def _end_late_build(self) -> None:
+        with contextlib.suppress(_Stopping), self._unless_stopping():
+            _kill_all()
+
     def _clean_or_end(self) -> None:
         """Leave nothing of the job, or end the container. No way past it."""
+        with self._cleaning:
+            # After ``stop`` no job is taken, and ``main`` ends the container.
+            if not self.stopping.is_set():
+                self._clean()
+
+    def _clean(self) -> None:
         left = "cleaning"
         try:
             # Order matters: folders are emptied when nothing can write to them.
@@ -536,8 +582,8 @@ class Worker:
             handler.receive(body, headers[protocol.HEADER_BODY_SHA256])
             body.seek(0)
             handler.begin()
-            with _Pulse(handler, self.job_seconds) as pulse:
-                archive.unpack_source(body, source)
+            with _Pulse(handler, self.job_seconds, self._end_late_build) as pulse:
+                archive.unpack_source(body, source, self._unless_stopping)
                 project = Path(job["project_root"])
                 before = {
                     name: archive.read_beneath(work, project / name, protocol.MAX_LOCKFILE_BYTES)
@@ -545,7 +591,7 @@ class Worker:
                 }
                 final = self._child(handler, job, pulse)
         # Nothing of the build is left running while its files are read.
-        if not kill_everything():
+        if not self._end_build():
             raise protocol.ProtocolError("the build left processes that could not be ended")
         if final.get("event") == "error":
             kind = final.get("kind")
@@ -579,15 +625,16 @@ class Worker:
 
     def _child(self, handler: Handler, job: dict[str, Any], pulse: _Pulse) -> dict[str, Any]:
         """Run the job's process and pass its events on; return the last one."""
-        child = subprocess.Popen(  # noqa: S603 - fixed command
-            [sys.executable, "-s", "-m", "integrations.build_worker.job"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            cwd=Path(__file__).resolve().parents[2],
-            # /tmp is memory; what the tools unpack goes to the disk.
-            env={**os.environ, "TMPDIR": str(Path(job["source_dir"]).parents[1] / ".tmp")},
-            start_new_session=True,
-        )
+        with self._unless_stopping():
+            child = subprocess.Popen(  # noqa: S603 - fixed command
+                [sys.executable, "-s", "-m", "integrations.build_worker.job"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                cwd=Path(__file__).resolve().parents[2],
+                # /tmp is memory; what the tools unpack goes to the disk.
+                env={**os.environ, "TMPDIR": str(Path(job["source_dir"]).parents[1] / ".tmp")},
+                start_new_session=True,
+            )
         assert child.stdin is not None and child.stdout is not None
         final: dict[str, Any] = {
             "event": "error",
@@ -917,11 +964,8 @@ def main() -> int:
     log.info("build_worker_ready", port=protocol.PORT, host=socket.gethostname())
     threading.Thread(target=server.serve_forever, daemon=True).start()
     wait_for_the_end()
-    worker.stopping.set()
     # What a build left does not stay on the disk with the stopped container.
-    with contextlib.suppress(Exception):
-        if kill_everything():
-            empty_folders()
+    worker.stop()
     # Not a return: that would wait for the job's threads.
     os._exit(0)
 
