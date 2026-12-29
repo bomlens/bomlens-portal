@@ -263,7 +263,8 @@ class PolicyWriteOut(BaseModel):
         default=None,
         description="Only for a write that turns `gate_reflects_exceptions` on: the "
         "projects whose gate fails on their current scan and passes with it, when "
-        "the write was made. Null when it took too long to work out.",
+        "the write was made. Null when it took too long to work out, or more than "
+        "5,000 projects have an exception.",
     )
 
 

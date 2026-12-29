@@ -287,7 +287,9 @@ curl -sS -X PUT "https://<your-host>/v1/check-policies/organizations/<organizati
 admin to approve it. Both answers give the number of the organization's projects
 (`affected_project_count`) and of those whose gate would go from `fail` to
 `pass` on their current scan (`gate_passing_project_count`, null when that took
-too long to work out). A change request keeps the numbers of the moment it was made.
+too long to work out or more than 5,000 projects have an exception). Where the
+setting is on already nothing changes: the answer has `affected_project_count` 0
+and no `gate_passing_project_count`. A change request keeps the numbers of the moment it was made.
 If `GATE_FIELD_REFLECTS_EXCEPTIONS` is set, changed or removed after that,
 approving the request is refused with 409: reject it and ask again.
 

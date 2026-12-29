@@ -263,7 +263,9 @@ curl -sS -X PUT "https://<your-host>/v1/check-policies/organizations/<organizati
 `200`이면 바로 적용된 것이고, `202`이면 다른 슈퍼 관리자의 승인을 기다리는 변경 요청이
 만들어진 것입니다. 두 응답 모두 조직의 프로젝트 수(`affected_project_count`)와, 그중 현재
 스캔의 게이트가 `fail`에서 `pass`로 바뀔 프로젝트 수(`gate_passing_project_count`)를 알려
-줍니다. 계산이 너무 오래 걸리면 뒤의 값은 null입니다. 변경 요청에는 요청한 시점의 수가 남습니다.
+줍니다. 계산이 너무 오래 걸리거나 예외가 있는 프로젝트가 5,000개를 넘으면 뒤의 값은
+null입니다. 이미 켜져 있으면 바뀌는 것이 없으므로 `affected_project_count`는 0이고
+`gate_passing_project_count`는 응답에 없습니다. 변경 요청에는 요청한 시점의 수가 남습니다.
 그 뒤에 `GATE_FIELD_REFLECTS_EXCEPTIONS`를 지정하거나 바꾸거나 없애면 요청을 승인할 때 409로
 거절됩니다. 이때는 요청을 거절하고 다시 요청하십시오.
 

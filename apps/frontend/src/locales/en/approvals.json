@@ -225,7 +225,7 @@
       "passing_projects_one": "When this was requested, {{count}} project would have changed from blocked to pass.",
       "passing_projects_other": "When this was requested, {{count}} projects would have changed from blocked to pass.",
       "passing_projects": "When this was requested, {{count}} project would have changed from blocked to pass.",
-      "passing_unknown": "The number of projects that would change from blocked to pass was not calculated, because it took too long.",
+      "passing_unknown": "The number of projects that would change from blocked to pass was not calculated, because it would take too long.",
       "exempt_projects": "These projects are exempt from this check, and nobody approved the exemption. Once the check blocks, it does not block them:",
       "exempt_archived": "{{name}} (archived; applies when it is restored)",
       "exempt_more": "and {{count}} more"

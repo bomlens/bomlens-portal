@@ -582,6 +582,22 @@ async def test_a_group_exception_releases_only_below_its_group(
     assert await answer() == ("fail", 1, "fail", 0)
 
 
+@pytest.mark.parametrize("listed", [False, True])
+async def test_the_verdict_keeps_what_the_gate_answered_before_exceptions(
+    world, db_factory, monkeypatch, listed: bool
+) -> None:
+    """The checks judge that answer: one with the exceptions already left out
+    would lose the findings they count as excepted."""
+    monkeypatch.setenv(SWITCH, "true")
+    scan_id, identities = _sca_world(world)
+    _except(world, identities[_critical(world, scan_id)])
+    async with db_factory() as session:
+        verdict = await stated_gate.stated_verdict(session, world.project.id, listed=listed)
+    assert (verdict.result.gate, verdict.result.critical_cve_count) == ("pass", 0)
+    assert verdict.evaluated is not None
+    assert (verdict.evaluated.gate, verdict.evaluated.critical_cve_count) == ("fail", 1)
+
+
 async def test_a_count_stopped_at_its_first_statement_leaves_the_session_usable(
     world, db_factory, monkeypatch
 ) -> None:
