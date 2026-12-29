@@ -178,13 +178,13 @@ Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verd
 
 ## Upgrading to 0.32.0 {#upgrade-0-32-0}
 
-0.32.0 runs migrations `0146` to `0152`, `0154` and `0155`. They add tables, columns and indexes and change two defaults for new organizations; no existing row is rewritten. There is no new container.
+0.32.0 runs migrations `0146` to `0152`, `0154` and `0155`. They add tables, columns, indexes and a notification kind, widen one check constraint, replace the function the anonymisation command calls, and change two defaults for new organizations; no existing row is rewritten. Report downloads wait while `0148` builds two indexes on `report_downloads`. A migration that waits more than 10 seconds for a lock stops, and you can run the upgrade again. There is no new container.
 
 Do these before the upgrade, where they apply:
 
 | If this applies | Before the upgrade |
 |---|---|
-| You install with Helm | Upgrade with your values file or `--reset-then-reuse-values`. With `--reuse-values` the settings that are on by default from 0.32.0 keep the `false` of the earlier chart |
+| You install with Helm | Upgrade with your values file or `--reset-then-reuse-values`. With `--reuse-values` the settings that are on by default from 0.32.0 keep the `false` of the 0.31.2 chart, and so does `env.gateFieldReflectsExceptions`, for new organizations too. From an older chart the upgrade stops |
 | `env.extraEnvFrom` or `env.extraVolumes` name a Secret, a ConfigMap or a volume | The migration and check Jobs use them too, before the release is applied. The Secret or ConfigMap must exist first, and a ReadWriteOnce volume held by a running pod can keep a Job from starting |
 | Your cluster admits the fixed user ID only for particular service accounts | Admit it for the service accounts of the hook Jobs too. They run with the security context of the other pods, and the upgrade stops at a Job that is not admitted |
 | A pipeline of your own reads `gate-result` | [Check how it names a scan and a commit](#gate-checks-default) |
@@ -192,7 +192,12 @@ Do these before the upgrade, where they apply:
 | Team Admins must not write their group's per-gate policy | Set [`CHECK_POLICIES_WRITE_ENABLED=false`](#policy-change-approval) |
 | A script reads or decides the approvals queue | [Read it in pages](#approval-queue-pages) |
 | An anonymisation request is approved and has not run yet | [Run it or cancel it](#anonymised-audit-rows) |
+| An automation reads the ticket webhook | Let it accept the event `operator_alert`, which belongs to no project |
 | You set the backend's stop time yourself | [Use at least 55 seconds](#sign-in-failure-counts) |
+
+From this release the portal sends [operator alerts](../admin-guide/alerting.md#operator-alerts) about its disks, automatic backup, audit export and scheduled tasks. Every active super admin gets them in the app and by email, as their preferences allow, and Slack and Teams get them where they are set up. No setting turns them off for the whole installation.
+
+The new **Scheduled tasks** and **Notification delivery** screens read the task history. With `TASK_RUN_RETENTION_DAYS=0` that history is deleted every day, so set a number of days to use them.
 
 These change what the screens and the build gate show, without a setting of yours: [the list of blocked builds](#blocked-list-parity), [the dashboard and the project list](#current-scan-counts), [scans without a ref](#fetched-branch) and [Go findings](#go-reachability).
 
@@ -207,11 +212,12 @@ would have stopped. `gate` and every other field keep their values, so a build
 that reads `gate`, as the shipped templates do, passes and fails as before.
 Three things to check first:
 
-- **A pipeline of your own that names an older scan is refused with 422.** With
+- **A pipeline of your own that pins a scan can be refused with 422.** With
   `scan_id` or `release`, the scan must be the project's current result, the
   current result of the `ref` in the request, or the newest scan of the
   `commit_sha` in the request ([Pinning a scan](../reference/gate-result-checks.md#pinning)).
-  For a branch scan, send the branch's `ref` with the pin, or `commit_sha`. If you
+  A branch scan that just finished is refused too when only
+  its `scan_id` is sent: send the branch's `ref` with the pin, or `commit_sha`. If you
   leave the pin out, send `ref` as well: without it the request is judged on the
   result of the default branch, not of your branch.
 - **`commit_sha` is now read.** It has to be a full commit id of 40 or 64
@@ -237,8 +243,8 @@ to take the new default.
 `VCS_CONNECTIONS_ENABLED` is on by default. Super admins get the **Code
 connections** screen and its API for
 [connections](../admin-guide/vcs-connections.md). Nothing is posted until a
-connection is registered and `GATE_VERDICTS_ENABLED` is on, and that setting
-stays off by default. Merge request comments keep using `GITHUB_TOKEN` and
+connection is registered, or a GitHub App is allowed to post commit statuses, and
+`GATE_VERDICTS_ENABLED` is on. That setting stays off by default. Merge request comments keep using `GITHUB_TOKEN` and
 `GITLAB_TOKEN`.
 
 - **You had turned it on once and off again.** Connections stored then, and
@@ -472,8 +478,9 @@ keep counting as before.
 Everything else stays as it was. A project without a successful source scan that
 named its default branch is judged as before, so one whose CI sends only SBOMs or
 container scans stays on those. Scans that name a
-branch, a tag or a pull request, webhook scans, uploads, `gate-result?ref=` and
-which scans retention removes do not change either. An API call that sends
+branch, a tag or a pull request, webhook scans, uploads and
+`gate-result?ref=` do not change either. The retention sweep now also keeps each
+project's current scan, whatever its age. An API call that sends
 `metadata.ref` as `null` or an empty string records no branch; leave the key out.
 
 To check a project, open its **Overview**. The **Build gate** card links to the

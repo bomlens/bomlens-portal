@@ -15,12 +15,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 - These settings are on by default. A `false` or an empty value in `.env` keeps
   each one off. On Helm, upgrade with `--reset-then-reuse-values`:
-  `--reuse-values` keeps the `false` of the earlier chart.
+  `--reuse-values` keeps the `false` of the 0.31.2 chart for these, and for
+  `gateFieldReflectsExceptions`, which then holds for new organizations too.
   - `GATE_CHECKS_ENABLED`: `GET gate-result` gains `checks`, `overall` and
     `excepted_count`. `gate` and the other fields keep their values, so a build that
-    reads `gate` passes and fails as before. A pipeline of your own that names an
-    older scan with `scan_id` or `release`, or sends a `commit_sha` that is not a
-    full commit id, gets a 422.
+    reads `gate` passes and fails as before. A pipeline of your own that pins a scan with
+    `scan_id` or `release` gets a 422 unless that scan is the project's current
+    result, the current result of the `ref` sent with it, or the newest scan of the
+    `commit_sha` sent with it. For a branch scan, send the branch's `ref` too. A
+    `commit_sha` that is not a full commit id also gets a 422.
   - `CHANGE_REQUESTS_ENABLED` and `CHECK_POLICIES_WRITE_ENABLED`: the **Gate policy
     by check** table and the **Change requests** tab appear. No gate verdict
     changes until somebody writes a policy. Team Admins can write their group's
@@ -28,14 +31,16 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
     policy rows and change settings. Set `CHECK_POLICIES_WRITE_ENABLED=false`
     before the upgrade to keep both as they were.
   - `VCS_CONNECTIONS_ENABLED`: super admins get the **Code connections** screen and
-    its API. Commit statuses are posted only with a registered connection and
-    `GATE_VERDICTS_ENABLED`, which stays off. An install that turned connections on
-    once and off again uses its stored connections again.
+    its API. Commit statuses are posted only with a registered connection or a GitHub
+    App allowed to post them, and with `GATE_VERDICTS_ENABLED`, which stays off. An
+    install that turned connections on once and off again uses its stored connections
+    and allowed GitHub Apps again.
 - **New organizations** start with approval of loosening policy changes
   (`policy_change_approval` at `loosening_only`) and with a build gate that leaves
   out critical findings an approved exception released
   (`gate_reflects_exceptions`). Organizations you already have keep `off` for both,
-  unless you set another value, so their builds pass and fail as before. A value of
+  unless you set another value, so their builds pass and fail as before. An organization
+  made for a person who signs up after the upgrade is a new one. A value of
   `true` or `false` in `GATE_FIELD_REFLECTS_EXCEPTIONS` decides the second one for
   every organization.
 
@@ -46,24 +51,31 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   severity and license columns, and the *Open critical* and *Open KEV* lines of
   **Risk over time**, past days included. They read the scan the build gate calls
   current: the latest succeeded one of the default branch, or of any branch when
-  that one has none. There is no setting for this.
+  that one has none. **Builds blocked** also follows the gate policies and every
+  gate condition you switched on. There is no setting for this.
 - When the next scan that names no ref finishes (the **Scan** button, a schedule, an
   API call without `metadata.ref`): in a project where CI has sent source scans of
   the default branch, it becomes the current scan if it received that branch, and
   the build gate reads it.
 - After the next source scan of a Go project: findings can move between
   "Reachable", "Not reachable" and "Not analyzed". "Not reachable" is stored only
-  when all of the module's code was analyzed. With `reachable_critical_only`, a
+  when all code of the module and its dependencies was analyzed, code that needs cgo
+  included. With `reachable_critical_only`, a
   build that passed can then be blocked.
 
 **Before you upgrade**
 
-- Migrations 0146 to 0152, 0154 and 0155 run. They add tables, columns and indexes
-  and change two defaults for new organizations. No existing row is rewritten.
+- Migrations 0146 to 0152, 0154 and 0155 run. They add tables, columns, indexes
+  and a notification kind, widen one check constraint, replace the function the
+  anonymisation command calls, and change two defaults for new organizations. No
+  existing row is rewritten. Report downloads wait while 0148 builds two indexes on
+  `report_downloads`. A migration that waits more than 10 seconds for a lock stops;
+  run the upgrade again.
 - Run or cancel the anonymisation requests that are approved and waiting. One
   approved before the upgrade is refused afterwards, with nothing changed: cancel
   it, open a new one and have it approved. For a user you have already anonymised,
-  a new request clears the audit rows about them that name no actor.
+  the audit rows about them that name no actor are cleared once a new request is
+  opened and approved and the command is run again.
 - A script that reads every row of `GET /v1/transition-approvals` has to read
   pages: without parameters the call returns the oldest 50, and `total` counts the
   whole queue. `page_size` goes up to 200.
@@ -76,6 +88,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   ReadWriteOnce volume held by a running pod can keep a Job from starting. If your
   cluster admits the fixed user ID only for particular service accounts, admit it
   for the hook Jobs' service accounts too.
+- The portal sends **operator alerts** (disk, automatic backup, audit export,
+  scheduled tasks) to every active super admin, in the app and by email as their
+  preferences allow, and to Slack and Teams where those are set up. No setting turns
+  them off for the whole installation. The ticket webhook gets a new event,
+  `operator_alert`, that belongs to no project: check an automation that expects one.
+- `TASK_RUN_RETENTION_DAYS=0` deletes the task history every day, and the new
+  **Scheduled tasks** and **Notification delivery** screens read it. Set a number of
+  days to use them.
 - Copy the example alert rules again after the upgrade. They need 0.32.0 or later,
   and `bomlens_portal_task_runs_24h{outcome="failed"}` no longer counts attempts
   that are retried.
@@ -240,7 +260,8 @@ Operation and CI:
 - The deployment tokens `GITHUB_TOKEN` and `GITLAB_TOKEN`. Register a [code host
   connection](docs-site/docs/admin-guide/vcs-connections.md#deployment-default)
   for commit statuses. In this release pull request and merge request comments
-  still use the tokens, so keep them while you want comments.
+  still use the tokens, so keep them while you want comments. A later minor release
+  removes them.
 
 ### Fixed
 

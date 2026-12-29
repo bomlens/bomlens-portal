@@ -792,7 +792,7 @@
       # Status mode: the commit this pipeline built, where the commit status
       # goes. In a merged results pipeline that is the merge result commit.
       # TRUSTEDOSS_UPLOAD_BUILT_COMMIT=true does the same in exit_code mode,
-      # so the runs and the SCA scan name one commit (default from 0.32.0).
+      # so the runs and the SCA scan name one commit.
       if [ "${TRUSTEDOSS_GATE_MODE:-}" = "status" ] || [ "${TRUSTEDOSS_UPLOAD_BUILT_COMMIT:-false}" = "true" ]; then
         TRUSTEDOSS_COMMIT_SHA="$CI_COMMIT_SHA"
       fi
