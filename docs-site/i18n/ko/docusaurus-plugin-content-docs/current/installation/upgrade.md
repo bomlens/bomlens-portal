@@ -229,8 +229,9 @@ docker-compose up -d
 - **직접 만든 파이프라인이 지난 스캔을 지정하면 422로 거절됩니다.** `scan_id`나
   `release`로 지정하는 스캔은 프로젝트의 현재 결과, 요청에 준 `ref`의 현재 결과, 요청에
   준 `commit_sha`의 가장 새 스캔 중 하나여야 합니다
-  ([스캔 지정](../reference/gate-result-checks.md#pinning)). 현재 결과로 판정하려면 스캔을
-  지정하지 말고, 지정하려면 `commit_sha`를 함께 보내십시오.
+  ([스캔 지정](../reference/gate-result-checks.md#pinning)). 브랜치의 스캔을 지정할 때는 그
+  브랜치의 `ref`나 `commit_sha`를 함께 보내십시오. 스캔을 지정하지 않을 때도 `ref`는
+  보내야 합니다. `ref`가 없으면 요청한 브랜치가 아니라 기본 브랜치의 결과로 판정합니다.
 - **이제 `commit_sha`를 읽습니다.** 40자나 64자 16진수로 된 전체 커밋 id여야 하며, 다른
   값은 422입니다.
 - **`overall`은 `gate`와 같은 값이 아닙니다.** 예외나 게이트 정책에 따라 하나는 통과이고

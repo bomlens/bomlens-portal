@@ -237,7 +237,9 @@ Three things to check first:
   `scan_id` or `release`, the scan must be the project's current result, the
   current result of the `ref` in the request, or the newest scan of the
   `commit_sha` in the request ([Pinning a scan](../reference/gate-result-checks.md#pinning)).
-  Leave the pin out to judge the current result, or send `commit_sha` with it.
+  For a branch scan, send the branch's `ref` with the pin, or `commit_sha`. If you
+  leave the pin out, send `ref` as well: without it the request is judged on the
+  result of the default branch, not of your branch.
 - **`commit_sha` is now read.** It has to be a full commit id of 40 or 64
   hexadecimal characters; anything else is a 422.
 - **`overall` is not another name for `gate`.** An exception or the gate

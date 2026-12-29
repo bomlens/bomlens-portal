@@ -499,8 +499,8 @@ class GateResultResponse(BaseModel):
         description=(
             "One entry per gate, in this order: secret_detection, sast, sca, "
             "container, iac, dast. Each is judged on its own evidence and "
-            "policy. Exceptions release findings here; they never change "
-            "`gate` or the other legacy fields during the patch releases."
+            "policy. Exceptions release findings here. Whether `gate` leaves "
+            "out the released critical findings too is a setting."
         ),
     )
     overall: Literal["pass", "fail", "pending"] | None = Field(
