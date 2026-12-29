@@ -545,9 +545,36 @@ docker-compose -f docker-compose.yml exec backend ls /workspace/sbom-ingest
 ### Recover
 Upload the SBOM again, or restore the workspace from a backup ([Backup and restore](./backup-and-restore.md)). The alert clears once the newer upload is the current result.
 
+## Scenario 13 - Build worker does not answer {#build-worker-not-answering}
+
+### Symptom
+`TrustedOSSBuildWorkerNotAnswering`. `worker-scan` has not reached
+[`worker-build`](./scan-engine.md#build-worker) for fifteen minutes. **Administration >
+System Health** shows `worker_build` as `down`. The rule applies with
+`SCAN_ENGINE=inprocess` only.
+
+### Customer impact
+New source scans fail and name `worker-build`. Container and SBOM scans go on.
+
+### Diagnose
+<!-- docs-uat: id=oncall-build-worker-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-worker -->
+```bash
+# 1. Is it running? When it refuses to start it says why.
+docker-compose -f docker-compose.yml ps worker-build
+docker-compose -f docker-compose.yml logs --tail=100 worker-build
+# 2. What worker-scan sees
+docker-compose -f docker-compose.yml logs --since=1h worker-scan | grep build_worker
+```
+
+### Recover
+1. **It is stopped**: `docker-compose up -d worker-build`.
+2. **It does not start**: its log names the reason, for example a setting of the portal that it must not have. Remove the setting from `worker-build` in your override file, then create the container again: `docker-compose rm -sf worker-build`, then `docker-compose up -d worker-build`.
+3. **It runs but is not used**: `WORKER_BUILD_URL` is empty or missing on `worker-scan`, `worker-build` has the request key of another `SECRET_KEY`, or one of several was started without `WORKER_BUILD_PUBLIC_KEY`. The error of a failed scan says which. See [more than one build at a time](../installation/docker-compose.md#build-worker-capacity).
+4. Start the failed scans again.
+
 ## Commands on Kubernetes {#kubernetes}
 
-The scenarios above show Compose commands. On a Helm install the same checks use `kubectl`. Every workload carries the label `app.kubernetes.io/component=<service>`, where `<service>` is the Compose service name (`backend`, `worker-scan`, `worker-engine`, `worker-default`, `worker-security-check`, `beat`, `postgres`, `redis`, `frontend`), so the commands do not depend on the release name:
+The scenarios above show Compose commands. On a Helm install the same checks use `kubectl`. Every workload carries the label `app.kubernetes.io/component=<service>`, where `<service>` is the Compose service name (`backend`, `worker-scan`, `worker-build`, `worker-engine`, `worker-default`, `worker-security-check`, `beat`, `postgres`, `redis`, `frontend`), so the commands do not depend on the release name:
 
 | Compose | Kubernetes |
 |---|---|

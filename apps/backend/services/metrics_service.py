@@ -53,6 +53,7 @@ from core.config import (
     gate_verdicts_enabled,
     queue_backlog_metrics_enabled,
     redis_url,
+    scan_engine,
     scan_hard_time_limit_seconds,
     security_finding_states_enabled,
     slsa_builder_version,
@@ -75,6 +76,7 @@ from services import scan_outcome
 from services.admin_disk_service import read_workspace_volume
 from services.beat_state import read_beat_state
 from services.bounded_reads import blocking_read
+from services.build_worker_status import last_report as last_build_worker_report
 from services.gate_verdict_triggers import last_repost_run
 from services.metrics_sources import OPTIONAL_READS, SOURCES, SourceReads
 from services.rematch_queue import lost_uploads, rematch_state_counts
@@ -598,6 +600,14 @@ async def _document(reads: SourceReads) -> str:
     engine_messages = (
         await reads.redis("engine_queue", _engine_queue_length) if engine_on else None
     )
+    # With the BomLens engine only the Go reachability analysis needs
+    # worker-build. Scans keep their results without it, and the ones that
+    # missed the analysis are in the scan stage series.
+    build_worker = (
+        await reads.redis("build_worker", last_build_worker_report)
+        if scan_engine() == "inprocess"
+        else None
+    )
     projects = await reads.optional("projects", _projects)
     scans_by_status = await reads.optional("scans", _scans_by_status)
     open_by_severity = await reads.optional("open_findings", _open_findings_by_severity)
@@ -972,6 +982,16 @@ async def _document(reads: SourceReads) -> str:
             "The longest a scan may run.",
             "gauge",
             _value(scan_hard_time_limit_seconds() if engine_on else None),
+        )
+    )
+    document.append(
+        _block(
+            "bomlens_portal_worker_build_answering",
+            "How many worker-build containers answered the scan workers' last check, "
+            "made every minute. No sample when no scan worker reported in the last five "
+            "minutes, or where source scans do not run on the in-process engine.",
+            "gauge",
+            _value(None if build_worker is None else build_worker.answering),
         )
     )
     document.append(

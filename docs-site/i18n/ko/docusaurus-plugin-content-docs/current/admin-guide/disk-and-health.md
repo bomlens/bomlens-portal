@@ -502,6 +502,7 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 | `bomlens_portal_engine_scan_started_within_limit` | | 스캔 최대 실행 시간 안에 엔진 스캔이 시작됐으면 `1` |
 | `bomlens_portal_engine_scan_time_limit_seconds` | | 스캔의 최대 실행 시간 |
 | `bomlens_portal_sign_in_failures_last_full_hour` | `outcome` | 마지막으로 끝난 한 시간의 [로그인 실패](./users-and-teams.md#sign-in-failures). `wrong_password`, `wrong_code`, `account_paused`, `rate_limited`로 나눕니다. 주소와 계정은 넣지 않습니다 |
+| `bomlens_portal_worker_build_answering` | | `worker-scan`이 1분마다 하는 확인에 마지막으로 응답한 [`worker-build`](./scan-engine.md#build-worker) 컨테이너 수. `SCAN_ENGINE=inprocess`에서만 내며, `0`이면 소스 스캔이 실패합니다. `worker-scan`이 여럿이면 마지막 보고의 값입니다. 5분 동안 보고한 `worker-scan`이 없으면 값을 내지 않습니다 |
 | `bomlens_portal_metrics_source_up` | `source` | `database`, `redis`, `disk`가 응답했고 알림 규칙이 쓰는 값을 모두 읽었으면 `1`, 아니면 `0` |
 | `bomlens_portal_metrics_optional_read_up` | `read` | 나머지 데이터베이스 집계를 항목별로 같은 방식으로 냅니다. 느린 집계 하나가 데이터베이스 중단으로 보이지 않게 합니다 |
 

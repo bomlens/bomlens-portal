@@ -509,6 +509,7 @@ What it publishes is a fixed list of aggregate counts:
 | `bomlens_portal_engine_scan_started_within_limit` | | `1` when an engine scan started within the longest a scan may run |
 | `bomlens_portal_engine_scan_time_limit_seconds` | | The longest a scan may run |
 | `bomlens_portal_sign_in_failures_last_full_hour` | `outcome` | [Failed sign-ins](./users-and-teams.md#sign-in-failures) in the last hour that has ended: `wrong_password`, `wrong_code`, `account_paused` or `rate_limited`. Never an address or an account |
+| `bomlens_portal_worker_build_answering` | | How many [`worker-build`](./scan-engine.md#build-worker) containers answered the last check of `worker-scan`, made every minute. Only with `SCAN_ENGINE=inprocess`, whose source scans fail at `0`. With several `worker-scan` containers, the last report. No sample when no `worker-scan` has reported for five minutes |
 | `bomlens_portal_metrics_source_up` | `source` | `1` when `database`, `redis` or `disk` answered and every value the alert rules use was read from it, `0` when not |
 | `bomlens_portal_metrics_optional_read_up` | `read` | The same for each other database count, so that a slow one is not read as the database being down |
 

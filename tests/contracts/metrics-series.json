@@ -279,6 +279,12 @@
       "help": "The longest a scan may run."
     },
     {
+      "name": "bomlens_portal_worker_build_answering",
+      "type": "gauge",
+      "labels": [],
+      "help": "How many worker-build containers answered the scan workers' last check. No sample without a recent report, or where source scans do not run on the in-process engine."
+    },
+    {
       "name": "bomlens_portal_schema_at_head",
       "type": "gauge",
       "labels": [],

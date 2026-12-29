@@ -26,6 +26,7 @@ import pytest
 import yaml
 
 from services.admin_task_service import _STALE_INTERVALS
+from services.build_worker_status import _REPORT_TTL_SECONDS
 from services.task_health import _CLOCK_SLACK
 from tasks.celery_app import _build_beat_schedule
 
@@ -320,6 +321,7 @@ def _healthy(now: float, instance: str = "a") -> dict[tuple[str, Labels], float]
         s("engine_queue_non_scan_messages", 1),
         s("engine_scan_started_within_limit", 0),
         s("engine_scan_time_limit_seconds", 3600),
+        s("worker_build_answering", 1),
     )
 
 
@@ -408,6 +410,7 @@ STOPPED: dict[str, tuple[Timeline, float]] = {
         _with(_s("engine_scans_queued", 11)),
         3600,
     ),
+    "TrustedOSSBuildWorkerNotAnswering": (_with(_s("worker_build_answering", 0)), 30 * 60),
 }
 
 
@@ -492,6 +495,7 @@ def test_an_instance_replaced_soon_after_it_broke_does_not_fire(alert: str) -> N
             ("gate_verdict_repost_last_run_timestamp_seconds",),
         ),
         ("TrustedOSSTaskRunRecorderStalled", ("task_runs_last_recorded_timestamp_seconds",)),
+        ("TrustedOSSBuildWorkerNotAnswering", ("worker_build_answering",)),
     ],
 )
 def test_a_feature_switched_off_does_not_fire_late(alert: str, names: tuple[str, ...]) -> None:
@@ -811,6 +815,31 @@ def test_the_engine_rule_counts_clean_ups_as_the_health_page_does(
         _with(_s("engine_queue_non_scan_messages", 14)),
         until=3600,
     )
+
+
+def test_a_restart_of_the_build_worker_is_not_reported() -> None:
+    def restarted(now: float) -> Samples:
+        gone = _T0 + 600 <= now < _T0 + 600 + 4 * 60
+        return _with(_s("worker_build_answering", 0 if gone else 1))(now)
+
+    assert not fires("TrustedOSSBuildWorkerNotAnswering", restarted, until=3 * 3600)
+
+
+@pytest.mark.parametrize("reports", [1, 2, 3, 4, 5])
+def test_a_build_worker_that_stops_shortly_before_the_scan_worker_is_not_reported(
+    reports: int,
+) -> None:
+    """The last report is published until it expires, then the series is gone."""
+    begun = _T0 + 600
+    expires = begun + (reports - 1) * 60 + _REPORT_TTL_SECONDS
+
+    def stopping(now: float) -> Samples:
+        if now < begun:
+            return _healthy(now)
+        samples = _with(_s("worker_build_answering", 0))(now)
+        return samples if now < expires else _without(samples, "worker_build_answering")
+
+    assert not fires("TrustedOSSBuildWorkerNotAnswering", stopping, until=2 * 3600)
 
 
 def test_the_evaluator_refuses_what_it_does_not_know() -> None:
