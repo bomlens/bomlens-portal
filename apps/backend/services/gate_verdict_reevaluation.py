@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -38,7 +38,7 @@ from typing import Any
 import httpx
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import and_, func, literal, or_, select, tuple_
+from sqlalchemy import and_, func, literal, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from core.config import gate_verdict_repost_window_days, gate_verdicts_enabled
@@ -242,10 +242,11 @@ async def _each(
     deadline: float,
     work: Any,
     kind: str,
+    on_failure: Callable[[HeadKey], Awaitable[None]] | None = None,
 ) -> None:
     """Run ``work`` for each key, one at a time; one head's failure never
-    stops the rest. The first key always runs, so a chain of runs moves
-    on."""
+    stops the rest (``on_failure`` is told of it). The first key always runs,
+    so a chain of runs moves on."""
     for index, key in enumerate(keys):
         if index > 0 and time.monotonic() >= deadline:
             summary.remaining = keys[index:]
@@ -264,8 +265,42 @@ async def _each(
                 "gate_verdict.reevaluation_failed",
                 kind=kind,
                 project_id=str(key.project_id),
+                commit_sha=key.commit_sha,
                 error_type=type(exc).__name__,
             )
+            if on_failure is not None:
+                await on_failure(key)
+
+
+async def _to_the_back(engine: AsyncEngine, key: HeadKey, started: datetime) -> None:
+    """Move a head the safety net failed on behind the others: it takes the
+    heads judged longest ago, so heads that keep failing would fill every
+    batch. The note stays: this decided nothing. A head written since
+    ``started`` is left alone."""
+    try:
+        async with AsyncSession(engine) as session:
+            await session.execute(
+                update(GateVerdict)
+                .where(
+                    GateVerdict.project_id == key.project_id,
+                    GateVerdict.commit_sha == key.commit_sha,
+                    GateVerdict.status_name == key.status_name,
+                    GateVerdict.is_head.is_(True),
+                    func.coalesce(GateVerdict.evaluated_at, GateVerdict.created_at) <= started,
+                )
+                .values(evaluated_at=func.now())
+                .execution_options(synchronize_session=False)
+            )
+            await session.commit()
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001 - as in _each: the rest still runs
+        log.warning(
+            "gate_verdict.reevaluation_stamp_failed",
+            project_id=str(key.project_id),
+            commit_sha=key.commit_sha,
+            error_type=type(exc).__name__,
+        )
 
 
 def _counter(summary: RunSummary, seams: Seams, engine: AsyncEngine, cause: str) -> Any:
@@ -395,6 +430,7 @@ async def run_repost_sweep(
         deadline=time.monotonic() + safety_net_seconds,
         work=_counter(summary, seams, engine, "safety_net"),
         kind="safety_net",
+        on_failure=lambda key: _to_the_back(engine, key, now),
     )
     summary.remaining = left + summary.remaining
     return summary

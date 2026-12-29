@@ -35,6 +35,7 @@ import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import Session
+from structlog.testing import capture_logs
 
 from core.db import sync_session_scope
 from integrations.vcs import VcsError
@@ -45,6 +46,7 @@ from models import (
     Project,
     Scan,
     SecurityCheckPolicy,
+    SecurityCheckRun,
 )
 from services import gate_verdict_posting as posting
 from services import gate_verdict_reevaluation as reevaluation
@@ -64,8 +66,10 @@ from services.gate_verdict_reevaluation import (
 )
 from services.gate_verdict_retention import scan_pinned_by_verdict
 from tests._db_required import migrate_to_head
+from tests._security_check_ingest import ingest_run, seed_upload
 from tests.integration._sca_verdict_world import MINIMIST, World, keys_of
 from tests.integration.test_gate_verdict_endpoint import (
+    EMPTY_SARIF,
     Host,
     critical_scan,
     engine_of,
@@ -539,6 +543,140 @@ async def test_a_safety_net_batch_of_skipped_heads_moves_on(
     assert (first.skipped, second.skipped) == (1, 1)
     assert first.last is not None and second.last is not None
     assert first.last != second.last
+
+
+async def test_a_commit_without_evidence_waits_once_its_policy_no_longer_blocks(
+    world: World, db_factory: async_sessionmaker[Any], host: Host
+) -> None:
+    """Lifecycle: failed for the missing scan, pending once SCA only
+    observes (never a pass on nothing), passed by an upload."""
+    engine = engine_of(db_factory)
+    failed = await write(engine, world, host)
+    assert (failed.target_state, failed.overall) == ("failure", "fail")
+    policy(world, "sca", enforcement_mode="observe")
+
+    summary = await reevaluate_projects(engine, [world.project.id], seams=seams(host))
+    assert (summary.changed, summary.failed) == (1, 0)
+    waiting = head_of(world.project.id)
+    assert (waiting.target_state, waiting.overall) == ("pending", "pending")
+    assert (waiting.delivery_description or "").startswith("Waiting: no finished scan or upload")
+
+    # The same again: judged, nothing written or posted.
+    summary = await reevaluate_projects(engine, [world.project.id], seams=seams(host))
+    assert (summary.unchanged, summary.changed) == (1, 0)
+    assert head_of(world.project.id).id == waiting.id
+    assert head_of(world.project.id).evaluated_at is not None
+    assert [p["state"] for p in host.posts] == ["failed", "pending"]
+
+    run_id = seed_upload(world.project.id, EMPTY_SARIF, check_type="sast", commit_sha=SHA)
+    assert ingest_run(run_id)["status"] == "completed"
+    await reevaluate_projects(engine, [world.project.id], seams=seams(host))
+    passed = head_of(world.project.id)
+    assert (passed.target_state, passed.evidence_run_ids) == ("success", [run_id])
+    assert [p["state"] for p in host.posts] == ["failed", "pending", "success"]
+
+
+async def test_heads_that_keep_failing_do_not_hold_the_safety_net(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The batch takes the heads judged longest ago: one whose judgement
+    raises goes behind the others instead of coming first every run."""
+    engine = engine_of(db_factory)
+    critical_scan(world, SHA)
+    critical_scan(world, OTHER_SHA)
+    broken = await write(engine, world, host)
+    await write(engine, world, host, commit_sha=OTHER_SHA)
+    only_mine(world)
+    monkeypatch.setattr(reevaluation, "SAFETY_NET_BATCH", 1)
+    real = reevaluate_head
+
+    async def fails_for_one(*args: Any, **values: Any) -> Any:
+        if values["commit_sha"] == SHA:
+            raise RuntimeError("cannot be judged")
+        return await real(*args, **values)
+
+    monkeypatch.setattr(reevaluation, "reevaluate_head", fails_for_one)
+    with capture_logs() as logs:
+        first = await run_repost_sweep(engine, seams=seams(host))
+    [logged] = [e for e in logs if e["event"] == "gate_verdict.reevaluation_failed"]
+    assert (logged["project_id"], logged["commit_sha"]) == (str(world.project.id), SHA)
+    second = await run_repost_sweep(engine, seams=seams(host))
+    assert (first.failed, second.failed, second.unchanged) == (1, 0, 1)
+    head = head_of(world.project.id)
+    assert (head.id, head.target_state) == (broken.id, broken.target_state)
+    assert head.reevaluation_note is None
+
+
+async def test_a_failed_judgement_moves_only_the_head_it_was_of(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The superseded verdict of the commit is history, and the note of the
+    last judgement stays: this one decided nothing."""
+    engine = engine_of(db_factory)
+    critical_scan(world, SHA)
+    old = await write(engine, world, host)
+    head = await write(engine, world, host)
+    before = datetime.now(tz=UTC) - timedelta(days=1)
+    world.s.execute(
+        sa.update(GateVerdict)
+        .where(GateVerdict.id == head.id)
+        .values(evaluated_at=before, reevaluation_note="scan_appeared")
+    )
+    world.s.commit()
+    only_mine(world)
+
+    async def fails(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("cannot be judged")
+
+    monkeypatch.setattr(reevaluation, "reevaluate_head", fails)
+    assert (await run_repost_sweep(engine, seams=seams(host))).failed == 1
+    rows = {row.id: row for row in heads(world.project.id)}
+    assert rows[old.id].evaluated_at is None
+    moved = rows[head.id].evaluated_at
+    assert moved is not None and moved > before
+    assert rows[head.id].reevaluation_note == "scan_appeared"
+
+
+async def test_a_head_written_during_the_run_is_not_moved(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The failure was the previous head's, not the one CI wrote meanwhile."""
+    engine = engine_of(db_factory)
+    critical_scan(world, SHA)
+    await write(engine, world, host)
+    only_mine(world)
+    written: list[uuid.UUID] = []
+
+    async def fails_after_a_write(*_: Any, **__: Any) -> Any:
+        written.append((await write(engine, world, host)).id)
+        raise RuntimeError("cannot be judged")
+
+    monkeypatch.setattr(reevaluation, "reevaluate_head", fails_after_a_write)
+    assert (await run_repost_sweep(engine, seams=seams(host))).failed == 1
+    head = head_of(world.project.id)
+    assert [head.id] == written
+    assert head.evaluated_at is None
+
+
+async def test_a_pass_on_uploads_alone_waits_once_their_runs_are_deleted(
+    world: World, db_factory: async_sessionmaker[Any], host: Host
+) -> None:
+    engine = engine_of(db_factory)
+    policy(world, "sca", enforcement_mode="observe")
+    run_id = seed_upload(world.project.id, EMPTY_SARIF, check_type="sast", commit_sha=SHA)
+    assert ingest_run(run_id)["status"] == "completed"
+    assert (await write(engine, world, host)).target_state == "success"
+    # Later commits' runs replace it as the current one, so it can be deleted.
+    for _ in range(2):
+        later = seed_upload(world.project.id, EMPTY_SARIF, check_type="sast", commit_sha=OTHER_SHA)
+        assert ingest_run(later)["status"] == "completed"
+    world.s.execute(sa.delete(SecurityCheckRun).where(SecurityCheckRun.id == run_id))
+    world.s.commit()
+
+    await reevaluate_projects(engine, [world.project.id], seams=seams(host))
+    head = head_of(world.project.id)
+    assert (head.target_state, head.overall) == ("pending", "pending")
+    assert [p["state"] for p in host.posts] == ["success", "pending"]
 
 
 async def test_a_passing_head_whose_scan_is_gone_posts_failure_once(

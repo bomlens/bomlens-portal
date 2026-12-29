@@ -105,7 +105,26 @@ A missing run is not a pass. A gate with no completed run for the commit is
 `no_run`, which `missing_run_mode` (`failed` by default) turns into a
 failing verdict, and a scan that is still running is `pending`. This is the
 difference from `GET gate-result`, whose `gate` field passes when there is
-no scan at all. When uploads to the project were refused in the current or
+no scan at all.
+
+A `warn` or `observe` gate does not turn a missing run into a pass either. When
+the table gives `success` but the commit has no finished scan and no finished
+upload run, and at least one gate applies to the project, the status and
+`overall` are `pending`, and the description is `Waiting: no finished scan or
+upload of this commit; scan or upload, then run the pipeline again`. Once a scan
+of the commit finishes, the next verdict from CI decides; the status does not
+change by itself, so run the pipeline again if the job has ended. Once results are
+uploaded, the next verdict from CI or a [re-evaluation](#reevaluation) decides,
+whichever comes first, so the portal can post `success` before the pipeline asks
+again. In
+[status mode](../ci-integration/gate-mode.md) the CI job asks again while the
+status is `pending`, so a scan in progress is waited for. If the pipeline
+neither scans the commit nor uploads results, the job waits until its verdict
+time limit (`TRUSTEDOSS_VERDICT_TIMEOUT` in the GitLab template,
+`verdict-timeout-seconds` in the GitHub Action, 600 seconds by default) and
+fails.
+
+When uploads to the project were refused in the current or
 the previous hour, the description names their HTTP status codes, so a
 missing run can be told apart from a refused upload.
 
@@ -359,7 +378,10 @@ The verdict page shows the note under its plain reason line.
 
 When the scan or runs a verdict was judged on are gone (removed, or a
 passing verdict's runs pruned), the verdict can no longer be checked: a
-`failure` saying the evidence was removed is stored and posted once.
+`failure` saying the evidence was removed is stored and posted once. When the
+verdict stood on uploads alone, their runs were deleted and no gate in `block`
+mode fails, it is judged as a commit with
+[no finished scan or upload](#status) instead: the status becomes `pending`.
 
 Every verdict records the exceptions that released a result it counted:
 for the SCA gate the exception in force on each released finding, for an
@@ -378,7 +400,8 @@ The repost task also runs a safety net every 5 minutes:
   budget of their own, so reposts never use it up. This catches a change
   that sent no signal, such as an exception reaching its last day before
   the daily expiry sweep, and a signal lost with the broker. A verdict
-  skipped this way counts as judged, so the next run moves on to others.
+  skipped this way counts as judged, and so does one whose judgement failed
+  with an error, so the next run moves on to others.
   Until then the status can stay as it was for up to the time it takes the
   safety net to reach that verdict.
 

@@ -47,12 +47,14 @@ from services.gate_verdict_posting import (
     StatusPlan,
     carried_rejection_codes,
     deliver,
+    described_language,
     enforced_overall,
     loggable_repository,
     plan_status,
     verdict_sha_source,
 )
 from services.gate_verdict_service import HEAD_LOCK_TIMEOUT_SECONDS
+from services.host_text import TEXT
 from services.security_check_policy import ResolvedCheckPolicy
 from services.vcs_connection_service import (
     PublisherTarget,
@@ -62,6 +64,10 @@ from services.vcs_connection_service import (
 
 ROOT = Path(__file__).resolve().parents[4]
 SHA = "a" * 40
+
+
+SCAN_ID = uuid.uuid4()
+RUN = (uuid.uuid4(),)
 
 
 def gate(
@@ -76,6 +82,7 @@ def gate(
     sha_source: str | None = None,
     run_ids: tuple[uuid.UUID, ...] = (),
     excepted: int = 0,
+    scan_id: uuid.UUID | None = SCAN_ID,
 ) -> CheckResult:
     policy = ResolvedCheckPolicy(
         check_type=check_type,
@@ -96,6 +103,8 @@ def gate(
         blocked_by=blocked_by,
         sha_source=sha_source,
         run_ids=run_ids,
+        # As the evaluation: an SCA result read a scan unless there was none.
+        scan_id=scan_id if check_type == "sca" and state not in ("no_run", "processing") else None,
     )
 
 
@@ -106,6 +115,42 @@ def gate(
 
 def test_every_gate_passing_is_success() -> None:
     assert plan_status([gate(), gate("sast", "not_applicable")]) == StatusPlan("success", "Passed")
+
+
+@pytest.mark.parametrize("mode", ["observe", "warn"])
+@pytest.mark.parametrize("state", ["no_run", "processing"])
+@pytest.mark.parametrize("language", ["en", "ko"])
+def test_nothing_judged_waits_and_says_what_ends_it(mode: str, state: str, language: str) -> None:
+    checks = [gate(state=state, mode=mode), gate("sast", "no_run", mode="observe")]
+    plan = plan_status(checks, [413, 422], GITHUB_DESCRIPTION_MAX, language)
+    assert plan.target_state == "pending"
+    assert enforced_overall(checks) == "pending"
+    needed = f"{TEXT[language]['waiting']}: {TEXT[language]['no_evidence']}"
+    assert plan.description.startswith(needed)
+    assert len(plan.description) <= GITHUB_DESCRIPTION_MAX
+    assert plan.description.endswith("413, 422")
+    assert described_language(plan.description) == language
+    assert carried_rejection_codes(plan.description) == [413, 422]
+
+
+def test_one_scan_or_one_run_is_enough_and_no_applicable_gate_needs_none() -> None:
+    waiting = gate("sast", "no_run", mode="observe")
+    for checks in (
+        [gate(mode="observe"), waiting],
+        [gate(state="no_run", mode="observe"), gate("sast", run_ids=RUN)],
+        [gate(state="not_applicable", scan_id=None), gate("sast", "not_applicable")],
+    ):
+        assert plan_status(checks).target_state == "success", checks
+        assert enforced_overall(checks) == "pass"
+    one_applies = [gate(state="not_applicable", scan_id=None), waiting]
+    assert plan_status(one_applies).target_state == "pending"
+    assert plan_status([]).target_state == "pending"
+
+
+def test_a_missing_run_in_block_mode_still_fails() -> None:
+    checks = [gate(state="no_run"), gate("sast", "no_run", mode="observe")]
+    assert plan_status(checks).target_state == "failure"
+    assert enforced_overall(checks) == "fail"
 
 
 def test_a_blocking_violation_fails_and_names_the_count() -> None:
@@ -284,7 +329,9 @@ def test_an_observed_gate_with_no_finding_to_count_still_counts_as_a_gate() -> N
 
 def test_the_commit_status_cap_decides_not_the_enforcement_mode() -> None:
     """An upload gate set to block is capped at observe for the status."""
-    plan = plan_status([gate("sast", "violation", mode="block", status_mode="observe", blocking=4)])
+    plan = plan_status(
+        [gate("sast", "violation", mode="block", status_mode="observe", blocking=4, run_ids=RUN)]
+    )
     assert plan.target_state == "success"
     assert "Observe mode, not enforced: 1 gate(s) would block; sast 4" in plan.description
 

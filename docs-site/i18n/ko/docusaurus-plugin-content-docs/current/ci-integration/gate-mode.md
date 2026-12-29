@@ -182,7 +182,9 @@ https 주소일 때만 나오고, 예외 신청 링크는 탐지 결과 상태 �
 ## 판정이 정해질 때까지 기다리기 {#waiting}
 
 `block` 모드인 게이트가 아직 끝나지 않은 실행을 기다리면 판정은 대기 중
-(pending)입니다. 그러면 잡은 판정이 정해질 때까지 `TRUSTEDOSS_POLL_INTERVAL`초
+(pending)입니다. 그 커밋에
+[완료된 스캔이나 업로드가 없고](../reference/gate-verdicts-api.md#status) 실패한 `block`
+게이트도 없을 때도 대기 중입니다. 그러면 잡은 판정이 정해질 때까지 `TRUSTEDOSS_POLL_INTERVAL`초
 (Action에서는 `poll-interval-seconds`)마다 다시 요청하며, 최대
 `TRUSTEDOSS_VERDICT_TIMEOUT`초(`verdict-timeout-seconds`, 기본 600)까지
 기다립니다. 같은 커밋의 다른 판정을 쓰는 중이라는 답(409)이나 요청 한도에
