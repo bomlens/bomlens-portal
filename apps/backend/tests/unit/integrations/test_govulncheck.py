@@ -615,6 +615,7 @@ def test_a_cut_or_failed_analysis_keeps_only_what_is_reached(
 def test_a_comparison_with_too_much_output_leaves_code_out(
     tools: _Tools, go_module: Path
 ) -> None:
+    assert isinstance(tools.off, _Proc)
     listed = tools.off.stdout + "\n" + " " * 5000
     tools.on = tools.off = _Proc(stdout=listed)
     whole = gv.run_govulncheck(module_dir=go_module, max_output_bytes=len(listed))
