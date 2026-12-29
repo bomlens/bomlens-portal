@@ -62,8 +62,9 @@ class _FakeSession:
         self._scan = scan
         self.commits = 0
 
-    def get(self, _model: Any, _ident: Any) -> _FakeScan:
-        return self._scan
+    def get(self, model: Any, _ident: Any) -> _FakeScan | None:
+        # No other row, a source match result for one, belongs to the scan.
+        return self._scan if model.__name__ == "Scan" else None
 
     def commit(self) -> None:
         self.commits += 1

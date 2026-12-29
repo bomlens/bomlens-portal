@@ -1,0 +1,327 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""The clean-up of source match data, through the scheduled task that runs it."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+import structlog
+from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy import delete, func, select, true, update
+from sqlalchemy.orm import Session
+
+from core.db import sync_session_scope
+from models import Project, Scan
+from models.source_match import SourceMatchEvidence, SourceMatchReview
+from services import source_match_retention as retention
+from services.source_match_files import remove_folder, review_dir, reviews_root
+from tasks import scan_source_cleaner
+from tasks.scan_source_cleaner import scan_source_cleaner_task
+from tests._db_required import migrate_to_head
+from tests._source_match_world import MatchWorld, purls, unverified, verified
+
+pytestmark = pytest.mark.integration
+
+OPENSSL = "pkg:github/openssl/openssl@1.1.1"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _migrate_once() -> None:
+    migrate_to_head()
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sync_session: Session) -> MatchWorld:
+    monkeypatch.setenv("LICENSE_FETCH_ENABLED", "false")
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
+    # The limit is over every project, those of other tests too.
+    sync_session.execute(delete(SourceMatchReview))
+    sync_session.commit()
+    return MatchWorld(sync_session, tmp_path)
+
+
+def _folder(world: MatchWorld, scan_id: uuid.UUID) -> Path:
+    review = world.review(scan_id)
+    assert review is not None
+    return review_dir(world.project_id, review.id)
+
+
+def _set(scan_id: uuid.UUID, **values: Any) -> None:
+    with sync_session_scope() as session:
+        session.execute(
+            update(SourceMatchReview).where(SourceMatchReview.scan_id == scan_id).values(**values)
+        )
+        session.commit()
+
+
+def _delete(model: Any, row_id: uuid.UUID) -> None:
+    with sync_session_scope() as session:
+        session.execute(delete(model).where(model.id == row_id))
+        session.commit()
+
+
+def _make_old(path: Path, hours: float = 25) -> None:
+    then = time.time() - hours * 3600
+    os.utime(path, (then, then))
+
+
+def _expired() -> datetime:
+    return datetime.now(UTC) - timedelta(minutes=1)
+
+
+def test_scan_then_delete_then_scan_again_then_delete_the_project(world: MatchWorld) -> None:
+    first = world.scan(verified(OPENSSL), "feature/x")
+    first_review = world.review(first)
+    assert first_review is not None
+    folder = review_dir(world.project_id, first_review.id)
+    _delete(Scan, first)
+    with sync_session_scope() as session:
+        kept = session.get(SourceMatchReview, first_review.id)
+        assert kept is not None and kept.scan_id is None
+    # The evidence outlives its scan until the clean-up sees the ref is gone.
+    assert purls(world.evidence()["feature/x"]) == [OPENSSL]
+
+    second = world.scan(unverified(), "feature/x", hour=1)
+    result = world.result(second)
+    assert result is not None and result.evidence is not None
+    scan_source_cleaner_task()
+    assert list(world.evidence()) == ["feature/x"]
+    assert folder.is_dir()
+
+    _delete(Scan, second)
+    scan_source_cleaner_task()
+    assert world.evidence() == {}
+    assert folder.is_dir()
+
+    _delete(Project, world.project_id)
+    with sync_session_scope() as session:
+        assert session.get(SourceMatchReview, first_review.id) is None
+    scan_source_cleaner_task()
+    assert folder.is_dir(), "a folder younger than a day may be one whose row is on its way"
+    _make_old(folder)
+    scan_source_cleaner_task()
+    assert not folder.parent.exists()
+
+
+@pytest.mark.parametrize("ref", ["main", "develop", None])
+def test_the_default_branch_keeps_its_evidence_without_scans(
+    world: MatchWorld, ref: str | None
+) -> None:
+    if ref == "develop":
+        world.rename_default_branch("develop")
+    scan_id = world.scan(verified(OPENSSL), ref)
+    _delete(Scan, scan_id)
+    scan_source_cleaner_task()
+    assert list(world.evidence()) == [ref]
+
+
+def test_a_replaced_review_goes_after_its_time_and_the_latest_stays(world: MatchWorld) -> None:
+    first = world.scan(verified(OPENSSL))
+    second = world.scan(verified(OPENSSL), hour=1)
+    old, latest = _folder(world, first), _folder(world, second)
+    scan_source_cleaner_task()
+    assert (old.is_dir(), latest.is_dir()) == (True, True)
+
+    _set(first, expires_at=_expired())
+    scan_source_cleaner_task()
+    assert (old.exists(), latest.is_dir()) == (False, True)
+    review, kept = world.review(first), world.review(second)
+    assert review is not None and review.files_deleted_at is not None
+    assert review.files, "what the files were stays on the row"
+    assert kept is not None and kept.files_deleted_at is None
+
+
+def test_the_files_of_a_running_scan_are_left(world: MatchWorld) -> None:
+    scan_id = world.start_scan()
+    world.save(scan_id, verified(OPENSSL))
+    _set(scan_id, expires_at=_expired())
+    scan_source_cleaner_task()
+    assert _folder(world, scan_id).is_dir()
+
+
+def test_a_run_that_stopped_after_the_files_is_finished_by_the_next(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan_id = world.scan(verified(OPENSSL))
+    folder = _folder(world, scan_id)
+    _set(scan_id, expires_at=_expired())
+
+    def _killed_after_the_files(path: Path) -> bool:
+        remove_folder(path)
+        raise SoftTimeLimitExceeded
+
+    monkeypatch.setattr(retention, "remove_folder", _killed_after_the_files)
+    with pytest.raises(SoftTimeLimitExceeded):
+        scan_source_cleaner_task()
+    review = world.review(scan_id)
+    assert not folder.exists()
+    assert review is not None and review.files_deleted_at is None
+
+    monkeypatch.setattr(retention, "remove_folder", remove_folder)
+    scan_source_cleaner_task()
+    review = world.review(scan_id)
+    assert review is not None and review.files_deleted_at is not None
+
+
+def test_a_row_does_not_say_deleted_while_its_files_are_there(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan_id = world.scan(verified(OPENSSL))
+    _set(scan_id, expires_at=_expired())
+    monkeypatch.setattr(retention, "remove_folder", lambda _path: False)
+    scan_source_cleaner_task()
+    review = world.review(scan_id)
+    assert review is not None and review.files_deleted_at is None
+
+
+def _limit_to(monkeypatch: pytest.MonkeyPatch, sets: int) -> None:
+    """Room for ``sets`` reviews; they are all the same size."""
+    with sync_session_scope() as session:
+        size = session.scalar(select(func.max(SourceMatchReview.total_bytes)))
+    assert size
+    monkeypatch.setattr(retention, "MAX_TOTAL_BYTES", size * sets)
+
+
+def test_over_the_limit_the_order_is_replaced_then_other_refs_then_nothing(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # "y" is the oldest of them, and the latest of its ref.
+    names = ["y", "main old", "main", "x old", "x", "none"]
+    refs = ["feature/y", "main", "main", "feature/x", "feature/x", None]
+    scans = dict(
+        zip(names, (world.scan(verified(OPENSSL), r, hour=h) for h, r in enumerate(refs)))
+    )
+    folders = {name: _folder(world, scan_id) for name, scan_id in scans.items()}
+
+    left_at: dict[int, list[str]] = {}
+    warned: dict[int, bool] = {}
+    for room in (6, 5, 4, 3, 2, 1):
+        _limit_to(monkeypatch, room)
+        with structlog.testing.capture_logs() as logs:
+            scan_source_cleaner_task()
+        left_at[room] = [name for name in names if folders[name].is_dir()]
+        warned[room] = any(e["event"] == "source_match_reviews_over_limit" for e in logs)
+    assert left_at == {
+        6: names,
+        5: ["y", "main", "x old", "x", "none"],
+        4: ["y", "main", "x", "none"],
+        3: ["main", "x", "none"],
+        2: ["main", "none"],
+        # The default branch's latest are never deleted for space.
+        1: ["main", "none"],
+    }
+    assert warned == {6: False, 5: False, 4: False, 3: False, 2: False, 1: True}
+
+
+def test_files_a_pending_approval_needs_are_left(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = world.scan(verified(OPENSSL), "feature/x")
+    second = world.scan(verified(OPENSSL), "feature/x", hour=1)
+    _set(first, expires_at=_expired())
+    _limit_to(monkeypatch, 0)
+    monkeypatch.setattr(retention, "held_for_approval", true)
+    with structlog.testing.capture_logs() as logs:
+        scan_source_cleaner_task()
+    assert _folder(world, first).is_dir() and _folder(world, second).is_dir()
+    assert any(entry["event"] == "source_match_reviews_over_limit" for entry in logs)
+
+
+def test_folders_no_row_accounts_for_go_after_a_day(world: MatchWorld, tmp_path: Path) -> None:
+    recorded = _folder(world, world.scan(verified(OPENSSL)))
+    said_deleted = world.scan(verified(OPENSSL), "feature/x")
+    _set(said_deleted, files_deleted_at=datetime.now(UTC))
+    project_dir = recorded.parent
+    unfinished, unknown, young = (
+        project_dir / f".tmp-{uuid.uuid4()}",
+        project_dir / str(uuid.uuid4()),
+        project_dir / str(uuid.uuid4()),
+    )
+    not_ours = project_dir / "notes"
+    for path in (unfinished, unknown, young, not_ours):
+        path.mkdir()
+        (path / "file").write_bytes(b"x")
+    outside = tmp_path / "outside" / str(uuid.uuid4())
+    outside.mkdir(parents=True)
+    _make_old(outside)
+    (reviews_root() / str(uuid.uuid4())).symlink_to(outside.parent)
+    old = (recorded, _folder(world, said_deleted), unfinished, unknown, not_ours)
+    for path in old:
+        _make_old(path)
+
+    scan_source_cleaner_task()
+    assert {path for path in (*old, young) if path.exists()} == {recorded, young, not_ours}
+    assert outside.exists()
+
+
+@pytest.mark.parametrize("broken", ["_sweep_signing_files", "_sweep_preserved_files"])
+def test_a_failure_of_the_source_sweep_leaves_this_one_running(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    scan_id = world.scan(verified(OPENSSL))
+    _set(scan_id, expires_at=_expired())
+
+    def _fail() -> None:
+        raise RuntimeError("the source sweep")
+
+    monkeypatch.setattr(scan_source_cleaner, broken, _fail)
+    with pytest.raises(RuntimeError, match="the source sweep"):
+        scan_source_cleaner_task()
+    assert not _folder(world, scan_id).exists()
+
+
+@pytest.mark.parametrize("sources", [True, False])
+def test_a_failure_here_leaves_the_source_sweep_its_result(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch, sources: bool
+) -> None:
+    archive = reviews_root().parent / "scan-sources" / str(uuid.uuid4()) / f"{uuid.uuid4()}.tar.gz"
+    if sources:
+        archive.parent.mkdir(parents=True)
+        archive.write_bytes(b"x")
+
+    def _fail(_now: datetime) -> dict[str, int]:
+        raise RuntimeError("the match clean-up")
+
+    monkeypatch.setattr(scan_source_cleaner, "sweep_source_matches", _fail)
+    assert scan_source_cleaner_task()["deleted"] == int(sources)
+    assert not archive.exists()
+
+
+def test_one_step_that_fails_leaves_the_others_running(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gone = world.scan(verified(OPENSSL), "feature/x")
+    _delete(Scan, gone)
+
+    def _fail(_now: datetime) -> int:
+        raise RuntimeError("the disk")
+
+    monkeypatch.setattr(retention, "_delete_expired_files", _fail)
+    with structlog.testing.capture_logs() as logs:
+        scan_source_cleaner_task()
+    assert world.evidence() == {}
+    assert [e["step"] for e in logs if e["event"] == "source_match_cleanup_step_failed"] == [
+        "expired"
+    ]
+
+
+def test_deleting_a_project_takes_its_rows(world: MatchWorld) -> None:
+    scan_id = world.scan(verified(OPENSSL))
+    shutil.rmtree(_folder(world, scan_id))
+    _delete(Project, world.project_id)
+    with sync_session_scope() as session:
+        for model in (SourceMatchEvidence, SourceMatchReview):
+            assert not session.scalar(
+                select(func.count())
+                .select_from(model)
+                .where(model.project_id == world.project_id)
+            )
+    assert world.result(scan_id) is None

@@ -301,6 +301,8 @@ INVENTORY: dict[str, dict[str, Entry]] = {
         "requested_by_user_id": _REFERENCE,
     },
     "scan_followups": {"scan_metadata": _HOST_SENDER, "ref": _BRANCH},
+    "source_match_evidence": {"ref": _BRANCH, "scan_request": _BRANCH},
+    "source_match_reviews": {"ref": _BRANCH},
     "remediation_pull_requests": {
         "base_branch": _BRANCH,
         "created_by_user_id": _REFERENCE,

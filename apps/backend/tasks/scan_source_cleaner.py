@@ -45,6 +45,9 @@ It also sweeps ``sbom-ingest/{project_id}/{scan_id}.cdx.json``, the original of
 an uploaded SBOM (``services.ingested_sbom_store``). An original goes when its
 scan row is gone; how long a row stays is ``tasks.scan_retention``'s decision.
 
+Last, it cleans up after source matches (:mod:`services.source_match_retention`),
+whether or not the sweeps above succeeded.
+
 CLAUDE.md compliance:
   - Core rule #3: runs in Celery, never on the request path.
   - Core rule #11: every limit / setting is read via ``os.getenv`` at call time.
@@ -59,6 +62,7 @@ import shutil
 import stat
 import time
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -78,6 +82,7 @@ from services.baseline_scan import baseline_scan_condition
 from services.ingested_sbom_store import ingested_sboms_root, scan_id_of
 from services.sbom_signature import signed_scan_stmt
 from services.signature_preservation_service import signatures_root
+from services.source_match_retention import sweep as sweep_source_matches
 from services.source_preservation_service import (
     _unlink_quietly,
     scan_sources_dir_for_project,
@@ -102,6 +107,19 @@ def scan_source_cleaner_task() -> dict[str, Any]:
     Returns ``{"scanned": N, "deleted": M, "reclaimed_bytes": B}`` so the admin
     disk dashboard can surface the last sweep. Idempotent and safe to re-run.
     """
+    try:
+        summary = _sweep_preserved_files()
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        # The failure is the task's; the matches still get their turn.
+        _sweep_source_matches()
+        raise
+    _sweep_source_matches()
+    return summary
+
+
+def _sweep_preserved_files() -> dict[str, Any]:
     structlog.contextvars.bind_contextvars(task_name="scan_source_cleaner")
     sources_root = Path(workspace_root()) / "scan-sources"
     # Read once per sweep rather than per project: a change mid-sweep would
@@ -170,6 +188,17 @@ def scan_source_cleaner_task() -> dict[str, Any]:
         reclaimed_bytes=reclaimed_bytes,
     )
     return {"scanned": scanned, "deleted": deleted, "reclaimed_bytes": reclaimed_bytes}
+
+
+def _sweep_source_matches() -> None:
+    """Clean up after source matches. A failure is logged, never raised: the
+    outcome of the task is that of the sweeps before it."""
+    try:
+        sweep_source_matches(datetime.now(UTC))
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:  # noqa: BLE001 - see above
+        log.error("source_match_cleanup_failed", exc_info=True)
 
 
 def _sweep_signing_files() -> None:
