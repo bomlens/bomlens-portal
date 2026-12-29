@@ -171,7 +171,9 @@ Prometheus에서 이 페이지의 규칙을 함께 쓰십시오.
 `TrustedOSSTaskRunRecorderStalled`를 보고,
 `QUEUE_BACKLOG_METRICS_ENABLED`를 켰다면 큐 규칙도 봅니다.
 `TrustedOSSBuildWorkerNotAnswering`도 `worker-build`를 확인해 보고하는
-`worker-scan`이 실행 중이어야 동작합니다.
+`worker-scan`이 실행 중이어야 동작합니다. `worker-scan`이 여럿이면 마지막 보고만
+남습니다. 컨테이너마다 `worker-build`에 닿는지가 다르면 값이 보고할 때마다 바뀌어
+이 규칙이 울리지 않을 수 있습니다.
 
 BomLens 엔진에서는 이 규칙이 울리지 않습니다. `worker-build`를 쓰는 것이 Go 도달
 가능성 분석뿐이고, 분석하지 못해도 스캔 결과는 그대로 남기 때문입니다. 이 분석도

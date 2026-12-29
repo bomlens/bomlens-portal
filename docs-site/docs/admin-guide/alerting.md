@@ -176,7 +176,9 @@ A worker that stops has no rule of its own either. Beat keeps publishing, so
 watch `TrustedOSSTaskRunRecorderStalled` and, with
 `QUEUE_BACKLOG_METRICS_ENABLED`, the queue rules.
 `TrustedOSSBuildWorkerNotAnswering` also needs a running `worker-scan`, which
-reports on `worker-build`.
+reports on `worker-build`. With several `worker-scan` containers only the last
+report is kept. If they reach `worker-build` differently, the value can change
+from one report to the next and the rule may not fire.
 
 With the BomLens engine that rule stays quiet. Only Go reachability analysis
 uses `worker-build` there, and a scan keeps its result without it. To watch for
