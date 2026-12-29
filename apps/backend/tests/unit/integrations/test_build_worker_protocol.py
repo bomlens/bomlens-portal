@@ -811,6 +811,64 @@ def test_after_a_job_everything_is_removed_or_the_container_ends(
     assert steps == done
 
 
+def test_a_job_leaves_the_cleaning_to_a_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The container is told to stop while a job cleans up: one after the other,
+    and a job that ends later ends and removes nothing."""
+    worker = server.Worker(job_seconds=60)
+    inside: list[str] = []
+    done: list[str] = []
+    waits = threading.Event()
+    goes_on = threading.Event()
+
+    def kill() -> bool:
+        name = threading.current_thread().name
+        inside.append(name)
+        assert inside == [name], "two threads clean at once"
+        if name == "job":
+            waits.set()
+            assert goes_on.wait(10)
+        done.append(name)
+        inside.remove(name)
+        return True
+
+    monkeypatch.setattr(server, "kill_everything", kill)
+    monkeypatch.setattr(server, "_mount_points", lambda: worker._mounts)
+    monkeypatch.setattr(server, "empty_folders", lambda: True)
+    monkeypatch.setattr(server, "_settings", lambda: worker._settings)
+    monkeypatch.setattr(server, "make_home", lambda: None)
+    monkeypatch.setattr(os, "_exit", _exit)
+    job = threading.Thread(target=worker._clean_or_end, name="job")
+    stop = threading.Thread(target=worker.stop, name="stop")
+    job.start()
+    assert waits.wait(10)
+    stop.start()
+    stop.join(0.3)
+    assert stop.is_alive() and done == []
+    goes_on.set()
+    job.join(10)
+    stop.join(10)
+    assert done == ["job", "stop"]
+    worker._clean_or_end()
+    with pytest.raises(OSError, match="told to stop"):
+        worker._end_build()
+    assert done == ["job", "stop"]
+
+
+def test_the_heartbeat_ends_nothing_after_a_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Stopping(_Sink):
+        def send(self, _data: bytes) -> None:
+            raise server._Stopping("the container was told to stop")
+
+    ended: list[int] = []
+    monkeypatch.setattr(protocol, "HEARTBEAT_SECONDS", 0.01)
+    monkeypatch.setattr(server, "_kill_all", lambda: ended.append(1))
+    pulse = server._Pulse(Stopping(), 60)  # type: ignore[arg-type]
+    with pulse:
+        pulse._thread.join(5)
+        assert not pulse._thread.is_alive()
+    assert ended == []
+
+
 def test_the_container_closes_itself_first_and_says_that_it_stops(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

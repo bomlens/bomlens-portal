@@ -413,6 +413,8 @@ class _Pulse:
                 if not self.timed_out:
                     log.warning("build_worker_job_timeout", seconds=self._seconds)
                 self.timed_out = True
+            except _Stopping:
+                return  # ``Worker.stop`` ends the build.
             except OSError:
                 log.info("build_worker_caller_gone")
             # Again at every beat: the build may not have started yet.
@@ -431,6 +433,9 @@ class Worker:
         self.busy = threading.Lock()
         #: Set when the container is told to stop, before anything is ended.
         self.stopping = threading.Event()
+        #: Held to end processes or empty folders. Two threads doing that would
+        #: end each other's commands and find each other's files.
+        self._cleaning = threading.Lock()
         self._nonces: dict[str, float] = {}
         self._nonce_lock = threading.Lock()
         self._settings = _settings()
@@ -502,8 +507,27 @@ class Worker:
         finally:
             self._clean_or_end()
 
+    def stop(self) -> None:
+        """Take no more jobs, end the one that runs and remove what it left."""
+        self.stopping.set()
+        with self._cleaning, contextlib.suppress(Exception):
+            if kill_everything():
+                empty_folders()
+
+    def _end_build(self) -> bool:
+        with self._cleaning:
+            if self.stopping.is_set():
+                raise _Stopping("the container was told to stop")
+            return kill_everything()
+
     def _clean_or_end(self) -> None:
         """Leave nothing of the job, or end the container. No way past it."""
+        with self._cleaning:
+            # After ``stop`` no job is taken, and ``main`` ends the container.
+            if not self.stopping.is_set():
+                self._clean()
+
+    def _clean(self) -> None:
         left = "cleaning"
         try:
             # Order matters: folders are emptied when nothing can write to them.
@@ -545,7 +569,7 @@ class Worker:
                 }
                 final = self._child(handler, job, pulse)
         # Nothing of the build is left running while its files are read.
-        if not kill_everything():
+        if not self._end_build():
             raise protocol.ProtocolError("the build left processes that could not be ended")
         if final.get("event") == "error":
             kind = final.get("kind")
@@ -917,11 +941,8 @@ def main() -> int:
     log.info("build_worker_ready", port=protocol.PORT, host=socket.gethostname())
     threading.Thread(target=server.serve_forever, daemon=True).start()
     wait_for_the_end()
-    worker.stopping.set()
     # What a build left does not stay on the disk with the stopped container.
-    with contextlib.suppress(Exception):
-        if kill_everything():
-            empty_folders()
+    worker.stop()
     # Not a return: that would wait for the job's threads.
     os._exit(0)
 
