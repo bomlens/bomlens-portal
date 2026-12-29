@@ -276,6 +276,9 @@ _EMAIL_ADDRESS = re.compile(
 # row per project and day: what the dashboard showed, not anything somebody
 # did. The group delete that marks its rows is audited on ``groups``, and the
 # retention prune logs its count.
+#
+# ``operator_alert_states`` and ``operator_alert_notices`` are the
+# operator alert check's own bookkeeping, rewritten every five minutes.
 _NON_AUDITED_TABLES = frozenset(
     {
         "audit_logs",
@@ -289,6 +292,8 @@ _NON_AUDITED_TABLES = frozenset(
         "security_check_units",
         "security_finding_targets",
         "posture_daily_snapshots",
+        "operator_alert_states",
+        "operator_alert_notices",
     }
 )
 

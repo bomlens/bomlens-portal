@@ -52,7 +52,7 @@ sidebar_label: 디스크와 상태
 | `vulnerability_rematch` | 소스 스캔과 업로드한 SBOM의 현재 결과를 [자동 재매칭](./vulnerability-data.md#re-detection)이 제때 처리하는지 보여 줍니다. 차례를 너무 오래 기다리는 스캔이 있으면 `degraded`입니다. 새 취약점 데이터베이스가 도착한 지 72시간이 지나도 그 데이터베이스와 비교하지 못했거나, 마지막 비교가 데이터베이스보다 오래됐고 96시간(`TRIVY_DB_BOOTSTRAP_ON_START=false`이면 72시간에 `TRIVY_DB_REFRESH_HOURS`를 더한 시간)도 지난 경우입니다. 데이터베이스가 도착한 시각을 알 수 없으면 마지막 비교 뒤 지난 시간으로만 판단합니다. 시도했지만 결과가 없는 스캔은 "재매칭하지 못함"으로 따로 보이며, 두 개 이상이면서 전체의 절반 이상일 때만 `degraded`가 됩니다. `VULN_REMATCH_INTERVAL_HOURS`가 48보다 크면 72시간 대신 그 값에 24를 더한 시간을 씁니다. [대처 방법](#cve-re-matching)을 참고하십시오. |
 | `beat` | 스케줄러가 마지막으로 작업을 보낸 시각입니다. [예약 작업](./scheduled-tasks.md) 화면 위쪽과 같은 기준으로 판단합니다. 15분 동안 보낸 것이 없거나, 시작한 뒤 가장 짧은 주기가 지나도록 보낸 것이 없으면 `down`입니다. 방금 시작한 beat는 `ok`이고, 기록이 아예 없으면(새 설치, Redis를 비운 뒤) `down`이 아니라 `degraded`입니다. |
 | `gate_verdict_repost` | [게이트 판정 재게시](../reference/gate-verdicts-api.md#reevaluation) beat가 마지막으로 실행을 마친 뒤 지난 분 수로, Redis에서 읽습니다. 마지막 실행이 15분 이상 지났거나 최근 하루 동안 실행 기록이 없으면 `degraded`입니다. 그동안 제한 시간을 넘기거나 실패한 커밋 상태는 다시 게시되지 않습니다. `GATE_VERDICTS_ENABLED`가 켜져 있을 때만 보입니다. |
-| `backup` | 마지막으로 끝난 **자동** 백업을 감사 로그에서 확인합니다. 직접 실행한 백업은 세지 않습니다. 최근 예약 실행이 6시간 지나도록 완료되지 않았거나, 마지막 성공 뒤에 실패가 있거나, 기록이 없으면 `degraded`입니다. 새 설치의 첫 백업 시각 전과, 복원(앱 또는 `scripts/restore.sh`) 뒤 다음 백업 시각 전에는 알리지 않습니다. |
+| `backup` | 마지막으로 끝난 **자동** 백업을 감사 로그에서 확인합니다. 직접 실행한 백업은 세지 않습니다. 최근 예약 실행이 6시간 지나도록 완료되지 않았거나, 마지막 성공 뒤에 실패가 있거나, 기록이 없으면 `degraded`입니다. 새 설치의 첫 백업 시각 전과, 복원(앱 또는 `scripts/restore.sh`) 뒤 다음 백업 시각 전에는 알리지 않습니다. 앱에서 데이터베이스를 바꾼 다음 파일을 풀다가 실패한 복원도 복원으로 봅니다. |
 | `audit_export` | 설정된 목적지에 대한 [감사 로그 내보내기](./audit-log.md)의 위치를 봅니다. 보낼 행이 있거나 작업이 실행되지 않아 15분 동안 전달하지 못했거나, 보낼 행이 있는데 위치가 그대로면 `degraded`입니다. 목적지가 거절하는 경우와 작업이 실행되지 않는 경우는 이 행에서 똑같이 보이므로 [예약 작업](./scheduled-tasks.md)에서 실행 기록과 오류를 확인하십시오. 목적지 주소는 표시하지 않습니다. |
 | `migrations` | 데이터베이스 리비전이 이 릴리스가 요구하는 리비전과 같은지 확인합니다. 다르면 `down`입니다. 데이터베이스가 뒤처졌으면 `alembic upgrade head`를 실행합니다. 이미지를 이전 버전으로 되돌린 뒤처럼 이 릴리스가 모르는 리비전이면, 데이터베이스를 업그레이드한 릴리스를 실행하거나 업그레이드 전에 받은 백업을 복원합니다. 다운그레이드는 없습니다. |
 | `queues` | `scan`, `default`, `security_check` 큐에서 대기하는 메시지 수를 `QUEUE_BACKLOG_ALERT_*_THRESHOLD` 값과 비교합니다. 한 번 읽은 값으로 판단하므로 줄어드는 중인 긴 큐도 표시됩니다. |
@@ -305,8 +305,8 @@ backend 컨테이너가 계속 종료되면 이 명령만 실행할 컨테이너
 
 | 임계 | 기본 | 효과 |
 |---|---|---|
-| **Warn** | 80% | 노란 카드, 다른 부수 효과 없음. |
-| **Critical** | 90% | 빨간 카드. 알림은 보내지 않습니다([알림 트리거](#알림-트리거)). |
+| **Warn** | 80% | 노란 카드. 15분 동안 이어지면 [슈퍼 관리자에게 알립니다](./alerting.md#operator-alerts). |
+| **Critical** | 90% | 빨간 카드. 이 수준이 15분 동안 이어지면 주의를 이미 알렸더라도 알립니다([알림 트리거](#알림-트리거)). |
 
 `.env`에서 변경(compose 파일이 두 값을 전달합니다):
 
@@ -431,7 +431,7 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 
 ## 알림 트리거
 
-디스크 압박은 현재 알림을 생성하지 않습니다 — 운영자는 `/admin/disk`를 직접 모니터링해야 합니다. `disk_pressure` 알림 종류는 로드맵 항목입니다.
+볼륨 사용률이 `DISK_THRESHOLD_WARNING_PCT`나 `DISK_THRESHOLD_CRITICAL_PCT` 이상인 상태, 또는 볼륨을 읽을 수 없거나 볼륨이 응답하지 않는 상태가 15분 동안 이어지면 활성 상태인 모든 슈퍼 관리자에게 알립니다. 디스크 화면의 PostgreSQL과 Redis 행은 대상이 아니고, Kubernetes에서는 루트 파일시스템도 대상이 아닙니다. [포털이 직접 보내는 알림](./alerting.md#operator-alerts)을 참고하세요.
 
 ## /admin/scans — 스캔 큐와 워커 모니터링
 
@@ -488,7 +488,7 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 | `bomlens_portal_beat_started_timestamp_seconds` | | 실행 중인 beat가 시작한 Unix 시각 |
 | `bomlens_portal_installed_timestamp_seconds` | | 이 설치를 처음 구성한 Unix 시각 |
 | `bomlens_portal_backup_auto_last_completed_timestamp_seconds` | | 마지막 자동 백업이 끝난 Unix 시각. 수동 백업은 세지 않습니다 |
-| `bomlens_portal_backup_last_restored_timestamp_seconds` | | 포털이나 `scripts/restore.sh`로 마지막으로 백업을 복원한 Unix 시각 |
+| `bomlens_portal_backup_last_restored_timestamp_seconds` | | 포털이나 `scripts/restore.sh`로 마지막으로 백업을 복원한 Unix 시각. 포털에서 데이터베이스를 바꾼 다음 파일을 풀다가 실패한 복원도 포함합니다 |
 | `bomlens_portal_audit_export_last_run_timestamp_seconds` | | 마지막으로 끝까지 간 [감사 로그 내보내기](./audit-log.md) 실행의 Unix 시각. 한 번도 없으면 `0`. `AUDIT_EXPORT_URL`이 있을 때만 냅니다 |
 | `bomlens_portal_audit_export_last_advanced_timestamp_seconds` | | 내보내기 위치가 마지막으로 나아간 Unix 시각 |
 | `bomlens_portal_audit_export_oldest_pending_timestamp_seconds` | | 아직 내보내지 않은 가장 오래된 감사 행의 Unix 시각. 밀린 행이 없으면 표본이 없습니다 |

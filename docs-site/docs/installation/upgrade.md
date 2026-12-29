@@ -166,7 +166,7 @@ A single `upgrade.sh` run can hop multiple versions provided each intermediate h
 
 The wrapper refuses two moves before it changes anything:
 
-- **A downgrade.** Migrations are forward-only, so pointing `IMAGE_TAG` at an older release does not roll anything back; it starts older code against a newer schema. To go back, [restore a backup](#rollback).
+- **A downgrade.** Migrations are forward-only, so pointing `IMAGE_TAG` at an older release does not roll anything back; it starts older code against a newer schema. After 0.32.0, for example, an older backend cannot list the notifications of a super admin who received an operator alert. To go back, [restore a backup](#rollback).
 - **A skipped major**, once a 2.x or later major exists, for example 1.x straight to 3.x. Each major's release notes carry the manual steps for that hop, and the wrapper's own migration preludes are keyed to single-major moves.
 
 Both checks compare the running backend container's image tag against the `IMAGE_TAG` you are moving to. If either version cannot be read as `X.Y.Z` (a custom tag, or a stack that is currently down), the check reports what it saw and continues rather than blocking the upgrade. Set `UPGRADE_ALLOW_VERSION_SKIP=true` to override a refusal deliberately.

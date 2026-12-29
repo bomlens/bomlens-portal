@@ -30,7 +30,8 @@
     "change_request_decided": "변경 요청",
     "commit_status_forged": "커밋 상태 덮어쓰기",
     "exception_requested": "결정 대기 중인 예외",
-    "exception_decided": "예외 결정"
+    "exception_decided": "예외 결정",
+    "operator_alert": "운영 알림"
   },
   "message": {
     "scan_scheduled_completed": {
@@ -176,7 +177,51 @@
     "exception_rejected": {
       "title": "예외 거절됨: {{place}}",
       "body": "요청한 {{target}} 예외가 거절되었습니다. 바뀐 것은 없습니다."
+    },
+    "operator_alert_disk_problem": {
+      "title": "디스크 공간 부족({{level}})",
+      "body": "사용률이 기준을 넘은 볼륨: {{volumes}}. 관리 메뉴의 디스크에서 확인하세요."
+    },
+    "operator_alert_disk_unreadable": {
+      "title": "읽을 수 없는 볼륨이 있습니다({{level}})",
+      "body": "읽을 수 없는 볼륨: {{unreadable}}. 관리 메뉴의 디스크에서 확인하세요."
+    },
+    "operator_alert_disk_problem_unreadable": {
+      "title": "확인이 필요한 볼륨이 있습니다({{level}})",
+      "body": "사용률이 기준을 넘은 볼륨: {{volumes}}. 읽을 수 없는 볼륨: {{unreadable}}. 관리 메뉴의 디스크에서 확인하세요."
+    },
+    "operator_alert_disk_recovered": {
+      "title": "볼륨이 정상으로 돌아왔습니다",
+      "body": "앞서 알린 볼륨의 사용률이 모두 기준보다 낮고, 모두 읽을 수 있습니다."
+    },
+    "operator_alert_backup_problem": {
+      "title": "자동 백업을 확인하세요",
+      "body": "마지막 예약 백업이 실패했거나 끝나지 않았습니다. 이유는 관리 메뉴의 시스템 상태에서 확인하세요."
+    },
+    "operator_alert_backup_recovered": {
+      "title": "자동 백업이 다시 동작합니다",
+      "body": "예약 백업이 완료됐습니다."
+    },
+    "operator_alert_audit_export_problem": {
+      "title": "감사 로그 내보내기가 멈췄습니다",
+      "body": "감사 로그가 설정한 대상에 전달되지 않고 있습니다. 이유는 관리 메뉴의 시스템 상태에서 확인하세요."
+    },
+    "operator_alert_audit_export_recovered": {
+      "title": "감사 로그 내보내기가 다시 동작합니다",
+      "body": "감사 로그가 설정한 대상에 전달되고 있습니다."
+    },
+    "operator_alert_tasks_problem": {
+      "title": "예약 작업이 실행되지 않고 있습니다",
+      "body": "예정된 시각에 시작하지 않은 작업: {{tasks}}. 관리 메뉴의 예약 작업에서 확인하세요."
+    },
+    "operator_alert_tasks_recovered": {
+      "title": "예약 작업이 다시 실행됩니다",
+      "body": "앞서 알린 예약 작업이 모두 다시 시작했습니다."
     }
+  },
+  "alert_level": {
+    "warning": "주의",
+    "critical": "위험"
   },
   "prefs": {
     "section_title": "알림 채널",
@@ -184,7 +229,7 @@
     "saving": "저장 중…",
     "email": {
       "label": "이메일",
-      "description": "개인 알림은 아직 계정의 이메일 주소로 보내지 않습니다."
+      "description": "슈퍼 관리자는 운영 알림을 계정의 이메일 주소로 받습니다. 다른 개인 알림은 아직 보내지 않습니다."
     },
     "slack": {
       "label": "Slack",

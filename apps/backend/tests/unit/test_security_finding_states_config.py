@@ -154,6 +154,8 @@ def test_audit_exclusions_are_pinned() -> None:
         "security_check_units",
         "security_finding_targets",
         "posture_daily_snapshots",
+        "operator_alert_states",
+        "operator_alert_notices",
     }
 
 

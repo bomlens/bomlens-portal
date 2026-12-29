@@ -96,6 +96,9 @@ DECLARED_UNREAD: set[str] = set()
 # Read by the backend, for people working on it. core.config refuses them
 # outside APP_ENV=dev, so the operators' reference leaves them out.
 DEVELOPMENT_ONLY = {"SCAN_LOAD_TEST_DELAY_ENABLED", "SCAN_LOAD_TEST_DELAY_SECONDS"}
+# Set by the platform the container runs on. Not a setting: an operator who
+# wrote one would only make the portal misjudge where it runs.
+PLATFORM_KEYS = {"KUBERNETES_SERVICE_HOST"}
 
 
 # ---------------------------------------------------------------------------
@@ -249,7 +252,7 @@ def test_every_key_the_backend_reads_is_declared_for_operators() -> None:
     """A key with no entry is a setting only its author knows exists."""
     declared = _keys_in_env_example() | _keys_in_reference() | DEVELOPMENT_ONLY
     read = _keys_read_by_backend()
-    undeclared = sorted(key for key in read if key not in declared)
+    undeclared = sorted(read.keys() - declared - PLATFORM_KEYS)
     detail = [f"{key} ({sorted(read[key])[0]})" for key in undeclared]
     assert undeclared == [], (
         "the backend reads these keys but neither .env.example nor the "
@@ -966,7 +969,12 @@ def test_the_reference_shows_the_code_defaults(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_every_key_the_backend_reads_reaches_a_container_or_says_why_not() -> None:
-    excepted = set(NOT_PASSED_TO_CONTAINERS) | set(DOCUMENTED_NOT_PASSED) | DEVELOPMENT_ONLY
+    excepted = (
+        set(NOT_PASSED_TO_CONTAINERS)
+        | set(DOCUMENTED_NOT_PASSED)
+        | DEVELOPMENT_ONLY
+        | PLATFORM_KEYS
+    )
     lost = set(_keys_read_by_backend()) - _keys_passed_to_containers(COMPOSE_PROD) - excepted
     assert not lost, sorted(lost)
 

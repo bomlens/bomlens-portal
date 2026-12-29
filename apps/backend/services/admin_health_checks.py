@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import (
@@ -262,8 +262,14 @@ class BackupFacts:
     #: Latest automatic backup that finished, and that failed.
     completed_at: datetime | None
     failed_at: datetime | None
-    #: Latest restore of any backup.
+    #: Latest restore of any backup that replaced the database.
     restored_at: datetime | None
+
+
+#: Stages of ``tasks.backup`` that come after the database was replaced, so a
+#: restore that failed in one still left another day's rows. ``psql_restore``
+#: is not one: it runs in one transaction, which a failure rolls back.
+RESTORE_STAGES_AFTER_DATABASE: Final = ("workspace_extract", "security_checks_extract")
 
 
 def backup_due(now: datetime) -> datetime | None:
@@ -333,7 +339,13 @@ async def read_backup_facts(session: AsyncSession) -> BackupFacts:
     auto = AuditLog.diff["kind"].astext == "auto"
     completed = AuditLog.action == "backup.completed"
     failed = AuditLog.action == "backup.failed"
-    restored = AuditLog.action == "backup.restored"
+    restored = or_(
+        AuditLog.action == "backup.restored",
+        and_(
+            AuditLog.action == "backup.restore_failed",
+            AuditLog.diff["stage"].astext.in_(RESTORE_STAGES_AFTER_DATABASE),
+        ),
+    )
     row = (
         await session.execute(
             select(

@@ -167,6 +167,7 @@ SCHEDULE_NAMES: Final = (
     "kev-catalog-refresh-daily",
     "malicious-catalog-refresh-weekly",
     "operational-retention-daily",
+    "operator-alert-check-five-minutely",
     "posture-snapshot-hourly",
     "posture-snapshot-retention-daily",
     "queue-backlog-alert-every-five-minutes",

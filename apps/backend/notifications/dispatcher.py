@@ -119,6 +119,9 @@ class NotificationKind(str, Enum):
     # nobody triggered this delivery by hand, so there is no ``user_id`` to
     # address an inbox row to.
     WEBHOOK_CAPACITY_RETRY_EXHAUSTED = "webhook_capacity_retry_exhausted"
+    # A disk, backup, audit export or scheduled task that needs an operator,
+    # and its end. Super admins also get it in the inbox.
+    OPERATOR_ALERT = "operator_alert"
 
 
 # Channel name strings used in the public API.
@@ -322,6 +325,20 @@ def _build_webhook_capacity_retry_exhausted(
     )
 
 
+def _build_operator_alert(
+    context: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """The title and text come from ``services.operator_alert_messages``, the
+    same as in the inbox."""
+    title = _ctx_str(context, "title", "Operator alert")
+    body = _ctx_str(context, "body")
+    return (
+        {"subject": f"BomLens Portal - {title}", "body_text": body},
+        {"text": f"BomLens Portal: {title}. {body}"},
+        {"title": title, "text": body},
+    )
+
+
 # Lookup keyed by the ``str`` value of NotificationKind so the Celery task —
 # which accepts the kind as a JSON string per CLAUDE.md (no pickle) — can
 # resolve it without importing the enum.
@@ -336,6 +353,7 @@ _BUILDERS: dict[str, Callable[[dict[str, Any]], _BUilderResult]] = {
     NotificationKind.WEBHOOK_CAPACITY_RETRY_EXHAUSTED.value: (
         _build_webhook_capacity_retry_exhausted
     ),
+    NotificationKind.OPERATOR_ALERT.value: _build_operator_alert,
 }
 
 

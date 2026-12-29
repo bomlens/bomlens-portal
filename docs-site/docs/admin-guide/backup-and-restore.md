@@ -118,6 +118,9 @@ The result of each run is in the audit log: `backup.completed`, `backup.failed`,
 
 Daily backups at **00:00 UTC** are scheduled by default in `apps/backend/tasks/backup.py` and require no additional configuration. The schedule is always-on in this release — there is no env toggle to disable it (a `BACKUP_DAILY_ENABLED` switch is on the roadmap). If you prefer a host-side scheduler instead of Celery Beat, treat the auto-backups as a safety net and add the cron / systemd recipes below; the workflows are independent.
 
+Super admins are [notified](./alerting.md#operator-alerts) when the automatic
+backup failed or is overdue, and again when one has finished.
+
 ### Upload + restore from the UI
 
 **Upload and restore…** accepts a previously downloaded `.tar.gz` archive (the download of a backup from this page, or a tar of one backup directory made by hand). `scripts/backup.sh` writes a directory, not an archive, so pack it first with its directory name at the top: `tar -C backups -czf backup.tar.gz 2026-05-09-030000`. The archive must hold exactly one top-level directory with `postgres.sql.gz` and `manifest.json` in it.
@@ -327,7 +330,7 @@ Files in the workspace belong to rows in the database. If you start the portal w
 A backup whose database schema the running release does not know was made by a newer release. Restoring it would put tables under code that cannot use or migrate them, so `restore.sh` and `/admin/backup` stop before anything changes and name the schema and release of the backup:
 
 ```text
-✗ this backup has database schema 0150 (release 0.34.0), which this portal does not know: its newest is 0145. Nothing was restored. Set IMAGE_TAG in .env to the release that made the backup, or a newer one, and run the restore again.
+✗ this backup has database schema 0200 (release 0.40.0), which this portal does not know: its newest is 0151. Nothing was restored. Set IMAGE_TAG in .env to the release that made the backup, or a newer one, and run the restore again.
 ```
 
 A newer release that did not change the schema is not refused.

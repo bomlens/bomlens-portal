@@ -13,7 +13,8 @@ integration - those are yours to run and configure. This page ships one thing
 to close that gap: an example rule file covering the series `/metrics`
 already publishes, so the [on-call runbook](./oncall-runbook.md)'s named
 alerts have something real behind them instead of assuming a page arrived
-with context.
+with context. The portal also
+[tells super admins about a few problems itself](#operator-alerts).
 
 Download: [`bomlens-portal-alerts.rules.yml`](/prometheus/bomlens-portal-alerts.rules.yml)
 
@@ -86,9 +87,77 @@ how to retune (vulnerability-database staleness, task-recorder stall). None
 of them is tuned against a real production fleet - read the comment next to
 each `expr:` before trusting the number.
 
+## Alerts from the portal itself {#operator-alerts}
+
+Every five minutes the portal looks at its own disks, automatic backup, audit
+export and background schedule, and tells every active super admin when one of
+them needs a hand. There is nothing to switch on.
+
+| Alert | When | Told again | Opens |
+|---|---|---|---|
+| Disk, warning | A volume reaches `DISK_THRESHOLD_WARNING_PCT` | After 7 days | `/admin/disk` |
+| Disk, critical | A volume reaches `DISK_THRESHOLD_CRITICAL_PCT`, cannot be read or does not answer | After 24 hours | `/admin/disk` |
+| Automatic backup | The health page shows the backup as failed or overdue | After 24 hours | `/admin/health` |
+| Audit log export | The health page shows the export as stopped. Not watched without `AUDIT_EXPORT_URL` | After 24 hours | `/admin/health` |
+| Scheduled tasks | An entry of the default or security check queue was due and did not start, also after the time a long task may hold the queue | After 7 days | `/admin/tasks` |
+
+- A problem is told once it has lasted 15 minutes. New problems of the same row
+  found by one check share one message.
+- A volume that goes from warning to critical is told once more, after 15 minutes
+  at critical.
+- The end is told after 30 minutes without a problem, once everything told before
+  in that group is over. A relapse within the 30 minutes is the same problem and is not
+  told.
+- A volume that does not answer counts as one that cannot be read. One slow answer is
+  not told: it has to last the 15 minutes too. Any other value that cannot be read
+  for a while neither starts nor ends an alert.
+- After a restore, everything is watched from the start. That includes one that
+  replaced the database and then failed to unpack the files.
+
+Each super admin gets it in the inbox and by email, as their
+[preferences](../user-guide/notifications.md#preferences) allow. Slack and Teams get one
+message, whatever the number of admins. The [ticket webhook](./ticket-integration.md)
+gets the event `operator_alert` for a new problem only, not for a repeat or
+the end. [Routing rules](../user-guide/notifications.md#routing-rules) do not
+apply: an alert belongs to no project.
+
+### What these alerts cannot tell you {#operator-alerts-limits}
+
+They run on the parts they watch. Use the rules on this page as well, from a
+Prometheus outside the portal, because the alerts stop when:
+
+- beat, Redis, PostgreSQL or the worker of the default queue stops, or
+- the default queue is always more than five minutes behind. A check that
+  waited that long is dropped.
+
+They also miss or misjudge the following:
+
+- **Kubernetes:** the disk of the node and the volume of the backup job are not
+  watched. The vulnerability database cache is watched only as the worker of the default queue
+  sees it, so with a volume per pod the others can fill up unnoticed. The same goes for
+  the workspace with `workspace.persistence.enabled=false`.
+- **A restore** that is still unpacking files can alert about the state before
+  it. A restore from the command line whose audit entry could not be
+  written is not noticed, and alerts continue from the restored records.
+- **Runs that fell due while the portal was down** are not told. The
+  [Scheduled tasks](./scheduled-tasks.md) screen shows them as Missed.
+- **A notice that could not be queued within an hour** is dropped. A problem that
+  goes on is told again, and a problem nobody was told about gets no notice of its end.
+  Once an alert was queued for at least one receiver, it is not dropped, and neither is
+  the notice that the problem is over. Everybody gets both, in that order, once the
+  queue works again, however late.
+- **Slack, Teams and email** can, rarely, get a message twice: when queuing it was
+  interrupted and the first copy was still being sent. The inbox and the
+  ticket webhook get it once, unless Redis refused writes at the time.
+- **Scheduled tasks** are not told with `TASK_RUN_RETENTION_DAYS=0`: with no run
+  history, a missing run proves nothing.
+- **Email** needs a mail server of your own. `.env.example` names one as an
+  example, so clear `SMTP_HOST` if you do not send mail. Otherwise the portal
+  tries that server for each alert, and the attempts show as failed.
+
 ## What is NOT covered here, and why {#what-is-not-covered-here-and-why}
 
-Three runbook scenarios have no rule above:
+Three runbook scenarios have no example rule:
 
 - **Scenario 3** (scan stuck running for hours): no series tracks how long
   the oldest running scan has been running. `bomlens_portal_scans_total{status=...}`

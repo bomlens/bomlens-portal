@@ -41,6 +41,7 @@ export const NOTIFICATION_KINDS = [
   "commit_status_forged",
   "exception_requested",
   "exception_decided",
+  "operator_alert",
 ] as const;
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];

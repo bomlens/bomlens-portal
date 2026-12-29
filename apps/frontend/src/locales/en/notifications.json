@@ -30,7 +30,8 @@
     "change_request_decided": "Change request",
     "commit_status_forged": "Commit status overwritten",
     "exception_requested": "Exception waiting",
-    "exception_decided": "Exception decided"
+    "exception_decided": "Exception decided",
+    "operator_alert": "Operator alert"
   },
   "message": {
     "scan_scheduled_completed": {
@@ -176,7 +177,51 @@
     "exception_rejected": {
       "title": "Exception rejected in {{place}}",
       "body": "Your exception for {{target}} was rejected. Nothing changed."
+    },
+    "operator_alert_disk_problem": {
+      "title": "Disk space is running out ({{level}})",
+      "body": "Volumes above their limit: {{volumes}}. Open Disk in the administration menu."
+    },
+    "operator_alert_disk_unreadable": {
+      "title": "A volume cannot be read ({{level}})",
+      "body": "Volumes that cannot be read: {{unreadable}}. Open Disk in the administration menu."
+    },
+    "operator_alert_disk_problem_unreadable": {
+      "title": "Volumes need attention ({{level}})",
+      "body": "Volumes above their limit: {{volumes}}. Volumes that cannot be read: {{unreadable}}. Open Disk in the administration menu."
+    },
+    "operator_alert_disk_recovered": {
+      "title": "The volumes are fine again",
+      "body": "Every volume reported before is below its limit and can be read."
+    },
+    "operator_alert_backup_problem": {
+      "title": "The automatic backup needs attention",
+      "body": "The last scheduled backup failed or did not finish. Open System health in the administration menu for the reason."
+    },
+    "operator_alert_backup_recovered": {
+      "title": "The automatic backup works again",
+      "body": "A scheduled backup has finished."
+    },
+    "operator_alert_audit_export_problem": {
+      "title": "The audit log export has stopped",
+      "body": "Audit rows are not reaching the configured destination. Open System health in the administration menu for the reason."
+    },
+    "operator_alert_audit_export_recovered": {
+      "title": "The audit log export works again",
+      "body": "Audit rows are reaching the configured destination."
+    },
+    "operator_alert_tasks_problem": {
+      "title": "Scheduled tasks are not running",
+      "body": "No run has started when it was due: {{tasks}}. Open Scheduled tasks in the administration menu."
+    },
+    "operator_alert_tasks_recovered": {
+      "title": "The scheduled tasks are running again",
+      "body": "Every scheduled task reported before has started again."
     }
+  },
+  "alert_level": {
+    "warning": "Warning",
+    "critical": "Critical"
   },
   "prefs": {
     "section_title": "Delivery preferences",
@@ -184,7 +229,7 @@
     "saving": "Saving…",
     "email": {
       "label": "Email",
-      "description": "Your own notifications are not sent to your account's email address yet."
+      "description": "Super admins get operator alerts at their account's address. No other notification of yours is sent there yet."
     },
     "slack": {
       "label": "Slack",

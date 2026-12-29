@@ -38,6 +38,7 @@ import {
   CheckCircleIcon,
   ChecklistIcon,
   KeyIcon,
+  ServerIcon,
   ShieldIcon,
   ShieldXIcon,
   XCircleIcon,
@@ -106,6 +107,9 @@ const KIND_ICONS: Record<NotificationKind, Icon> = {
   // or the reader's own request was decided.
   exception_requested: ChecklistIcon,
   exception_decided: ChecklistIcon,
+  // A disk, backup, audit export or scheduled task of this installation needs
+  // a super admin, or is fine again.
+  operator_alert: ServerIcon,
 };
 
 const KIND_TONE: Record<NotificationKind, string> = {
@@ -129,6 +133,7 @@ const KIND_TONE: Record<NotificationKind, string> = {
   commit_status_forged: "text-status-danger",
   exception_requested: "text-status-info",
   exception_decided: "text-status-info",
+  operator_alert: "text-status-warning",
 };
 
 function NotificationKindIcon({ kind }: { kind: NotificationKind }) {

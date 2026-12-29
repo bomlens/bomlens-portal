@@ -66,7 +66,7 @@ Below the inbox, the **Delivery preferences** section shows four **global, per-c
 | Channel | Default | Notes |
 |---|---|---|
 | In-app | on | The fallback channel. It cannot be turned off. |
-| Email | on (but your own notifications are not mailed) | Requires `SMTP_*` configured by the operator. The switch does not send your notifications to your account's address: email goes only to the addresses a [routing rule](#routing-rules) adds. See [What each channel carries](#channels-today). |
+| Email | on (operator alerts only) | Requires `SMTP_*` configured by the operator. For a super admin, the switch decides whether [operator alerts](../admin-guide/alerting.md#operator-alerts) go to the account's address. No other notification of yours is mailed there: the rest goes only to the addresses a [routing rule](#routing-rules) adds. See [What each channel carries](#channels-today). |
 | Slack | off | Requires `SLACK_WEBHOOK_URL` configured. |
 | Teams | off | Requires `TEAMS_WEBHOOK_URL` configured. |
 
@@ -85,8 +85,8 @@ A new Critical or High CVE found by the re-match does not reach your inbox. It r
 | Channel | What is sent today |
 |---|---|
 | In-app | Every notification in the [Triggers](#triggers) table that has a sender. |
-| Email | The password reset message, and messages that a [routing rule](#routing-rules) sends to addresses an administrator added. The rule must add the email channel as well as the addresses. This covers `scan_completed`, new Critical and High CVEs found by the re-match (`new_critical_cve`, from 0.31.1) and exhausted webhook retries (`webhook_capacity_retry_exhausted`). A person's own notifications are not sent to the email address on their account. |
-| Slack, Teams | The approval decision for a request you filed (`approval_state_changed`, when your switch for the channel is on), new Critical and High CVEs found by the re-match (to the deployment's webhook, not to individuals), and operator alerts such as a backed-up scan queue, exhausted webhook retries and a failed Trivy DB refresh. A routing rule can add messages, such as `scan_completed`. |
+| Email | The password reset message, and messages that a [routing rule](#routing-rules) sends to addresses an administrator added. The rule must add the email channel as well as the addresses. This covers `scan_completed`, new Critical and High CVEs found by the re-match (`new_critical_cve`, from 0.31.1) and exhausted webhook retries (`webhook_capacity_retry_exhausted`). Super admins also get [operator alerts](../admin-guide/alerting.md#operator-alerts) (`operator_alert`) at the address of their account. A person's other notifications are not sent there. |
+| Slack, Teams | The approval decision for a request you filed (`approval_state_changed`, when your switch for the channel is on), new Critical and High CVEs found by the re-match (to the deployment's webhook, not to individuals), and messages for operators: a backed-up scan queue, exhausted webhook retries, a failed Trivy DB refresh, and the disk, backup, audit export and scheduled task alerts (`operator_alert`). A routing rule can add messages, such as `scan_completed`. |
 
 A routing rule applies only to an event that names a project, and only to kinds that have external message text. `scan_failed` and `vuln_sla_breach` stay in-app even when a rule matches.
 
@@ -180,6 +180,7 @@ These triggers fire notifications:
 | `commit_status_forged` | An account other than the portal wrote a commit status under the project's status name, and the portal posted its own status again. It goes to the Team Admins of the project and links to the project's DevSecOps tab. |
 | `exception_requested` | Somebody asked for a [finding exception](./devsecops-findings.md#exceptions-request) and it waits for a decision. It goes to the Team Admin the requester named to decide it; when nobody was named, to every Team Admin of the exception's group, including those of a group above it when groups pass access down. The requester is never told. It links to **Approvals**. |
 | `exception_decided` | A finding exception you asked for was approved or rejected. You are told only while your account is active and you can still read the group. An approval says the gate verdicts it reaches are judged again; other blocking reasons, such as a forbidden license, still count. |
+| `operator_alert` | Super admins only. A volume is filling up or cannot be read, the automatic backup failed or is overdue, the audit log export stopped, or a scheduled task did not start; and once more when it is over. See [Alerts from the portal itself](../admin-guide/alerting.md#operator-alerts). |
 
 Channel selection is global: the **Delivery preferences** section decides which channels deliver every trigger. Some triggers are delivered **in-app only** and never go out via email, Slack, or Teams: `vuln_sla_breach`, `malicious_detected`, `account_security`, `change_request_decided`, `commit_status_forged`, `security_check`, `exception_requested` and `exception_decided`.
 
@@ -218,7 +219,7 @@ sent only while the findings workflow is on
 
 - **Bell badge never updates** — the tab may be hidden behind another window. Bring it to the foreground; the immediate poll on focus refreshes the count.
 - **To see why a message did not go out**: a super admin can open [Notification delivery](../admin-guide/notification-delivery.md), which lists each channel's result.
-- **Email never arrives.** The portal does not email a person's own notifications. Besides the password reset message, mail goes only to addresses an administrator added with a routing rule. Setting up SMTP does not change that.
+- **Email never arrives.** Apart from operator alerts to super admins, the portal does not email a person's own notifications. Besides those and the password reset message, mail goes only to addresses an administrator added with a routing rule. Setting up SMTP does not change that.
 - **Slack message never arrives** — confirm the operator has set `SLACK_WEBHOOK_URL` and that the channel still exists. Slack returns 404 silently when a webhook is revoked.
 
 ## Not in this release {#roadmap}
@@ -226,7 +227,6 @@ sent only while the findings workflow is on
 - The bell opens `/notifications` directly; it has no dropdown preview.
 - The inbox uses Previous / Next pagination, not infinite scroll.
 - The channel choice is global across all triggers; there is no per-trigger switch.
-- Disk pressure appears only on the admin dashboard, not as a notification.
 
 ## See also
 

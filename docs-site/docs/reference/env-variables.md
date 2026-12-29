@@ -433,7 +433,7 @@ Three tables age out on their own occurrence-time clock; there is no export curs
 | `NOTIFICATION_RETENTION_DAYS` | `180` | `tasks/operational_retention.py` | Age past which an in-app notification (read or unread) is reclaimed. |
 | `WEBHOOK_DELIVERY_RETENTION_DAYS` | `90` | `tasks/operational_retention.py` | Age past which an inbound GitHub/GitLab webhook-delivery record is reclaimed. Matches `AUDIT_LOG_RETENTION_DAYS` by default. |
 | `REPORT_DOWNLOAD_RETENTION_DAYS` | `365` | `tasks/operational_retention.py` | Age past which a report-download history row (SBOM / NOTICE / vulnerability-report emit record) is reclaimed. |
-| `TASK_RUN_RETENTION_DAYS` | `90` | `services/task_run_recorder.py` | Age past which a background task-run history row is reclaimed. One row per task execution, so this table grows with scheduler traffic rather than user activity. It also bounds how far the SLA breach sweep can catch up after missed runs: the sweep starts from its last succeeded run in this history, so a value below `7` shortens the 7-day catch-up, and once that row is reclaimed the next run covers only the last 24 hours. |
+| `TASK_RUN_RETENTION_DAYS` | `90` | `services/task_run_recorder.py` | Age past which a background task-run history row is reclaimed. One row per task execution, so this table grows with scheduler traffic rather than user activity. It also bounds how far the SLA breach sweep can catch up after missed runs: the sweep starts from its last succeeded run in this history, so a value below `7` shortens the 7-day catch-up, and once that row is reclaimed the next run covers only the last 24 hours. `0` keeps nothing and turns off the [alerts](../admin-guide/alerting.md#operator-alerts) about scheduled tasks. |
 
 ## Backups
 
@@ -447,6 +447,8 @@ Three tables age out on their own occurrence-time clock; there is no export curs
 
 | Key | Default | Read by | Description |
 |---|---|---|---|
+| `DISK_THRESHOLD_WARNING_PCT` | `80.0` | `services/admin_disk_service.py` | Volume use from which the disk page warns and super admins get an [alert](../admin-guide/alerting.md#operator-alerts). The backend reads it for the page and the workers for the alert, so create all of them again after a change. |
+| `DISK_THRESHOLD_CRITICAL_PCT` | `90.0` | `services/admin_disk_service.py` | The same, for the critical level. |
 | `DISK_HARD_LIMIT_PCT` | `95.0` | `apps/backend/core/config.py` | New scans blocked. No notification is sent. Accepted range `50`–`100`; a value outside it is clamped and a value that is not a number falls back to `95.0`, both logged at WARNING. |
 | `DISK_GUARD_EXTRA_PATHS` | `/` | `apps/backend/core/config.py` | Filesystems the disk guard checks besides the workspace one, comma-separated. The default is the container root, which is where the toolchain caches land. Needed because `WORKSPACE_HOST_PATH` is often a network mount, and then reading only it reports the network volume's free space while the container's own filesystem fills. Set to an empty string to check only the workspace. A path that does not resolve is skipped with a warning, not treated as full. |
 

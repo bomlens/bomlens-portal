@@ -62,6 +62,7 @@ ticket and no error. A misspelt name is ignored in the same silent way.
 | `approval_pending` | An anonymisation request expired | The requester and each active super admin |
 | `queue_backlog_alert` | A task queue stayed over its threshold | The deployment |
 | `webhook_capacity_retry_exhausted` | A webhook scan found no capacity after its retries | The deployment |
+| `operator_alert` | A disk, the automatic backup, the audit export or a scheduled task has a [new problem](./alerting.md#operator-alerts) (from 0.32.0) | The deployment |
 
 There is no event for "a component waits for review": creating an approval
 request sends nothing.
@@ -74,6 +75,11 @@ your adapter on a stable key: `project_id` plus `event` plus the date for
 scans and SLA breaches, `context.checked_at` for the daily consistency check, `project_id` plus `context.cve_id` for `new_critical_cve`,
 and the component and advisory (for a malicious package, the package URL and
 the advisory id) for `malicious_detected`.
+
+An [alert from the portal itself](./alerting.md#operator-alerts) (`operator_alert`)
+is posted once per new problem, not once per super admin, and not when it is
+repeated or over. `context` has `alert` (`disk`, `backup`, `audit_export` or `tasks`), `state` (always `problem`), `severity`,
+`title`, `body` and `link`.
 
 ## The payload
 

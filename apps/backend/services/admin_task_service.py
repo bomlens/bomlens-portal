@@ -303,6 +303,22 @@ def unlisted_names(beat: BeatState | None) -> list[str]:
     return sorted(known - set(beat_schedule()))
 
 
+async def read_last_runs(session: AsyncSession, names: Iterable[str]) -> dict[str, TaskRun]:
+    """The newest run of each entry that has one."""
+    return {name: rows[0] for name, rows in (await _latest_rows(session, names)).items()}
+
+
+def longest_time_limit(queue: str) -> timedelta:
+    """The longest any one task may hold a worker of ``queue``."""
+    from tasks.celery_app import _TASK_ANNOTATIONS
+
+    named = cast("dict[str, dict[str, int]]", _TASK_ANNOTATIONS[0])
+    # A name without a limit of its own gets the one every other task has.
+    limits = [_time_limit("")]
+    limits += [_time_limit(name) for name in named if _queue_of({"task": name}) == queue]
+    return max(limits)
+
+
 async def read_schedule_rows(
     session: AsyncSession, names: Iterable[str], now: datetime
 ) -> ScheduleRows:
@@ -629,6 +645,8 @@ __all__ = [
     "list_runs",
     "judge_schedules",
     "list_schedules",
+    "longest_time_limit",
+    "read_last_runs",
     "read_schedule_rows",
     "run_out",
     "set_late_causes",

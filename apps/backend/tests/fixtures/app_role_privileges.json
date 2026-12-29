@@ -209,6 +209,18 @@
       "SELECT",
       "UPDATE"
     ],
+    "operator_alert_notices": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "operator_alert_states": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "organization_component_verdicts": [
       "INSERT",
       "SELECT",

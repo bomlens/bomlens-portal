@@ -56,6 +56,7 @@ export const DELIVERY_KINDS = [
   "license_violation",
   "malicious_detected",
   "new_critical_cve",
+  "operator_alert",
   "password_reset",
   "policy_gate_failed",
   "queue_backlog_alert",

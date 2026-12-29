@@ -1247,7 +1247,7 @@ def test_a_routing_rules_conditions_use_the_vocabularies_they_name() -> None:
     from models.notification import NOTIFICATION_KIND_VALUES
     from models.scan import VULN_SEVERITY_VALUES
     from notifications.dispatcher import _KNOWN_CHANNELS
-    from schemas.notification_routing import NotificationRoutingRuleIn
+    from schemas.notification_routing import ROUTABLE_KINDS, NotificationRoutingRuleIn
     from services.notification_routing_service import _SEVERITY_ORDER
 
     # Every severity the resolver can rank is one the schema accepts, and the
@@ -1255,7 +1255,9 @@ def test_a_routing_rules_conditions_use_the_vocabularies_they_name() -> None:
     # rank would be a rule that never matches anything.
     assert set(_SEVERITY_ORDER) == set(VULN_SEVERITY_VALUES)
 
-    for kind in NOTIFICATION_KIND_VALUES:
+    # An operator alert belongs to no project, and rules are looked up by one.
+    assert set(NOTIFICATION_KIND_VALUES) - set(ROUTABLE_KINDS) == {"operator_alert"}
+    for kind in ROUTABLE_KINDS:
         NotificationRoutingRuleIn(name="k", kinds=[kind], email_recipients=["ops@example.com"])
     for severity in VULN_SEVERITY_VALUES:
         NotificationRoutingRuleIn(

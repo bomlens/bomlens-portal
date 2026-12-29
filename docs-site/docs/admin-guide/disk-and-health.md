@@ -52,7 +52,7 @@ Each row maps to a real probe in `services/admin_health_service.py`:
 | `vulnerability_rematch` | How the [automatic re-match](./vulnerability-data.md#re-detection) keeps up with the current results of source scans and SBOM uploads. `degraded` when a scan waits too long for its turn: 72 hours after a new vulnerability database arrived it has not been matched with it, or its last match is more than 96 hours old (72 hours plus `TRIVY_DB_REFRESH_HOURS` with `TRIVY_DB_BOOTSTRAP_ON_START=false`) and older than the database. Only the age counts when the portal cannot tell when the database arrived. Scans that were tried without a result are reported as "could not be matched"; they make the row `degraded` only when there are at least two and they are half of the scans or more. With `VULN_REMATCH_INTERVAL_HOURS` above 48, the 72 hours become that interval plus 24. See [what to do](#cve-re-matching). |
 | `beat` | The last publish of the scheduler, judged the same way as the header of [Scheduled tasks](./scheduled-tasks.md). `down` when it has not published for 15 minutes, or has published nothing since it started although its shortest interval has passed. A beat that has just started is `ok`; with no publish on record (new install, emptied Redis) the row is `degraded`, not `down`. |
 | `gate_verdict_repost` | Minutes since the [gate verdict repost](../reference/gate-verdicts-api.md#reevaluation) beat last finished a run, read from Redis. `degraded` when the last run is 15 minutes old or more, or when no run is recorded in the last day: commit statuses whose post timed out or failed are not posted again meanwhile. Shown only while `GATE_VERDICTS_ENABLED` is on. |
-| `backup` | The last finished **automatic** backup, from the audit log. A backup you take by hand does not count. `degraded` when the latest scheduled run, plus six hours, has no completed backup, when a failure is newer than the last success, or when none is recorded. Not flagged before the first night of a new install, or after a restore (from the app or with `scripts/restore.sh`) until the next run is due. |
+| `backup` | The last finished **automatic** backup, from the audit log. A backup you take by hand does not count. `degraded` when the latest scheduled run, plus six hours, has no completed backup, when a failure is newer than the last success, or when none is recorded. Not flagged before the first night of a new install, or after a restore (from the app or with `scripts/restore.sh`) until the next run is due. A restore from the app that replaced the database and then failed to unpack the files counts as one. |
 | `audit_export` | The position of the [audit export](./audit-log.md) for the configured destination. `degraded` when nothing was delivered for 15 minutes although the export had rows to send or did not run, or when rows wait and the position does not move. A destination that refuses the rows reads the same as an export that does not run, so look at its runs and their errors in [Scheduled tasks](./scheduled-tasks.md). The address is never shown. |
 | `migrations` | The database revision against the one this release expects. `down` when they differ. When the database is behind, run `alembic upgrade head`. When it is at a revision this release does not know, for example after going back to an older image, run the release the database was upgraded with, or restore a backup taken before the upgrade: there is no downgrade. |
 | `queues` | Messages waiting in the `scan`, `default` and `security_check` queues, against the `QUEUE_BACKLOG_ALERT_*_THRESHOLD` values. One reading: a long queue that is draining is flagged too. |
@@ -309,8 +309,8 @@ Each card has a warn threshold and a critical threshold:
 
 | Threshold | Default | Effect |
 |---|---|---|
-| **Warn** | 80% | Yellow card, no other side effect. |
-| **Critical** | 90% | Red card. No notification is sent ([Notification triggers](#notification-triggers)). |
+| **Warn** | 80% | Yellow card, and an [alert to super admins](./alerting.md#operator-alerts) once it has lasted 15 minutes. |
+| **Critical** | 90% | Red card, and an alert after 15 minutes at this level, also when the warning was already sent ([Notification triggers](#notification-triggers)). |
 
 Override in `.env` (the compose file passes both on):
 
@@ -438,7 +438,7 @@ be started".
 
 ## Notification triggers
 
-Disk pressure does not generate a notification today; operators are expected to monitor `/admin/disk` directly. A `disk_pressure` notification kind is on the roadmap.
+When a volume stays at or above `DISK_THRESHOLD_WARNING_PCT` or `DISK_THRESHOLD_CRITICAL_PCT`, cannot be read or does not answer, for 15 minutes, every active super admin is notified. The PostgreSQL and Redis rows of the disk page are not part of this. On Kubernetes the root filesystem is not either. See [Alerts from the portal itself](./alerting.md#operator-alerts).
 
 ## /admin/scans — Scan queue and worker monitoring
 
@@ -495,7 +495,7 @@ What it publishes is a fixed list of aggregate counts:
 | `bomlens_portal_beat_started_timestamp_seconds` | | Unix time the running beat started |
 | `bomlens_portal_installed_timestamp_seconds` | | Unix time this installation was set up |
 | `bomlens_portal_backup_auto_last_completed_timestamp_seconds` | | Unix time the last automatic backup finished. Manual backups do not count |
-| `bomlens_portal_backup_last_restored_timestamp_seconds` | | Unix time a backup was last restored, in the portal or by `scripts/restore.sh` |
+| `bomlens_portal_backup_last_restored_timestamp_seconds` | | Unix time a backup was last restored, in the portal or by `scripts/restore.sh`. Includes a restore in the portal that replaced the database and then failed to unpack the files |
 | `bomlens_portal_audit_export_last_run_timestamp_seconds` | | Unix time of the last [audit export](./audit-log.md) run that completed, `0` when none has. Only with `AUDIT_EXPORT_URL` |
 | `bomlens_portal_audit_export_last_advanced_timestamp_seconds` | | Unix time the export position last moved |
 | `bomlens_portal_audit_export_oldest_pending_timestamp_seconds` | | Unix time of the oldest audit row not yet exported. No sample when none waits |

@@ -534,3 +534,28 @@ def test_apply_prefs_filter_passes_through_unknown_channel(monkeypatch) -> None:
     )
     # email is dropped (pref off); "sms" has no mapping → pass through.
     assert out == ["sms"]
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_the_no_ticket_mark_stops_the_ticket_and_goes_no_further(monkeypatch, marked) -> None:
+    dispatched: list[dict[str, object]] = []
+    tickets: list[dict[str, object]] = []
+
+    async def _fake_dispatch(*, context, **_kw):
+        dispatched.append(context)
+        return {
+            "channels": [],
+            "delivered_count": 0,
+            "skipped_count": 0,
+            "failed_count": 0,
+            "retryable_failures": False,
+        }
+
+    monkeypatch.setattr(notify_mod, "dispatch", _fake_dispatch)
+    monkeypatch.setattr(
+        notify_mod, "_maybe_raise_a_ticket", lambda *, context, **_kw: tickets.append(context)
+    )
+    context = {"title": "t", **({notify_mod.NO_TICKET: True} if marked else {})}
+    notify_mod._run_notification(_FakeTask(), "operator_alert", context, ["slack"], [])
+    assert dispatched == [{"title": "t"}]
+    assert tickets == ([] if marked else [{"title": "t"}])

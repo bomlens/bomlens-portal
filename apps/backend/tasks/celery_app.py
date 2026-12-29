@@ -189,6 +189,9 @@ _TASK_INCLUDES = [
     # unless both QUEUE_BACKLOG_ALERT_ENABLED and M2's
     # QUEUE_BACKLOG_METRICS_ENABLED are set (see the module docstring).
     "tasks.queue_backlog_alert",
+    # Tells super admins when a disk fills up, a backup does not finish, the
+    # audit export stops or a scheduled task is late.
+    "tasks.operator_alert",
     # W9 (concurrency-scaling-plan-2026-08-22.md §3.5/§4) - caps the tables
     # that had no retention policy: refresh_tokens + password_reset_tokens
     # (deletes rows past their own expires_at), notifications /
@@ -465,6 +468,9 @@ _TASK_ANNOTATIONS = [
         REEVALUATE_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
         COMMIT_STATUS_GUARD_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
         COMMIT_STATUS_PENDING_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
+        # Its reads give up within a minute. A run that hangs ends before the
+        # next one is due.
+        "trustedoss.operator_alert_check": {"time_limit": 150, "soft_time_limit": 120},
     },
     _FallbackTaskTimeLimit(),
 ]
@@ -527,6 +533,7 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.trivy_db_refresh``             — weekly, Sun 03:00 UTC
       - ``trustedoss.scan_schedule_poll``           : every 15 minutes
       - ``trustedoss.queue_backlog_alert_check``    : every 5 minutes
+      - ``trustedoss.operator_alert_check``         : every 5 minutes
       - ``trustedoss.auth_token_retention``         : daily at 03:15 UTC
       - ``trustedoss.operational_retention``        : daily at 03:30 UTC
       - ``trustedoss.audit_log_retention_report``   : daily at 03:45 UTC
@@ -874,6 +881,14 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
         "queue-backlog-alert-every-five-minutes": {
             "task": "trustedoss.queue_backlog_alert_check",
             "schedule": _schedule(timedelta(minutes=5)),
+        },
+        # Tells super admins what has stopped (services.operator_alert_rules).
+        # A copy that waited for the length of the interval is dropped: the
+        # next one reads the same things later.
+        "operator-alert-check-five-minutely": {
+            "task": "trustedoss.operator_alert_check",
+            "schedule": _schedule(timedelta(minutes=5)),
+            "options": {"expires": 5 * 60},
         },
         # W9 - reclaim expired refresh + password-reset token rows daily.
         # Both predicates key off ``expires_at`` (already indexed on both

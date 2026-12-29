@@ -109,6 +109,10 @@ NOTIFICATION_KIND_VALUES = (
     # SECURITY_FINDING_STATES_ENABLED and GATE_VERDICTS_ENABLED are on.
     "exception_requested",
     "exception_decided",
+    # A disk that fills up, a backup that did not finish, an audit export that
+    # stopped or a scheduled task that is late, and when it is over. Sent to
+    # super admins. Belongs to no project.
+    "operator_alert",
 )
 
 

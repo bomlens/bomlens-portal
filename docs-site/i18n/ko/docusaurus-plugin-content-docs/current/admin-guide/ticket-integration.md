@@ -58,6 +58,7 @@ sidebar_label: 티켓 연동
 | `approval_pending` | 익명화 요청이 만료됐을 때 | 요청자와 활성 슈퍼 관리자마다 |
 | `queue_backlog_alert` | 작업 큐가 임계값을 넘은 채 유지됐을 때 | 배포 전체 |
 | `webhook_capacity_retry_exhausted` | 웹훅 스캔이 재시도 뒤에도 빈 용량을 찾지 못했을 때 | 배포 전체 |
+| `operator_alert` | 디스크, 자동 백업, 감사 로그 내보내기, 예약 작업에 [새 문제](./alerting.md#operator-alerts)가 생겼을 때(0.32.0부터) | 배포 전체 |
 
 "검토를 기다리는 컴포넌트"에 대한 사건은 없습니다. 승인 요청을 만들어도 아무것도
 보내지 않습니다.
@@ -68,6 +69,11 @@ sidebar_label: 티켓 연동
 안정적인 키로 중복을 거르세요. 스캔과 SLA 위반은 `project_id`, `event`, 날짜를,
 매일의 정합 점검은 `context.checked_at`을, `new_critical_cve`는 `project_id`와 `context.cve_id`를, `malicious_detected`는 패키지 URL과
 권고 ID를 키로 삼으면 됩니다.
+
+[포털이 직접 보내는 알림](./alerting.md#operator-alerts)(`operator_alert`)은 슈퍼 관리자
+수와 관계없이 새 문제마다 한 번 보내고, 다시 알릴 때와 문제가 끝났을 때는 보내지 않습니다.
+`context`에는 `alert`(`disk`, `backup`, `audit_export`, `tasks` 중 하나), `state`(항상 `problem`), `severity`, `title`,
+`body`, `link`가 들어 있습니다.
 
 ## 보내는 문서
 
