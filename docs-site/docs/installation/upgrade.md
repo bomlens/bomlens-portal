@@ -361,13 +361,16 @@ reachable**. Nothing changes until that scan.
 
 - **When Not reachable is stored.** It is stored when all of the
   module's code was analyzed and the build holds an affected version. A finding
-  that read **Not reachable** can read **Not analyzed** after the next scan, for
-  example in a module with files for another operating system, or when the
-  vulnerability is in the Go standard library.
+  that read **Not reachable** can read **Not analyzed** after the next scan. This
+  is the case in many repositories: a module with files for another operating
+  system, a generator script marked `//go:build ignore` or a `tools.go` with a
+  build tag gets no **Not reachable**, and neither does a vulnerability in the Go
+  standard library.
 - **Several Go modules.** In a repository with more than one Go module or a
-  `go.work` file, **Not reachable** is no longer stored, because one module is
-  analyzed. Values from earlier scans stay until the next scan of the project, and those findings then
-  read **Not analyzed**.
+  `go.work` file, or with Go files outside the module's folder, **Not reachable**
+  is no longer stored, because one module is analyzed. Values from earlier scans
+  stay until the next scan of the project, and those findings then read **Not
+  analyzed**.
 - **Priorities.** Where finding priorities are on, a reachable finding can move
   up and an unreachable one can move down. One that goes from **Not reachable** to
   **Not analyzed** can move up.

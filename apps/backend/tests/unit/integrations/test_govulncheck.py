@@ -550,6 +550,7 @@ def test_other_files_in_the_standard_library_leave_nothing_out(
         (".cache/gen.go", True),
         ("testdata/a.go", True),
         ("vendor/example.com/dep/dep_windows.go", True),
+        ("cmd/vendor/run_windows.go", False),
         ("notes.txt", True),
         # Another module: the task looks for those.
         ("other/x.go", True),
@@ -609,6 +610,17 @@ def test_a_cut_or_failed_analysis_keeps_only_what_is_reached(
     many = gv.run_govulncheck(module_dir=go_module)
     for result in (cut, failed, many):
         assert (result.verdicts, result.reason) == (_ONLY_REACHED, "partial")
+
+
+def test_a_comparison_with_too_much_output_leaves_code_out(
+    tools: _Tools, go_module: Path
+) -> None:
+    listed = tools.off.stdout + "\n" + " " * 5000
+    tools.on = tools.off = _Proc(stdout=listed)
+    whole = gv.run_govulncheck(module_dir=go_module, max_output_bytes=len(listed))
+    assert (whole.verdicts, whole.reason) == (_FULL, None)
+    cut = gv.run_govulncheck(module_dir=go_module, max_output_bytes=len(listed) - 1)
+    assert (cut.verdicts, cut.reason) == (_ONLY_REACHED, "partial")
 
 
 def test_the_comparison_leaves_time_for_the_analysis(

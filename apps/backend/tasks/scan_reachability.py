@@ -186,6 +186,9 @@ def _run(*, scan_uuid: uuid.UUID, workspace: Path) -> None:
     module_dir = _find_go_module_dir(source_dir)
     if module_dir is None:
         log.info("reachability_no_go_module", scan_id=str(scan_uuid))
+        if _has_left_out_a_go_link(source_dir):
+            # The ``go.mod`` itself may be the link.
+            _record(scan_uuid, "failed")
         return
 
     # 4. Run govulncheck. It loads the scanned module with the Go tools, so it
@@ -208,9 +211,10 @@ def _run(*, scan_uuid: uuid.UUID, workspace: Path) -> None:
         log.info("reachability_not_analysed", scan_id=str(scan_uuid), reason=result.reason)
         _record(scan_uuid, result.reason or "failed")
         return
-    if _has_other_go_modules(source_dir, module_dir) or _has_left_out_a_go_link(source_dir):
+    if _has_go_code_beside(source_dir, module_dir) or _has_left_out_a_go_link(source_dir):
         # "Not reachable" says nothing about the code that is not in the
-        # analysis: another module, or a file that is a link.
+        # analysis: another module, files outside any module, or a file that is
+        # a link.
         reached = {key: True for key, reachable in result.verdicts.items() if reachable}
         result = replace(result, verdicts=reached, reason=None)
         if _leaves_a_finding_open(scan_uuid, reached):
@@ -395,19 +399,44 @@ def _find_go_module_dir(source_dir: Path) -> Path | None:
     return best
 
 
-def _go_module_dirs(source_dir: Path, name: str = "go.mod") -> Iterator[Path]:
+def _go_module_dirs(source_dir: Path) -> Iterator[Path]:
     """Every folder with a ``go.mod``, without vendored and testdata copies."""
     skip = {"vendor", "testdata", "node_modules", ".git"}
-    for found in source_dir.rglob(name):
+    for found in source_dir.rglob("go.mod"):
         if found.is_file() and not skip.intersection(found.relative_to(source_dir).parts):
             yield found.parent
 
 
-def _has_other_go_modules(source_dir: Path, module_dir: Path) -> bool:
-    """A ``go.work`` counts: it can name modules of a folder skipped above."""
-    return any(folder != module_dir for folder in _go_module_dirs(source_dir)) or any(
-        _go_module_dirs(source_dir, "go.work")
-    )
+def _has_go_code_beside(source_dir: Path, module_dir: Path) -> bool:
+    """Whether the repository has Go code that is not of the analysed module:
+    another module, a ``go.work``, which can name modules of a folder skipped
+    here, or a file outside the module that can be built. A folder that cannot
+    be read counts too."""
+
+    def stop(error: OSError) -> None:
+        raise error
+
+    try:
+        for at, below, names in os.walk(source_dir, onerror=stop):
+            folder = Path(at)
+            if "go.work" in names or ("go.mod" in names and folder != module_dir):
+                return True
+            hidden = any(part[0] in "_." for part in folder.relative_to(source_dir).parts)
+            if (
+                not hidden
+                and not folder.is_relative_to(module_dir)
+                and any(gv.may_be_built(name) for name in names)
+            ):
+                return True
+            aside = {"testdata", "node_modules", ".git"}
+            if "go.mod" in names:
+                # Only at a module's root does this hold dependencies.
+                aside.add("vendor")
+            below[:] = [name for name in below if name not in aside]
+    except OSError as exc:
+        log.warning("reachability_source_not_read", error_type=type(exc).__name__)
+        return True
+    return False
 
 
 def _has_left_out_a_go_link(source_dir: Path) -> bool:

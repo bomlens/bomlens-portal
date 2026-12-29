@@ -23,6 +23,7 @@ import tarfile
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from celery.exceptions import SoftTimeLimitExceeded
@@ -837,14 +838,63 @@ def test_only_a_go_finding_of_the_scan_is_concerned(session: object) -> None:
 
 @pytest.mark.parametrize(
     ("folder", "expected"),
-    [("tools", True), ("a/b", True), ("vendor/x", False), ("testdata/x", False), (None, False)],
+    [
+        ("tools", True),
+        ("a/b", True),
+        ("_tools", True),
+        ("vendor/x", False),
+        ("cmd/vendor", True),
+        ("testdata/x", False),
+        ("node_modules/x", False),
+        (None, False),
+    ],
 )
 def test_other_go_modules_are_noticed(tmp_path: Path, folder: str | None, expected: bool) -> None:
     (tmp_path / "go.mod").write_text("module x\n")
     if folder:
         (tmp_path / folder).mkdir(parents=True)
         (tmp_path / folder / "go.mod").write_text("module y\n")
-    assert sr._has_other_go_modules(tmp_path, tmp_path) is expected
+    assert sr._has_go_code_beside(tmp_path, tmp_path) is expected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("app/main.go", True),
+        ("main.go", True),
+        ("vendor/example.com/dep/dep.go", True),
+        ("svc/main.go", False),
+        ("svc/cmd/vendor/main.go", False),
+        ("svc/vendor/example.com/dep/dep.go", False),
+        ("app/main_test.go", False),
+        ("app/_old.go", False),
+        ("_app/main.go", False),
+        (".app/sub/main.go", False),
+        ("app/testdata/main.go", False),
+        ("node_modules/x/main.go", False),
+        ("app/main.py", False),
+    ],
+)
+def test_go_files_outside_the_module_are_noticed(
+    tmp_path: Path, path: str, expected: bool
+) -> None:
+    """What the module itself holds is compared where it is analysed."""
+    for name, text in (("svc/go.mod", "module x\n"), (path, "package main\n")):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert sr._find_go_module_dir(tmp_path) == tmp_path / "svc"
+    assert sr._has_go_code_beside(tmp_path, tmp_path / "svc") is expected
+
+
+def test_a_folder_that_cannot_be_read_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def walk(_top: Path, onerror: Any) -> Any:
+        onerror(PermissionError("no"))
+        return iter(())
+
+    monkeypatch.setattr("tasks.scan_reachability.os.walk", walk)
+    assert sr._has_go_code_beside(tmp_path, tmp_path) is True
 
 
 @pytest.mark.parametrize(("name", "expected"), [("go.work", True), ("vendor/x/go.work", False)])
@@ -852,14 +902,16 @@ def test_a_workspace_counts_as_several_modules(tmp_path: Path, name: str, expect
     (tmp_path / "go.mod").write_text("module x\n")
     (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / name).write_text("go 1.22\nuse ./testdata/svc\n")
-    assert sr._has_other_go_modules(tmp_path, tmp_path) is expected
+    assert sr._has_go_code_beside(tmp_path, tmp_path) is expected
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("purl", "recorded"), [("pkg:golang/example.com/x", True), ("pkg:npm/leftpad", False)]
 )
-@pytest.mark.parametrize("case", ["unpack", "not_analysed", "unavailable", "busy", "slow", "bug"])
+@pytest.mark.parametrize(
+    "case", ["unpack", "no_module", "not_analysed", "unavailable", "busy", "slow", "bug"]
+)
 def test_a_failure_is_shown_only_on_a_scan_with_go_findings(
     session: object,
     monkeypatch: pytest.MonkeyPatch,
@@ -878,6 +930,8 @@ def test_a_failure_is_shown_only_on_a_scan_with_go_findings(
     _make_tarball(tarball, {"go.mod": "module x\n"})
     if case == "unpack":
         tarball.write_bytes(b"not an archive")
+    if case == "no_module":
+        _make_tarball(tarball, {"main.go": "package main\n", GO_LINK_MEMBER_NAME: ""})
     monkeypatch.setattr(sr, "scan_source_tarball_path", lambda *_a: tarball)
     monkeypatch.setattr(sr, "_BUSY_RETRIES", 0)
     raised = {
@@ -905,14 +959,16 @@ def test_a_failure_is_shown_only_on_a_scan_with_go_findings(
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("modules", "link", "stored", "recorded"),
+    ("modules", "extra", "stored", "recorded"),
     [
         # Both modules use the second vulnerability and only the one that is
         # not analysed reaches it.
-        (["", "service"], False, [True, None], ["partial"]),
+        (["", "service"], None, [True, None], ["partial"]),
         # A file of the module is a link, which the kept source does not hold.
-        ([""], True, [True, None], ["partial"]),
-        ([""], False, [True, False], []),
+        ([""], GO_LINK_MEMBER_NAME, [True, None], ["partial"]),
+        # A program beside the module's folder.
+        (["svc"], "app/main.go", [True, None], ["partial"]),
+        ([""], None, [True, False], []),
     ],
 )
 def test_not_reachable_is_stored_for_the_only_module(
@@ -920,7 +976,7 @@ def test_not_reachable_is_stored_for_the_only_module(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     modules: list[str],
-    link: bool,
+    extra: str | None,
     stored: list[bool | None],
     recorded: list[str],
 ) -> None:
@@ -939,7 +995,7 @@ def test_not_reachable_is_stored_for_the_only_module(
     ]
     tarball = tmp_path / "source.tar.gz"
     files = {f"{m}/go.mod".lstrip("/"): "module x\n" for m in modules}
-    _make_tarball(tarball, {**files, **({GO_LINK_MEMBER_NAME: ""} if link else {})})
+    _make_tarball(tarball, {**files, **({extra: ""} if extra else {})})
     monkeypatch.setattr(sr, "scan_source_tarball_path", lambda *_a: tarball)
     verdicts = {seeded[0][1].upper(): True, seeded[1][1].upper(): False}
     found = gv.ReachabilityResult(verdicts=verdicts, analysed=True)

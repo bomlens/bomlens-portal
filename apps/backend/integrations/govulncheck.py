@@ -125,9 +125,6 @@ _GO_LIST_ARGV = [
     "./...",
 ]
 
-# What ``./...`` never matches, besides names that start with "_" or ".".
-_IGNORED_FOLDERS = frozenset({"testdata", "vendor"})
-
 # Modules of the Go distribution itself.
 _GO_ITSELF = frozenset({"stdlib", "toolchain"})
 
@@ -325,6 +322,11 @@ def _list_go_files(
     return packages or None
 
 
+def may_be_built(name: str) -> bool:
+    """Whether a file of this name can be part of a Go build, tests aside."""
+    return name.endswith(".go") and not name.endswith("_test.go") and name[0] not in "_."
+
+
 def _own_go_files(module_dir: str) -> set[str]:
     """The ``.go`` files of the module, tests aside, whether or not they are
     built here. Not those of a module below it. Raises ``OSError``."""
@@ -337,12 +339,10 @@ def _own_go_files(module_dir: str) -> set[str]:
         if folder != module_dir and "go.mod" in names:
             below.clear()
             continue
-        below[:] = [n for n in below if n[0] not in "_." and n not in _IGNORED_FOLDERS]
-        found.update(
-            os.path.join(folder, name)
-            for name in names
-            if name.endswith(".go") and not name.endswith("_test.go") and name[0] not in "_."
-        )
+        # A folder named vendor holds dependencies only at the module's root.
+        aside = {"testdata", "vendor"} if folder == module_dir else {"testdata"}
+        below[:] = [n for n in below if n[0] not in "_." and n not in aside]
+        found.update(os.path.join(folder, name) for name in names if may_be_built(name))
     return found
 
 
@@ -666,5 +666,6 @@ __all__ = [
     "GovulncheckTimeout",
     "ReachabilityResult",
     "SOURCE_LABEL",
+    "may_be_built",
     "run_govulncheck",
 ]
