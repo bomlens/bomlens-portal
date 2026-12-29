@@ -7,19 +7,20 @@ sidebar_label: 게이트별 결과
 
 # 빌드 게이트의 게이트별 결과
 
-:::note 설정으로 켭니다
-게이트별 결과는 기본적으로 꺼져 있습니다. `GATE_CHECKS_ENABLED=true`
-(Helm은 `env.gateChecks=true`)로 켭니다. 설정이 꺼져 있으면
-`GET /v1/projects/{project_id}/gate-result`는 이전과 똑같이 응답합니다.
+:::note 설정으로 켜고 끕니다
+게이트별 결과는 0.32.0부터 기본으로 켜져 있습니다
+([업그레이드할 때 달라지는 점](../installation/upgrade.md#gate-checks-default)).
+`GATE_CHECKS_ENABLED=false`(Helm은 `env.gateChecks=false`)로 끕니다. 설정이 꺼져 있으면
+`GET /v1/projects/{project_id}/gate-result`의 응답에 이 설정이 더하는 필드가 없습니다.
 `commit_sha`는 모르는 매개변수처럼 무시되고, `scan_id`나 `release`로 프로젝트의
-성공한 스캔 아무것이나 지정할 수 있으며, OpenAPI 문서(`/openapi.json`)에도 새
+성공한 스캔 아무것이나 지정할 수 있으며, OpenAPI 문서(`/openapi.json`)에도 이
 매개변수와 필드가 나오지 않습니다.
 :::
 
 `GET /v1/projects/{project_id}/gate-result`는 빌드 게이트의 판정을 돌려줍니다.
 설정을 켜면 게이트마다 결과 하나(`checks`), 그 결과로 정한 빌드의 답(`overall`),
 예외로 풀린 결과 수(`excepted_count`)를 함께 돌려줍니다. 기존 필드의 뜻은 그대로입니다.
-0.31 patch 릴리스 동안 `gate`, `critical_cve_count` 등은 예외를 반영하지 않으므로,
+이 설정은 `gate`, `critical_cve_count` 등을 바꾸지 않으므로,
 `gate`로 판정하는 빌드는 이전과 같이 동작합니다.
 
 ## 필드 {#fields}
@@ -191,7 +192,7 @@ passes pass && ! passes pending && ! passes fail && ! passes null
 
 ## gate와 overall이 다를 때 {#disagree}
 
-0.31 patch 릴리스 동안 `gate`의 뜻은 그대로이므로 두 값이 다를 수 있습니다. 경우는
+이 설정은 `gate`의 뜻을 바꾸지 않으므로 두 값이 다를 수 있습니다. 경우는
 다음과 같습니다.
 
 - 예외가 결과를 풀었습니다. `checks`는 그 결과를 빼고 `gate`는 여전히 셉니다

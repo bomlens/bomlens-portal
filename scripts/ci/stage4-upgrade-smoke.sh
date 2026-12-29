@@ -229,12 +229,21 @@ if not before_declared:
 if before_declared != after_declared:
     problems.append(f"declarations: {before_declared} -> {after_declared}")
 
-# gate-result: under default settings the answer is the previous release's,
-# field for field and value for value. evaluated_at is the time of the call.
+# gate-result: every field the previous release answered has the same value
+# under default settings, and the only new ones are the per-gate fields.
+# evaluated_at is the time of the call.
+PER_GATE = {"checks", "overall", "excepted_count"}
+GATES = ["secret_detection", "sast", "sca", "container", "iac", "dast"]
 before_gate, after_gate = dict(state["gate_result"]), dict(gate)
 for answer in (before_gate, after_gate):
     answer.pop("evaluated_at", None)
-for name in sorted(set(before_gate) | set(after_gate)):
+if [c.get("check_type") for c in gate.get("checks") or []] != GATES:
+    problems.append(f"gate-result checks: {gate.get('checks')!r}, expected {GATES}")
+if gate.get("overall") not in ("pass", "fail", "pending"):
+    problems.append(f"gate-result overall: {gate.get('overall')!r}")
+if not isinstance(gate.get("excepted_count"), int):
+    problems.append(f"gate-result excepted_count: {gate.get('excepted_count')!r}")
+for name in sorted((set(before_gate) | set(after_gate)) - (PER_GATE - set(before_gate))):
     old = before_gate.get(name, "<absent>")
     new = after_gate.get(name, "<absent>")
     if json.dumps(old, sort_keys=True) != json.dumps(new, sort_keys=True):

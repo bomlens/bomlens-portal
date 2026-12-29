@@ -14,8 +14,8 @@ developers and Team Admins. Setting up the hosts and switching the features on
 is in [Running merge gates](../admin-guide/merge-gate-operations.md).
 
 :::note Switched by settings
-Per-gate results, verdicts and commit statuses are off by default. Per-gate
-policies and change requests are on by default since 0.32.0. All of them are
+Verdicts and commit statuses are off by default. Per-gate policies, per-gate
+results and change requests are on by default since 0.32.0. All of them are
 server settings (environment variables, or Helm values), changed by whoever
 operates the server, not in a screen. The CI job that fails on the build gate
 keeps working without any of them.

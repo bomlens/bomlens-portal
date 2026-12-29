@@ -224,6 +224,38 @@ approval are then refused (409 `change_requests_disabled`).
 A new installation has one super admin, who cannot approve their own request.
 See [a deployment with one administrator](../reference/change-requests-api.md#one-administrator).
 
+## Upgrading to 0.32.0: the gate result lists every gate {#gate-checks-default}
+
+`GATE_CHECKS_ENABLED` is on by default. `GET /v1/projects/{id}/gate-result`
+gains [`checks`, `overall` and `excepted_count`](../reference/gate-result-checks.md),
+and the **Policies** screen shows how many commits a gate that does not block
+would have stopped. `gate` and every other field keep their values, so a build
+that reads `gate`, as the shipped templates do, passes and fails as before.
+Three things to check first:
+
+- **A pipeline of your own that names an older scan is refused with 422.** With
+  `scan_id` or `release`, the scan must be the project's current result, the
+  current result of the `ref` in the request, or the newest scan of the
+  `commit_sha` in the request ([Pinning a scan](../reference/gate-result-checks.md#pinning)).
+  Leave the pin out to judge the current result, or send `commit_sha` with it.
+- **`commit_sha` is now read.** It has to be a full commit id of 40 or 64
+  hexadecimal characters; anything else is a 422.
+- **`overall` is not another name for `gate`.** An exception or the gate
+  policies can make one pass where the other fails
+  ([the cases](../reference/gate-result-checks.md#disagree)). Read them before
+  you change a pipeline from `gate` to `overall`.
+
+With the commit pin of the 0.31.1 templates (`TRUSTEDOSS_PIN_COMMIT`,
+`pin-commit`), a job is refused with 422 when a later scan of the same commit
+finishes first. Run it again. A client that refuses unknown fields has to allow
+the new ones.
+
+To keep the answer as it was, set `GATE_CHECKS_ENABLED=false`
+(`env.gateChecks=false` for Helm) and restart the backend. Nothing is stored, so
+you can do this at any time. An empty value also turns it off. On Helm,
+`--reuse-values` keeps the old chart's `false`; use `--reset-then-reuse-values`
+to take the new default.
+
 ## Upgrading to 0.32.0: the approvals queue answers in pages {#approval-queue-pages}
 
 `GET /v1/transition-approvals` used to return every waiting request in one

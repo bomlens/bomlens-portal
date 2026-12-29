@@ -68,7 +68,9 @@ pytestmark = pytest.mark.integration
 #                          1 (selectinload to joinedload on _load_current_user's
 #                          User.memberships load), so the prior 6-statement measurement
 #                          is now 5.
-#   gate evaluation     12 statements measured, budget 15
+#   gate evaluation     31 statements measured, budget 34. The checks read the
+#                          scan's own rules again in a snapshot of their own.
+#                          With GATE_CHECKS_ENABLED=false it is 12, budget 15.
 #   status transition   22 statements measured, budget 25. Stage 2b-08a added
 #                          the pair's judgment lock (lock_timeout, the lock,
 #                          the pair state read under it) and the role on the
@@ -76,7 +78,8 @@ pytestmark = pytest.mark.integration
 #                          memberships), and reads the verdict for the reply
 #                          through the accessor; it was 13 before.
 AUTHENTICATED_READ_BUDGET = 7
-GATE_EVALUATION_BUDGET = 15
+GATE_EVALUATION_BUDGET = 34
+GATE_WITHOUT_CHECKS_BUDGET = 15
 STATUS_TRANSITION_BUDGET = 25
 
 # The measured count above (5, not the 7-statement budget with its margin) is
@@ -291,19 +294,26 @@ async def test_authenticated_read_stays_within_its_query_budget(client, counting
     )
 
 
-async def test_gate_evaluation_stays_within_its_query_budget(client, counting) -> None:
+@pytest.mark.parametrize(
+    ("checks", "budget"),
+    [("true", GATE_EVALUATION_BUDGET), ("false", GATE_WITHOUT_CHECKS_BUDGET)],
+)
+async def test_gate_evaluation_stays_within_its_query_budget(
+    client, counting, monkeypatch, checks: str, budget: int
+) -> None:
     """The build gate: CI calls it on every pipeline run, so its cost is repeated."""
     _, user, project_id = await _seed_project_with_member(client)
     await _seed_succeeded_scan(client, project_id=project_id)
     headers = _bearer_for(user)
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", checks)
 
     counter = counting()
     response = await client.get(f"/v1/projects/{project_id}/gate-result", headers=headers)
 
     assert response.status_code == 200, response.text
-    assert counter.count <= GATE_EVALUATION_BUDGET, (
+    assert counter.count <= budget, (
         f"gate evaluation issued {counter.count} statements, over the budget of "
-        f"{GATE_EVALUATION_BUDGET}:\n{counter.summary()}"
+        f"{budget}:\n{counter.summary()}"
     )
 
 

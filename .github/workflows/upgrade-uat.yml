@@ -45,8 +45,9 @@ name: Upgrade UAT (previous release to HEAD)
 #      declared not applicable, a merge request comment posted with the
 #      environment variable GITLAB_TOKEN (to a stand-in GitLab on the runner,
 #      scripts/ci/fake_gitlab_notes.py) and the gate-result answer. After
-#      steps 6 and 7: all of it reads back, gate-result is the same field for
-#      field under default settings, and the same token updates the comment.
+#      steps 6 and 7: all of it reads back, every field gate-result had is the
+#      same under default settings, the per-gate fields that 0.32.0 turns on
+#      are there, and the same token updates the comment.
 #      Last: this checkout's GitLab template passes in exit_code mode with the
 #      API key made before the upgrade.
 #      These shapes exist from 0.30.x on, so the previous release is seeded

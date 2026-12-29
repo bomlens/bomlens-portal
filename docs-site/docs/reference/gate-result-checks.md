@@ -8,21 +8,22 @@ sidebar_label: Per-gate checks
 # Per-gate checks on the build gate
 
 :::note Switched by a setting
-Per-gate checks are off by default. `GATE_CHECKS_ENABLED=true`
-(`env.gateChecks=true` for Helm) turns them on. While the setting is off,
-`GET /v1/projects/{project_id}/gate-result` answers exactly as before:
-`commit_sha` is ignored as any unknown parameter is, a pinned `scan_id` or
-`release` may name any succeeded scan of the project, and the OpenAPI
-document (`/openapi.json`) leaves the new parameter and fields out.
+Per-gate checks are on by default since 0.32.0
+([what changes on an upgrade](../installation/upgrade.md#gate-checks-default)).
+`GATE_CHECKS_ENABLED=false` (`env.gateChecks=false` for Helm) turns them off.
+While the setting is off, `GET /v1/projects/{project_id}/gate-result` has none
+of the fields below that it adds, `commit_sha` is ignored as any unknown
+parameter is, a pinned `scan_id` or `release` may name any succeeded scan of
+the project, and the OpenAPI document (`/openapi.json`) leaves the parameter
+and the fields out.
 :::
 
 `GET /v1/projects/{project_id}/gate-result` returns the build gate's
 verdict. With the setting on it also returns one result per gate (`checks`),
 the build's answer from those results (`overall`), and how many findings an
 exception released (`excepted_count`). The fields it returned before keep
-their meaning: `gate`, `critical_cve_count` and the rest do not read
-exceptions during the 0.31 patch releases, so a build that relies on `gate`
-behaves as it did.
+their meaning: this setting does not change `gate`, `critical_cve_count` or
+the rest, so a build that relies on `gate` behaves as it did.
 
 ## Fields {#fields}
 
@@ -197,7 +198,7 @@ passes pass && ! passes pending && ! passes fail && ! passes null
 
 ## When gate and overall disagree {#disagree}
 
-`gate` keeps its meaning during the 0.31 patch releases, so the two answers
+This setting does not change what `gate` means, so the two answers
 can differ. The cases are:
 
 - An exception released a finding: `checks` leaves it out, `gate` still

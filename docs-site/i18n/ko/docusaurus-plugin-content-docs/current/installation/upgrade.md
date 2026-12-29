@@ -218,6 +218,34 @@ docker-compose up -d
 [관리자가 한 명인 배포](../reference/change-requests-api.md#one-administrator)를
 참고하십시오.
 
+## 0.32.0으로 업그레이드: 게이트 결과에 게이트별 결과가 나옵니다 {#gate-checks-default}
+
+`GATE_CHECKS_ENABLED`가 기본으로 켜집니다. `GET /v1/projects/{id}/gate-result`에
+[`checks`, `overall`, `excepted_count`](../reference/gate-result-checks.md)가 추가되고,
+**정책** 화면에 차단하지 않는 게이트가 막았을 커밋 수가 나옵니다. `gate`와 다른 필드의
+값은 그대로이므로, 제공하는 템플릿처럼 `gate`를 읽는 빌드의 통과와 실패는 바뀌지 않습니다.
+먼저 다음 세 가지를 확인하십시오.
+
+- **직접 만든 파이프라인이 지난 스캔을 지정하면 422로 거절됩니다.** `scan_id`나
+  `release`로 지정하는 스캔은 프로젝트의 현재 결과, 요청에 준 `ref`의 현재 결과, 요청에
+  준 `commit_sha`의 가장 새 스캔 중 하나여야 합니다
+  ([스캔 지정](../reference/gate-result-checks.md#pinning)). 현재 결과로 판정하려면 스캔을
+  지정하지 말고, 지정하려면 `commit_sha`를 함께 보내십시오.
+- **이제 `commit_sha`를 읽습니다.** 40자나 64자 16진수로 된 전체 커밋 id여야 하며, 다른
+  값은 422입니다.
+- **`overall`은 `gate`와 같은 값이 아닙니다.** 예외나 게이트 정책에 따라 하나는 통과이고
+  다른 하나는 실패일 수 있습니다([두 값이 다른 경우](../reference/gate-result-checks.md#disagree)).
+  파이프라인이 읽는 값을 `gate`에서 `overall`로 바꾸기 전에 읽어 보십시오.
+
+0.31.1 템플릿에서 커밋 고정(`TRUSTEDOSS_PIN_COMMIT`, `pin-commit`)을 켰다면, 같은 커밋의
+나중 스캔이 먼저 끝났을 때 잡이 422로 거절됩니다. 이때는 잡을 다시 실행합니다. 모르는
+필드를 거부하는 클라이언트는 새 필드를 허용해야 합니다.
+
+응답을 전과 같게 두려면 `GATE_CHECKS_ENABLED=false`(Helm은 `env.gateChecks=false`)로
+설정하고 백엔드를 다시 시작합니다. 저장하는 것이 없으므로 언제든 바꿀 수 있습니다. 빈
+값도 끕니다. Helm에서 `--reuse-values`를 쓰면 이전 차트의 `false`가 남습니다. 새 기본값을
+쓰려면 `--reset-then-reuse-values`로 업그레이드하십시오.
+
 ## 0.32.0으로 업그레이드: 승인 대기열이 페이지로 나뉩니다 {#approval-queue-pages}
 
 `GET /v1/transition-approvals`는 기다리는 요청을 한 번에 모두 돌려주었습니다. 이제는

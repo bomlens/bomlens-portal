@@ -33354,6 +33354,326 @@
       "event": []
     },
     {
+      "id": "8e8504c4-1d46-5db3-add0-a5b29f1fd44f",
+      "name": "gate-verdicts",
+      "description": {
+        "content": "",
+        "type": "text/plain"
+      },
+      "item": [
+        {
+          "id": "79cc80f8-8824-5b6e-90a9-862cace32ca4",
+          "name": "Commits each observing or warning gate would have blocked",
+          "request": {
+            "name": "Commits each observing or warning gate would have blocked",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "gate-verdicts",
+                "observation-counts"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [
+                {
+                  "disabled": false,
+                  "key": "days",
+                  "value": "30"
+                },
+                {
+                  "disabled": false,
+                  "key": "group_id",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "description": "Only the projects this group's policy reaches."
+                },
+                {
+                  "disabled": false,
+                  "key": "organization_id",
+                  "value": "88888888-8888-8888-8888-888888888888"
+                }
+              ],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "6fda0f62-b7ad-51bc-b8f3-1d9aca330f9c",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "gate-verdicts",
+                    "observation-counts"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "days",
+                      "value": "30"
+                    },
+                    {
+                      "key": "group_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "organization_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"window_days\": 5000,\n  \"since\": \"1986-01-01T00:00:00.500Z\",\n  \"totals\": [\n    {\n      \"check_type\": \"container\",\n      \"observed_commits\": 5000,\n      \"would_block_commits\": 5000,\n      \"observed_projects\": 5000,\n      \"would_block_projects\": 5000\n    },\n    {\n      \"check_type\": \"container\",\n      \"observed_commits\": 5000,\n      \"would_block_commits\": 5000,\n      \"observed_projects\": 5000,\n      \"would_block_projects\": 5000\n    }\n  ],\n  \"groups\": [\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"gates\": [\n        {\n          \"check_type\": \"container\",\n          \"observed_commits\": 5000,\n          \"would_block_commits\": 5000,\n          \"observed_projects\": 5000,\n          \"would_block_projects\": 5000\n        },\n        {\n          \"check_type\": \"container\",\n          \"observed_commits\": 5000,\n          \"would_block_commits\": 5000,\n          \"observed_projects\": 5000,\n          \"would_block_projects\": 5000\n        }\n      ]\n    },\n    {\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"gates\": [\n        {\n          \"check_type\": \"container\",\n          \"observed_commits\": 5000,\n          \"would_block_commits\": 5000,\n          \"observed_projects\": 5000,\n          \"would_block_projects\": 5000\n        },\n        {\n          \"check_type\": \"container\",\n          \"observed_commits\": 5000,\n          \"would_block_commits\": 5000,\n          \"observed_projects\": 5000,\n          \"would_block_projects\": 5000\n        }\n      ]\n    }\n  ]\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "948dca82-ef64-5bf0-8632-fddb5ba6f424",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "gate-verdicts",
+                    "observation-counts"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "days",
+                      "value": "30"
+                    },
+                    {
+                      "key": "group_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "organization_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "60e0269f-9ba1-5c75-95c5-28bfe35a4035",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "gate-verdicts",
+                    "observation-counts"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "days",
+                      "value": "30"
+                    },
+                    {
+                      "key": "group_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "organization_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "964f5f84-26f7-59dd-bb1b-8d44f26765a9",
+              "name": "No such group, or it is not the caller's to see.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "gate-verdicts",
+                    "observation-counts"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "days",
+                      "value": "30"
+                    },
+                    {
+                      "key": "group_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "organization_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "4a24547b-239e-55c9-8156-3957417c4433",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "gate-verdicts",
+                    "observation-counts"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "days",
+                      "value": "30"
+                    },
+                    {
+                      "key": "group_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "organization_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        }
+      ],
+      "event": []
+    },
+    {
       "id": "30c8d3b0-17ab-5785-b0c3-8c9e7abb9b21",
       "name": "github-app",
       "description": {
@@ -72080,6 +72400,18 @@
                 },
                 {
                   "disabled": false,
+                  "key": "commit_sha",
+                  "value": "string",
+                  "description": "Optional commit the build is for: the full 40 or 64 character hex id. ``checks`` then judges the SCA gate on the scan that checked out exactly this commit and the upload gates on the SARIF runs reported for it. A malformed value is a 422. Does not change ``gate`` or the other legacy fields."
+                },
+                {
+                  "disabled": false,
+                  "key": "view",
+                  "value": "string",
+                  "description": "``snapshot`` shows any succeeded scan of the project given as ``scan_id`` or ``release``, for a person looking at an older release while ``GATE_CHECKS_ENABLED`` is on. The answer carries ``view`` and ``current``. It has no effect for an API key, which still gets 422 for an older scan, so a build cannot be judged on one. Any other value is a 422. Ignored while ``GATE_CHECKS_ENABLED`` is off."
+                },
+                {
+                  "disabled": false,
                   "key": "scan_id",
                   "value": "88888888-8888-8888-8888-888888888888",
                   "description": "Optional release-snapshot anchor. Read this surface as of ONE specific succeeded scan instead of the project's current state. Must belong to this project and be succeeded, else 404. Takes precedence over ``release``."
@@ -72139,6 +72471,14 @@
                       "value": "string"
                     },
                     {
+                      "key": "commit_sha",
+                      "value": "string"
+                    },
+                    {
+                      "key": "view",
+                      "value": "string"
+                    },
+                    {
                       "key": "scan_id",
                       "value": "88888888-8888-8888-8888-888888888888"
                     },
@@ -72174,7 +72514,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"gate\": \"fail\",\n  \"critical_cve_count\": 5000,\n  \"forbidden_license_count\": 5000,\n  \"project_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"evaluated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"component_outcome\": \"string\",\n  \"eol_gate_count\": 0,\n  \"eol_gate_enabled\": false,\n  \"eol_on_missing_data\": \"allow\",\n  \"eol_outcome\": \"not_configured\",\n  \"epss_gate_count\": 0,\n  \"epss_on_missing_data\": \"allow\",\n  \"epss_outcome\": \"not_configured\",\n  \"epss_threshold\": 0.5,\n  \"excluded_component_count\": 5000,\n  \"incomplete_scan_basis\": \"string\",\n  \"incomplete_scan_gate_enabled\": false,\n  \"incomplete_scan_on_unknown\": \"allow\",\n  \"incomplete_scan_outcome\": \"not_configured\",\n  \"kev_gate_count\": 0,\n  \"kev_gate_enabled\": false,\n  \"kev_on_missing_data\": \"allow\",\n  \"kev_outcome\": \"not_configured\",\n  \"malicious_component_count\": 0,\n  \"malicious_gate_enforced\": true,\n  \"malicious_scan_assessed\": false,\n  \"reachable_critical_cve_count\": 0,\n  \"reachable_gate_enforced\": false,\n  \"reason\": \"string\",\n  \"scan_id\": \"88888888-8888-8888-8888-888888888888\"\n}",
+              "body": "{\n  \"gate\": \"fail\",\n  \"critical_cve_count\": 5000,\n  \"forbidden_license_count\": 5000,\n  \"project_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"evaluated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"checks\": [\n    {\n      \"check_type\": \"string\",\n      \"state\": \"processing\",\n      \"verdict\": \"fail\",\n      \"decides_overall\": false,\n      \"counts\": {\n        \"critical\": 5000,\n        \"high\": 5000,\n        \"medium\": 5000,\n        \"low\": 5000,\n        \"info\": 5000,\n        \"unknown\": 5000\n      },\n      \"excepted_counts\": {\n        \"critical\": 5000,\n        \"high\": 5000,\n        \"medium\": 5000,\n        \"low\": 5000,\n        \"info\": 5000,\n        \"unknown\": 5000\n      },\n      \"excepted_count\": 5000,\n      \"blocking_count\": 5000,\n      \"policy\": {\n        \"block_severity\": \"string\",\n        \"enforcement_mode\": \"warn\",\n        \"missing_run_mode\": \"string\",\n        \"commit_status_enforcement_mode\": \"string\",\n        \"sources\": {\n          \"key_0\": {\n            \"origin\": {\n              \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n            },\n            \"floored_group_id\": {\n              \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n            },\n            \"group_id\": {\n              \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n            }\n          },\n          \"key_1\": {\n            \"origin\": {\n              \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n            },\n            \"floored_group_id\": {\n              \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n            },\n            \"group_id\": {\n              \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n            }\n          }\n        },\n        \"commit_status_observe_reason\": \"string\"\n      },\n      \"run_ids\": [\n        \"88888888-8888-8888-8888-888888888888\",\n        \"88888888-8888-8888-8888-888888888888\"\n      ],\n      \"reason_codes\": [\n        \"string\",\n        \"string\"\n      ],\n      \"commit_sha\": \"string\",\n      \"excluded_component_count\": 5000,\n      \"scan_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"sha_source\": \"string\"\n    },\n    {\n      \"check_type\": \"string\",\n      \"state\": \"processing\",\n      \"verdict\": \"fail\",\n      \"decides_overall\": false,\n      \"counts\": {\n        \"critical\": 5000,\n        \"high\": 5000,\n        \"medium\": 5000,\n        \"low\": 5000,\n        \"info\": 5000,\n        \"unknown\": 5000\n      },\n      \"excepted_counts\": {\n        \"critical\": 5000,\n        \"high\": 5000,\n        \"medium\": 5000,\n        \"low\": 5000,\n        \"info\": 5000,\n        \"unknown\": 5000\n      },\n      \"excepted_count\": 5000,\n      \"blocking_count\": 5000,\n      \"policy\": {\n        \"block_severity\": \"string\",\n        \"enforcement_mode\": \"warn\",\n        \"missing_run_mode\": \"string\",\n        \"commit_status_enforcement_mode\": \"string\",\n        \"sources\": {\n          \"key_0\": {\n            \"origin\": {\n              \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n            },\n            \"floored_group_id\": {\n              \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n            },\n            \"group_id\": {\n              \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n            }\n          },\n          \"key_1\": {\n            \"origin\": {\n              \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n            },\n            \"floored_group_id\": {\n              \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n            },\n            \"group_id\": {\n              \"value\": \"<Error: Too many levels of nesting to fake this schema>\"\n            }\n          }\n        },\n        \"commit_status_observe_reason\": \"string\"\n      },\n      \"run_ids\": [\n        \"88888888-8888-8888-8888-888888888888\",\n        \"88888888-8888-8888-8888-888888888888\"\n      ],\n      \"reason_codes\": [\n        \"string\",\n        \"string\"\n      ],\n      \"commit_sha\": \"string\",\n      \"excluded_component_count\": 5000,\n      \"scan_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"sha_source\": \"string\"\n    }\n  ],\n  \"component_outcome\": \"string\",\n  \"current\": false,\n  \"eol_gate_count\": 0,\n  \"eol_gate_enabled\": false,\n  \"eol_on_missing_data\": \"allow\",\n  \"eol_outcome\": \"not_configured\",\n  \"epss_gate_count\": 0,\n  \"epss_on_missing_data\": \"allow\",\n  \"epss_outcome\": \"not_configured\",\n  \"epss_threshold\": 0.5,\n  \"excepted_count\": 5000,\n  \"excluded_component_count\": 5000,\n  \"incomplete_scan_basis\": \"string\",\n  \"incomplete_scan_gate_enabled\": false,\n  \"incomplete_scan_on_unknown\": \"allow\",\n  \"incomplete_scan_outcome\": \"not_configured\",\n  \"kev_gate_count\": 0,\n  \"kev_gate_enabled\": false,\n  \"kev_on_missing_data\": \"allow\",\n  \"kev_outcome\": \"not_configured\",\n  \"malicious_component_count\": 0,\n  \"malicious_gate_enforced\": true,\n  \"malicious_scan_assessed\": false,\n  \"overall\": \"fail\",\n  \"reachable_critical_cve_count\": 0,\n  \"reachable_gate_enforced\": false,\n  \"reason\": \"string\",\n  \"scan_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"view\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
@@ -72195,6 +72535,14 @@
                   "query": [
                     {
                       "key": "ref",
+                      "value": "string"
+                    },
+                    {
+                      "key": "commit_sha",
+                      "value": "string"
+                    },
+                    {
+                      "key": "view",
                       "value": "string"
                     },
                     {
@@ -72257,6 +72605,14 @@
                       "value": "string"
                     },
                     {
+                      "key": "commit_sha",
+                      "value": "string"
+                    },
+                    {
+                      "key": "view",
+                      "value": "string"
+                    },
+                    {
                       "key": "scan_id",
                       "value": "88888888-8888-8888-8888-888888888888"
                     },
@@ -72316,6 +72672,14 @@
                       "value": "string"
                     },
                     {
+                      "key": "commit_sha",
+                      "value": "string"
+                    },
+                    {
+                      "key": "view",
+                      "value": "string"
+                    },
+                    {
                       "key": "scan_id",
                       "value": "88888888-8888-8888-8888-888888888888"
                     },
@@ -72372,6 +72736,14 @@
                   "query": [
                     {
                       "key": "ref",
+                      "value": "string"
+                    },
+                    {
+                      "key": "commit_sha",
+                      "value": "string"
+                    },
+                    {
+                      "key": "view",
                       "value": "string"
                     },
                     {

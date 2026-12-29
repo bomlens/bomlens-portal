@@ -11076,6 +11076,397 @@
         "title": "GateBlockedProject",
         "type": "object"
       },
+      "GateCheck": {
+        "description": "One gate's result for the commit or scan asked about.",
+        "properties": {
+          "blocking_count": {
+            "description": "`counts` at or above the policy's `block_severity`.",
+            "minimum": 0.0,
+            "title": "Blocking Count",
+            "type": "integer"
+          },
+          "check_type": {
+            "title": "Check Type",
+            "type": "string"
+          },
+          "commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit Sha"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/GateCheckCounts",
+            "description": "Open findings left after closed and excepted ones."
+          },
+          "decides_overall": {
+            "description": "Whether this gate's verdict counts towards `overall` (`enforcement_mode` is `block`).",
+            "title": "Decides Overall",
+            "type": "boolean"
+          },
+          "excepted_count": {
+            "minimum": 0.0,
+            "title": "Excepted Count",
+            "type": "integer"
+          },
+          "excepted_counts": {
+            "$ref": "#/components/schemas/GateCheckCounts",
+            "description": "Open findings an exception released."
+          },
+          "excluded_component_count": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SCA: components with a finding or forbidden license that would have counted, left out because the BomLens engine marked them `scope: excluded`. Absent when there is none.",
+            "title": "Excluded Component Count"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/GateCheckPolicy"
+          },
+          "reason_codes": {
+            "description": "Why the state is what it is, as codes: `commit_unknown`, `runs_failed`, `evidence_truncated`, and for SCA the legacy blockers other than the severity count (`forbidden_license`, `epss`, `kev`, `eol`, `incomplete_scan`, `malicious`), and `scope_excluded` (see `excluded_component_count`).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Reason Codes",
+            "type": "array"
+          },
+          "run_ids": {
+            "description": "The SARIF upload runs an upload gate counted; empty for SCA.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Run Ids",
+            "type": "array"
+          },
+          "scan_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The portal scan the SCA gate read; `null` for upload gates.",
+            "title": "Scan Id"
+          },
+          "sha_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the commit was established: the scan's own record for SCA, `caller` for upload gates (the commit the CI reported).",
+            "title": "Sha Source"
+          },
+          "state": {
+            "enum": [
+              "pass",
+              "violation",
+              "no_run",
+              "processing",
+              "not_applicable",
+              "baseline_sha_mismatch"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "verdict": {
+            "description": "What the state means for a gate that blocks. `no_run` follows the policy's `missing_run_mode`.",
+            "enum": [
+              "pass",
+              "fail",
+              "pending"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "check_type",
+          "state",
+          "verdict",
+          "decides_overall",
+          "counts",
+          "excepted_counts",
+          "excepted_count",
+          "blocking_count",
+          "policy",
+          "run_ids",
+          "reason_codes"
+        ],
+        "title": "GateCheck",
+        "type": "object"
+      },
+      "GateCheckCounts": {
+        "description": "Findings by severity.",
+        "properties": {
+          "critical": {
+            "minimum": 0.0,
+            "title": "Critical",
+            "type": "integer"
+          },
+          "high": {
+            "minimum": 0.0,
+            "title": "High",
+            "type": "integer"
+          },
+          "info": {
+            "minimum": 0.0,
+            "title": "Info",
+            "type": "integer"
+          },
+          "low": {
+            "minimum": 0.0,
+            "title": "Low",
+            "type": "integer"
+          },
+          "medium": {
+            "minimum": 0.0,
+            "title": "Medium",
+            "type": "integer"
+          },
+          "unknown": {
+            "minimum": 0.0,
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "critical",
+          "high",
+          "medium",
+          "low",
+          "info",
+          "unknown"
+        ],
+        "title": "GateCheckCounts",
+        "type": "object"
+      },
+      "GateCheckPolicy": {
+        "description": "The gate's effective policy and where each value came from.",
+        "properties": {
+          "block_severity": {
+            "title": "Block Severity",
+            "type": "string"
+          },
+          "commit_status_enforcement_mode": {
+            "description": "What a posted commit status would enforce: `enforcement_mode`, or `observe` for a gate capped by `commit_status_observe_reason`.",
+            "title": "Commit Status Enforcement Mode",
+            "type": "string"
+          },
+          "commit_status_observe_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit Status Observe Reason"
+          },
+          "enforcement_mode": {
+            "enum": [
+              "observe",
+              "warn",
+              "block"
+            ],
+            "title": "Enforcement Mode",
+            "type": "string"
+          },
+          "missing_run_mode": {
+            "title": "Missing Run Mode",
+            "type": "string"
+          },
+          "sources": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GateCheckPolicySource"
+            },
+            "description": "Per field (`block_severity`, `enforcement_mode`, `missing_run_mode`).",
+            "title": "Sources",
+            "type": "object"
+          }
+        },
+        "required": [
+          "block_severity",
+          "enforcement_mode",
+          "missing_run_mode",
+          "commit_status_enforcement_mode",
+          "sources"
+        ],
+        "title": "GateCheckPolicy",
+        "type": "object"
+      },
+      "GateCheckPolicySource": {
+        "description": "Where one effective policy value came from.",
+        "properties": {
+          "floored_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the nearest group set a looser value that the organization floor overrode.",
+            "title": "Floored Group Id"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group whose row decided, for origin `group`.",
+            "title": "Group Id"
+          },
+          "origin": {
+            "enum": [
+              "group",
+              "organization",
+              "default"
+            ],
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin"
+        ],
+        "title": "GateCheckPolicySource",
+        "type": "object"
+      },
+      "GateObservationCountsOut": {
+        "description": "One gate's counts while it observed or warned.",
+        "properties": {
+          "check_type": {
+            "enum": [
+              "secret_detection",
+              "sast",
+              "sca",
+              "container",
+              "iac",
+              "dast"
+            ],
+            "title": "Check Type",
+            "type": "string"
+          },
+          "observed_commits": {
+            "description": "Commits whose latest verdict ran this gate in `observe` or `warn`.",
+            "minimum": 0.0,
+            "title": "Observed Commits",
+            "type": "integer"
+          },
+          "observed_projects": {
+            "minimum": 0.0,
+            "title": "Observed Projects",
+            "type": "integer"
+          },
+          "would_block_commits": {
+            "description": "Of those, the commits the gate would have stopped in `block`.",
+            "minimum": 0.0,
+            "title": "Would Block Commits",
+            "type": "integer"
+          },
+          "would_block_projects": {
+            "minimum": 0.0,
+            "title": "Would Block Projects",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "check_type",
+          "observed_commits",
+          "would_block_commits",
+          "observed_projects",
+          "would_block_projects"
+        ],
+        "title": "GateObservationCountsOut",
+        "type": "object"
+      },
+      "GateObservationGroupOut": {
+        "properties": {
+          "gates": {
+            "items": {
+              "$ref": "#/components/schemas/GateObservationCountsOut"
+            },
+            "title": "Gates",
+            "type": "array"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "gates"
+        ],
+        "title": "GateObservationGroupOut",
+        "type": "object"
+      },
+      "GateObservationOut": {
+        "properties": {
+          "groups": {
+            "description": "Per group of the counted projects. Groups with nothing observed are absent.",
+            "items": {
+              "$ref": "#/components/schemas/GateObservationGroupOut"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "totals": {
+            "description": "Every gate, summed over everything in scope.",
+            "items": {
+              "$ref": "#/components/schemas/GateObservationCountsOut"
+            },
+            "title": "Totals",
+            "type": "array"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_days",
+          "since",
+          "totals",
+          "groups"
+        ],
+        "title": "GateObservationOut",
+        "type": "object"
+      },
       "GatePolicyGroupRef": {
         "description": "Display label for one contributing group named in a ``GatePolicySource``.\n\nJust ``id`` + ``name`` + the ancestor breadcrumb: enough for a UI to\nrender \"Engineering > Platform\" next to a resolved value without a\nsecond round trip to a groups-listing endpoint. ``path`` is ancestor\nNAMES, root first, NOT including this group's own name (mirrors the\n``Group.path`` column's own id-based convention, just resolved to display\nstrings for exactly the groups this response already touched).",
         "properties": {
@@ -11341,6 +11732,21 @@
       "GateResultResponse": {
         "description": "Build-gate verdict for the project's latest successful scan.",
         "properties": {
+          "checks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GateCheck"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One entry per gate, in this order: secret_detection, sast, sca, container, iac, dast. Each is judged on its own evidence and policy. Exceptions release findings here; they never change `gate` or the other legacy fields during the patch releases.",
+            "title": "Checks"
+          },
           "component_outcome": {
             "anyOf": [
               {
@@ -11358,6 +11764,18 @@
             "minimum": 0.0,
             "title": "Critical Cve Count",
             "type": "integer"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `view`: whether the scan is the current result of the project, or of the `ref` in the request. Absent otherwise.",
+            "title": "Current"
           },
           "eol_gate_count": {
             "default": 0,
@@ -11421,6 +11839,19 @@
             "format": "date-time",
             "title": "Evaluated At",
             "type": "string"
+          },
+          "excepted_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Findings an exception released, summed over `checks`.",
+            "title": "Excepted Count"
           },
           "excluded_component_count": {
             "anyOf": [
@@ -11523,6 +11954,23 @@
             "title": "Malicious Scan Assessed",
             "type": "boolean"
           },
+          "overall": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pass",
+                  "fail",
+                  "pending"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The build's answer from `checks`. Only gates whose `enforcement_mode` is `block` decide: one with verdict `fail` makes it `fail`, otherwise one with verdict `pending` makes it `pending`, otherwise `pass`. A `warn` or `observe` gate never changes it.",
+            "title": "Overall"
+          },
           "project_id": {
             "format": "uuid",
             "title": "Project Id",
@@ -11565,6 +12013,19 @@
             ],
             "description": "ID of the scan the verdict was computed against. ``null`` when the project has never had a successful scan, in which case ``gate == 'pass'`` is returned by convention (no signal = no block).",
             "title": "Scan Id"
+          },
+          "view": {
+            "anyOf": [
+              {
+                "const": "snapshot",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`snapshot` when the request asked to look at a scan with `view=snapshot`. Such an answer is for reading, not for a build. Absent otherwise.",
+            "title": "View"
           }
         },
         "required": [
@@ -41193,6 +41654,122 @@
         ]
       }
     },
+    "/v1/gate-verdicts/observation-counts": {
+      "get": {
+        "operationId": "observation_counts_endpoint_v1_gate_verdicts_observation_counts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only the projects this group's policy reaches.",
+            "in": "query",
+            "name": "group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the projects this group's policy reaches.",
+              "title": "Group Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "organization_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateObservationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No such group, or it is not the caller's to see."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Commits each observing or warning gate would have blocked",
+        "tags": [
+          "gate-verdicts"
+        ]
+      }
+    },
     "/v1/github-app-credentials": {
       "get": {
         "operationId": "list_credentials_endpoint_v1_github_app_credentials_get",
@@ -48918,6 +49495,45 @@
               ],
               "description": "Optional branch anchor: evaluate against the newest succeeded scan of this normalized git ref (``main``, ``pr-12``) instead of the project's main line. A CI job should pass its own ref so its verdict cannot be decided by a scan of a different branch. Exact: a ref with no succeeded scan yields the no-signal pass, never another branch's findings. Ignored when ``scan_id`` is given, which is more specific.",
               "title": "Ref"
+            }
+          },
+          {
+            "description": "Optional commit the build is for: the full 40 or 64 character hex id. ``checks`` then judges the SCA gate on the scan that checked out exactly this commit and the upload gates on the SARIF runs reported for it. A malformed value is a 422. Does not change ``gate`` or the other legacy fields.",
+            "in": "query",
+            "name": "commit_sha",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional commit the build is for: the full 40 or 64 character hex id. ``checks`` then judges the SCA gate on the scan that checked out exactly this commit and the upload gates on the SARIF runs reported for it. A malformed value is a 422. Does not change ``gate`` or the other legacy fields.",
+              "title": "Commit Sha"
+            }
+          },
+          {
+            "description": "``snapshot`` shows any succeeded scan of the project given as ``scan_id`` or ``release``, for a person looking at an older release while ``GATE_CHECKS_ENABLED`` is on. The answer carries ``view`` and ``current``. It has no effect for an API key, which still gets 422 for an older scan, so a build cannot be judged on one. Any other value is a 422. Ignored while ``GATE_CHECKS_ENABLED`` is off.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "``snapshot`` shows any succeeded scan of the project given as ``scan_id`` or ``release``, for a person looking at an older release while ``GATE_CHECKS_ENABLED`` is on. The answer carries ``view`` and ``current``. It has no effect for an API key, which still gets 422 for an older scan, so a build cannot be judged on one. Any other value is a 422. Ignored while ``GATE_CHECKS_ENABLED`` is off.",
+              "enum": [
+                "snapshot"
+              ],
+              "title": "View"
             }
           },
           {

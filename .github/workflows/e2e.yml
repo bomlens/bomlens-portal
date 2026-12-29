@@ -111,9 +111,6 @@ jobs:
       INTAKE_REQUESTS_ENABLED: "true"
       # services.spec.ts drives one scenario against the real services API.
       SERVICES_ENABLED: "true"
-      # policy_changes.spec.ts reads the observation counts beside an
-      # observing gate.
-      GATE_CHECKS_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
 

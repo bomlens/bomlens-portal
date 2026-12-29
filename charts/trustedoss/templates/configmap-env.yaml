@@ -57,8 +57,8 @@ data:
   # API accepts commit_sha and the worker checks it out.
   COMMIT_PINNED_SCANS_ENABLED: {{ .Values.env.commitPinnedScans | quote }}
   COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS: {{ .Values.env.commitPinnedScanMaxAncestryCommits | quote }}
-  # Per-gate checks on the build gate (stage 4). Off by default.
-  GATE_CHECKS_ENABLED: {{ .Values.env.gateChecks | quote }}
+  # Per-gate checks on the build gate (stage 4). On unless the values say otherwise.
+  GATE_CHECKS_ENABLED: {{ include "trustedoss.onUnlessSet" (dict "env" .Values.env "key" "gateChecks") | quote }}
   # The 0.32.0 switch: `gate` leaves out what an exception released. Off by default.
   GATE_FIELD_REFLECTS_EXCEPTIONS: {{ .Values.env.gateFieldReflectsExceptions | quote }}
   DEPENDENCY_SCOPE_EXCLUDED_ENABLED: {{ .Values.env.dependencyScopeExcluded | quote }}

@@ -85,7 +85,7 @@ is on, the per-gate results and `overall` of the gate result leave out the
 findings an approved exception covers, and where `GATE_VERDICTS_ENABLED` is
 on as well, the commit status posted to the code host is judged from them. On
 such an installation a path exception affects merges, so approve it narrowly,
-with a second person and a short expiry. Where both are off (the default), the
+with a second person and a short expiry. Where both are off, the
 exceptions change only how a finding reads on the screens. The older `gate`
 field leaves out critical SCA findings released by an exception only where
 `GATE_FIELD_REFLECTS_EXCEPTIONS` is on (off by default).

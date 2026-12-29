@@ -621,7 +621,7 @@ async def test_gate_result_anchor_reflects_pinned_snapshot(client) -> None:
     pinned = await client.get(
         f"/v1/projects/{project_id}/gate-result",
         headers=headers,
-        params={"scan_id": str(older)},
+        params={"scan_id": str(older), "view": "snapshot"},
     )
     assert pinned.status_code == 200, pinned.text
     assert pinned.json()["gate"] == "fail"
@@ -878,7 +878,7 @@ async def test_release_anchor_reads_that_version_across_surfaces(client) -> None
     gate = await client.get(
         f"/v1/projects/{project_id}/gate-result",
         headers=headers,
-        params={"release": "v1.0"},
+        params={"release": "v1.0", "view": "snapshot"},
     )
     assert gate.status_code == 200, gate.text
     assert gate.json()["scan_id"] == str(tagged)

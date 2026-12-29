@@ -176,7 +176,7 @@ scope)는 0.26.0 이상의 템플릿에만 적용합니다. 0.25.0 이하에서�
 
 ## 게이트별 결과 읽기 {#gate-checks}
 
-서버에서 `GATE_CHECKS_ENABLED=true`이면 빌드 게이트가 잡이 빌드한 커밋에 대해
+서버의 `GATE_CHECKS_ENABLED`가 켜져 있으면(0.32.0부터 기본값) 빌드 게이트가 잡이 빌드한 커밋에 대해
 게이트마다 결과를 함께 돌려줍니다. 업로드 단계가 보고한 커밋을 그대로 넘깁니다.
 
 <!-- docs-uat: id=sarif-upload-guide-gate-checks kind=manual tier=manual -->

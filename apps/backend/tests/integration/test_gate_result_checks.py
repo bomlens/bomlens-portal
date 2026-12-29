@@ -282,18 +282,26 @@ async def _snapshot(client: AsyncClient, s: Scene) -> dict[str, Any]:
     return out
 
 
-@pytest.mark.parametrize("setting", [None, "false", "no"])
+@pytest.mark.parametrize("setting", ["false", "", "no"])
 async def test_the_switch_off_answers_as_before(
-    world, db_factory, client, monkeypatch, setting: str | None
+    world, db_factory, client, monkeypatch, setting: str
 ) -> None:
-    if setting is not None:
-        monkeypatch.setenv("GATE_CHECKS_ENABLED", setting)
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", setting)
     s = await scene(world, db_factory)
     snapshot = await _snapshot(client, s)
-    if os.getenv("UPDATE_GOLDEN") == "1" and setting is None:
+    if os.getenv("UPDATE_GOLDEN") == "1" and setting == "false":
         GOLDEN.write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\n")
     expected = json.loads(GOLDEN.read_text())
     assert snapshot == expected
+
+
+async def test_without_a_setting_the_answer_has_the_checks(world, db_factory, client) -> None:
+    s = await scene(world, db_factory)
+    body = (await get(client, s)).json()
+    assert [c["check_type"] for c in body["checks"]] == CHECK_ORDER
+    assert {"overall", "excepted_count"} <= set(body)
+    older = await get(client, s, scan_id=str(s.older))
+    assert (older.status_code, older.json()["type"]) == (422, NOT_SELECTABLE)
 
 
 # ---------------------------------------------------------------------------
