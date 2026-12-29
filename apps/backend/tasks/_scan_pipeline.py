@@ -55,7 +55,7 @@ from sqlalchemy.orm import Session
 from core.config import deployment_priority_enabled
 from core.db import sync_session_scope
 from models import Membership, Project, Scan, User
-from services import scan_outcome
+from services import scan_outcome, source_match
 from services.finding_priority_store import drop_facts_of_ended_scan
 from services.sca_identity_link import ScanIdentityLinkBusy, acquire_pair_lock, link_after_commit
 from services.sca_portal_judgment import judge_scan_safely, wants_judgment
@@ -248,6 +248,11 @@ def claim_success(session: Session, scan: Scan) -> bool:
         return False
     session.refresh(scan)
     _record_security_check_run(session, scan)
+    # The gate reads what this writes, so it is not best-effort: when it fails,
+    # the success is not recorded either.
+    source_match.settle_on_success(
+        session, scan, current=lambda: replaces_ref_result(session, scan)
+    )
     if judgment_lock == "held":
         judge_scan_safely(session, scan.id, trigger="success")
     elif judgment_lock == "busy":

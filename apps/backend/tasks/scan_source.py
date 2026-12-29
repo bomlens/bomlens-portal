@@ -153,6 +153,7 @@ from services import (
     sbom_document_metadata,
     scan_inputs,
     scan_outcome,
+    source_match,
 )
 from services.component_approval_service import (
     apply_intake_decisions,
@@ -2570,6 +2571,7 @@ def _reset_scan_for_rerun(session: Session, scan: Scan) -> None:
     )
     session.execute(delete(ScanComponent).where(ScanComponent.scan_id == scan.id))
     session.execute(delete(ScanArtifact).where(ScanArtifact.scan_id == scan.id))
+    source_match.clear_result(session, scan.id)
     # Unit 4-06: a re-run fetches again; the commit it checks out is recorded
     # afresh rather than inherited from the run that died.
     scan.scanned_sha = None

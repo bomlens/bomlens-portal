@@ -1,0 +1,163 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""The engine files a source match review starts from.
+
+``<workspace>/match-reviews/<project>/<review>/`` holds the SBOM as the engine
+wrote it, the match answer, the review queue and the engine's result manifest,
+byte for byte and under the engine's own names: the engine's review actions find
+a file by its name in the manifest and check its SHA-256.
+
+``match-review.texts`` quotes the scanned source. It is not kept, and the review
+actions do not read it.
+
+The folder name is not a UUID, so ``tasks.workspace_cleaner`` leaves it alone.
+:mod:`services.source_match_retention` removes what is here.
+"""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import os
+import shutil
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final
+
+import structlog
+
+from core.config import workspace_root
+from integrations.bomlens.contract import (
+    MANIFEST_NAME,
+    MAX_MANIFEST_BYTES,
+    MAX_OUTPUT_BYTES,
+    ROLE_SBOM_CYCLONEDX,
+    EngineResult,
+)
+
+log = structlog.get_logger("source_match.files")
+
+FOLDER_NAME: Final = "match-reviews"
+#: A copy in progress. A leftover once it is a day old.
+TEMP_PREFIX: Final = ".tmp-"
+#: The outputs a review needs. All of them, or none is kept.
+REVIEW_INPUT_ROLES: Final = (ROLE_SBOM_CYCLONEDX, "vendored.raw", "match-review.queue")
+#: The manifest has no role of its own.
+MANIFEST_ROLE: Final = "manifest"
+
+_CHUNK = 1024 * 1024
+
+
+class ReviewInputRefused(Exception):
+    """A file is not the one the manifest describes."""
+
+
+@dataclass(frozen=True)
+class KeptReview:
+    """A review's files, in place and not in the database yet."""
+
+    review_id: uuid.UUID
+    files: dict[str, dict[str, Any]]
+
+    @property
+    def total_bytes(self) -> int:
+        return sum(int(entry["bytes"]) for entry in self.files.values())
+
+
+def reviews_root() -> Path:
+    return Path(workspace_root()) / FOLDER_NAME
+
+
+def review_dir(project_id: uuid.UUID, review_id: uuid.UUID) -> Path:
+    return reviews_root() / str(project_id) / str(review_id)
+
+
+def _copy(source_dir: Path, name: str, target_dir: Path, *, limit: int) -> tuple[str, int]:
+    """Copy one file in pieces, and return the SHA-256 and size of the copy.
+
+    A link is refused, and so is a name that is taken: two roles naming one file
+    are not the engine's.
+    """
+    if name in ("", ".", "..") or "/" in name or "\\" in name or "\x00" in name:
+        raise ReviewInputRefused("the manifest names a file outside the output folder")
+    try:
+        source = os.open(source_dir / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ReviewInputRefused("a review input is a link") from exc
+        raise
+    digest = hashlib.sha256()
+    size = 0
+    with os.fdopen(source, "rb") as reader, open(target_dir / name, "xb") as writer:
+        while chunk := reader.read(_CHUNK):
+            size += len(chunk)
+            if size > limit:
+                raise ReviewInputRefused("a review input is too large")
+            digest.update(chunk)
+            writer.write(chunk)
+    return digest.hexdigest(), size
+
+
+def keep_review_inputs(
+    *, project_id: uuid.UUID, output_dir: Path, result: EngineResult
+) -> KeptReview | None:
+    """Copy the review inputs of an ended run, or ``None`` when there is no
+    complete set of them.
+
+    The copy is made beside its place and renamed once every checksum matches,
+    so a folder with a review's name is always complete. The match itself does
+    not depend on it: a copy that fails only means there is nothing to review.
+
+    Call it only after the engine containers have exited.
+    """
+    outputs = {role: result.output(role) for role in REVIEW_INPUT_ROLES}
+    if any(output is None for output in outputs.values()):
+        return None
+    review_id = uuid.uuid4()
+    place = review_dir(project_id, review_id)
+    temporary = place.with_name(f"{TEMP_PREFIX}{review_id}")
+    files: dict[str, dict[str, Any]] = {}
+    try:
+        temporary.mkdir(parents=True)
+        for role, output in outputs.items():
+            assert output is not None
+            sha256, size = _copy(output_dir, output.path, temporary, limit=MAX_OUTPUT_BYTES)
+            if sha256 != output.sha256 or size != output.bytes:
+                raise ReviewInputRefused("a review input does not match the manifest")
+            files[output.path] = {"role": role, "sha256": sha256, "bytes": size}
+        sha256, size = _copy(output_dir, MANIFEST_NAME, temporary, limit=MAX_MANIFEST_BYTES)
+        files[MANIFEST_NAME] = {"role": MANIFEST_ROLE, "sha256": sha256, "bytes": size}
+        os.rename(temporary, place)
+    except (OSError, ReviewInputRefused) as exc:
+        shutil.rmtree(temporary, ignore_errors=True)
+        log.warning(
+            "source_match_review_inputs_not_kept",
+            project_id=str(project_id),
+            error=str(exc)[:300] if isinstance(exc, ReviewInputRefused) else type(exc).__name__,
+        )
+        return None
+    return KeptReview(review_id=review_id, files=files)
+
+
+def remove_folder(path: Path) -> bool:
+    """Whether ``path`` is gone. A link is dropped, not followed."""
+    if path.is_symlink():
+        path.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(path, ignore_errors=True)
+    return not os.path.lexists(path)
+
+
+__all__ = [
+    "FOLDER_NAME",
+    "MANIFEST_ROLE",
+    "REVIEW_INPUT_ROLES",
+    "TEMP_PREFIX",
+    "KeptReview",
+    "ReviewInputRefused",
+    "keep_review_inputs",
+    "remove_folder",
+    "review_dir",
+    "reviews_root",
+]

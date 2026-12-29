@@ -157,6 +157,9 @@ def test_audit_exclusions_are_pinned() -> None:
         "operator_alert_states",
         "operator_alert_notices",
         "sign_in_failure_counts",
+        "source_match_results",
+        "source_match_evidence",
+        "source_match_reviews",
     }
 
 
