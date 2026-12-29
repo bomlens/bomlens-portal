@@ -3,7 +3,7 @@
 """organizations: whether the build gate leaves out what an exception released
 
 Revision ID: 0154
-Revises: 0151
+Revises: 0152
 Create Date: 2026-12-29
 
 Phase: DevSecOps stage 4 (D4-10)
@@ -38,7 +38,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0154"
-down_revision: str | None = "0151"
+down_revision: str | None = "0152"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
