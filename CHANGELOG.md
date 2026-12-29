@@ -229,6 +229,9 @@ Operation and CI:
   their counts cover every page.
 - The Postman collection lists each admin request once, and its default base URL is
   `https://portal.example.com`.
+- The malicious package list and the end-of-life dates are from 2026-12-29. The list
+  has 55 more packages than the one of 2026-12-27, and the build gate blocks a
+  component on it.
 - A release is revealed only after an offline install from a bundle of its own images
   succeeds.
 
