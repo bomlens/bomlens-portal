@@ -59,7 +59,7 @@ def _with_steps(*steps: dict[str, Any]) -> contract.EngineResult:
 #: sha-b826d43 wrote 1.0.0-dev, sha-5a93586 1.0.0, the 1.13.5 release 1.3.0.
 #: The contract version of the pinned release; its captures are checked against
 #: the digests in config.py.
-NEWEST = "1.6.0"
+NEWEST = "1.7.0"
 
 CONTRACT_VERSIONS = {
     "image-ok": "1.0.0-dev",
@@ -234,8 +234,8 @@ def test_every_mapped_stage_is_a_recorded_stage() -> None:
     assert {"generate", "normalize", "enrich"} <= targets
 
 
-#: Every step id BomLens v1.19.0 can record after generation: ER_POSTPROCESS_STEPS
-#: in docker/lib/engine-result.sh at the v1.19.0 tag, plus ``generate`` and
+#: Every step id BomLens v1.19.2 can record after generation: ER_POSTPROCESS_STEPS
+#: in docker/lib/engine-result.sh at the v1.19.2 tag, plus ``generate`` and
 #: ``caller-config``, which entrypoint.sh records outside that list. The
 #: bomlens-runner wheel carries no step list and the fixtures hold only steps
 #: that ran for their input, so the list is copied here. When the BomLens pin
@@ -263,7 +263,7 @@ def test_step_stage_names_every_step_bomlens_can_record() -> None:
 
 
 #: The BomLens release UPSTREAM_STEP_IDS was copied from.
-UPSTREAM_STEP_IDS_VERSION = "1.19.0"
+UPSTREAM_STEP_IDS_VERSION = "1.19.2"
 
 
 def test_the_step_list_was_copied_from_the_pinned_release() -> None:
@@ -592,6 +592,16 @@ def test_a_reason_from_a_later_minor_is_never_read_as_success(status: str, degra
     result = _with_steps(_step("generate", status, "no_dependencies_resolved"))
     outcomes = [(o.stage, o.reason, o.engine_reason) for o in stages.stage_outcomes(result)]
     assert outcomes == ([("generate", "failed", "no_dependencies_resolved")] if degraded else [])
+
+
+@pytest.mark.parametrize("reason", ["not_applied", "no_match"])
+def test_the_reasons_of_options_the_portal_leaves_off_are_not_read_as_success(reason: str) -> None:
+    """Contract 1.5.0 and 1.7.0 added them for the caller's settings files with
+    BOMLENS_REQUIRE_CALLER_CONFIG and for the source match."""
+    result = _with_steps(_step("vendored", "skipped", reason))
+    assert [(o.stage, o.reason, o.engine_reason) for o in stages.stage_outcomes(result)] == [
+        ("scanoss", "failed", reason)
+    ]
 
 
 def test_no_components_is_a_known_generate_degradation() -> None:

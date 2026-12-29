@@ -348,6 +348,17 @@ networkPolicy:
 
 스캔 메타데이터의 `scan_engine_run`에는 넘긴 이름의 목록이 값 없이 `registry_env`로 기록됩니다.
 
+### 프로젝트의 `.npmrc`에 있는 프록시와 TLS 설정 {#engine-project-npmrc}
+
+잠금 파일이 없는 프로젝트에서는 1단계가 npm 패키지를 설치해 의존성을 해석합니다. 이때 프로젝트의 `.npmrc`에 있는 프록시, CA, `strict-ssl`, `prefix` 값은 쓰지 않습니다.
+
+- npm 프로젝트에는 엔진의 설정이나 npm 기본값을 적용하고 스캔을 계속합니다.
+- yarn이나 pnpm 프로젝트이거나 특정 저장소나 스코프에만 값을 지정했다면 1단계가 설치를 거부합니다. 그러면 다른 언어를 포함해 저장소 전체의 의존성 해석이 멈추고, 엔진은 매니페스트만 읽습니다.
+
+설치를 거부한 스캔은 완전하지 않습니다. 개요 탭에는 SBOM 생성이 열화로 표시되고 스캔 엔진의 설명으로 `npmrc-refused`가 나오며, SBOM에도 불완전하다고 기록됩니다. [게이트](../ci-integration/github-actions.md#gate-axes)는 `GATE_INCOMPLETE_SCAN_ENABLED=true`로 설정한 경우에만 이 스캔을 통과시키지 않습니다. **기본값은 꺼짐이며, 켜지 않으면 설치를 거부한 스캔도 게이트를 통과할 수 있습니다.** 빠진 패키지의 취약점과 라이선스는 집계되지 않기 때문입니다. 매니페스트만으로 컴포넌트를 하나도 찾지 못하면 스캔이 실패합니다.
+
+거부한 설정의 이름은 스캔 로그에 나옵니다. 잠금 파일을 커밋하거나 프로젝트의 `.npmrc`에서 그 설정을 지우십시오.
+
 ### 넘기지 않는 이름 {#engine-registries-not-passed}
 
 다음 이름은 `worker-engine`에 있어도 넘기지 않습니다. `GITHUB_API_URL`을 뺀 나머지는 워커가 이름과 함께 `bomlens_registry_env_not_passed`를 로그에 남기고 스캔을 계속합니다.

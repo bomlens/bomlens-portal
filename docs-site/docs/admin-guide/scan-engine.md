@@ -349,6 +349,17 @@ networkPolicy:
 
 The scan's metadata lists the names that were passed, without values, under `registry_env` in `scan_engine_run`.
 
+### Proxy and TLS settings in a project's `.npmrc` {#engine-project-npmrc}
+
+When a project has no lock file, stage 1 runs an install to resolve its npm packages. It does not use the proxy, CA, `strict-ssl` or `prefix` values the project's own `.npmrc` sets for that install:
+
+- With npm, the engine's own settings or npm's defaults apply, and the scan goes on.
+- With yarn or pnpm, or when the value is set for one registry or scope, stage 1 refuses the install. Dependency resolution then stops for the whole repository, other languages included, and the engine reads the manifests only.
+
+A refused scan is not complete. The Overview lists SBOM generation as degraded with the scan engine's explanation `npmrc-refused`, and the SBOM states that it is incomplete. The [gate](../ci-integration/github-actions.md#gate-axes) fails the scan only with `GATE_INCOMPLETE_SCAN_ENABLED=true`. **It is off by default, and then a refused scan can pass**, because the vulnerabilities and licenses of the missing packages are not counted. When the manifests alone give no component, the scan fails.
+
+The scan log names the setting. Commit the lock file, or remove the setting from the project's `.npmrc`.
+
 ### Names that are not passed {#engine-registries-not-passed}
 
 These stay behind even when `worker-engine` has them. Except for `GITHUB_API_URL`, the worker logs `bomlens_registry_env_not_passed` with the name, and the scan goes on.
