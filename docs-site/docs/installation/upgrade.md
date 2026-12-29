@@ -315,9 +315,24 @@ schedule can bring the project up to date; see
 [the next section](#fetched-branch). Uploads and container scans sent without a
 ref never replace a scan of the default branch.
 
-A project scanned on one branch only keeps its numbers. Alerts about findings
-past their deadline still read the latest succeeded scan of any branch, so an
-alert and the dashboard can describe different scans.
+A project scanned on one branch only keeps its numbers.
+
+The daily `vuln_sla_breach` alert and the overdue counts in the
+`vuln_sla.overdue_at_boot` startup log line read the current scan too. The log
+counts can therefore change at the upgrade, and they no longer include archived
+projects.
+
+With the default settings another task sends the deadline alerts, and it already
+worked from default branch scans. Only findings whose deadline passed before
+their project moved to the current deadline rules (at the upgrade to 0.31.0) can
+be alerted differently, and only within 7 days of that move, for example when you
+upgrade from an older release straight to 0.32.0.
+
+Where `SECURITY_FINDING_STATES_ENABLED` is off, the number of alerts can go up or
+down. A finding whose deadline passed while only another branch had it is no
+longer announced, not even after it is merged into the default branch; look for
+it on the `?sla=overdue` list. See
+[Breach alerts](../user-guide/vulnerability-deadlines.md#breach-alerts).
 
 ## Upgrading to 0.32.0: a scan without a ref can become the current scan {#fetched-branch}
 

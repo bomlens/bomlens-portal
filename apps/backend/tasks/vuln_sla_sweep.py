@@ -4,18 +4,17 @@
 Vulnerability SLA-breach sweep, Celery Beat (X1 step 2).
 
 Runs daily (02:45 UTC, see ``tasks.celery_app``) and notifies the owning
-team's members when OPEN findings on a project's latest succeeded scan have
-crossed their SLA due date since the previous sweep. One aggregated in-app
-alert per project per member, never one per finding.
+team's members when OPEN findings on a project's current scan have crossed
+their SLA due date since the previous sweep. One aggregated in-app alert per
+project per member, never one per finding.
 
 Selection contract
 ------------------
 A finding is "breached in this sweep" when ALL of:
 
-  (a) it belongs to the project's LATEST SUCCEEDED scan (the same
-      ``ORDER BY created_at DESC, id DESC`` anchor
-      ``services.scan_resolution.latest_succeeded_scan_id`` uses, batched
-      here as one ``DISTINCT ON (project_id)`` subquery);
+  (a) it belongs to the project's CURRENT scan, the one its pages and the
+      build gate read (``services.scan_resolution``): the latest succeeded
+      scan of the default branch, or of any branch when that one has none;
   (b) its status is OPEN as the verdict accessor reads it now
       (``services.sca_verdict``, ``current`` mode): NOT in the build gate's
       closed set (not_affected / fixed / false_positive). ``suppressed`` IS
@@ -58,8 +57,12 @@ split the pair by the same expression on the identity row, so no finding is
 reported by both or by neither. A pair that is not cut over (the flag is off,
 or the pair has no baseline scan) stays here entirely.
 
+Since 0.31.0 every pair is cut over, a new one from its first scan. So with
+the finding layer on this sweep has next to nothing left to report, and the
+finding sweep sends the alerts; with it off, this sweep sends them all.
+
 All six are evaluated in SQL as one grouped aggregate, so the sweep reads
-``(project, severity, count)`` rows instead of every finding of every latest
+``(project, severity, count)`` rows instead of every finding of every current
 scan. The deadline expression is the Vulnerabilities list's own
 (``services.vulnerability_service._sla_expressions``), which the contract test
 already holds to the Python twin in ``services.due_date``. The sweep, the list
@@ -147,14 +150,12 @@ from models import (
     Membership,
     Organization,
     Project,
-    Scan,
     SecurityFinding,
     Team,
     User,
     Vulnerability,
     VulnerabilityFinding,
 )
-from models.scan import current_result_candidate
 from models.security_finding_vocab import VERDICT_READ_CURRENT
 from models.task_run import TaskRun
 
@@ -163,6 +164,7 @@ from models.task_run import TaskRun
 # (``tests/unit/test_sca_verdict_contract.py``), with a person's
 # ``suppressed`` open only while the finding is unresolved.
 from services.sca_verdict import package_open_condition, verdict_view
+from services.scan_resolution import latest_succeeded_scan_select
 from services.security_finding_sla import kept_by_sca_sweep, legacy_due
 from services.vulnerability_service import _sla_expressions, _verdict_columns
 from tasks.celery_app import celery_app
@@ -316,20 +318,13 @@ def _breached_counts(
 ) -> dict[uuid.UUID, tuple[str, uuid.UUID, dict[str, int]]]:
     """``project_id -> (project_name, team_id, {severity: crossed_count})``.
 
-    One grouped query over the latest succeeded scan of every unarchived
-    project, filtered on status and on the effective deadline in SQL.
+    One grouped query over the current scan of every unarchived project,
+    filtered on status and on the effective deadline in SQL.
     ``window_start`` and ``now`` are bound parameters rather than the
     database clock, so one sweep judges every row against the same instant
     and tests can place a deadline exactly on either bound.
     """
-    latest = (
-        select(Scan.project_id.label("project_id"), Scan.id.label("scan_id"))
-        .where(Scan.status == "succeeded")
-        .where(current_result_candidate())
-        .distinct(Scan.project_id)
-        .order_by(Scan.project_id, Scan.created_at.desc(), Scan.id.desc())
-        .subquery()
-    )
+    current = latest_succeeded_scan_select().subquery()
     verdict = verdict_view(VERDICT_READ_CURRENT)
     (_first_detected, _sla_due, _status, snapshot_due, _source) = _sla_expressions(
         Organization.timezone, _verdict_columns(verdict)
@@ -348,14 +343,14 @@ def _breached_counts(
             func.count(),
         )
         .select_from(VulnerabilityFinding)
-        .join(latest, latest.c.scan_id == VulnerabilityFinding.scan_id)
+        .join(current, current.c.scan_id == VulnerabilityFinding.scan_id)
         .join(verdict, verdict.c.vulnerability_finding_id == VulnerabilityFinding.id)
         .outerjoin(SecurityFinding, SecurityFinding.id == verdict.c.security_finding_id)
         .join(
             Vulnerability,
             Vulnerability.id == VulnerabilityFinding.vulnerability_id,
         )
-        .join(Project, Project.id == latest.c.project_id)
+        .join(Project, Project.id == current.c.project_id)
         .join(Team, Team.id == Project.team_id)
         .join(Organization, Organization.id == Team.organization_id)
         .where(Project.archived_at.is_(None))
