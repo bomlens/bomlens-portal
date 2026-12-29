@@ -320,6 +320,21 @@ groups:
           description: "See oncall-runbook.md Scenario 5."
           runbook_scenario: "5"
 
+  - name: bomlens-portal-sign-in
+    rules:
+      - alert: TrustedOSSSignInFailuresHigh
+        # 100 in one hour, for each way an attempt can end, is a starting
+        # point. Read a few normal weeks on Administration > Sign-in failures
+        # and set it above what you see there. The series is the last full
+        # hour, so this stays on for about an hour after one busy hour.
+        expr: last_over_time(bomlens_portal_sign_in_failures_last_full_hour[5m]) > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "BomLens Portal had {{ $value }} failed sign-ins ({{ $labels.outcome }}) in the last full hour"
+          description: "See Administration > Sign-in failures for the client addresses and the accounts."
+
   # Opt-in: only fires if this deployment has QUEUE_BACKLOG_METRICS_ENABLED=true
   # (these series are absent otherwise, so the rule simply never matches).
   # Mirrors the built-in Slack/Teams alert (QUEUE_BACKLOG_ALERT_ENABLED) at

@@ -51,6 +51,7 @@ OPTIONAL_READS: Final = (
     "verdict_pairs",
     "rematch",
     "scan_queue_wait",
+    "sign_in_failures",
 )
 
 #: One database read may take this long, and all of them together this long.

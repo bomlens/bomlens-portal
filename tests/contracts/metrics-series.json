@@ -297,6 +297,14 @@
       "help": "Unix time the gate verdict repost last finished a run; 0 when none did in the last day. No sample while GATE_VERDICTS_ENABLED is off."
     },
     {
+      "name": "bomlens_portal_sign_in_failures_last_full_hour",
+      "type": "gauge",
+      "labels": [
+        "outcome"
+      ],
+      "help": "Failed sign-ins in the last hour that has ended, by how the attempt ended. Attempts from its last seconds are added up to 15 seconds after the hour."
+    },
+    {
       "name": "bomlens_portal_broker_queue_backlog",
       "type": "gauge",
       "labels": [

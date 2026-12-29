@@ -154,6 +154,8 @@ async def _person(session: AsyncSession) -> Person:
         "VALUES (:u, 'mine', 'components', '{}')",
         "INSERT INTO audit_logs (actor_user_id, action, target_table, ip, user_agent) "
         "VALUES (:u, 'update', 'projects', '198.51.100.7', 'Mozilla/5.0')",
+        "INSERT INTO sign_in_failure_counts (bucket_start, kind, user_id, wrong_password_count) "
+        "VALUES ('2026-03-04T10:00Z', 'user', :u, 2)",
     ):
         await session.execute(text(statement), values)
     await session.commit()

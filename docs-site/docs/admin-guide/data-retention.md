@@ -22,6 +22,7 @@ sidebar_label: Data retention
 | `notifications` | Rows older than `NOTIFICATION_RETENTION_DAYS` (default 180), read or unread. | Six months of in-app notification history. | Daily, 03:30 UTC |
 | `webhook_deliveries` | Rows older than `WEBHOOK_DELIVERY_RETENTION_DAYS` (default 90). | Three months of inbound GitHub/GitLab webhook history, for CI debugging. | Daily, 03:30 UTC |
 | `report_downloads` | Rows older than `REPORT_DOWNLOAD_RETENTION_DAYS` (default 365). | A year of "who downloaded which SBOM / NOTICE / report" history. | Daily, 03:30 UTC |
+| `sign_in_failure_counts` | Hours older than 90 days. There is no setting for this. In an hour that has ended, also the client addresses and accounts beyond the 500 with the most attempts. | Three months of [failed sign-ins](./users-and-teams.md#sign-in-failures) by the hour, at most about 2.2 million rows. | Daily, 03:30 UTC |
 | `commit_status_pendings` | Rows older than `GATE_VERDICT_REPOST_WINDOW_DAYS` (default 30), the window the pending-status guard reads. | Every row the guard can still read. | Daily, 03:30 UTC |
 | `task_runs` | Rows older than `TASK_RUN_RETENTION_DAYS` (default 90). `0` keeps none: each daily run deletes all of them. | Three months of background task run records. | Daily, 03:30 UTC |
 | `operator_alert_notices` | [Alerts from the portal itself](./alerting.md#operator-alerts) recorded more than 30 days ago. There is no setting. What is being watched now is one row each in `operator_alert_states` and is not aged out. | A month of alerts. | With the check, every five minutes |

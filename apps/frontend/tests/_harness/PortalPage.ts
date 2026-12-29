@@ -24,6 +24,7 @@ import { AdminHealthHarness } from "./AdminHealthHarness";
 import { AdminScansHarness } from "./AdminScansHarness";
 import { AdminDownloadsHarness } from "./AdminDownloadsHarness";
 import { AdminNotificationsHarness } from "./AdminNotificationsHarness";
+import { AdminSignInFailuresHarness } from "./AdminSignInFailuresHarness";
 import { AdminTasksHarness } from "./AdminTasksHarness";
 import { AdminTeamsHarness } from "./AdminTeamsHarness";
 import { AdminUsageHarness } from "./AdminUsageHarness";
@@ -2450,6 +2451,13 @@ export class PortalPage {
   /** Navigate to ``/admin/notifications`` and return its harness. */
   async gotoAdminNotifications(): Promise<AdminNotificationsHarness> {
     const harness = new AdminNotificationsHarness(this.page, this.baseUrl);
+    await harness.goto();
+    return harness;
+  }
+
+  /** Navigate to ``/admin/sign-in-failures`` and return its harness. */
+  async gotoAdminSignInFailures(): Promise<AdminSignInFailuresHarness> {
+    const harness = new AdminSignInFailuresHarness(this.page, this.baseUrl);
     await harness.goto();
     return harness;
   }

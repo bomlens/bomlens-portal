@@ -150,6 +150,14 @@ INVENTORY: dict[str, dict[str, Entry]] = {
         "user_agent": _CLEARED_REPEATABLE,
         "user_id": _REFERENCE,
     },
+    "sign_in_failure_counts": {
+        ROW: Entry(
+            Handling.ROW_DELETED,
+            "The counts of this account. The counts per client address do not say which "
+            "account was tried, so the person's cannot be picked out. They and the hour's "
+            "totals stay until retention deletes them after 90 days.",
+        )
+    },
     "security_check_upload_rejections": {
         "user_id": _kept(
             "An hourly count of refused uploads, without an address or content. "

@@ -183,6 +183,9 @@
     "project",
     "status"
   ],
+  "GET /v1/admin/sign-in-failures": [
+    "days"
+  ],
   "GET /v1/admin/tasks/runs": [
     "celery_task_id",
     "cursor",

@@ -76,6 +76,7 @@ from core.config import (
     ticket_status_refresh_rate_limit,
 )
 from core.errors import PROBLEM_CONTENT_TYPE
+from core.sign_in_failures import record_rate_limited
 
 log = structlog.get_logger("ratelimit")
 
@@ -324,7 +325,11 @@ def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSO
 
     Retry-After is a fixed 60s for the login limiter; if we add more granular
     policies later we can derive it from `exc.limit.error_message`.
+
+    A sign-in it refuses is counted (`core.sign_in_failures`); a request to
+    any other limited route is not.
     """
+    record_rate_limited(request)
     detail = getattr(getattr(exc, "limit", None), "error_message", None) or "Rate limit exceeded"
     body = {
         "type": "about:blank",

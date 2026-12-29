@@ -345,7 +345,7 @@ until it binds.
 |---|---|---|
 | `backend.replicaCount` | `2` | |
 | `backend.uvicornWorkers` | `4` | Injected as `UVICORN_WORKERS` (`deployment-backend.yaml`) which `apps/backend/Dockerfile.prod`'s CMD reads at container start. Also what the connection-budget formula (see NOTES.txt) multiplies `env.dbPool.size`/`maxOverflow` by. |
-| `backend.terminationGracePeriodSeconds` | `45` | Longer than the 30 s uvicorn gives open requests plus the 10 s the application gives password reset requests it is still handling. Keep it above their sum. |
+| `backend.terminationGracePeriodSeconds` | `55` | Longer than the 30 s uvicorn gives open requests plus the 10 s the application gives password reset requests it is still handling, the 5 s it gives the last save of the failed sign-ins and the 2 s for closing the database connections (47 s). Keep it above their sum. |
 | `backend.port` | `8000` | |
 | `backend.healthPath` / `readyPath` | `/health` / `/health/ready` | Liveness / readiness (schema-gated). |
 | `backend.podDisruptionBudget.maxUnavailable` | `1` | Renders `pdb-backend.yaml` unconditionally (no toggle). `1` never blocks eviction, including at `replicaCount: 1`. |

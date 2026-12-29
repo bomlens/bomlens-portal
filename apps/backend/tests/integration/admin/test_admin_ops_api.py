@@ -93,6 +93,7 @@ _AUTH_MATRIX_ENDPOINTS = [
     ("GET", "/v1/admin/health"),
     ("GET", "/v1/admin/database"),
     ("GET", "/v1/admin/diagnostics"),
+    ("GET", "/v1/admin/sign-in-failures"),
     # W6-#43e: Trivy DB health panel — existence-hide for non-super-admin.
     ("GET", "/v1/admin/trivy/health"),
     # Phase C: KEV feed sync status panel — same existence-hide gate.

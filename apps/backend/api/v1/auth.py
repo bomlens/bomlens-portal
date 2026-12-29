@@ -61,6 +61,7 @@ from core.security import (
     decode_token,
     get_current_user,
 )
+from core.sign_in_failures import record
 from models import User
 from schemas.auth import (
     ForgotPasswordRequest,
@@ -88,7 +89,7 @@ from services.auth_service import (
     revoke_refresh,
     rotate_refresh,
 )
-from services.mfa_service import MfaError, verify_second_factor
+from services.mfa_service import InvalidMfaCode, MfaError, verify_second_factor
 from services.password_reset_requests import reset_requests
 from services.password_reset_service import (
     InvalidResetToken,
@@ -286,11 +287,15 @@ async def login(
     # both back.
     retry_after = await seconds_until_retry(str(payload.email))
     if retry_after > 0:
+        record(request, "account_paused", email=str(payload.email))
         return _throttled_response(request, retry_after)
 
     started_at = datetime.now(UTC)
     user = await authenticate(session, email=str(payload.email), password=payload.password)
     if user is None:
+        # In memory, whoever the address belongs to: the account is looked up
+        # when the counts are saved, after this request is over.
+        record(request, "wrong_password", email=str(payload.email))
         # Counted for addresses that exist and addresses that do not, for the
         # same reason. The call returns how long the address is now refused,
         # which the caller is told rather than left to discover by retrying.
@@ -492,11 +497,15 @@ async def mfa_verify(
     # digits is a matter of time rather than of difficulty.
     retry_after = await seconds_until_retry(user.email)
     if retry_after > 0:
+        record(request, "account_paused", email=user.email)
         return _throttled_response(request, retry_after)
 
     try:
         await verify_second_factor(session, user=user, code=payload.code)
-    except MfaError:
+    except MfaError as exc:
+        # An account without a second factor has no wrong code.
+        if isinstance(exc, InvalidMfaCode):
+            record(request, "wrong_code", email=user.email)
         # The claim goes back, so the next code from the app can use the same
         # token. What stops this being unlimited is the attempt counter above,
         # which does not go back.

@@ -220,6 +220,12 @@ const ADMIN_ROUTES: RouteEntry[] = [
     adminOnly: true,
   },
   {
+    to: "/admin/sign-in-failures",
+    labelKey: "common:nav.admin.sign_in_failures",
+    icon: NAV_ICON["/admin/sign-in-failures"],
+    adminOnly: true,
+  },
+  {
     to: "/admin/webhooks",
     labelKey: "common:nav.admin.webhooks",
     icon: NAV_ICON["/admin/webhooks"],

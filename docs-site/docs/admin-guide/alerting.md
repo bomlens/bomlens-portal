@@ -79,6 +79,7 @@ learns of it only from `TrustedOSSMetricsAbsent`.
 | `TrustedOSSGateVerdictRepostStalled` | `bomlens_portal_gate_verdict_repost_last_run_timestamp_seconds` (only while `GATE_VERDICTS_ENABLED`) | [Scenario 9](./oncall-runbook.md#scheduler-stopped) |
 | `TrustedOSSAuditExportNotRunning` / `TrustedOSSAuditExportStuck` | `bomlens_portal_audit_export_*` (only with `AUDIT_EXPORT_URL`) | [Scenario 10](./oncall-runbook.md#audit-export-stopped) |
 | `TrustedOSSSchemaBehind` | `bomlens_portal_schema_at_head` | [Scenario 11](./oncall-runbook.md#schema-behind) |
+| `TrustedOSSSignInFailuresHigh` (warning) | `bomlens_portal_sign_in_failures_last_full_hour`. The threshold is a starting point, set it above your normal weeks | (no numbered scenario, see [Sign-in failures](./users-and-teams.md#sign-in-failures)) |
 | `TrustedOSSUploadOriginalLost` | `bomlens_portal_rematch_uploads_without_original` | [Scenario 12](./oncall-runbook.md#upload-lost) |
 
 Each threshold either matches a documented app default exactly (the disk and

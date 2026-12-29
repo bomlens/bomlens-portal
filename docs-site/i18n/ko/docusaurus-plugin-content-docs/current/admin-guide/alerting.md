@@ -77,6 +77,7 @@ scrape_configs:
 | `TrustedOSSGateVerdictRepostStalled` | `bomlens_portal_gate_verdict_repost_last_run_timestamp_seconds`(`GATE_VERDICTS_ENABLED`일 때만) | [시나리오 9](./oncall-runbook.md#scheduler-stopped) |
 | `TrustedOSSAuditExportNotRunning` / `TrustedOSSAuditExportStuck` | `bomlens_portal_audit_export_*`(`AUDIT_EXPORT_URL`이 있을 때만) | [시나리오 10](./oncall-runbook.md#audit-export-stopped) |
 | `TrustedOSSSchemaBehind` | `bomlens_portal_schema_at_head` | [시나리오 11](./oncall-runbook.md#schema-behind) |
+| `TrustedOSSSignInFailuresHigh`(warning) | `bomlens_portal_sign_in_failures_last_full_hour`. 임계값은 시작점이므로 평소 수준보다 높게 조정하십시오 | (번호 시나리오 없음. [로그인 실패](./users-and-teams.md#sign-in-failures) 참고) |
 | `TrustedOSSUploadOriginalLost` | `bomlens_portal_rematch_uploads_without_original` | [시나리오 12](./oncall-runbook.md#upload-lost) |
 
 각 임계값은 문서화된 앱 기본값과 정확히 맞거나(디스크 규칙, 큐 적체 규칙)

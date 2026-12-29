@@ -286,6 +286,21 @@ def _no_commit_status_pending_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_failed_sign_ins_from_another_test() -> Iterator[None]:
+    """Empty the process's counts of failed sign-ins around every test.
+
+    They live in a module and are saved by the application's lifespan, which
+    most tests do not run: without this a test that does would save the
+    failures of every test before it.
+    """
+    from core.sign_in_failures import failures
+
+    failures.clear()
+    yield
+    failures.clear()
+
+
+@pytest.fixture(autouse=True)
 def _stub_enqueue_scan(monkeypatch: pytest.MonkeyPatch) -> None:
     """Replace `tasks.enqueue_scan` with a deterministic stub by default.
 

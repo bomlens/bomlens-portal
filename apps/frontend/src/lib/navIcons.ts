@@ -25,6 +25,7 @@ import {
   PulseIcon,
   ServerIcon,
   ShieldCheckIcon,
+  ShieldXIcon,
   TasklistIcon,
   WebhookIcon,
   WorkflowIcon,
@@ -57,6 +58,7 @@ export const NAV_ICON: Record<string, Icon> = {
   "/admin/downloads": DownloadIcon,
   "/admin/audit": NoteIcon,
   "/admin/webhooks": WebhookIcon,
+  "/admin/sign-in-failures": ShieldXIcon,
   "/admin/backup": ArchiveIcon,
   "/admin/health": PulseIcon,
 };

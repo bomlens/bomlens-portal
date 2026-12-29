@@ -432,6 +432,17 @@ reachable**. Nothing changes until that scan.
   complete when it failed or timed out, or when a Go finding has no verdict
   because only part of the code was seen.
 
+## Upgrading to 0.32.0: failed sign-ins are counted {#sign-in-failure-counts}
+
+[Sign-in failures](../admin-guide/users-and-teams.md#sign-in-failures) starts
+empty and counts from the upgrade on. There is nothing to switch on. The portal
+now keeps client addresses of failed sign-ins for 90 days; add that to your own
+privacy notice if you have one.
+
+The backend container gets 55 seconds to stop, for requests that are still open
+and for the last counts. If you set `stop_grace_period` or
+`terminationGracePeriodSeconds` for the backend yourself, use at least that.
+
 ## Upgrading to 0.31.2 {#upgrade-0-31-2}
 
 0.31.2 has no database migration. It adds one container, `worker-build`, which runs the build tools of in-process source scans and Go reachability analysis ([Build worker](../admin-guide/scan-engine.md#build-worker)), and one Docker network, `trustedoss-scan-build`. `scripts/upgrade.sh` stops before it touches the running services when Docker cannot create the network.

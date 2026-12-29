@@ -397,6 +397,17 @@ Go 취약점이 **도달 가능**이나 **도달 불가**로 바뀔 수 있습�
   단계로 표시합니다. 코드 일부만 분석해 판정이 없는 Go 취약점이 있을 때도
   같습니다.
 
+## 0.32.0으로 올릴 때: 로그인 실패를 집계합니다 {#sign-in-failure-counts}
+
+[로그인 실패](../admin-guide/users-and-teams.md#sign-in-failures) 화면은 비어 있는 상태로
+시작해 업그레이드한 뒤의 실패부터 집계합니다. 따로 켤 것은 없습니다. 이제 포털이 실패한
+로그인의 클라이언트 주소를 90일 동안 보관하므로, 개인정보 처리 안내를 두고 있다면 이
+내용을 추가하십시오.
+
+backend 컨테이너는 종료할 때 55초를 받습니다. 처리 중인 요청을 끝내고 마지막 집계를
+저장하는 시간입니다. backend의 `stop_grace_period`나 `terminationGracePeriodSeconds`를 직접
+지정했다면 이 값 이상으로 두십시오.
+
 ## 0.31.2로 올릴 때 {#upgrade-0-31-2}
 
 0.31.2에는 데이터베이스 마이그레이션이 없습니다. 기존 방식 소스 스캔의 빌드 도구와 Go 도달 가능성 분석을 실행하는 컨테이너 `worker-build`([빌드 작업자](../admin-guide/scan-engine.md#build-worker))와 Docker 네트워크 `trustedoss-scan-build`가 하나씩 늘어납니다. Docker가 이 네트워크를 만들 수 없으면 `scripts/upgrade.sh`는 실행 중인 서비스를 건드리기 전에 멈춥니다.

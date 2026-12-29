@@ -683,6 +683,8 @@ CAPTURES: tuple[Capture, ...] = (
     ),
     Capture("/v1/admin/report-downloads", DEMO_HIDDEN, queries=("limit=50",)),
     Capture("/v1/admin/sca-verdict-cutover", DEMO_HIDDEN),
+    # Client addresses and the accounts they tried.
+    Capture("/v1/admin/sign-in-failures", DEMO_HIDDEN, queries=("days=7",)),
 )
 
 # GET paths the app calls that the bundle deliberately leaves out. Paths are

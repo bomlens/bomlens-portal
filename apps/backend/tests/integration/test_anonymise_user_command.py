@@ -24,12 +24,14 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from core.sign_in_failures import SignInFailures
 from models import Membership, PasswordResetToken, Team, User
 from models.user_anonymisation_request import (
     ANONYMISATION_EXECUTED,
     UserAnonymisationRequest,
 )
 from scripts.anonymise_user import anonymise
+from services.sign_in_failure_store import save
 from services.user_anonymisation_service import (
     RequestConflict,
     approve,
@@ -260,6 +262,76 @@ async def test_the_command_locks_the_account_before_its_tokens(
             assert counts["password_reset_tokens"] == 1
     finally:
         await engine.dispose()
+
+
+async def test_the_failed_sign_ins_of_the_account_are_deleted(session: AsyncSession) -> None:
+    """Only the account's own rows. The hour's total keeps the attempts."""
+    subject_id, _, _ = await _approved_subject(session)
+    other = await make_user(session)
+    other_id = other.id
+    await session.execute(text("DELETE FROM sign_in_failure_counts"))
+    await session.execute(
+        text(
+            "INSERT INTO sign_in_failure_counts"
+            " (bucket_start, kind, address, user_id, wrong_password_count) VALUES"
+            " ('2026-03-04T10:00Z', 'total', NULL, NULL, 5),"
+            " ('2026-03-04T10:00Z', 'address', '203.0.113.7', NULL, 5),"
+            " ('2026-03-04T10:00Z', 'user', NULL, :subject, 2),"
+            " ('2026-03-04T11:00Z', 'user', NULL, :subject, 1),"
+            " ('2026-03-04T10:00Z', 'user', NULL, :other, 2)"
+        ),
+        {"subject": subject_id, "other": other_id},
+    )
+    await session.commit()
+
+    counts = await anonymise(session, subject_id=subject_id)
+
+    left = (
+        await session.execute(
+            text("SELECT kind, user_id FROM sign_in_failure_counts ORDER BY kind")
+        )
+    ).all()
+    await session.execute(text("DELETE FROM sign_in_failure_counts"))
+    await session.commit()
+    assert [tuple(row) for row in left] == [
+        ("address", None),
+        ("total", None),
+        ("user", other_id),
+    ]
+    assert counts["sign_in_failure_counts"] == 2
+
+
+async def test_failed_sign_ins_saved_while_the_command_runs_do_not_stay(
+    session: AsyncSession,
+) -> None:
+    """The command takes the account first. A save that holds it finishes
+    before the command deletes the counts, so what it saved is deleted too."""
+    subject_id, subject_email, _ = await _approved_subject(session)
+    counted = SignInFailures()
+    counted.note("wrong_password", address="203.0.113.7", email=subject_email)
+    engine = create_async_engine(require_database_url())
+    try:
+        async with AsyncSession(engine) as saving, AsyncSession(engine) as watching:
+            await save(saving, counted.take(), now=datetime.now(UTC))
+            erasing = asyncio.create_task(anonymise(session, subject_id=subject_id))
+            async with asyncio.timeout(5):
+                while not await watching.scalar(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity"
+                        " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                    )
+                ):
+                    await watching.rollback()
+                    await asyncio.sleep(0.02)
+            await saving.commit()
+            counts = await erasing
+            left = await watching.scalar(
+                text("SELECT count(*) FROM sign_in_failure_counts WHERE user_id = :id"),
+                {"id": subject_id},
+            )
+    finally:
+        await engine.dispose()
+    assert (counts["sign_in_failure_counts"], left) == (1, 0)
 
 
 async def test_the_command_refuses_without_an_approved_request(

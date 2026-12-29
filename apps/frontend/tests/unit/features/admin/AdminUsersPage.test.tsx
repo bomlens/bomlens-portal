@@ -24,6 +24,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AdminUsersPage } from "@/features/admin/users/AdminUsersPage";
+import { ProblemError } from "@/lib/problem";
 import type {
   AdminUserDetail,
   AdminUserListItem,
@@ -48,6 +49,10 @@ import {
 
 const mockedList = vi.mocked(listAdminUsers);
 const mockedGet = vi.mocked(getAdminUser);
+
+function Search() {
+  return <output data-testid="search">{useLocation().search}</output>;
+}
 
 function user(
   email: string,
@@ -135,6 +140,83 @@ describe("AdminUsersPage", () => {
     await waitFor(() => {
       expect(screen.getByTestId("admin-users-error")).toBeInTheDocument();
     });
+  });
+
+  it("opens the account a link names, and a closed one stays closed", async () => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    const linked = user("linked@example.com", { id });
+    mockedList.mockResolvedValue(listResponse([]));
+    mockedGet.mockResolvedValue(detail(linked));
+    const url = `/admin/users?role=developer&user=${id}`;
+    render(
+      <MemoryRouter initialEntries={[url]}>
+        <QueryClientProvider client={new QueryClient()}>
+          <AdminUsersPage />
+          <Search />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    const drawer = await screen.findByRole("dialog");
+    await waitFor(() => expect(drawer).toHaveTextContent("linked@example.com"));
+    expect(mockedGet).toHaveBeenCalledWith(id);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByTestId("search")).toHaveTextContent(/^\?role=developer$/);
+  });
+
+  it("opens the account again when going back to the address that names it", async () => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    mockedList.mockResolvedValue(listResponse([]));
+    mockedGet.mockResolvedValue(detail(user("linked@example.com", { id })));
+    let go: (delta: number) => void = () => {};
+    function History() {
+      go = useNavigate();
+      return null;
+    }
+    render(
+      <MemoryRouter
+        initialEntries={[`/admin/users?user=${id}`, "/admin/users"]}
+        initialIndex={1}
+      >
+        <QueryClientProvider client={new QueryClient()}>
+          <AdminUsersPage />
+          <Search />
+          <History />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByTestId("admin-users-empty");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // The page may have added an entry of its own for the same address.
+    await waitFor(() => {
+      if (!screen.getByTestId("search").textContent) act(() => go(-1));
+      expect(screen.getByTestId("search")).toHaveTextContent(`?user=${id}`);
+    });
+    expect(await screen.findByRole("dialog")).toHaveTextContent("linked@example.com");
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByTestId("search")).toBeEmptyDOMElement();
+  });
+
+  it("says that the account a link names is gone", async () => {
+    mockedList.mockResolvedValue(listResponse([]));
+    mockedGet.mockRejectedValue(
+      new ProblemError("no", { status: 404, title: "", detail: "", problem: null }),
+    );
+    renderPage({ initialUrl: "/admin/users?user=00000000-0000-4000-8000-000000000001" });
+    expect(await screen.findByTestId("admin-user-drawer-error")).toHaveTextContent(
+      "There is no such user",
+    );
+  });
+
+  it("ignores a link that names no id", async () => {
+    mockedList.mockResolvedValue(listResponse([]));
+    renderPage({ initialUrl: "/admin/users?user=../teams" });
+    await screen.findByTestId("admin-users-empty");
+    expect(mockedGet).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("changing the role filter re-issues the list with a role query", async () => {
