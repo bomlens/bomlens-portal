@@ -70,7 +70,9 @@ pytestmark = pytest.mark.integration
 #                          is now 5.
 #   gate evaluation     22 statements measured, budget 25. The checks take
 #                          the answer `gate` was made from, in one snapshot.
-#                          With GATE_CHECKS_ENABLED=false it is 12, budget 15.
+#                          With GATE_CHECKS_ENABLED=false it is 16, budget 19:
+#                          the snapshot and the organization's setting are
+#                          read for `gate` too.
 #   status transition   22 statements measured, budget 25. Stage 2b-08a added
 #                          the pair's judgment lock (lock_timeout, the lock,
 #                          the pair state read under it) and the role on the
@@ -79,7 +81,7 @@ pytestmark = pytest.mark.integration
 #                          through the accessor; it was 13 before.
 AUTHENTICATED_READ_BUDGET = 7
 GATE_EVALUATION_BUDGET = 25
-GATE_WITHOUT_CHECKS_BUDGET = 15
+GATE_WITHOUT_CHECKS_BUDGET = 19
 STATUS_TRANSITION_BUDGET = 25
 
 # The measured count above (5, not the 7-statement budget with its margin) is
@@ -99,7 +101,7 @@ AUTHENTICATED_READ_MEASURED_STATEMENTS = 5
 #   action-queue  15 statements measured (5 projects, 1 policy-enabled team).
 #                 Was 16; DA-B folded the two KEV count queries into one.
 #   project list, gate=blocked
-#                 19 statements measured on the same fixture: the scoped ids,
+#                 23 statements measured on the same fixture: the scoped ids,
 #                 the queue's gate computation, then the ordinary list read
 #                 and its row enrichment over the narrowed set.
 #   trends         8 statements measured (1 project, 1 succeeded scan)
@@ -108,7 +110,7 @@ DASHBOARD_SUMMARY_BUDGET = 6
 DASHBOARD_ACTION_QUEUE_BUDGET = 19
 DASHBOARD_TRENDS_BUDGET = 11
 DASHBOARD_PORTFOLIO_BUDGET = 11
-PROJECT_LIST_QUEUE_FILTER_BUDGET = 22
+PROJECT_LIST_QUEUE_FILTER_BUDGET = 25
 
 
 @pytest.fixture(scope="module", autouse=True)

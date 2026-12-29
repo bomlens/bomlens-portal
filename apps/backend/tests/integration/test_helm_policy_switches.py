@@ -127,3 +127,19 @@ def test_an_empty_value_stays_empty_and_reads_as_off(
 def test_the_chart_as_shipped_renders_the_switches_on() -> None:
     data = _render(CHART_DIR)
     assert {data[name] for name in SWITCHES.values()} == {"true"}
+
+
+@pytest.mark.parametrize(
+    ("args", "rendered"),
+    [
+        ([], ""),
+        (["--set", "env.gateFieldReflectsExceptions=null"], ""),
+        (["--set", "env.gateFieldReflectsExceptions=false"], "false"),
+        (["--set", "env.gateFieldReflectsExceptions=true"], "true"),
+    ],
+)
+def test_exceptions_in_the_gate_are_left_to_the_organizations_unless_set(
+    args: list[str], rendered: str
+) -> None:
+    """A ``false`` that an older chart left in the release's values stays."""
+    assert _render(CHART_DIR, *args)["GATE_FIELD_REFLECTS_EXCEPTIONS"] == rendered

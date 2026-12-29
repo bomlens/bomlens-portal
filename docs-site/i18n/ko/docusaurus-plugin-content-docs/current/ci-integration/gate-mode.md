@@ -114,8 +114,8 @@ https 주소일 때만 나오고, 예외 신청 링크는 탐지 결과 상태 �
 
 ## 승인된 예외 {#exceptions}
 
-[`GATE_FIELD_REFLECTS_EXCEPTIONS`](../reference/gate-result-checks.md#exceptions-in-gate)를
-켜면 `gate`, 풀 리퀘스트나 머지 요청 코멘트,
+조직의 [`gate_reflects_exceptions`](../reference/gate-result-checks.md#exceptions-in-gate)가
+켜져 있으면 `gate`, 풀 리퀘스트나 머지 요청 코멘트,
 [SARIF 문서](./github-actions.md#sarif-exceptions)가 같은 판정을 알립니다. 승인된 예외 때문에
 `gate`가 세지 않은 critical 결과는 코멘트의 치명 건수와 권장 업그레이드 목록에서 빠지고,
 코멘트에 그 건수가 적힙니다.
@@ -146,8 +146,9 @@ https 주소일 때만 나오고, 예외 신청 링크는 탐지 결과 상태 �
   그래서 코드 호스트가 풀 리퀘스트에 새 경보로 표시할 수 있습니다. 결과 하나를 지정한
   예외는 양쪽에 모두 적용됩니다.
 
-0.32.0 전까지 이 설정은 기본적으로 꺼져 있습니다. 꺼져 있는 동안 코멘트와 SARIF 문서는
-이전처럼 풀린 결과도 셉니다.
+이 설정은 조직마다 다릅니다. 0.32.0부터 만든 조직은 켜져 있고, 그 전에 만든 조직은 슈퍼
+관리자가 [켤 때까지](../reference/check-policies-api.md#turn-on-gate-exceptions) 꺼져
+있습니다. 꺼져 있는 동안 코멘트와 SARIF 문서는 이전처럼 풀린 결과도 셉니다.
 
 ## 어느 커밋에 게시하나 {#which-commit}
 

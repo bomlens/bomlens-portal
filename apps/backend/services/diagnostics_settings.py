@@ -96,6 +96,11 @@ class Switch:
     asks_itself: bool = False
 
 
+def _exceptions_in_gate() -> str:
+    for_all = config.gate_reflects_exceptions_for_all()
+    return "organization" if for_all is None else str(for_all).lower()
+
+
 CHOICES: Final[dict[str, Choice]] = {
     "APP_ENV": Choice(("dev", "test", "demo", "staging", "prod"), "dev", config.app_env),
     "LOG_LEVEL": Choice(
@@ -104,6 +109,14 @@ CHOICES: Final[dict[str, Choice]] = {
         config.log_level,
         # ``logging`` has both names.
         aliases={"WARN": "WARNING", "FATAL": "CRITICAL"},
+    ),
+    # Unset: each organization's own setting decides.
+    "GATE_FIELD_REFLECTS_EXCEPTIONS": Choice(
+        ("organization", "true", "false"),
+        "organization",
+        _exceptions_in_gate,
+        aliases={"1": "true", "YES": "true", "ON": "true",
+                 "0": "false", "NO": "false", "OFF": "false"},
     ),
     "TRUSTEDOSS_SCAN_BACKEND": Choice(("real", "mock"), "real", config.scan_backend_mode),
     "SCAN_EXECUTOR": Choice(
@@ -209,7 +222,6 @@ SWITCHES: Final[dict[str, Switch]] = {
     "EXTERNAL_PACKAGE_LOOKUP_ENABLED": Switch(True, config.external_package_lookup_enabled),
     "FINDING_HISTORY_ENABLED": Switch(True, config.finding_history_enabled),
     "GATE_CHECKS_ENABLED": Switch(True, config.gate_checks_enabled),
-    "GATE_FIELD_REFLECTS_EXCEPTIONS": Switch(False, config.gate_field_reflects_exceptions_enabled),
     "GATE_VERDICTS_ENABLED": Switch(False, config.gate_verdicts_enabled),
     "GROUP_CASCADE_ENABLED": Switch(True, config.group_cascade_enabled),
     "INTAKE_REQUESTS_ENABLED": Switch(False, config.intake_requests_enabled),

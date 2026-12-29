@@ -57,7 +57,6 @@ from core.audit import bind_audit_team, get_audit_context, mask_sensitive_column
 from core.authz import assert_team_access
 from core.config import (
     gate_checks_enabled,
-    gate_field_reflects_exceptions_enabled,
     gate_verdicts_enabled,
     host_text_language,
     slsa_builder_version,
@@ -126,7 +125,7 @@ from services.scan_resolution import (
     resolve_snapshot_scan_id,
 )
 from services.scan_service import normalize_ref
-from services.stated_gate import StatedVerdict, stated_verdict, verdict_snapshot
+from services.stated_gate import StatedVerdict, reads_exceptions, stated_verdict, verdict_snapshot
 from services.upgrade_recommendation import (
     FindingSignal,
     priority_rank,
@@ -612,9 +611,8 @@ async def get_gate_result_endpoint(
             viewing=view == VIEW_SNAPSHOT and not actor.via_api_key,
         )
 
-    # D4-10: the 0.32.0 switch. Off, ``gate`` counts what an exception
-    # released, as it always did. On, which scan is current, the counts and
-    # the exceptions have to come from one snapshot: a scan finishing between
+    # D4-10: where ``gate`` reads exceptions, which scan is current, the
+    # counts and the exceptions have to come from one snapshot: a scan finishing between
     # two reads could renew a path exception for a finding of this older scan.
     async with verdict_snapshot(session):
         # Resolve the snapshot anchor AFTER the project access check so a
@@ -779,7 +777,7 @@ async def get_gate_result_sarif_endpoint(
     except ProjectError as exc:
         return _problem_for_project_error(request, exc)
 
-    if gate_field_reflects_exceptions_enabled():
+    if await reads_exceptions(session, project_id):
         return await _sarif_of_the_verdict(
             request, session, project_id, scan_id=scan_id, ref=normalize_ref(ref)
         )
@@ -828,8 +826,10 @@ async def _sarif_of_the_verdict(
             resolved_scan_id = await resolve_snapshot_scan_id(session, project_id, scan_id, ref=ref)
         except SnapshotScanNotFound:
             return _scan_snapshot_not_found(request)
+        # The caller chose this document because exceptions are read; the
+        # verdict in it follows that answer, not a change made since.
         verdict = await stated_verdict(
-            session, project_id, scan_id=resolved_scan_id, ref=ref, listed=True
+            session, project_id, scan_id=resolved_scan_id, ref=ref, listed=True, reflects=True
         )
         left_out = verdict.left_out or frozenset()
         slug = (

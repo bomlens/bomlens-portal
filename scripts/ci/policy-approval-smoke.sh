@@ -14,8 +14,10 @@
 # second organization, and, where that release has the setting, stores `all` on
 # it. `upgraded` runs on the upgraded stack: the first organization is `off`
 # and a loosening applies at once, the second still has its value, and an
-# organization made after the upgrade is `loosening_only`. `fresh` runs on a new
-# installation: tightening applies, loosening opens a change request, and the
+# organization made after the upgrade is `loosening_only`. The same holds for
+# `gate_reflects_exceptions` (migration 0154): off, or as stored, before the
+# upgrade and on after it. `fresh` runs on a new
+# installation: the build gate reads approved exceptions, tightening applies, loosening opens a change request, and the
 # person who asked cannot approve it. Neither sets CHANGE_REQUESTS_ENABLED or
 # CHECK_POLICIES_WRITE_ENABLED: the defaults serve the routes used here.
 #
@@ -52,6 +54,16 @@ sql() {
 
 approval_of() {
   sql "SELECT policy_change_approval FROM organizations WHERE $1"
+}
+
+# Whether the build gate leaves out what an approved exception released: t or f.
+reflects_of() {
+  sql "SELECT gate_reflects_exceptions FROM organizations WHERE $1"
+}
+
+has_column() {
+  [ "$(sql "SELECT count(*) FROM information_schema.columns
+             WHERE table_name = 'organizations' AND column_name = '$1'")" = "1" ]
 }
 
 # request <method> <path> <expected-status> <out-file> [json-body]
@@ -114,22 +126,25 @@ print(next(p["enforcement_mode"] for p in json.load(open(sys.argv[1]))["effectiv
 
 seed() {
   : "${STATE_FILE:?the state file}"
-  local email="approval-smoke-before@uat.example.com" org value="" has
+  local email="approval-smoke-before@uat.example.com" org value="" reflects="f f"
   sign_up "$email"
   org="$(personal_org_of "$email")"
   [ -n "$org" ] || fail "the sign-up on the previous release made no organization"
-  has="$(sql "SELECT count(*) FROM information_schema.columns
-              WHERE table_name = 'organizations' AND column_name = 'policy_change_approval'")"
-  if [ "$has" = "1" ]; then
+  if has_column policy_change_approval; then
     sql "UPDATE organizations SET policy_change_approval = 'all' WHERE id = '${org}'"
     value="all"
   fi
-  python3 - "$STATE_FILE" "$org" "${value:-off}" <<'PY'
+  # A release without the column counts excepted findings, which is off.
+  if has_column gate_reflects_exceptions; then
+    reflects="$(reflects_of "NOT is_personal") $(reflects_of "id = '${org}'")"
+  fi
+  python3 - "$STATE_FILE" "$org" "${value:-off}" "$reflects" <<'PY'
 import json, sys
 
 with open(sys.argv[1], encoding="utf-8") as fh:
     state = json.load(fh)
-state["approval_smoke"] = {"organization_id": sys.argv[2], "expected": sys.argv[3]}
+state["approval_smoke"] = {"organization_id": sys.argv[2], "expected": sys.argv[3],
+                           "reflects": sys.argv[4]}
 with open(sys.argv[1], "w", encoding="utf-8") as fh:
     json.dump(state, fh, indent=2)
 PY
@@ -145,6 +160,9 @@ upgraded() {
   want="$(field "$STATE_FILE" approval_smoke.expected)"
   got="$(approval_of "id = '${org}'")"
   [ "$got" = "$want" ] || fail "organization ${org} is '${got}' after the upgrade, expected ${want}"
+  want="$(field "$STATE_FILE" approval_smoke.reflects)"
+  got="$(reflects_of "NOT is_personal") $(reflects_of "id = '${org}'")"
+  [ "$got" = "$want" ] || fail "gate_reflects_exceptions is '${got}' after the upgrade, expected '${want}'"
 
   login
   new_group upgraded
@@ -160,13 +178,17 @@ upgraded() {
   sign_up "$email"
   got="$(approval_of "id = '$(personal_org_of "$email")'")"
   [ "$got" = "loosening_only" ] || fail "an organization made after the upgrade is '${got}', expected loosening_only"
-  echo "existing organizations kept off and ${want}; a loosening applied at once; a new organization is loosening_only"
+  [ "$(reflects_of "id = '$(personal_org_of "$email")'")" = "t" ] \
+    || fail "an organization made after the upgrade does not have gate_reflects_exceptions on"
+  echo "existing organizations kept their settings; a loosening applied at once; a new organization is loosening_only"
 }
 
 fresh() {
   local got change
   got="$(approval_of "NOT is_personal")"
   [ "$got" = "loosening_only" ] || fail "the new installation's organization is '${got}', expected loosening_only"
+  [ "$(reflects_of "NOT is_personal")" = "t" ] \
+    || fail "the new installation's organization does not have gate_reflects_exceptions on"
 
   login
   new_group fresh

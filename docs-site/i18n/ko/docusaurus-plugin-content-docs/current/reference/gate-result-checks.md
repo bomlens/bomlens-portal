@@ -196,7 +196,7 @@ passes pass && ! passes pending && ! passes fail && ! passes null
 다음과 같습니다.
 
 - 예외가 결과를 풀었습니다. `checks`는 그 결과를 빼고 `gate`는 여전히 셉니다
-  (`GATE_FIELD_REFLECTS_EXCEPTIONS`가 켜져 있지 않을 때, [아래](#exceptions-in-gate) 참고).
+  (조직의 `gate`가 예외를 반영하지 않을 때, [아래](#exceptions-in-gate) 참고).
   `gate`는 `fail`이고 `overall`은 `pass`일 수 있습니다.
 - SCA 게이트를 `warn`이나 `observe`로 두었습니다. 열린 critical이 있으면 `gate`는
   실패하고 `overall`은 `pass`입니다.
@@ -212,16 +212,17 @@ passes pass && ! passes pending && ! passes fail && ! passes null
   `checks[].scan_id`를 비교하십시오.
 
 기존 게이트의 다른 차단 사유(금지 라이선스, EPSS, KEV, 지원 종료, 불완전한 스캔,
-악성 패키지)는 둘 다 실패시키며, 예외로 풀리지 않습니다. `GATE_FIELD_REFLECTS_EXCEPTIONS`를 켜면
-`gate`도 예외를 반영합니다(아래 참고).
+악성 패키지)는 둘 다 실패시키며, 예외로 풀리지 않습니다. `gate`도 예외를 반영할지는
+조직의 설정으로 정합니다(아래 참고).
 
 ## gate의 예외 반영 {#exceptions-in-gate}
 
-:::note 0.32.0 전까지는 설정으로 켭니다
-`GATE_FIELD_REFLECTS_EXCEPTIONS=true`(Helm은 `env.gateFieldReflectsExceptions=true`)로
-켭니다. 0.31 릴리스에서는 기본적으로 꺼져 있고, 0.32.0 릴리스에서 기본값을 켭니다.
-다른 설정은 필요 없습니다. `gate`가 세는 대상이 바뀌고 `released_by_exception` 필드가
-추가됩니다.
+:::note 0.32.0부터 새 조직에서는 켜져 있습니다
+조직마다 `gate_reflects_exceptions` 설정이 있습니다. 0.32.0부터 만든 조직은 켜져 있습니다.
+그 전에 만든 조직은 슈퍼 관리자가 [변경 설정](check-policies-api.md#settings)에서 켤 때까지
+꺼져 있습니다. `GATE_FIELD_REFLECTS_EXCEPTIONS`(Helm은 `env.gateFieldReflectsExceptions`)를
+`true`나 `false`로 지정하면 배포의 모든 조직에 그 값을 적용합니다. 이 설정에 따라 `gate`가 세는
+대상이 바뀌고 `released_by_exception` 필드가 추가됩니다.
 :::
 
 설정을 켜면 `gate`의 critical 조건이 SCA 항목과 같은 대상을 셉니다. 유효한 승인 예외가
@@ -237,12 +238,16 @@ passes pass && ! passes pending && ! passes fail && ! passes null
   `N critical CVE(s) released by an exception`을 붙입니다. 예외 때문에 통과한 경우에도
   그 사실이 남습니다.
 - 예외가 있어도 EPSS나 KEV 규칙이 여전히 막는 critical 결과는 풀리지 않습니다.
+  각 규칙은 켜 두었을 때만 막습니다(EPSS는 임계값, KEV는 `GATE_KEV_ENABLED`).
   `critical_cve_count`에 그대로 남고, `reason` 끝에
   `1 critical CVE has an exception but EPSS or KEV still blocks it`(여럿이면
   `N critical CVEs have an exception but EPSS or KEV still blocks them`)이 붙습니다.
 
 예외 규칙은 SCA 항목과 같습니다. 철회되었거나 마지막 날이 지난 예외는 아무것도 풀지
-않고, `path_pattern` 예외는 프로젝트의 현재 스캔에서만 결과를 풉니다.
+않고, `path_pattern` 예외는 프로젝트의 현재 스캔에서만 결과를 풉니다. 그룹의 예외는
+프로젝트가 그 그룹에 있거나, 중첩 그룹을 켠 경우 그 아래에 있는 동안에만 결과를 풉니다.
+예외는 그사이 결과의 심각도가 올라가도 마지막 날까지 유효합니다. 마지막 날을 정할 때 이
+점을 고려하고, 결과를 다시 세어야 하면 예외를 철회하십시오.
 `GATE_CHECKS_ENABLED`도 켜져 있으면 `critical_cve_count`를 SCA 항목의 `counts.critical`과
 비교해 보십시오. 기본 정책에서는 두 값이 같습니다. 다만 예외가 있는데 EPSS나 KEV 규칙이
 여전히 막는 결과는 SCA 항목의 건수에서 빠지고, 그 규칙이 `reason_codes`에 적힙니다.
@@ -324,7 +329,7 @@ CI에는 API 키를 쓰세요. API 키로 보낸 요청에는 키의 범위와 �
 
 지난 스캔의 [SARIF 문서](../ci-integration/github-actions.md#sarif-exceptions)는 `view`가
 있든 없든 200으로 답합니다. 문서를 올리는 일은 빌드 판정이 아니기 때문입니다.
-`GATE_FIELD_REFLECTS_EXCEPTIONS`가 켜져 있으면 문서에 어느 스캔인지와 현재 결과인지가
+조직의 설정이 켜져 있으면 문서에 어느 스캔인지와 현재 결과인지가
 적힙니다. 문서의 `properties.gate`로 빌드를 판정하지 마세요.
 
 ## 오류 {#errors}

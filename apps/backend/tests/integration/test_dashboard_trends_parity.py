@@ -505,6 +505,8 @@ async def test_the_portfolio_total_is_the_sum_of_the_project_diffs(
         )
         portfolio_team_ids.append(team_id)
 
+    # Read now: the comparison ends the session's transaction.
+    actor = principal_for(portfolio_user, team_ids=portfolio_team_ids)
     expected_new = 0
     expected_resolved = 0
     for scenario in scenarios:
@@ -520,7 +522,7 @@ async def test_the_portfolio_total_is_the_sum_of_the_project_diffs(
 
     trends = await get_dashboard_trends(
         db_session,
-        actor=principal_for(portfolio_user, team_ids=portfolio_team_ids),
+        actor=actor,
         days=7,
         now=NOW,
     )

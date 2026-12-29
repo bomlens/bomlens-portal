@@ -168,6 +168,14 @@ class Organization(Base):
     gate_policy_floor: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    #: Whether ``gate`` leaves out a critical finding an approved exception
+    #: released (D4-10, migration 0154). A new organization starts with it on;
+    #: one created before that migration has it off until a super admin turns
+    #: it on, which is a loosening. ``GATE_FIELD_REFLECTS_EXCEPTIONS``, when
+    #: set, decides instead. Read by ``services.stated_gate`` only.
+    gate_reflects_exceptions: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )

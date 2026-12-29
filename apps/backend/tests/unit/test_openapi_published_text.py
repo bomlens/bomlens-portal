@@ -55,9 +55,6 @@ def _texts(node: Any, path: str = "") -> Iterator[tuple[str, str]]:
             yield from _texts(value, f"{path}/{index}")
 
 
-#: Switches whose environment variable is not the function name in capitals.
-_VARIABLES = {"gate_field_reflects_exceptions_enabled": "GATE_FIELD_REFLECTS_EXCEPTIONS"}
-
 
 @pytest.fixture
 def full_document(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
@@ -65,7 +62,7 @@ def full_document(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     switches = [name for name in vars(core.openapi) if name.endswith("_enabled")]
     assert switches
     for name in switches:
-        monkeypatch.setenv(_VARIABLES.get(name, name.upper()), "true")
+        monkeypatch.setenv(name.upper(), "true")
     still_off = [name for name in switches if not getattr(core.openapi, name)()]
     assert not still_off, f"switches this test did not turn on: {still_off}"
     return app.openapi()

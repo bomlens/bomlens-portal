@@ -59,7 +59,8 @@ they weaken enforcement:
 - lowering a service's exposure or environment, and linking or unlinking a
   project in a way that lowers its service tier;
 - the organization's [change settings](check-policies-api.md#settings):
-  lowering `policy_change_approval` or turning `gate_policy_floor` off.
+  lowering `policy_change_approval`, turning `gate_policy_floor` off or turning
+  `gate_reflects_exceptions` on.
 
 That is the list under `loosening_only`. Under `all`, a change to any of these
 that weakens nothing waits too, whether or not the gate blocks. The one
@@ -74,7 +75,8 @@ These apply at once, whatever the setting says:
 - moving a group under another parent. The audit entry of the move counts the
   projects whose build gate policy or per-gate check policy it loosens and names
   at most 100 of them. It does not count a license policy that changes with the
-  move. A move that would lower a service tier is refused instead;
+  move, or an [exception](gate-result-checks.md#exceptions-in-gate) of a group
+  that starts or stops reaching the projects. A move that would lower a service tier is refused instead;
 - choosing the [baseline source](../admin-guide/security-check-uploads.md#baseline-source)
   of the `sca` or `container` check. The project's Team Admins are notified of it.
 

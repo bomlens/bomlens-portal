@@ -21,7 +21,7 @@ import { api } from "@/lib/api";
 export interface GovernanceGate {
   status: "pass" | "fail" | null;
   critical_cve_count: number;
-  /** Absent while `GATE_FIELD_REFLECTS_EXCEPTIONS` is off. */
+  /** Absent while the organization's gate counts them. */
   released_by_exception?: number;
   forbidden_license_count: number;
   epss_gate_count: number;

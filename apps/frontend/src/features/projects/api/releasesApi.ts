@@ -70,7 +70,7 @@ export interface ReleaseSnapshot {
   gate_status: ReleaseGateStatus | null;
   /**
    * Critical findings that verdict leaves out because of an approved
-   * exception. Absent while `GATE_FIELD_REFLECTS_EXCEPTIONS` is off.
+   * exception. Absent while the organization's gate counts them.
    */
   gate_released_by_exception?: number;
   /** Distinct component versions in this snapshot's scan. */

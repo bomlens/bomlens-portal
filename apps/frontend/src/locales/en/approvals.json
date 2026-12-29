@@ -222,6 +222,10 @@
       "loosened_projects_one": "{{count}} project is judged more loosely.",
       "loosened_projects_other": "{{count}} projects are judged more loosely.",
       "loosened_projects": "{{count}} project is judged more loosely.",
+      "passing_projects_one": "When this was requested, {{count}} project would have changed from blocked to pass.",
+      "passing_projects_other": "When this was requested, {{count}} projects would have changed from blocked to pass.",
+      "passing_projects": "When this was requested, {{count}} project would have changed from blocked to pass.",
+      "passing_unknown": "The number of projects that would change from blocked to pass was not calculated, because it would take too long.",
       "exempt_projects": "These projects are exempt from this check, and nobody approved the exemption. Once the check blocks, it does not block them:",
       "exempt_archived": "{{name}} (archived; applies when it is restored)",
       "exempt_more": "and {{count}} more"
@@ -237,6 +241,7 @@
       "approval_required_statuses": "Statuses needing a second person",
       "policy_change_approval": "Approval of policy changes",
       "gate_policy_floor": "Organization floor for gate policy",
+      "gate_reflects_exceptions": "Leave out approved exceptions from the build gate",
       "not_applicable": "Declared not applicable",
       "reason": "Declared reason",
       "api_key_id": "Baseline key",

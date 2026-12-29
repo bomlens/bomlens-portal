@@ -50,7 +50,7 @@ POST  /v1/change-requests/{change_request_id}/cancel
 - 차단하는 게이트의 적용 제외 선언과 기준 업로드 키 지정, 교체, 해제
 - 서비스의 노출이나 환경을 낮추는 변경, 프로젝트의 서비스 등급을 낮추는 연결과 해제
 - 조직의 [변경 설정](check-policies-api.md#settings): `policy_change_approval`을 낮추거나
-  `gate_policy_floor`를 끄는 변경
+  `gate_policy_floor`를 끄거나 `gate_reflects_exceptions`를 켜는 변경
 
 위 목록은 `loosening_only`일 때입니다. `all`에서는 이 항목들을 약하게 하지 않는 변경도
 게이트의 차단 여부와 관계없이 승인을 기다립니다. 프로젝트의 서비스 등급을 낮추지 않는
@@ -62,7 +62,8 @@ POST  /v1/change-requests/{change_request_id}/cancel
   `malicious_exceptions`. 실패하던 빌드가 이 변경으로 통과할 수 있습니다.
 - 그룹을 다른 상위 그룹 아래로 옮기는 것. 이동의 감사 기록에는 빌드 게이트 정책이나
   검사별 정책이 약해지는 프로젝트의 전체 수와 ID(최대 100개)가 남습니다. 이동으로 달라지는
-  라이선스 정책은 세지 않습니다. 서비스 등급을 낮추는 이동은 거절됩니다.
+  라이선스 정책과, 이동으로 적용되거나 적용되지 않게 되는 그룹
+  [예외](gate-result-checks.md#exceptions-in-gate)는 세지 않습니다. 서비스 등급을 낮추는 이동은 거절됩니다.
 - `sca`나 `container` 점검의 [기준 출처](../admin-guide/security-check-uploads.md#baseline-source)를
   고르는 것. 프로젝트의 팀 관리자에게 알림이 갑니다.
 

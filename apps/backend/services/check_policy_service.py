@@ -89,6 +89,7 @@ from core.config import (
     block_priority_enabled,
     change_requests_enabled,
     check_policies_write_enabled,
+    gate_reflects_exceptions_for_all,
     group_cascade_enabled,
 )
 from core.security import CurrentUser
@@ -295,13 +296,19 @@ class Judgment:
     #: Groups whose effective value, or whose own (unfloored) group value,
     #: changes in any field. Writing and deciding need authority over each.
     changed_groups: tuple[uuid.UUID, ...] = ()
+    #: For a write that turns ``gate_reflects_exceptions`` on: the projects
+    #: whose gate goes from fail to pass with it, None when not worked out.
+    turns_exceptions_on: bool = False
+    gate_passing_project_count: int | None = None
 
     @property
     def is_loosening(self) -> bool:
         return self.classification == "loosening"
 
     def payload(self) -> dict[str, Any]:
+        passing = {"gate_passing_project_count": self.gate_passing_project_count}
         return {
+            **(passing if self.turns_exceptions_on else {}),
             "loosened": [_loosened_entry(item) for item in self.loosened],
             "loosened_count": self.loosened_count,
             "affected_project_count": self.affected_project_count,
@@ -1042,6 +1049,17 @@ def _settings_of(organization: Organization) -> dict[str, Any]:
     return {name: getattr(organization, name) for name in sorted(ORGANIZATION_SETTING_FIELDS)}
 
 
+async def _project_count(session: AsyncSession, organization_id: uuid.UUID) -> int:
+    """The organization's projects, archived ones included."""
+    stmt = (
+        select(func.count())
+        .select_from(Project)
+        .join(Team, Team.id == Project.group_id)
+        .where(Team.organization_id == organization_id)
+    )
+    return int((await session.execute(stmt)).scalar_one())
+
+
 def validate_settings(changes: Mapping[str, Any]) -> dict[str, Any]:
     unknown = set(changes) - ORGANIZATION_SETTING_FIELDS
     if unknown:
@@ -1055,7 +1073,30 @@ def validate_settings(changes: Mapping[str, Any]) -> dict[str, Any]:
     floor = clean.get("gate_policy_floor")
     if floor is not None and not isinstance(floor, bool):
         raise CheckPolicyInvalid("gate_policy_floor is a boolean")
+    reflects = clean.get("gate_reflects_exceptions")
+    if reflects is not None and not isinstance(reflects, bool):
+        raise CheckPolicyInvalid("gate_reflects_exceptions is a boolean")
     return clean
+
+
+async def _projects_that_would_pass(
+    session: AsyncSession, organization_id: uuid.UUID, changes: Mapping[str, Any]
+) -> int | None:
+    """:func:`stated_gate.projects_exceptions_would_pass` for a write that turns
+    the setting on, else None. Ends the session's transaction when it counts."""
+    if (
+        changes.get("gate_reflects_exceptions") is not True
+        or gate_reflects_exceptions_for_all() is not None
+    ):
+        return None
+    is_on = await session.scalar(
+        select(Organization.gate_reflects_exceptions).where(Organization.id == organization_id)
+    )
+    if is_on:
+        return None
+    from services import stated_gate  # it imports this module's importers
+
+    return await stated_gate.projects_exceptions_would_pass(session, organization_id)
 
 
 async def write_settings(
@@ -1066,10 +1107,13 @@ async def write_settings(
     changes: Mapping[str, Any],
     justification: str | None = None,
 ) -> WriteResult:
-    """Change ``policy_change_approval`` and/or ``gate_policy_floor``."""
+    """Change the organization settings named in ``changes``."""
     await _see_organization(session, actor, organization_id)
     await _authorize_super_admin(session, actor)
     clean = validate_settings(changes)
+    # Counted before the organization's row is locked, so other policy writes do
+    # not wait for it.
+    passing = await _projects_that_would_pass(session, organization_id, clean)
     try:
         organization = await _lock_organization(session, organization_id)
         await _reauthorize_under_lock(
@@ -1081,14 +1125,29 @@ async def write_settings(
             name: (before[name], value) for name, value in clean.items() if before[name] != value
         }
         classification = crs.classify("org_setting", diff)
+        exceptions_on = diff.get("gate_reflects_exceptions", (None, None))[1] is True
+        # A value of the deployment decides for every organization, so the
+        # stored one changes no verdict while it is set.
+        decided = gate_reflects_exceptions_for_all() is not None
         loosened = tuple(
-            FieldLoosening(None, name, was, now)
+            FieldLoosening(
+                None, name, was, now, hidden=decided and name == "gate_reflects_exceptions"
+            )
             for name, (was, now) in sorted(diff.items())
             if loosens(name, was, now)
         )
         judgment = Judgment(
             classification=classification, loosened=loosened, loosened_count=len(loosened)
         )
+        if exceptions_on:
+            projects = await _project_count(session, organization_id)
+            judgment = replace(
+                judgment,
+                turns_exceptions_on=True,
+                affected_project_count=projects,
+                loosened_project_count=0 if decided else projects,
+                gate_passing_project_count=0 if decided else passing,
+            )
         if not diff:
             # Nothing to change: no request, no revision.
             await session.rollback()
@@ -1102,6 +1161,8 @@ async def write_settings(
                 "previous": {name: was for name, (was, _now) in diff.items()},
                 **judgment.payload(),
             }
+            if "gate_reflects_exceptions" in diff:
+                payload["judged_with"] = _exceptions_judged_with()
             request = await crs.create_request(
                 session,
                 actor,
@@ -1177,6 +1238,12 @@ def _refuse_if_judged_otherwise(payload: Mapping[str, Any]) -> None:
         raise crs.ChangeRequestApplyUnavailable(
             "the group cascade setting changed after this request was made; ask again"
         )
+
+
+def _exceptions_judged_with() -> dict[str, Any]:
+    """What decides, besides the stored value, what ``gate_reflects_exceptions``
+    changes."""
+    return {"gate_reflects_exceptions_for_all": gate_reflects_exceptions_for_all()}
 
 
 async def _recheck_revision(session: AsyncSession, request: ChangeRequest) -> None:
@@ -1297,6 +1364,13 @@ async def apply_org_setting_request(
         clean = validate_settings(changes)
     except CheckPolicyInvalid as exc:
         raise _unappliable(str(exc)) from exc
+    if (
+        "gate_reflects_exceptions" in clean
+        and payload.get("judged_with") != _exceptions_judged_with()
+    ):
+        raise _unappliable(
+            "GATE_FIELD_REFLECTS_EXCEPTIONS changed after this request was made; ask again"
+        )
     organization = (
         await session.execute(
             select(Organization)

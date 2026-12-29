@@ -11,10 +11,12 @@ status code and one shape: 202 with :class:`schemas.check_policy.PolicyWriteOut`
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import Request, Response, status
 
+from core.config import gate_reflects_exceptions_for_all
 from core.errors import problem_response
 from schemas.check_policy import (
     CheckPolicyRowOut,
@@ -49,6 +51,18 @@ REQUESTED_RESPONSE: dict[str, Any] = {
 }
 
 
+def settings_out(settings: Mapping[str, Any]) -> PolicyChangeSettingsOut:
+    """The stored settings, with what is in force where the deployment decides."""
+    for_all = gate_reflects_exceptions_for_all()
+    return PolicyChangeSettingsOut(
+        **settings,
+        gate_reflects_exceptions_in_force=(
+            settings["gate_reflects_exceptions"] if for_all is None else for_all
+        ),
+        gate_reflects_exceptions_decided_by="organization" if for_all is None else "deployment",
+    )
+
+
 def policy_problem(request: Request, exc: CheckPolicyError | ChangeRequestError) -> Response:
     """RFC 7807 body with the stable ``reason`` token of the refusal."""
     code = exc.status_code
@@ -72,7 +86,7 @@ def write_response(result: WriteResult) -> Response:
         classification=judgment.classification,  # type: ignore[arg-type]
         change_request_id=result.change_request.id if result.change_request else None,
         policy=CheckPolicyRowOut.model_validate(result.policy) if result.policy else None,
-        settings=PolicyChangeSettingsOut(**result.settings)
+        settings=settings_out(result.settings)
         if result.settings is not None and result.outcome != REQUESTED
         else None,
         policy_revision=result.policy_revision,
@@ -91,6 +105,7 @@ def write_response(result: WriteResult) -> Response:
         loosened_count=judgment.loosened_count,
         affected_project_count=judgment.affected_project_count,
         loosened_project_count=judgment.loosened_project_count,
+        gate_passing_project_count=judgment.gate_passing_project_count,
     )
     code = status.HTTP_202_ACCEPTED if result.outcome == REQUESTED else status.HTTP_200_OK
     # ``project_id`` only on an entry that names a project: a check policy
@@ -101,9 +116,10 @@ def write_response(result: WriteResult) -> Response:
         for index, item in enumerate(judgment.loosened)
         if not item.project_archived
     }
-    content = body.model_dump_json(
-        exclude={"loosened": left_out} if left_out else None
-    )
+    exclude: dict[str, Any] = {"loosened": left_out} if left_out else {}
+    if not judgment.turns_exceptions_on:
+        exclude["gate_passing_project_count"] = True
+    content = body.model_dump_json(exclude=exclude or None)
     return Response(content=content, media_type="application/json", status_code=code)
 
 
@@ -111,5 +127,6 @@ __all__ = [
     "BUSY_RETRY_AFTER_SECONDS",
     "REQUESTED_RESPONSE",
     "policy_problem",
+    "settings_out",
     "write_response",
 ]

@@ -34,7 +34,7 @@ sidebar_label: 병합 게이트와 판정
 
 | CI 잡 방식 | 읽는 것 | 병합을 막을 수 있는 게이트 | 예외 |
 |---|---|---|---|
-| 종료 코드(기본) | `GET gate-result`의 `gate` 필드 | SCA 빌드 게이트(critical 취약점, 금지 라이선스 등의 조건) | 기본 설정에서 `gate`는 예외를 읽지 않습니다(`GATE_FIELD_REFLECTS_EXCEPTIONS`, 기본 꺼짐. [gate의 예외](../reference/gate-result-checks.md#exceptions-in-gate) 참고) |
+| 종료 코드(기본) | `GET gate-result`의 `gate` 필드 | SCA 빌드 게이트(critical 취약점, 금지 라이선스 등의 조건) | 0.32.0부터 만든 조직에서는 `gate`가 예외를 읽습니다. 그 전에 만든 조직에서는 슈퍼 관리자가 켤 때까지 읽지 않습니다([gate의 예외](../reference/gate-result-checks.md#exceptions-in-gate) 참고) |
 | 커밋 상태 | 커밋에 게시한 포털 판정 | 이 릴리스에서는 SCA만 | 승인된 예외는 그 결과 하나를 건수에서 뺍니다. 금지 라이선스 같은 다른 차단 사유가 있으면 상태는 계속 실패입니다 |
 
 커밋 상태 모드에서 나머지 다섯 게이트(시크릿 탐지, SAST, IaC, 컨테이너, DAST)는
@@ -157,9 +157,9 @@ API와 GitHub에서는 실패 상태의 값이 `failure`입니다. `HOST_TEXT_LA
 - 예외는 SCA 빌드 게이트의 다른 차단 사유인 금지 라이선스, EPSS, KEV, 지원 종료,
   불완전한 스캔, 악성 패키지를 해제하지 않습니다. 라이선스와 악성 패키지 예외는
   [라이선스 정책](../reference/license-policies.md)에서 다룹니다.
-- 기본 설정에서 종료 코드 방식의 `gate` 필드는 예외를 읽지 않습니다. `gate`로
-  빌드를 실패시키는 잡은 계속 실패합니다. 운영자가 `GATE_FIELD_REFLECTS_EXCEPTIONS`를 켠
-  경우는 다릅니다([gate의 예외](../reference/gate-result-checks.md#exceptions-in-gate) 참고).
+- 종료 코드 방식의 `gate` 필드는 조직의 설정이 켜져 있을 때만 예외를 읽습니다. 0.32.0부터
+  만든 조직은 처음부터 켜져 있고, 그 전에 만든 조직은 슈퍼 관리자가 켜야 합니다. 꺼져 있으면
+  `gate`로 빌드를 실패시키는 잡은 계속 실패합니다([gate의 예외](../reference/gate-result-checks.md#exceptions-in-gate) 참고).
 
 ## 예외 요청하기 {#request-exception}
 

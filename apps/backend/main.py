@@ -314,9 +314,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as _rotation_exc:  # noqa: BLE001 - must never fail the boot
         log.warning("key_rotation.census_failed", error=str(_rotation_exc)[:200])
 
+    # Where the deployment decides, the organizations' own values do nothing.
+    from core.config import gate_reflects_exceptions_for_all
+
+    _reflects = gate_reflects_exceptions_for_all()
+    if _reflects is not None:
+        log.info("gate.exceptions_decided_by_deployment", reflects_exceptions=_reflects)
+
     # Unit 4-24: the deprecation notice for GITHUB_TOKEN and GITLAB_TOKEN,
-    # only while GATE_FIELD_REFLECTS_EXCEPTIONS is on and a stored connection
-    # exists for that host. Never fatal, like the censuses above.
+    # only while GATE_FIELD_REFLECTS_EXCEPTIONS is on, and only when a stored
+    # connection exists for that host. Never fatal, like the censuses above.
     try:
         from services.deployment_token_notice import warn_deployment_default_tokens
 

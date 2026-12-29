@@ -344,6 +344,29 @@ describe("Change requests on /approvals", () => {
     expect(said("enforcement_mode")).not.toContain("Loosens the policy");
   });
 
+  it.each([
+    [3, "3 projects would have changed from blocked to pass"],
+    [0, "0 projects would have changed from blocked to pass"],
+    [null, "was not calculated"],
+    [undefined, null],
+  ])("says how many projects would pass once exceptions are read (%s)", async (count, text) => {
+    pending = [
+      request("org_setting", {
+        previous: { gate_reflects_exceptions: false },
+        changes: { gate_reflects_exceptions: true },
+        loosened: [],
+        loosened_project_count: 7,
+        ...(count === undefined ? {} : { gate_passing_project_count: count }),
+      }),
+    ];
+    signIn("u2");
+    renderAt("/approvals?tab=changes&change=cr1");
+    expect(await screen.findByTestId("change-request-reach")).toHaveTextContent("7 projects");
+    const line = screen.queryByTestId("change-request-passing");
+    if (text === null) expect(line).toBeNull();
+    else expect(line).toHaveTextContent(text);
+  });
+
   it("names the exempt projects a new block would not reach, and the archived ones", async () => {
     const entry = { group_id: "g1", field: "enforcement_mode", before: "warn", after: "block" };
     pending = [

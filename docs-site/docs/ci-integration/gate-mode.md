@@ -121,7 +121,8 @@ status description and the merge request comment.
 
 ## Approved exceptions {#exceptions}
 
-With [`GATE_FIELD_REFLECTS_EXCEPTIONS`](../reference/gate-result-checks.md#exceptions-in-gate)
+Where the organization has
+[`gate_reflects_exceptions`](../reference/gate-result-checks.md#exceptions-in-gate)
 on, `gate`, the pull request or merge request comment and the
 [SARIF document](./github-actions.md#sarif-exceptions) state one verdict. A
 critical finding that `gate` does not count because of an approved exception
@@ -157,8 +158,10 @@ how many there are:
   comment and the document still list it. The code host can show it there as a
   new alert. An exception for the finding itself applies to both.
 
-The setting is off by default until 0.32.0. While it is off, the comment and
-the document count released findings as before.
+The setting belongs to the organization: on for one created on 0.32.0 or later,
+off for an older one until a super admin
+[turns it on](../reference/check-policies-api.md#turn-on-gate-exceptions). While
+it is off, the comment and the document count released findings as before.
 
 ## Which commit {#which-commit}
 

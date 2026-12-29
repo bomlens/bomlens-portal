@@ -12,6 +12,7 @@ count drops by exactly the criticals an exception released.
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
@@ -24,9 +25,20 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import Session
 
 from api.v1.policy_gate import router as gate_router
-from models import ComponentVersion, Scan, ScanComponent
-from services import gate_checks
+from core.security import CurrentUser
+from models import (
+    ComponentVersion,
+    FindingException,
+    Project,
+    Scan,
+    ScanComponent,
+    SecurityFinding,
+    VulnerabilityFinding,
+)
+from models.auth import Group
+from services import gate_checks, stated_gate
 from services.gate_checks import evaluate_checks, reflect_exceptions
+from services.group_service import reparent
 from services.policy_gate import GateResult, evaluate_gate
 from services.scan_resolution import latest_succeeded_scan_id
 from tests._db_required import migrate_to_head
@@ -172,7 +184,7 @@ async def test_the_switch_on_and_checks_agree_on_the_default_policy(
     assert body["excepted_count"] == 1
 
 
-@pytest.mark.parametrize("setting", ["false", "no", "", "maybe"])
+@pytest.mark.parametrize("setting", ["false", "no", "maybe"])
 async def test_any_other_value_leaves_the_gate_as_it_was(
     world, db_factory, client, monkeypatch, setting: str
 ) -> None:
@@ -286,15 +298,17 @@ def _set_malicious(world: World, scan_id: uuid.UUID, state: str | None) -> None:
     world.s.commit()
 
 
+@pytest.mark.parametrize("switch", ["true", ""])
 @pytest.mark.parametrize("checks", ["false", "true"])
 @pytest.mark.parametrize("pinned", [False, True])
 async def test_a_scan_finishing_mid_request_cannot_release_the_older_scan(
-    world, db_factory, client, monkeypatch, checks: str, pinned: bool
+    world, db_factory, client, monkeypatch, checks: str, pinned: bool, switch: str
 ) -> None:
     """PR #886 review: a new scan records a path exception on the finding right
     after the request read which scan is current. The older scan's critical
     is still the same row, so the counts agree, and it was released."""
-    monkeypatch.setenv(SWITCH, "true")
+    # Empty: the organization's own value, on for a new one.
+    monkeypatch.setenv(SWITCH, switch)
     monkeypatch.setenv("GATE_CHECKS_ENABLED", checks)
     s = await scene(world, db_factory, excepted=False)
     target = world.link(world.rows(s.current))[_critical(world, s.current)]
@@ -508,3 +522,152 @@ async def test_the_default_policy_differs_only_where_the_sca_check_has_no_scan(
     assert await ask(ref="behind") == no_run
     mismatch = await ask(scan_id=str(s.current), commit_sha=OTHER_SHA)
     assert mismatch == ("pass", "fail", "baseline_sha_mismatch")
+
+
+@pytest.mark.parametrize("leaves", ["move", "cascade_off"])
+async def test_a_group_exception_releases_only_below_its_group(
+    world, db_factory, client, monkeypatch, leaves: str
+) -> None:
+    """The exception of a group above the project releases while the project
+    is below that group, from the first answer after it is not."""
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "true")
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", "true")
+    monkeypatch.setenv(SWITCH, "true")
+    s = await scene(world, db_factory, excepted=False)
+    parent = Group(
+        organization_id=world.group.organization_id,
+        name=f"Parent {world.suffix}",
+        slug=f"parent-{world.suffix.lower()}",
+    )
+    world.s.add(parent)
+    world.s.commit()
+    admin = CurrentUser(
+        id=world.member.id, email=world.member.email, role="super_admin", is_superuser=True
+    )
+
+    async def move(to: uuid.UUID | None) -> None:
+        async with db_factory() as session:
+            await reparent(session, actor=admin, group_id=world.group.id, new_parent_id=to)
+
+    async def answer() -> tuple[str, int, str, int]:
+        body = (await client.get(s.url, headers=s.member())).json()
+        sca = next(c for c in body["checks"] if c["check_type"] == "sca")
+        return body["gate"], body["critical_cve_count"], sca["verdict"], sca["excepted_count"]
+
+    await move(parent.id)
+    target = world.s.execute(
+        sa.select(VulnerabilityFinding.security_finding_id).where(
+            VulnerabilityFinding.id == world.rows(s.current)[_critical(world, s.current)]
+        )
+    ).scalar_one()
+    rule = world.s.execute(
+        sa.select(SecurityFinding.rule_id).where(SecurityFinding.id == target)
+    ).scalar_one()
+    now = datetime.now(tz=UTC)
+    row = FindingException(
+        group_id=parent.id, check_type="sca", scope_kind="group_rule", rule_id=rule,
+        justification="Accepted for the group", decision_kind="accept", status="approved",
+        requested_by_user_id=world.member.id, approver_user_id=world.stranger.id,
+        requested_at=now, approved_at=now, expires_on=now.date() + timedelta(days=10),
+    )  # fmt: skip
+    world.s.add(row)
+    world.s.commit()
+    record_exception(world, target, row.id)
+    assert await answer() == ("pass", 0, "pass", 1)
+
+    if leaves == "move":
+        await move(None)
+    else:
+        monkeypatch.setenv("GROUP_CASCADE_ENABLED", "false")
+    assert await answer() == ("fail", 1, "fail", 0)
+
+
+@pytest.mark.parametrize("listed", [False, True])
+async def test_the_verdict_keeps_what_the_gate_answered_before_exceptions(
+    world, db_factory, monkeypatch, listed: bool
+) -> None:
+    """The checks judge that answer: one with the exceptions already left out
+    would lose the findings they count as excepted."""
+    monkeypatch.setenv(SWITCH, "true")
+    scan_id, identities = _sca_world(world)
+    _except(world, identities[_critical(world, scan_id)])
+    async with db_factory() as session:
+        verdict = await stated_gate.stated_verdict(session, world.project.id, listed=listed)
+    assert (verdict.result.gate, verdict.result.critical_cve_count) == ("pass", 0)
+    assert verdict.evaluated is not None
+    assert (verdict.evaluated.gate, verdict.evaluated.critical_cve_count) == ("fail", 1)
+
+
+async def test_a_count_stopped_at_its_first_statement_leaves_the_session_usable(
+    world, db_factory, monkeypatch
+) -> None:
+    monkeypatch.setattr(stated_gate, "PREVIEW_DEADLINE_SECONDS", 0.3)
+    async with db_factory() as session:
+        execute, asked = session.execute, []
+
+        async def slow_at_first(*args: Any, **kwargs: Any) -> Any:
+            asked.append(args)
+            if len(asked) == 1:
+                return await execute(sa.text("select pg_sleep(5)"))
+            return await execute(*args, **kwargs)
+
+        monkeypatch.setattr(session, "execute", slow_at_first)
+        organization = world.group.organization_id
+        assert await stated_gate.projects_exceptions_would_pass(session, organization) is None
+        assert len(asked) == 1
+        assert (await session.execute(sa.text("select 1"))).scalar_one() == 1
+
+
+async def test_the_projects_that_would_pass_are_counted_and_a_slow_count_is_none(
+    world, db_factory, monkeypatch
+) -> None:
+    monkeypatch.setenv(SWITCH, "")
+    organization = world.group.organization_id
+    scan_id, identities = _sca_world(world)
+
+    async def count() -> int | None:
+        async with db_factory() as session:
+            found = await stated_gate.projects_exceptions_would_pass(session, organization)
+            timeout = (await session.execute(sa.text("show statement_timeout"))).scalar_one()
+        assert timeout == "0"
+        return found
+
+    assert await count() == 0
+    _except(world, identities[_critical(world, scan_id)])
+    assert await count() == 1
+    _set_malicious(world, scan_id, "flagged")
+    try:
+        assert await count() == 0
+    finally:
+        _set_malicious(world, scan_id, None)
+
+    for archived_at, expected in ((datetime.now(tz=UTC), 0), (None, 1)):
+        world.s.execute(
+            sa.update(Project).where(Project.id == world.project.id).values(archived_at=archived_at)
+        )
+        world.s.commit()
+        assert await count() == expected
+    # A project whose gate passes already is not one that would start to.
+    world.set_finding(
+        identities[_critical(world, scan_id)],
+        verdict_status="not_affected",
+        analysis_state="not_affected",
+        analyst_user_id=world.member.id,
+        analyzed_at=datetime.now(tz=UTC),
+    )
+    assert await count() == 0
+
+    monkeypatch.setattr(stated_gate, "PREVIEW_PROJECT_LIMIT", 0)
+    assert await count() is None
+    monkeypatch.setattr(stated_gate, "PREVIEW_PROJECT_LIMIT", 10)
+
+    async def slow(session: Any, project_ids: Any) -> Any:
+        # Each statement is within the limit, and all of them are not.
+        for _ in range(50):
+            await session.execute(sa.text("select pg_sleep(0.1)"))
+
+    monkeypatch.setattr(stated_gate, "PREVIEW_DEADLINE_SECONDS", 0.3)
+    monkeypatch.setattr(stated_gate, "current_scans", slow)
+    started = time.monotonic()
+    assert await count() is None
+    assert time.monotonic() - started < 3

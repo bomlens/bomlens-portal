@@ -383,8 +383,9 @@ Three behaviours worth knowing:
 
 #### Approved exceptions {#sarif-exceptions}
 
-With [`GATE_FIELD_REFLECTS_EXCEPTIONS`](../reference/gate-result-checks.md#exceptions-in-gate)
-on in the portal, the document leaves out the critical findings the gate does
+Where the organization has
+[`gate_reflects_exceptions`](../reference/gate-result-checks.md#exceptions-in-gate)
+on, the document leaves out the critical findings the gate does
 not count because of an approved exception. It keeps a finding the EPSS or KEV
 rule still blocks on. The run's `properties` give the gate's verdict and,
 as `releasedByException`, the number of critical findings the gate does not

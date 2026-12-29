@@ -34,13 +34,14 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, func, select, text, update
 
 from core.security import create_access_token
-from models import AuditLog, Organization, Team, User
+from models import AuditLog, Organization, Project, Team, User
 from models.auth import POLICY_CHANGE_APPROVAL_VALUES
 from models.change_request import ChangeRequest
 from services import check_policy_service as cps
+from services import stated_gate
 from services.policy_strictness import STRICTNESS
 from tests._check_policies import (
     PolicyWorld,
@@ -655,6 +656,9 @@ async def test_lowering_the_approval_setting_waits_for_another_super_admin(
     assert raised.json()["settings"] == {
         "policy_change_approval": "loosening_only",
         "gate_policy_floor": False,
+        "gate_reflects_exceptions": True,
+        "gate_reflects_exceptions_in_force": True,
+        "gate_reflects_exceptions_decided_by": "organization",
     }
     lowered = await client.put(
         path, json={"policy_change_approval": "off"}, headers=_bearer(world.super_admin)
@@ -707,6 +711,220 @@ async def test_turning_the_floor_off_is_a_request_and_turning_it_on_is_not(
         assert org is not None and org.gate_policy_floor is True
     empty = await client.put(path, json={}, headers=_bearer(world.super_admin))
     assert empty.status_code == 422
+
+
+async def test_the_gate_reading_exceptions_is_a_request_and_not_reading_them_is_not(
+    client: AsyncClient, enabled: None
+) -> None:
+    world = await _world(client)
+    path = f"/v1/check-policies/organizations/{world.org.id}/settings"
+
+    async def stored() -> bool:
+        async with _factory(client)() as session:
+            org = await session.get(Organization, world.org.id)
+            assert org is not None
+            return bool(org.gate_reflects_exceptions)
+
+    assert await stored() is True
+    off = await client.put(
+        path, json={"gate_reflects_exceptions": False}, headers=_bearer(world.super_admin)
+    )
+    assert (off.status_code, off.json()["classification"]) == (200, "other"), off.text
+    assert await stored() is False
+    on = await client.put(
+        path, json={"gate_reflects_exceptions": True}, headers=_bearer(world.super_admin)
+    )
+    assert (on.status_code, on.json()["classification"]) == (202, "loosening"), on.text
+    assert await stored() is False
+    request_id = on.json()["change_request_id"]
+    assert (await _decide(client, world.super_admin, request_id)).status_code == 403
+    assert await stored() is False
+    approved = await _decide(client, world.super_admin2, request_id)
+    assert approved.status_code == 200, approved.text
+    assert await stored() is True
+    refused = await client.put(
+        path, json={"gate_reflects_exceptions": False}, headers=_bearer(world.root_admin)
+    )
+    assert refused.status_code == 403
+    assert await stored() is True
+
+
+async def test_a_change_of_the_exceptions_setting_is_audited(
+    client: AsyncClient, enabled: None
+) -> None:
+    world = await _world(client)
+    path = f"/v1/check-policies/organizations/{world.org.id}/settings"
+    off = await client.put(
+        path, json={"gate_reflects_exceptions": False}, headers=_bearer(world.super_admin)
+    )
+    assert off.status_code == 200, off.text
+    async with _factory(client)() as session:
+        rows = (
+            await session.execute(
+                select(AuditLog).where(
+                    AuditLog.target_table == "organizations",
+                    AuditLog.target_id == str(world.org.id),
+                    AuditLog.actor_user_id == world.super_admin.id,
+                )
+            )
+        ).scalars()
+        changes = [row.diff["gate_reflects_exceptions"] for row in rows if row.diff
+                   and "gate_reflects_exceptions" in row.diff]  # fmt: skip
+    assert len(changes) == 1, changes
+
+
+@pytest.mark.parametrize("value", ["", "true", "false"])
+async def test_the_settings_say_what_is_in_force_and_who_decides(
+    client: AsyncClient, enabled: None, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", value)
+    world = await _world(client)
+    path = f"/v1/check-policies/organizations/{world.org.id}"
+    off = await client.put(
+        f"{path}/settings", json={"gate_reflects_exceptions": False},
+        headers=_bearer(world.super_admin),
+    )  # fmt: skip
+    read = await client.get(path, headers=_bearer(world.super_admin))
+    in_force, by = value == "true", "deployment" if value else "organization"
+    for settings in (off.json()["settings"], read.json()["settings"]):
+        assert settings["gate_reflects_exceptions"] is False
+        assert settings["gate_reflects_exceptions_in_force"] is in_force
+        assert settings["gate_reflects_exceptions_decided_by"] == by
+    assert "gate_passing_project_count" not in off.json()
+
+
+@pytest.mark.parametrize(
+    ("value", "found", "expected"),
+    [("", 3, ("all", 3, False)), ("", None, ("all", None, False)), ("false", 3, (0, 0, True))],
+)
+async def test_a_request_to_read_exceptions_says_how_many_projects_it_reaches(
+    client: AsyncClient,
+    enabled: None,
+    monkeypatch: pytest.MonkeyPatch,
+    value: str,
+    found: int | None,
+    expected: tuple[Any, ...],
+) -> None:
+    async def passing(session: Any, organization_id: uuid.UUID) -> int | None:
+        return found
+
+    monkeypatch.setattr(stated_gate, "projects_exceptions_would_pass", passing)
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", value)
+    world = await _world(client)
+    path = f"/v1/check-policies/organizations/{world.org.id}/settings"
+    await client.put(
+        path, json={"gate_reflects_exceptions": False}, headers=_bearer(world.super_admin)
+    )
+    on = await client.put(
+        path, json={"gate_reflects_exceptions": True}, headers=_bearer(world.super_admin)
+    )
+    assert on.status_code == 202, on.text
+    async with _factory(client)() as session:
+        projects = (
+            await session.execute(
+                select(func.count()).select_from(Project).join(Team, Team.id == Project.team_id)
+                .where(Team.organization_id == world.org.id)
+            )
+        ).scalar_one()  # fmt: skip
+        request = await session.get(ChangeRequest, uuid.UUID(on.json()["change_request_id"]))
+        assert request is not None
+    assert projects > 1
+    loosened, passes, hidden = expected
+    for said in (on.json(), request.payload):
+        assert said["affected_project_count"] == projects
+        assert said["loosened_project_count"] == (projects if loosened == "all" else loosened)
+        assert "gate_passing_project_count" in said
+        assert said["gate_passing_project_count"] == passes
+        assert [item["hidden"] for item in said["loosened"]] == [hidden]
+
+
+@pytest.mark.parametrize("wanted", [True, False])
+@pytest.mark.parametrize(("then", "now"), [("true", ""), ("false", ""), ("", "false")])
+async def test_an_exceptions_request_applies_only_under_the_value_it_was_judged_with(
+    client: AsyncClient,
+    enabled: None,
+    monkeypatch: pytest.MonkeyPatch,
+    then: str,
+    now: str,
+    wanted: bool,
+) -> None:
+    world = await _world(client)
+    async with _factory(client)() as session:
+        await session.execute(
+            update(Organization)
+            .where(Organization.id == world.org.id)
+            .values(gate_reflects_exceptions=not wanted, policy_change_approval="all")
+        )
+        await session.commit()
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", then)
+    asked = await client.put(
+        f"/v1/check-policies/organizations/{world.org.id}/settings",
+        json={"gate_reflects_exceptions": wanted},
+        headers=_bearer(world.super_admin),
+    )
+    assert asked.status_code == 202, asked.text
+    request_id = asked.json()["change_request_id"]
+
+    async def stored() -> bool:
+        async with _factory(client)() as session:
+            organization = await session.get(Organization, world.org.id)
+            assert organization is not None
+            return bool(organization.gate_reflects_exceptions)
+
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", now)
+    refused = await _decide(client, world.super_admin2, request_id)
+    assert refused.status_code == 409, refused.text
+    assert "GATE_FIELD_REFLECTS_EXCEPTIONS" in refused.json()["detail"]
+    assert await stored() is not wanted
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", then)
+
+    async def remember(judged: Any) -> None:
+        async with _factory(client)() as session:
+            request = await session.get(ChangeRequest, uuid.UUID(request_id))
+            assert request is not None
+            kept = {k: v for k, v in request.payload.items() if k != "judged_with"}
+            request.payload = kept if judged is None else {**kept, "judged_with": judged}
+            await session.commit()
+
+    in_force = {"": None, "true": True, "false": False}[then]
+    await remember(None)
+    assert (await _decide(client, world.super_admin2, request_id)).status_code == 409
+    await remember({"gate_reflects_exceptions_for_all": in_force})
+    assert (await _decide(client, world.super_admin2, request_id)).status_code == 200
+    assert await stored() is wanted
+
+
+async def test_the_projects_are_counted_after_the_role_check_and_before_the_lock(
+    client: AsyncClient, enabled: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = await _world(client)
+    path = f"/v1/check-policies/organizations/{world.org.id}/settings"
+    counted: list[uuid.UUID] = []
+
+    async def passing(session: Any, organization_id: uuid.UUID) -> int | None:
+        counted.append(organization_id)
+        async with _factory(client)() as other:
+            # Free: another write would not wait.
+            await other.execute(
+                select(Organization)
+                .where(Organization.id == organization_id)
+                .with_for_update(nowait=True)
+            )
+        return 2
+
+    monkeypatch.setattr(stated_gate, "projects_exceptions_would_pass", passing)
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", "")
+    admin, on = _bearer(world.super_admin), {"gate_reflects_exceptions": True}
+    # On already: nothing to count.
+    assert (await client.put(path, json=on, headers=admin)).status_code == 200
+    off = await client.put(path, json={"gate_reflects_exceptions": False}, headers=admin)
+    assert off.status_code == 200, off.text
+    refused = await client.put(path, json=on, headers=_bearer(world.child_admin))
+    assert refused.status_code == 403, refused.text
+    assert counted == []
+    asked = await client.put(path, json=on, headers=admin)
+    assert (asked.status_code, counted) == (202, [world.org.id])
+    assert asked.json()["gate_passing_project_count"] == 2
 
 
 # ---------------------------------------------------------------------------
@@ -834,7 +1052,7 @@ async def test_the_live_check_equals_the_approval_vocabulary(client: AsyncClient
                 text(
                     "SELECT column_name, column_default FROM information_schema.columns "
                     "WHERE table_name = 'organizations' AND column_name IN "
-                    "('policy_change_approval', 'gate_policy_floor')"
+                    "('policy_change_approval', 'gate_policy_floor', 'gate_reflects_exceptions')"
                 )
             )
         ).all()
@@ -842,6 +1060,7 @@ async def test_the_live_check_equals_the_approval_vocabulary(client: AsyncClient
     assert {name: str(default) for name, default in defaults} == {
         "policy_change_approval": "'loosening_only'::character varying",
         "gate_policy_floor": "false",
+        "gate_reflects_exceptions": "true",
     }
 
 

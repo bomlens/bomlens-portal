@@ -361,7 +361,7 @@ Every time a scan reaches a terminal `succeeded` status the portal records a **r
 | **Severity** | Critical / High / Medium / Low counts at snapshot time. |
 | **Gate** | The build gate verdict on that scan, judged when you open the tab. |
 
-The gate of a release is judged when you open the tab, with the policies, triage and exceptions of that moment, not with those of the release date. When the operator turned on [exceptions in gate](../reference/gate-result-checks.md#same-verdict), the tab says so and shows beside the gate how many critical findings an exception released. The release comparison and the release you open do the same.
+The gate of a release is judged when you open the tab, with the policies, triage and exceptions of that moment, not with those of the release date. Where the organization's gate reads [exceptions](../reference/gate-result-checks.md#same-verdict), the tab says so and shows beside the gate how many critical findings an exception released. The release comparison and the release you open do the same.
 
 The tab shows the labeled scans and, for each ref, its newest succeeded scan; a scan that a newer scan of the same ref replaced is not listed. The release count in the project list counts every succeeded scan, so it can be larger than the number of rows here.
 

@@ -59,7 +59,7 @@ export interface DiffValuePair<T> {
 /**
  * The gate of both snapshots, computed when the comparison is read. The counts
  * are the critical findings an approved exception released; absent while
- * `GATE_FIELD_REFLECTS_EXCEPTIONS` is off.
+ * the organization's gate counts them.
  */
 export interface DiffGate extends DiffValuePair<DiffGateStatus | null> {
   base_released_by_exception?: number;

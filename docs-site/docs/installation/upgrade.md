@@ -278,10 +278,29 @@ and `total` counts the whole queue instead of the rows returned.
 
 ## Upgrading to 0.32.0: one gate verdict on every screen {#one-gate-verdict}
 
-With `GATE_FIELD_REFLECTS_EXCEPTIONS` on, the project header, the Releases tab
-and the release comparison state the same verdict as the gate result: a critical
-finding that an approved exception released does not block. Before you turn it
-on, know that:
+Whether the build gate leaves out a critical finding that an approved exception
+released is now a setting of each organization, `gate_reflects_exceptions`.
+Migration `0154` adds it.
+
+**Your existing organizations do not change.** The setting is off for them, and
+a build that an excepted finding failed keeps failing. An organization created
+on 0.32.0 or later, a new person's own organization included, starts with it on.
+
+`GATE_FIELD_REFLECTS_EXCEPTIONS` still works and wins over the setting: `true`
+turns it on and `false` turns it off for every organization, new ones included.
+On Helm, `--reuse-values` keeps the old chart's `false`; use
+`--reset-then-reuse-values` to leave the choice to each organization.
+
+To turn it on for an existing organization, a super admin sends
+`{"gate_reflects_exceptions": true}` to
+[its settings](../reference/check-policies-api.md#settings)
+([command](../reference/check-policies-api.md#turn-on-gate-exceptions)).
+There is no screen for it. The change lets builds pass that failed before, so
+where the organization asks for approval of loosening changes another super
+admin approves it. `false` turns it off again; only an organization that asks for approval of every change (`all`) holds that too.
+
+Where it is on, the project header, the Releases tab and the release comparison
+state the same verdict as the gate result. Before you turn it on, know that:
 
 - **An older release can change from Blocked to Pass**, and back when its
   exception ends. A release's gate is not a record of the release date. It is
@@ -293,7 +312,7 @@ on, know that:
   field with the number released. See
   [where the verdict is shown](../reference/gate-result-checks.md#same-verdict).
 
-With the setting off, the screens and answers stay as they were.
+Where the setting is off, the screens and answers stay as they were.
 
 ## Upgrading to 0.32.0: the list of blocked builds follows the gate {#blocked-list-parity}
 
@@ -315,8 +334,8 @@ settings. The numbers can change right after the upgrade, without a new scan:
 
 In `GET /v1/dashboard/action-queue`, `gate_blocked_by` gives the number of
 projects per cause, and each `gate_blocked` item gains `kev_gate_count`,
-`eol_gate_count`, `blocked_by` and `reason`. With
-`GATE_FIELD_REFLECTS_EXCEPTIONS` on, the list leaves out projects whose only
+`eol_gate_count`, `blocked_by` and `reason`. Where an
+organization has `gate_reflects_exceptions` on, the list leaves out projects whose only
 blocker an approved exception released, and `gate_released_count` says how many.
 
 ## Upgrading to 0.32.0: the dashboard and the project list count the current scan {#current-scan-counts}

@@ -156,6 +156,7 @@ policy screen and API clients alike:
 
 ## Writing {#write}
 
+<!-- docs-uat: id=check-policy-put kind=manual tier=manual -->
 ```http
 PUT /v1/check-policies/groups/{group_id}/gates/sast
 Content-Type: application/json
@@ -248,6 +249,7 @@ the requester cancels it, or it expires.
 
 ## Change settings {#settings}
 
+<!-- docs-uat: id=check-policy-settings-put kind=manual tier=manual -->
 ```http
 PUT /v1/check-policies/organizations/{organization_id}/settings
 Content-Type: application/json
@@ -257,10 +259,45 @@ Content-Type: application/json
 
 `policy_change_approval` is `off`, `loosening_only` or `all`.
 `gate_policy_floor` (boolean, off by default) is stored for the gate policy
-floor of a later release. Lowering `policy_change_approval` and turning
-`gate_policy_floor` off are loosening changes: under `loosening_only` or `all`
+floor of a later release. `gate_reflects_exceptions` (boolean) makes the
+[build gate](gate-result-checks.md#exceptions-in-gate) leave out critical
+findings an approved exception released. It is on for an organization created on
+0.32.0 or later and off for an older one. While the deployment sets
+`GATE_FIELD_REFLECTS_EXCEPTIONS`, that value applies to every organization and
+this one has no effect. Lowering `policy_change_approval`, turning
+`gate_policy_floor` off and turning `gate_reflects_exceptions` on are loosening
+changes: under `loosening_only` or `all`
 they become a change request that another super admin decides. The rule uses
 the setting as it is before the write.
+
+### Let the build gate read exceptions {#turn-on-gate-exceptions}
+
+There is no screen for this setting. A super admin turns it on with the API,
+using the organization's UUID from `GET /v1/admin/organizations` and
+[an access token](api-overview.md#get-a-token-and-ids):
+
+<!-- docs-uat: id=gate-reflects-exceptions-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
+```bash
+curl -sS -X PUT "https://<your-host>/v1/check-policies/organizations/<organization-uuid>/settings" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
+  -d '{"gate_reflects_exceptions": true}'
+```
+
+`200` means it is in force. `202` means a change request waits for another super
+admin to approve it. Both answers give the number of the organization's projects
+(`affected_project_count`) and of those whose gate would go from `fail` to
+`pass` on their current scan (`gate_passing_project_count`, null when that took
+too long to work out or more than 5,000 projects have an exception). Where the
+setting is on already nothing changes: the answer has `affected_project_count` 0
+and no `gate_passing_project_count`. A change request keeps the numbers of the moment it was made.
+If `GATE_FIELD_REFLECTS_EXCEPTIONS` is set, changed or removed after that,
+approving the request is refused with 409: reject it and ask again.
+
+`GET` on the same path without `/settings` shows the stored value
+(`gate_reflects_exceptions`), what the gate does now
+(`gate_reflects_exceptions_in_force`) and who decides it
+(`gate_reflects_exceptions_decided_by`: `organization`, or `deployment` while
+`GATE_FIELD_REFLECTS_EXCEPTIONS` is set).
 
 ## Gate policies, not applicable declarations and baseline keys {#other-writes}
 

@@ -376,8 +376,8 @@ steps:
 
 #### 승인된 예외 {#sarif-exceptions}
 
-포털에서 [`GATE_FIELD_REFLECTS_EXCEPTIONS`](../reference/gate-result-checks.md#exceptions-in-gate)를
-켜면, 승인된 예외 때문에 게이트가 세지 않은 critical 결과가 문서에서 빠집니다. EPSS나 KEV
+조직의 [`gate_reflects_exceptions`](../reference/gate-result-checks.md#exceptions-in-gate)가
+켜져 있으면, 승인된 예외 때문에 게이트가 세지 않은 critical 결과가 문서에서 빠집니다. EPSS나 KEV
 규칙이 여전히 막는 결과는 남습니다. 실행(run)의 `properties`에는 게이트 판정과,
 예외 때문에 게이트가 세지 않은 critical 결과의 수(`releasedByException`)가 들어갑니다.
 PR 코멘트에 적히는 건수와 같습니다. 게이트는 suppressed 결과도 세지만 문서에는 원래

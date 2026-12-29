@@ -235,9 +235,9 @@ async def test_action_queue_statements_stay_fixed(
     after = after_cutover(world)
     with count.watching(engine):
         await _queue(session, after)
-    # The gate's own inputs for any number of projects, the names of the
-    # blocked ones, KEV counts, KEV projects.
-    assert count.count == 14
+    # The snapshot and its JIT setting, whose gates read exceptions, the gate's own inputs for any
+    # number of projects, the names of the blocked ones, KEV counts, KEV projects.
+    assert count.count == 17
 
 
 # ---------------------------------------------------------------------------

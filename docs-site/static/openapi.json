@@ -558,6 +558,19 @@
             "title": "Gate Blocked Count",
             "type": "integer"
           },
+          "gate_released_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Projects left out of those because approved exceptions released every finding the gate would have blocked them for. Absent where the organization's gate counts excepted findings.",
+            "title": "Gate Released Count"
+          },
           "kev_sla": {
             "$ref": "#/components/schemas/KevSlaBucket"
           },
@@ -7400,6 +7413,7 @@
             "enum": [
               "APP_ENV",
               "LOG_LEVEL",
+              "GATE_FIELD_REFLECTS_EXCEPTIONS",
               "TRUSTEDOSS_SCAN_BACKEND",
               "SCAN_EXECUTOR",
               "SCAN_ENGINE",
@@ -7433,17 +7447,20 @@
                   "bomlens",
                   "demo",
                   "dev",
+                  "false",
                   "inprocess",
                   "k8s_job",
                   "latest",
                   "local_docker",
                   "mock",
                   "none",
+                  "organization",
                   "prod",
                   "real",
                   "sbom-only",
                   "staging",
-                  "test"
+                  "test",
+                  "true"
                 ],
                 "type": "string"
               },
@@ -8500,7 +8517,6 @@
               "EXTERNAL_PACKAGE_LOOKUP_ENABLED",
               "FINDING_HISTORY_ENABLED",
               "GATE_CHECKS_ENABLED",
-              "GATE_FIELD_REFLECTS_EXCEPTIONS",
               "GATE_VERDICTS_ENABLED",
               "GROUP_CASCADE_ENABLED",
               "INTAKE_REQUESTS_ENABLED",
@@ -8971,6 +8987,19 @@
             ],
             "title": "Base"
           },
+          "base_released_by_exception": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Base: critical findings the verdict leaves out because an approved exception released them. Absent where the deployment counts excepted findings.",
+            "title": "Base Released By Exception"
+          },
           "target": {
             "anyOf": [
               {
@@ -8985,6 +9014,19 @@
               }
             ],
             "title": "Target"
+          },
+          "target_released_by_exception": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Target: critical findings the verdict leaves out because an approved exception released them. Absent where the deployment counts excepted findings.",
+            "title": "Target Released By Exception"
           }
         },
         "title": "DiffGateDelta",
@@ -12194,6 +12236,19 @@
             "description": "Human-readable explanation when ``gate == 'fail'``. ``null`` for passing builds, except when scope-excluded components were left out (see ``excluded_component_count``).",
             "title": "Reason"
           },
+          "released_by_exception": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Critical findings ``gate`` and ``critical_cve_count`` leave out because an approved exception released them. Absent where the organization's gate counts excepted findings.",
+            "title": "Released By Exception"
+          },
           "scan_id": {
             "anyOf": [
               {
@@ -12804,6 +12859,19 @@
             "minimum": 0.0,
             "title": "Malicious Component Count",
             "type": "integer"
+          },
+          "released_by_exception": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Critical findings the verdict leaves out because an approved exception released them. Absent where the organization's gate counts excepted findings.",
+            "title": "Released By Exception"
           },
           "scan_id": {
             "anyOf": [
@@ -18379,6 +18447,18 @@
             ],
             "title": "Gate Policy Floor"
           },
+          "gate_reflects_exceptions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the build gate leaves out critical findings an approved exception released. Turning it on is a loosening. Without effect while the deployment sets `GATE_FIELD_REFLECTS_EXCEPTIONS`.",
+            "title": "Gate Reflects Exceptions"
+          },
           "justification": {
             "anyOf": [
               {
@@ -18418,6 +18498,25 @@
             "title": "Gate Policy Floor",
             "type": "boolean"
           },
+          "gate_reflects_exceptions": {
+            "description": "The organization's own value. A deployment that sets `GATE_FIELD_REFLECTS_EXCEPTIONS` decides for every organization instead.",
+            "title": "Gate Reflects Exceptions",
+            "type": "boolean"
+          },
+          "gate_reflects_exceptions_decided_by": {
+            "description": "`deployment` while `GATE_FIELD_REFLECTS_EXCEPTIONS` is set.",
+            "enum": [
+              "organization",
+              "deployment"
+            ],
+            "title": "Gate Reflects Exceptions Decided By",
+            "type": "string"
+          },
+          "gate_reflects_exceptions_in_force": {
+            "description": "What the build gate does now, whoever decided it.",
+            "title": "Gate Reflects Exceptions In Force",
+            "type": "boolean"
+          },
           "policy_change_approval": {
             "enum": [
               "off",
@@ -18430,7 +18529,10 @@
         },
         "required": [
           "policy_change_approval",
-          "gate_policy_floor"
+          "gate_policy_floor",
+          "gate_reflects_exceptions",
+          "gate_reflects_exceptions_in_force",
+          "gate_reflects_exceptions_decided_by"
         ],
         "title": "PolicyChangeSettingsOut",
         "type": "object"
@@ -18493,6 +18595,18 @@
             ],
             "title": "Classification",
             "type": "string"
+          },
+          "gate_passing_project_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for a write that turns `gate_reflects_exceptions` on: the projects whose gate fails on their current scan and passes with it, when the write was made. Null when it took too long to work out, or more than 5,000 projects have an exception.",
+            "title": "Gate Passing Project Count"
           },
           "loosened": {
             "description": "Fields that resolve weaker after the write (at most 100).",
@@ -21611,6 +21725,19 @@
             ],
             "description": "The branch the scan actually read when its request named no ref: the repository's default branch at that moment. Absent for every other scan, and for scans from before 0.32.0.",
             "title": "Fetched Branch"
+          },
+          "gate_released_by_exception": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Critical findings the verdict leaves out because an approved exception released them. Absent where the organization's gate counts excepted findings.",
+            "title": "Gate Released By Exception"
           },
           "gate_status": {
             "anyOf": [
@@ -40660,7 +40787,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Change the organization's policy change approval and gate policy floor (super admin)",
+        "summary": "Change the organization's policy settings (super admin)",
         "tags": [
           "check-policies"
         ]

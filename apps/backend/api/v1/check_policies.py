@@ -39,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import Match
 from starlette.types import Scope
 
-from api.v1.policy_write_response import policy_problem, write_response
+from api.v1.policy_write_response import policy_problem, settings_out, write_response
 from core.config import check_policies_write_enabled
 from core.db import get_db
 from core.ratelimit import security_finding_mutation_limit
@@ -53,7 +53,6 @@ from schemas.check_policy import (
     GroupCheckPoliciesOut,
     OrganizationCheckPoliciesOut,
     PolicyChangeSettingsIn,
-    PolicyChangeSettingsOut,
     PolicyWriteOut,
     ProjectCheckPoliciesOut,
 )
@@ -70,6 +69,7 @@ from services.check_policy_service import (
     write_organization_policy,
     write_settings,
 )
+from services.policy_strictness import ORGANIZATION_SETTING_FIELDS
 
 log = structlog.get_logger("check_policies.api")
 
@@ -290,7 +290,7 @@ async def organization_check_policies_endpoint(
             organization_id=view.organization_id,
             rows=[CheckPolicyRowOut.model_validate(row) for row in view.rows],
             floors=[_effective(item) for item in view.floors],
-            settings=PolicyChangeSettingsOut(**view.settings),
+            settings=settings_out(view.settings),
             policy_revision=view.policy_revision,
         )
     )
@@ -299,8 +299,7 @@ async def organization_check_policies_endpoint(
 @router.put(
     "/organizations/{organization_id}/settings",
     response_model=PolicyWriteOut,
-    summary="Change the organization's policy change approval and gate policy floor "
-    "(super admin)",
+    summary="Change the organization's policy settings (super admin)",
     responses=_ORG_WRITE,
 )
 @security_finding_mutation_limit
@@ -316,7 +315,7 @@ async def put_policy_change_settings_endpoint(
             session,
             actor,
             organization_id=organization_id,
-            changes=payload.model_dump(include={"policy_change_approval", "gate_policy_floor"}),
+            changes=payload.model_dump(include=set(ORGANIZATION_SETTING_FIELDS)),
             justification=payload.justification,
         )
     except (CheckPolicyError, ChangeRequestError) as exc:

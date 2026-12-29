@@ -143,6 +143,7 @@ CI 작업은 끝없이 기다리지 않습니다. `TRUSTEDOSS_VERDICT_TIMEOUT`�
 
 ## 쓰기 {#write}
 
+<!-- docs-uat: id=check-policy-put kind=manual tier=manual -->
 ```http
 PUT /v1/check-policies/groups/{group_id}/gates/sast
 Content-Type: application/json
@@ -227,6 +228,7 @@ Content-Type: application/json
 
 ## 변경 설정 {#settings}
 
+<!-- docs-uat: id=check-policy-settings-put kind=manual tier=manual -->
 ```http
 PUT /v1/check-policies/organizations/{organization_id}/settings
 Content-Type: application/json
@@ -236,9 +238,41 @@ Content-Type: application/json
 
 `policy_change_approval`은 `off`, `loosening_only`, `all` 중 하나입니다.
 `gate_policy_floor`(불리언, 기본 꺼짐)는 이후 릴리스의 게이트 정책 하한을 위해
-저장해 둡니다. `policy_change_approval`을 낮추거나 `gate_policy_floor`를 끄는 것은
+저장해 둡니다. `gate_reflects_exceptions`(불리언)를 켜면
+[빌드 게이트](gate-result-checks.md#exceptions-in-gate)가 승인된 예외로 풀린 critical 결과를
+세지 않습니다. 0.32.0부터 만든 조직은 켜져 있고, 그 전에 만든 조직은 꺼져 있습니다. 배포에
+`GATE_FIELD_REFLECTS_EXCEPTIONS`를 지정하면 그 값을 모든 조직에 적용하므로 이 설정은 효과가
+없습니다. `policy_change_approval`을 낮추거나, `gate_policy_floor`를 끄거나,
+`gate_reflects_exceptions`를 켜는 것은
 완화입니다. `loosening_only`나 `all`에서는 변경 요청이 되고, 다른 슈퍼 관리자가
 결정합니다. 판단에는 쓰기 전의 설정 값을 씁니다.
+
+### 빌드 게이트의 예외 반영 켜기 {#turn-on-gate-exceptions}
+
+이 설정을 바꾸는 화면은 없습니다. 슈퍼 관리자가 API로 켭니다. 조직 UUID는
+`GET /v1/admin/organizations`의 응답에서, 토큰은
+[토큰과 ID 얻기](api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
+<!-- docs-uat: id=gate-reflects-exceptions-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
+```bash
+curl -sS -X PUT "https://<your-host>/v1/check-policies/organizations/<organization-uuid>/settings" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
+  -d '{"gate_reflects_exceptions": true}'
+```
+
+`200`이면 바로 적용된 것이고, `202`이면 다른 슈퍼 관리자의 승인을 기다리는 변경 요청이
+만들어진 것입니다. 두 응답 모두 조직의 프로젝트 수(`affected_project_count`)와, 그중 현재
+스캔의 게이트가 `fail`에서 `pass`로 바뀔 프로젝트 수(`gate_passing_project_count`)를 알려
+줍니다. 계산이 너무 오래 걸리거나 예외가 있는 프로젝트가 5,000개를 넘으면 뒤의 값은
+null입니다. 이미 켜져 있으면 바뀌는 것이 없으므로 `affected_project_count`는 0이고
+`gate_passing_project_count`는 응답에 없습니다. 변경 요청에는 요청한 시점의 수가 남습니다.
+그 뒤에 `GATE_FIELD_REFLECTS_EXCEPTIONS`를 지정하거나 바꾸거나 없애면 요청을 승인할 때 409로
+거절됩니다. 이때는 요청을 거절하고 다시 요청하십시오.
+
+같은 경로에서 `/settings`를 빼고 `GET`을 보내면 저장된 값(`gate_reflects_exceptions`), 지금
+게이트에 적용되는 값(`gate_reflects_exceptions_in_force`), 그 값을 정한 곳
+(`gate_reflects_exceptions_decided_by`)을 볼 수 있습니다. 정한 곳은 `organization`이며,
+`GATE_FIELD_REFLECTS_EXCEPTIONS`를 지정한 배포에서는 `deployment`입니다.
 
 ## 게이트 정책, 적용 제외 선언, 근거 업로드 키 {#other-writes}
 
