@@ -582,6 +582,13 @@ jobs:
             id="$(docker-compose ps -q "$service")"
             state="$([ -z "$id" ] || docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$id")"
             echo "$service: ${state:-no container}"
+            # The images are the last published ones. Those from before 0.31.2
+            # have no build worker, and worker-build then says so and ends.
+            if [ "$service" = worker-build ] && ! docker run --rm --entrypoint test \
+              "$(docker inspect -f '{{.Image}}' "$id")" -d integrations/build_worker; then
+              docker logs "$id" 2>&1 | grep -F "this image is of an older release" || failed=1
+              continue
+            fi
             [ "$state" = "running 0" ] || failed=1
           done
           [ "$failed" = 0 ]
