@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import structlog
 
-from tasks import scan_source
+from integrations import build_prep
 
 
 def test_a_credential_across_the_cut_is_hidden(
@@ -24,9 +24,8 @@ def test_a_credential_across_the_cut_is_hidden(
         "run",
         lambda *a, **k: subprocess.CompletedProcess(a, 1, stdout="", stderr=stderr),
     )
-    monkeypatch.setattr(scan_source, "record_stage_outcome", lambda *a, **k: None)
     with structlog.testing.capture_logs() as logs:
-        scan_source._run_prep("npm", ["npm"], tmp_path, 5, uuid.uuid4())
+        build_prep._run_prep("npm", ["npm"], tmp_path, 5, uuid.uuid4(), lambda _reason: None)
     (event,) = [e for e in logs if e["event"] == "prep_failed"]
     assert "hunter2" not in event["stderr"]
     assert "https://***@" in event["stderr"]

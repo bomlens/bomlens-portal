@@ -66,7 +66,7 @@ BomLens Portal은 코드와 그 의존성에 대해 서로 다른 여러 **종�
 ## Reachability 분석 {#reachability-detail}
 
 :::note Go는 제공, 다른 생태계는 아직 미분석
-Reachability는 현재 **Go에 대해** 제공됩니다. 성공한 소스 스캔마다 워커가 후속 단계로 `govulncheck`를 가능한 범위에서 실행합니다(`govulncheck`는 워커 이미지에 내장). 기본으로 켜져 있으며, 워커 부하를 덜려면 `REACHABILITY_ENABLED=false`로 끌 수 있습니다. 원래 스캔을 실패시키지 않습니다. 소스가 보존되지 않았거나 프로젝트가 Go 모듈이 아니거나 `govulncheck`가 없거나 시간이 초과되면 finding은 그대로 "not analysed"로 남습니다.
+Reachability는 현재 **Go에 대해** 제공됩니다. 성공한 소스 스캔마다 [`worker-build`](../admin-guide/scan-engine.md#build-worker)가 후속 단계로 `govulncheck`를 가능한 범위에서 실행합니다(`govulncheck`는 워커 이미지에 내장). 기본으로 켜져 있으며, 워커 부하를 덜려면 `REACHABILITY_ENABLED=false`로 끌 수 있습니다. 원래 스캔을 실패시키지 않습니다. 소스가 보존되지 않았거나 프로젝트가 Go 모듈이 아니거나 `worker-build`가 응답하지 않거나 `govulncheck`가 없거나 시간이 초과되면 finding은 그대로 "not analysed"로 남습니다.
 
 각 **Go** finding(`govulncheck`가 보고한 CVE / GHSA / GO id를 지닌 `pkg:golang/` 컴포넌트)에 분석기가 판정을 찍습니다: `reachable = true`(콜 그래프에서 취약 심볼에 도달 가능), `reachable = false`(분석기는 실행됐으나 심볼에 도달 불가), `reachable = null`(미분석). 이 신호는 reachability 배지, `?reachable=true|false|unknown` 필터, `sort=reachable` 순위로 노출되며, 정책·빌드 게이트에도 반영될 수 있습니다.
 

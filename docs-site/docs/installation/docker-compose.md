@@ -150,10 +150,10 @@ git clone https://github.com/bomlens/bomlens-portal.git
 cd bomlens-portal
 ```
 
-If you maintain a fork, clone the fork instead. Pin to a release tag for reproducible installs. `v0.31.1` is the latest release at the time of writing; the [release notes](../release-notes/index.md) list the newest one:
+If you maintain a fork, clone the fork instead. Pin to a release tag for reproducible installs. `v0.31.2` is the latest release at the time of writing; the [release notes](../release-notes/index.md) list the newest one:
 
 ```bash
-git checkout v0.31.1
+git checkout v0.31.2
 ```
 
 ## Step 2 — Run the install wizard
@@ -242,6 +242,9 @@ default (`SCAN_ENGINE=bomlens`), and then:
   for up to `SCAN_HARD_TIME_LIMIT_SECONDS` (default 3900 s, 65 minutes).
 - **`worker-scan`** - runs the rest of the scan pipeline (SBOM ingest,
   reachability) and, with `SCAN_ENGINE=inprocess`, the scans themselves.
+- **`worker-build`** - runs the build tools for `worker-scan`: build
+  preparation and cdxgen of in-process scans, and govulncheck. One build at a
+  time. It takes no work from a queue.
 - **`worker-default`** - runs the other background work (notifications,
   audit export, ticket webhooks, catalog-refresh beats, the scan-schedule
   poll). Short, frequent work that must never queue behind an hour-long
@@ -300,7 +303,9 @@ docker-compose rm -f
 docker-compose up -d
 ```
 
-With `SCAN_ENGINE=inprocess`, set `WORKER_REPLICAS=4` for `worker-scan` in `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](#apply-env-changes)). Scaling `worker-default` does nothing for scan
+With `SCAN_ENGINE=inprocess`, set `WORKER_REPLICAS=4` for `worker-scan` in `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](#apply-env-changes)).
+
+Scaling `worker-default` does nothing for scan
 throughput. Do not put `-f docker-compose.yml` on `up`: it would skip the
 override file. A `--scale` on the command line works only until the next
 `docker-compose up -d`, including the one in `scripts/upgrade.sh`, which
@@ -335,6 +340,25 @@ see [Environment variables - Queue backlog alert](../reference/env-variables.md)
 for the threshold and cooldown knobs, and the
 [on-call runbook](../admin-guide/oncall-runbook.md) for what to do when
 one fires.
+
+### Run more than one `worker-build` {#build-worker-capacity}
+
+In-process source scans share `worker-build`, which builds one project at a time, and one container is the default. A scan waits for it for up to half of `SCAN_SOFT_TIME_LIMIT_SECONDS` and then fails.
+
+To run more than one `worker-build`, give them the public key first. Of several, only those started with the key are used, so without it in-process scans fail and name the setting. Print the key:
+
+```bash
+docker-compose exec -T worker-scan python -m integrations.build_worker.public_key
+```
+
+Put it in `.env` as `WORKER_BUILD_PUBLIC_KEY`. It is not a secret. It belongs to the current `SECRET_KEY`: when you change that, print it again and change both together. Never set `SECRET_KEY` on `worker-build`. Then set the number in the override file and create the containers again (`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`). Each container can use up to `WORKER_BUILD_MEMORY_LIMIT` (6 GB by default), so two can use 12 GB:
+
+```yaml
+services:
+  worker-build:
+    deploy:
+      replicas: 2
+```
 
 ## End-to-end first-success checklist (30 minutes)
 

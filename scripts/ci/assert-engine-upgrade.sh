@@ -43,14 +43,14 @@ mounted_volume() {
 }
 
 # The Maven and Gradle settings an operator kept for the in-process pipeline
-# stay with worker-scan. The engine has a folder of its own, which an upgrade
+# go to worker-build. The engine has a folder of its own, which an upgrade
 # leaves empty: what is in it reaches the build of every scanned project.
 registry_files() {
-  local engine="$1" scan="$2" name got
+  local engine="$1" build="$2" name got
   for name in settings.xml gradle.properties; do
     # There to be found, or the checks below show nothing.
-    docker exec "$scan" test -s "/etc/bomlens-portal/registry/${name}" ||
-      die "worker-scan does not see the ${name} of the install before the upgrade"
+    docker exec "$build" test -s "/etc/bomlens-portal/registry/${name}" ||
+      die "worker-build does not see the ${name} of the install before the upgrade"
   done
   got="$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$engine")"
   printf '%s\n' "$got" | grep -Fx /etc/bomlens-portal/engine-registry >/dev/null ||
@@ -66,7 +66,7 @@ registry_files() {
   if docker logs "$engine" 2>&1 | grep bomlens_registry_files_in_use >/dev/null; then
     die "worker-engine reports registry files in use after the upgrade"
   fi
-  echo "the in-process pipeline's registry files stay with worker-scan"
+  echo "the in-process pipeline's registry files are in worker-build"
 }
 
 before() {
@@ -141,7 +141,7 @@ after() {
   [ "$got" = "SCAN_TRIVY_CACHE_VOLUME=${trivy} SCAN_WORKSPACE_VOLUME=${workspace} " ] ||
     die "worker-engine was started with other volume names: ${got}"
 
-  registry_files "$engine" "$scan"
+  registry_files "$engine" "$(container_of worker-build)"
 
   echo "engine volumes ${workspace}, ${trivy}; network ${NETWORK}; worker-engine and docker-socket-proxy running"
 }

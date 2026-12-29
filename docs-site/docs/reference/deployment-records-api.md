@@ -48,7 +48,9 @@ or a read-write API key whose scope covers the project and whose issuer has
 that role (the rule of the [SARIF upload](./sarif-upload-api.md)). A record
 from a session is stored with source `human` and the user; a record from an
 API key with source `ci` and the key. The project must be linked to the
-service, and the caller must be able to see the service.
+service, and the caller must be able to see the service. For a service that a
+parent group owns, use a `team` key of that group or an `org` key: a key of a
+subgroup, or of a project in it, does not see the service and gets 404.
 
 The answers, in this order:
 

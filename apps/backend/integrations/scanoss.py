@@ -252,7 +252,8 @@ def run_scanoss(
         completed = run_with_line_streaming(
             cmd,
             timeout_seconds=timeout,
-            cwd=str(source_dir),
+            # Not the source: Python looks for modules in the folder it starts in.
+            cwd=str(result_path.parent),
             env=scrubbed_env_for_scanoss(),
             line_callback=stream_cb,
             stage="scanoss",
@@ -315,6 +316,8 @@ def _build_command(*, source_dir: Path, result_path: Path) -> list[str]:
         "--apiurl",
         scanoss_api_url(),
         "--skip-snippets",
+        # Only the portal's settings apply.
+        "--skip-settings-file",
     ]
     key = scanoss_api_key()
     if key:

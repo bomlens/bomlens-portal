@@ -184,7 +184,9 @@ docker-compose logs --tail=200 worker-engine
 docker-compose exec worker-engine ps -ef
 # 3. With SCAN_ENGINE=inprocess the scan runs on worker-scan instead:
 docker-compose exec worker-scan celery -A tasks.celery_app inspect active
-docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|scancode|trivy'
+docker-compose exec worker-scan ps -ef | grep -E 'scancode|trivy'
+#    and its build tools on worker-build, one build at a time:
+docker-compose logs --tail=100 worker-build
 ```
 
 ### Recover

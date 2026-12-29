@@ -49,13 +49,15 @@ tos_<8-char-prefix>_<32-char-secret>
 
 서비스 계정은 키를 소유하는 사람이 아닌 신원입니다. 만든 사람이 떠나도 파이프라인이 계속 동작합니다. 그 팀의 직접 팀 관리자(또는 슈퍼 관리자)가 만들고 키를 발급합니다. 절차는 [연동: 서비스 계정](../user-guide/integrations.md#service-accounts)을 보세요.
 
-## Scope 모델
+## Scope 모델 {#scope-model}
 
 각 Key는 권한 경계를 결정하는 단일 **리소스 scope**를 가집니다.
 
-- **`org`** — 조직 전체에서 행위하며, 발급자가 호출할 수 있던 어떤 endpoint 든 호출 가능.
-- **`team`** — 특정 팀을 대신해 행위. 권한 상속이 켜져 있으면(기본값, [중첩 그룹](./users-and-teams.md#nested-groups) 참고) 그 팀 아래 중첩된 모든 하위 그룹까지 도달하며, 도달 범위는 직접 소속됐을 때와 같습니다. 이 범위 밖 호출은 403으로 실패.
-- **`project`** — 특정 프로젝트에 묶이며, 해당 프로젝트 외의 호출은 403으로 실패.
+- **`org`**: 조직 전체에서 동작하며, 발급한 사용자의 권한이 닿는 곳이면 어디든 사용할 수 있습니다.
+- **`team`** — 특정 팀을 대신해 행위. 권한 상속이 켜져 있으면(기본값, [중첩 그룹](./users-and-teams.md#nested-groups) 참고) 그 팀 아래 중첩된 모든 하위 그룹까지 도달하며, 도달 범위는 직접 소속됐을 때와 같습니다. 이 범위 밖의 호출은 거절합니다.
+- **`project`**: 특정 프로젝트에 묶입니다. 그 프로젝트 밖의 호출은 거절합니다.
+
+스캔 실행, SBOM 업로드, 스캔 조회는 `403`으로 거절합니다. [키를 받는 나머지 엔드포인트](../reference/api-overview.md#api-key-endpoints)는 없는 프로젝트와 똑같이 `404`로 답합니다.
 
 각 scope 발급 권한:
 
@@ -65,7 +67,15 @@ tos_<8-char-prefix>_<32-char-secret>
 | `team`   | 슈퍼 관리자, 팀 관리자   |
 | `project`| 슈퍼 관리자, 팀 관리자, developer (소속 팀의 프로젝트 한정) |
 
-Key는 요청 시점에 발급한 사용자의 역할을 상속하되, 자신의 **권한 범위**(아래)로 그 역할을 좁힙니다. v0.10.0에는 이보다 더 세분화된 "effective role"이나 개별 동작 단위 허용 목록은 없습니다. 권한 검사는 JWT로 인증된 요청과 동일한 RBAC 코드 경로를 따릅니다.
+Key는 요청 시점에 발급한 사용자의 역할을 상속하되, 자신의 **권한 범위**(아래)로 그 역할을 좁힙니다.
+
+슈퍼 관리자가 발급한 `team`, `project` Key에는 슈퍼 관리자 권한이 없습니다. 자기 범위(그 팀과 하위 그룹, 또는 그 프로젝트) 안에서 읽기·쓰기 Key는 팀 관리자로, 읽기 전용 Key는 viewer로 동작하며, 슈퍼 관리자가 그 팀의 구성원인지는 상관없습니다. 범위 밖에서는 아무것도 할 수 없습니다. 여러 팀에 걸친 파이프라인에는 팀이나 프로젝트마다 Key를 발급하거나 `org` Key를 쓰세요.
+
+발급자의 권한은 요청 시점을 기준으로 판단합니다. 발급자가 나중에 슈퍼 관리자가 되면, 그 전에 발급한 `team`, `project` Key도 자기 범위 안에서 팀 관리자(읽기 전용 Key는 viewer)로 동작합니다.
+
+[배포 기록](../reference/deployment-records-api.md)은 서비스를 지정해 보고하며, Key는 그 팀의 구성원이 볼 수 있는 서비스만 봅니다. 상위 그룹이 소유한 서비스에는 그 그룹의 `team` Key나 `org` Key를 쓰세요. 하위 그룹이나 그 프로젝트의 Key로 보고하면 **404**를 받습니다.
+
+이번 릴리스에는 이보다 더 세분화된 "effective role"이나 개별 동작 단위 허용 목록은 없습니다. 권한 검사는 JWT로 인증된 요청과 동일한 RBAC 코드 경로를 따릅니다.
 
 ### 권한 범위
 
@@ -209,8 +219,9 @@ Key 발급 후:
 - 포털은 두 실패 모드를 구분합니다:
   - **401** = 자격증명 문제(헤더 없음, 잘못된 Bearer 형식, 알 수 없는
     prefix, 서명 불일치, 폐기됨, 만료됨)와 API 키를 받지 않는 주소를 호출한 경우.
-  - **403** = 자격증명은 유효하지만 Key의 scope가 리소스를 커버하지
-    않음(예: `team`-scope Key가 `org` 전용 엔드포인트 호출).
+  - **403** = 자격증명은 유효하지만 Key가 읽기 전용이거나, scope가 그
+    리소스를 포함하지 않거나, 발급자의 역할이 낮습니다. 일부
+    엔드포인트는 scope 밖의 리소스에 **404**로 답합니다.
 
 ### "Key prefix exists but secret does not match"
 
@@ -236,7 +247,7 @@ docker-compose -f docker-compose.yml logs --tail=2000 backend \
 
 다음 기능들은 초기 문서에서 언급되지만 현재 릴리스에서는 **출시되지 않았습니다**.
 
-- 키별 역할 오버라이드(`effective_role`)와 세분화된 `allowed_actions` taxonomy(`scan:trigger`, `scan:read`, `report:download`, `webhook:receive`, `*`). 현재 Key는 발급자 역할과 전체 RBAC 표면을 상속.
+- 키별 역할 오버라이드(`effective_role`)와 세분화된 `allowed_actions` taxonomy(`scan:trigger`, `scan:read`, `report:download`, `webhook:receive`, `*`). 현재 역할은 [scope 모델](#scope-model)에서 설명한 대로 발급자를 따릅니다.
 - **API 키 생성** 폼의 자유 입력 만료 값. 폼은 Never와 30 / 90 / 180 / 365일 프리셋을 제공하므로, API가 허용하는 1~1825일 가운데 그 밖의 값은 `expires_in_days`로 직접 발급해야 합니다.
 - `actor_kind = api_key`인 요청별 `api_key.use` 감사 이벤트. 현재 Key 라이프사이클(ORM 리스너의 insert와 명시적 `api_key.revoked` 액션)은 감사되지만 요청별 사용은 구조화된 로그에만 캡처됨.
 - 목록의 `last_used_ip` 컬럼.

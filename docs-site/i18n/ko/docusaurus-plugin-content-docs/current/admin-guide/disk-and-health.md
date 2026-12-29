@@ -27,7 +27,7 @@ sidebar_label: 디스크와 상태
 <!-- docs-uat: id=health-api kind=api auth=admin url=/v1/admin/health expect=status:200 tier=nightly -->
 **/admin/health** 페이지는 포털이 의존하는 모든 컴포넌트를 나열합니다. 각 행:
 
-- **컴포넌트**: `postgres`, `redis`, `celery`, `beat`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch`, `backup`, `migrations`, `queues`가 있습니다. BomLens 엔진으로 스캔하는 설치에는 `engine`, `AUDIT_EXPORT_URL`을 설정하면 `audit_export`, `GATE_VERDICTS_ENABLED`가 켜져 있으면 `gate_verdict_repost`가 더 보입니다. `down` 카드가 맨 앞, 그다음이 `degraded`이며, 카드에는 더 살펴볼 화면으로 가는 링크가 있습니다. `postgres`, `redis`, `migrations`에는 해당하는 화면이 없어 링크가 없습니다. Trivy DB 신선도는 같은 페이지의 **데이터 피드** 상자에 표시됩니다([취약점 데이터](vulnerability-data.md) 참고).
+- **컴포넌트**: `postgres`, `redis`, `celery`, `beat`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch`, `backup`, `migrations`, `queues`, `worker_build`가 있습니다. BomLens 엔진으로 스캔하는 설치에는 `engine`, `AUDIT_EXPORT_URL`을 설정하면 `audit_export`, `GATE_VERDICTS_ENABLED`가 켜져 있으면 `gate_verdict_repost`가 더 보입니다. `down` 카드가 맨 앞, 그다음이 `degraded`이며, 카드에는 더 살펴볼 화면으로 가는 링크가 있습니다. `postgres`, `redis`, `migrations`에는 해당하는 화면이 없어 링크가 없습니다. Trivy DB 신선도는 같은 페이지의 **데이터 피드** 상자에 표시됩니다([취약점 데이터](vulnerability-data.md) 참고).
 - **상태** — `ok`(녹색), `degraded`(노랑), `down`(빨강). UI 라벨은 로케일에 따라 다르나(EN 로케일은 "OK / Degraded / Down" 표시) API 계약은 위 소문자 enum을 발신합니다.
 - **상세**: 오류 메시지 또는 상태 요약입니다. 읽지 못한 항목은 값 없이 `degraded`로 표시하며, 0이나 정상으로 보이지 않습니다.
 
@@ -57,8 +57,9 @@ sidebar_label: 디스크와 상태
 | `migrations` | 데이터베이스 리비전이 이 릴리스가 요구하는 리비전과 같은지 확인합니다. 다르면 `down`입니다. 데이터베이스가 뒤처졌으면 `alembic upgrade head`를 실행합니다. 이미지를 이전 버전으로 되돌린 뒤처럼 이 릴리스가 모르는 리비전이면, 데이터베이스를 업그레이드한 릴리스를 실행하거나 업그레이드 전에 받은 백업을 복원합니다. 다운그레이드는 없습니다. |
 | `queues` | `scan`, `default`, `security_check` 큐에서 대기하는 메시지 수를 `QUEUE_BACKLOG_ALERT_*_THRESHOLD` 값과 비교합니다. 한 번 읽은 값으로 판단하므로 줄어드는 중인 긴 큐도 표시됩니다. |
 | `engine` | 엔진 워커에는 물어볼 수 없으므로 엔진 큐에서 대기하는 스캔을 봅니다. 대기하는 스캔 수가 스캔 임계값에 이르거나, 어떤 스캔이 스캔 제한 시간보다 오래 기다렸는데 그동안 시작된 엔진 스캔이 없으면 `degraded`입니다. beat가 5분마다 엔진 워커에 정리 메시지를 보내므로, 그만큼 오래 큐가 처리되지 않아도 `degraded`입니다. 다른 스캔 뒤에서 오래 기다리는 것만으로는 표시하지 않습니다. |
+| `worker_build` | 기존 방식 소스 스캔의 빌드 도구와 Go 도달 가능성 분석을 실행하는 [`worker-build`](./scan-engine.md#build-worker)에 `worker-scan`이 연결되는지 보여 줍니다. `worker-scan`이 1분마다 확인하고, 이 행은 응답한 개수를 보여 줍니다. 하나도 응답하지 않으면 `SCAN_ENGINE=inprocess`에서는 소스 스캔이 실패하므로 `down`, BomLens 엔진에서는 `degraded`입니다. 5분 동안 보고한 `worker-scan`이 없을 때도 `degraded`입니다. |
 
-포털은 `backend`, `frontend`, `traefik`을 따로 확인하지 않습니다. 대시보드가 화면에 나오면 동작 중인 것입니다. 워커는 컨테이너별이 아니라 처리하는 큐로 판단합니다.
+포털은 `backend`, `frontend`, `traefik`을 따로 확인하지 않습니다. 대시보드가 화면에 나오면 동작 중인 것입니다. 워커는 컨테이너별이 아니라 처리하는 큐로 판단합니다. `worker-build`는 처리하는 큐가 없으므로 `worker-scan`이 보고한 내용을 표시합니다.
 
 ### CVE 재매칭 행 {#cve-re-matching}
 

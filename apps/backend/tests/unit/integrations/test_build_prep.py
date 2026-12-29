@@ -3,11 +3,11 @@ Unit tests for the multi-language pre-cdxgen prep helpers.
 
 Pinned behaviour:
 
-* ``_prepare_for_cdxgen`` only invokes the resolver for ecosystems whose
+* ``prepare_for_cdxgen`` only invokes the resolver for ecosystems whose
   marker file is present, and skips the call when a populated lockfile
   already exists. Each branch (Ruby / Rust / Go / .NET) is exercised via
   a tmp_path fixture that materialises the marker layout.
-* ``_run_prep`` is best-effort — non-zero exit + timeout + missing tool
+* ``_run_prep`` is best-effort - non-zero exit + timeout + missing tool
   are all logged-and-swallowed so the surrounding scan continues.
 * The 30-entry SPDX → category map agrees with CLAUDE.md
   §"라이선스 분류" exactly.
@@ -26,8 +26,13 @@ from typing import Any
 import pytest
 import structlog
 
+
+def _ignore(_reason: str) -> None:
+    """An outcome these tests do not look at."""
+
+
 # ---------------------------------------------------------------------------
-# _prepare_for_cdxgen — ecosystem dispatch
+# prepare_for_cdxgen - ecosystem dispatch
 # ---------------------------------------------------------------------------
 
 
@@ -42,22 +47,23 @@ def captured_prep_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]
         cwd: Path,
         timeout: int,
         scan_uuid: uuid.UUID,
+        on_outcome: Any,
     ) -> None:
         captured.append(
             {"name": name, "cmd": cmd, "cwd": cwd, "timeout": timeout, "scan_uuid": scan_uuid}
         )
 
-    monkeypatch.setattr("tasks.scan_source._run_prep", _capture)
+    monkeypatch.setattr("integrations.build_prep._run_prep", _capture)
     return captured
 
 
 def test_prepare_for_cdxgen_runs_bundle_lock_for_ruby_without_lockfile(
     tmp_path: Path, captured_prep_calls: list[dict[str, Any]]
 ) -> None:
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "Gemfile").write_text("source 'https://rubygems.org'\ngem 'rake'\n")
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert len(captured_prep_calls) == 1
     assert captured_prep_calls[0]["cmd"] == ["bundle", "lock"]
@@ -66,12 +72,12 @@ def test_prepare_for_cdxgen_runs_bundle_lock_for_ruby_without_lockfile(
 def test_prepare_for_cdxgen_skips_bundle_lock_when_lockfile_present(
     tmp_path: Path, captured_prep_calls: list[dict[str, Any]]
 ) -> None:
-    """A populated Gemfile.lock means cdxgen has enough — no resolver needed."""
-    from tasks.scan_source import _prepare_for_cdxgen
+    """A populated Gemfile.lock means cdxgen has enough - no resolver needed."""
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "Gemfile").write_text("source 'https://rubygems.org'\n")
     (tmp_path / "Gemfile.lock").write_text("GEM\n  remote: https://rubygems.org\n")
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert captured_prep_calls == []
 
@@ -82,14 +88,14 @@ def test_prepare_npm_generates_lockfile_only_when_no_lock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A lockless npm project gets ``npm install --package-lock-only`` so cdxgen
-    reads a lock instead of full-installing node_modules — which would pull in
+    reads a lock instead of full-installing node_modules - which would pull in
     spurious ``pkg:nix/*`` components from dependency-shipped flake.lock files
     (fixtures e2e finding)."""
-    from tasks import scan_source
+    from integrations import build_prep
 
     (tmp_path / "package.json").write_text('{"name":"x","dependencies":{"lodash":"4.17.21"}}')
-    monkeypatch.setattr("tasks.scan_source.shutil.which", lambda _b: "/usr/bin/npm")
-    scan_source._prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    monkeypatch.setattr("integrations.build_prep.shutil.which", lambda _b: "/usr/bin/npm")
+    build_prep.prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     npm_calls = [c for c in captured_prep_calls if c["cmd"][:2] == ["npm", "install"]]
     assert len(npm_calls) == 1
@@ -107,12 +113,12 @@ def test_prepare_npm_skipped_when_any_lock_present(
     monkeypatch: pytest.MonkeyPatch,
     lock: str,
 ) -> None:
-    from tasks import scan_source
+    from integrations import build_prep
 
     (tmp_path / "package.json").write_text('{"name":"x"}')
     (tmp_path / lock).write_text("{}")
-    monkeypatch.setattr("tasks.scan_source.shutil.which", lambda _b: "/usr/bin/npm")
-    scan_source._prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    monkeypatch.setattr("integrations.build_prep.shutil.which", lambda _b: "/usr/bin/npm")
+    build_prep.prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert [c for c in captured_prep_calls if c["cmd"][:2] == ["npm", "install"]] == []
 
@@ -122,11 +128,11 @@ def test_prepare_npm_skipped_without_npm_binary(
     captured_prep_calls: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from tasks import scan_source
+    from integrations import build_prep
 
     (tmp_path / "package.json").write_text('{"name":"x"}')
-    monkeypatch.setattr("tasks.scan_source.shutil.which", lambda _b: None)
-    scan_source._prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    monkeypatch.setattr("integrations.build_prep.shutil.which", lambda _b: None)
+    build_prep.prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert [c for c in captured_prep_calls if c["cmd"][:2] == ["npm", "install"]] == []
 
@@ -134,10 +140,10 @@ def test_prepare_npm_skipped_without_npm_binary(
 def test_prepare_for_cdxgen_runs_cargo_for_rust_without_lockfile(
     tmp_path: Path, captured_prep_calls: list[dict[str, Any]]
 ) -> None:
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "Cargo.toml").write_text('[package]\nname="x"\nversion="0.1.0"\n')
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert len(captured_prep_calls) == 1
     assert captured_prep_calls[0]["cmd"] == ["cargo", "generate-lockfile"]
@@ -146,11 +152,11 @@ def test_prepare_for_cdxgen_runs_cargo_for_rust_without_lockfile(
 def test_prepare_for_cdxgen_skips_cargo_when_cargo_lock_present(
     tmp_path: Path, captured_prep_calls: list[dict[str, Any]]
 ) -> None:
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "Cargo.toml").write_text('[package]\nname="x"\nversion="0.1.0"\n')
     (tmp_path / "Cargo.lock").write_text("# generated\n[[package]]\n")
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert captured_prep_calls == []
 
@@ -158,12 +164,12 @@ def test_prepare_for_cdxgen_skips_cargo_when_cargo_lock_present(
 def test_prepare_for_cdxgen_runs_go_mod_tidy_unconditionally(
     tmp_path: Path, captured_prep_calls: list[dict[str, Any]]
 ) -> None:
-    """`go mod tidy` is idempotent — we run it even if go.sum is present."""
-    from tasks.scan_source import _prepare_for_cdxgen
+    """`go mod tidy` is idempotent - we run it even if go.sum is present."""
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "go.mod").write_text("module example.com/x\n\ngo 1.22\n")
     (tmp_path / "go.sum").write_text("# already populated\n")
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert len(captured_prep_calls) == 1
     assert captured_prep_calls[0]["cmd"] == ["go", "mod", "tidy"]
@@ -175,11 +181,11 @@ def test_prepare_for_cdxgen_skips_dotnet_when_cli_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A worker without dotnet on PATH skips .NET prep silently."""
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
-    monkeypatch.setattr("tasks.scan_source.shutil.which", lambda _: None)
+    monkeypatch.setattr("integrations.build_prep.shutil.which", lambda _: None)
     (tmp_path / "App.csproj").write_text("<Project Sdk='Microsoft.NET.Sdk' />")
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert captured_prep_calls == []
 
@@ -189,11 +195,11 @@ def test_prepare_for_cdxgen_runs_dotnet_when_cli_available(
     captured_prep_calls: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
-    monkeypatch.setattr("tasks.scan_source.shutil.which", lambda _: "/usr/bin/dotnet")
+    monkeypatch.setattr("integrations.build_prep.shutil.which", lambda _: "/usr/bin/dotnet")
     (tmp_path / "App.csproj").write_text("<Project Sdk='Microsoft.NET.Sdk' />")
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert len(captured_prep_calls) == 1
     assert captured_prep_calls[0]["cmd"] == ["dotnet", "restore"]
@@ -203,10 +209,10 @@ def test_prepare_for_cdxgen_no_op_for_unrecognised_layout(
     tmp_path: Path, captured_prep_calls: list[dict[str, Any]]
 ) -> None:
     """A bare repo with no markers means no prep runs."""
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "README.md").write_text("# nothing to see\n")
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert captured_prep_calls == []
 
@@ -215,62 +221,62 @@ def test_prepare_for_cdxgen_dispatches_multiple_languages(
     tmp_path: Path, captured_prep_calls: list[dict[str, Any]]
 ) -> None:
     """A polyglot repo gets one prep call per applicable ecosystem."""
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "Gemfile").write_text("source 'rubygems'\n")
     (tmp_path / "Cargo.toml").write_text('[package]\nname="x"\nversion="0.1.0"\n')
     (tmp_path / "go.mod").write_text("module x\n")
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert {c["cmd"][0] for c in captured_prep_calls} == {"bundle", "cargo", "go"}
 
 
 # ---------------------------------------------------------------------------
-# _prepare_yarn — empty-lock heal (G4)
+# _prepare_yarn - empty-lock heal (G4)
 # ---------------------------------------------------------------------------
 
 
 def test_prepare_yarn_removes_empty_lock_so_cdxgen_uses_package_json(
     tmp_path: Path,
 ) -> None:
-    """An empty ``yarn.lock`` shadows ``package.json`` in cdxgen — remove it.
+    """An empty ``yarn.lock`` shadows ``package.json`` in cdxgen - remove it.
 
     cdxgen prefers a present yarn.lock and never falls back to the manifest,
     so a 0-byte lock yields 0 components. Healing = delete the empty lock.
     """
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "package.json").write_text(
         '{"name":"x","dependencies":{"lodash":"4.17.21"}}'
     )
-    (tmp_path / "yarn.lock").write_text("")  # 0 bytes — the broken case.
+    (tmp_path / "yarn.lock").write_text("")  # 0 bytes - the broken case.
 
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert not (tmp_path / "yarn.lock").exists()
     assert (tmp_path / "package.json").exists()
 
 
 def test_prepare_yarn_removes_whitespace_only_lock(tmp_path: Path) -> None:
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "package.json").write_text('{"name":"x"}')
     (tmp_path / "yarn.lock").write_text("\n  \n\t\n")
 
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert not (tmp_path / "yarn.lock").exists()
 
 
 def test_prepare_yarn_keeps_populated_lock(tmp_path: Path) -> None:
-    """A real yarn.lock carries the transitive graph — never delete it."""
-    from tasks.scan_source import _prepare_for_cdxgen
+    """A real yarn.lock carries the transitive graph - never delete it."""
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "package.json").write_text('{"name":"x"}')
     lock = tmp_path / "yarn.lock"
     lock.write_text('lodash@4.17.21:\n  version "4.17.21"\n')
 
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert lock.exists()
     assert "lodash" in lock.read_text()
@@ -278,11 +284,11 @@ def test_prepare_yarn_keeps_populated_lock(tmp_path: Path) -> None:
 
 def test_prepare_yarn_noop_without_package_json(tmp_path: Path) -> None:
     """An orphan empty yarn.lock with no manifest is left alone."""
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "yarn.lock").write_text("")
 
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert (tmp_path / "yarn.lock").exists()
 
@@ -291,7 +297,7 @@ def test_prepare_yarn_swallows_unlink_oserror(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A filesystem error removing the empty lock is logged, never raised."""
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "package.json").write_text('{"name":"x"}')
     (tmp_path / "yarn.lock").write_text("")
@@ -302,11 +308,11 @@ def test_prepare_yarn_swallows_unlink_oserror(
     monkeypatch.setattr(Path, "unlink", _boom)
 
     # Must return cleanly despite the unlink failure.
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
 
 # ---------------------------------------------------------------------------
-# _prepare_poetry — requirements.txt synthesis (G4)
+# _prepare_poetry - requirements.txt synthesis (G4)
 # ---------------------------------------------------------------------------
 
 
@@ -318,7 +324,7 @@ def test_prepare_poetry_synthesizes_requirements_for_pinned_deps(
     The worker ships no `poetry` binary, so cdxgen cannot resolve the legacy
     table. We translate exact pins into a requirements.txt cdxgen can read.
     """
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "pyproject.toml").write_text(
         "[tool.poetry]\n"
@@ -329,7 +335,7 @@ def test_prepare_poetry_synthesizes_requirements_for_pinned_deps(
         'requests = "2.31.0"\n'
     )
 
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     req = tmp_path / "requirements.txt"
     assert req.exists()
@@ -340,15 +346,15 @@ def test_prepare_poetry_synthesizes_requirements_for_pinned_deps(
 
 
 def test_prepare_poetry_skips_when_lock_present(tmp_path: Path) -> None:
-    """A poetry.lock means cdxgen has the full graph — do nothing."""
-    from tasks.scan_source import _prepare_for_cdxgen
+    """A poetry.lock means cdxgen has the full graph - do nothing."""
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "pyproject.toml").write_text(
         "[tool.poetry.dependencies]\nrequests = \"2.31.0\"\n"
     )
     (tmp_path / "poetry.lock").write_text("[[package]]\nname = \"requests\"\n")
 
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert not (tmp_path / "requirements.txt").exists()
 
@@ -356,21 +362,21 @@ def test_prepare_poetry_skips_when_lock_present(tmp_path: Path) -> None:
 def test_prepare_poetry_does_not_clobber_existing_requirements(
     tmp_path: Path,
 ) -> None:
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "pyproject.toml").write_text(
         "[tool.poetry.dependencies]\nrequests = \"2.31.0\"\n"
     )
     (tmp_path / "requirements.txt").write_text("flask==3.0.0\n")
 
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert (tmp_path / "requirements.txt").read_text() == "flask==3.0.0\n"
 
 
 def test_prepare_poetry_skips_pep621_project_table(tmp_path: Path) -> None:
-    """PEP-621 [project.dependencies] is parsed by cdxgen natively — skip."""
-    from tasks.scan_source import _prepare_for_cdxgen
+    """PEP-621 [project.dependencies] is parsed by cdxgen natively - skip."""
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "pyproject.toml").write_text(
         "[project]\n"
@@ -378,33 +384,33 @@ def test_prepare_poetry_skips_pep621_project_table(tmp_path: Path) -> None:
         'dependencies = ["requests==2.31.0"]\n'
     )
 
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert not (tmp_path / "requirements.txt").exists()
 
 
 def test_prepare_poetry_skips_unreadable_pyproject(tmp_path: Path) -> None:
     """Malformed TOML is logged and swallowed, never raised."""
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "pyproject.toml").write_text("this is = not valid toml [[[")
 
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert not (tmp_path / "requirements.txt").exists()
 
 
 def test_prepare_poetry_noop_when_no_pinned_deps(tmp_path: Path) -> None:
     """A poetry table with only range specs yields no requirements file."""
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "pyproject.toml").write_text(
         "[tool.poetry.dependencies]\n"
         'python = "^3.11"\n'
-        'requests = "^2.0"\n'  # range — cannot pin offline
+        'requests = "^2.0"\n'  # range - cannot pin offline
     )
 
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert not (tmp_path / "requirements.txt").exists()
 
@@ -413,7 +419,7 @@ def test_prepare_poetry_swallows_write_oserror(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A write failure on requirements.txt is logged, never raised."""
-    from tasks.scan_source import _prepare_for_cdxgen
+    from integrations.build_prep import prepare_for_cdxgen
 
     (tmp_path / "pyproject.toml").write_text(
         "[tool.poetry.dependencies]\nrequests = \"2.31.0\"\n"
@@ -428,7 +434,7 @@ def test_prepare_poetry_swallows_write_oserror(
 
     monkeypatch.setattr(Path, "write_text", _selective_boom)
 
-    _prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4())
+    prepare_for_cdxgen(source_dir=tmp_path, scan_uuid=uuid.uuid4(), on_outcome=_ignore)
 
     assert not (tmp_path / "requirements.txt").exists()
 
@@ -438,7 +444,7 @@ def test_prepare_poetry_swallows_write_oserror(
     [
         ("2.31.0", ["requests==2.31.0"]),  # bare exact pin
         ("==2.31.0", ["requests==2.31.0"]),  # explicit ==
-        ("^1.0.0", []),  # caret range — cannot pin offline
+        ("^1.0.0", []),  # caret range - cannot pin offline
         ("~=2.0", []),  # compatible-release range
         (">=1.0,<2.0", []),  # bounded range
         ("*", []),  # wildcard
@@ -447,7 +453,7 @@ def test_prepare_poetry_swallows_write_oserror(
 def test_poetry_deps_to_requirements_only_emits_exact_pins(
     spec: str, expected: list[str]
 ) -> None:
-    from tasks.scan_source import _poetry_deps_to_requirements
+    from integrations.build_prep import _poetry_deps_to_requirements
 
     assert _poetry_deps_to_requirements({"requests": spec}) == expected
 
@@ -456,7 +462,7 @@ def test_poetry_deps_to_requirements_skips_table_form_and_python(
     tmp_path: Path,
 ) -> None:
     """Table-form deps (git/path/extras) have no offline-installable version."""
-    from tasks.scan_source import _poetry_deps_to_requirements
+    from integrations.build_prep import _poetry_deps_to_requirements
 
     deps = {
         "python": "^3.11",
@@ -468,14 +474,14 @@ def test_poetry_deps_to_requirements_skips_table_form_and_python(
 
 
 # ---------------------------------------------------------------------------
-# _run_prep — best-effort, never raises
+# _run_prep - best-effort, never raises
 # ---------------------------------------------------------------------------
 
 
 def test_run_prep_logs_returncode_zero_on_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tasks.scan_source import _run_prep
+    from integrations.build_prep import _run_prep
 
     class _FakeResult:
         def __init__(self) -> None:
@@ -484,18 +490,18 @@ def test_run_prep_logs_returncode_zero_on_success(
             self.stderr = ""
 
     monkeypatch.setattr(
-        "tasks.scan_source.subprocess.run",
+        "integrations.build_prep.subprocess.run",
         lambda *_a, **_kw: _FakeResult(),
     )
 
-    # Should return without raising — failure to do so is the test failure.
-    _run_prep("bundle lock", ["bundle", "lock"], tmp_path, 60, uuid.uuid4())
+    # Should return without raising - failure to do so is the test failure.
+    _run_prep("bundle lock", ["bundle", "lock"], tmp_path, 60, uuid.uuid4(), _ignore)
 
 
 def test_run_prep_swallows_nonzero_returncode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tasks.scan_source import _run_prep
+    from integrations.build_prep import _run_prep
 
     class _FakeResult:
         def __init__(self) -> None:
@@ -504,27 +510,26 @@ def test_run_prep_swallows_nonzero_returncode(
             self.stderr = "Could not resolve dependency."
 
     monkeypatch.setattr(
-        "tasks.scan_source.subprocess.run",
+        "integrations.build_prep.subprocess.run",
         lambda *_a, **_kw: _FakeResult(),
     )
 
-    _run_prep("bundle lock", ["bundle", "lock"], tmp_path, 60, uuid.uuid4())
+    _run_prep("bundle lock", ["bundle", "lock"], tmp_path, 60, uuid.uuid4(), _ignore)
 
 
 def test_run_prep_redacts_the_error_output_before_it_cuts_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tasks.scan_source import _run_prep
+    from integrations.build_prep import _run_prep
 
     # The cut at 500 characters falls inside the login, before its "@".
     stderr = "x" * 480 + " https://bot:hunter2secret@registry.example/"
     monkeypatch.setattr(
-        "tasks.scan_source.subprocess.run",
+        "integrations.build_prep.subprocess.run",
         lambda *a, **_kw: subprocess.CompletedProcess(a, 1, "", stderr),
     )
-    monkeypatch.setattr("tasks.scan_source.record_stage_outcome", lambda *_a, **_kw: None)
     with structlog.testing.capture_logs() as logs:
-        _run_prep("bundle lock", ["bundle", "lock"], tmp_path, 60, uuid.uuid4())
+        _run_prep("bundle lock", ["bundle", "lock"], tmp_path, 60, uuid.uuid4(), _ignore)
     [failed] = [e for e in logs if e["event"] == "prep_failed"]
     assert "bot" not in failed["stderr"] and "hunter" not in failed["stderr"]
     assert failed["stderr"].startswith("xxx") and len(failed["stderr"]) <= 500
@@ -533,28 +538,28 @@ def test_run_prep_redacts_the_error_output_before_it_cuts_it(
 def test_run_prep_swallows_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tasks.scan_source import _run_prep
+    from integrations.build_prep import _run_prep
 
     def _boom(*_a: Any, **_kw: Any) -> Any:
         raise subprocess.TimeoutExpired(cmd=["bundle", "lock"], timeout=60)
 
-    monkeypatch.setattr("tasks.scan_source.subprocess.run", _boom)
+    monkeypatch.setattr("integrations.build_prep.subprocess.run", _boom)
 
-    _run_prep("bundle lock", ["bundle", "lock"], tmp_path, 60, uuid.uuid4())
+    _run_prep("bundle lock", ["bundle", "lock"], tmp_path, 60, uuid.uuid4(), _ignore)
 
 
 def test_run_prep_swallows_missing_tool(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A worker image without the language layer must not break the scan."""
-    from tasks.scan_source import _run_prep
+    from integrations.build_prep import _run_prep
 
     def _boom(*_a: Any, **_kw: Any) -> Any:
         raise FileNotFoundError(2, "No such file or directory: 'cargo'")
 
-    monkeypatch.setattr("tasks.scan_source.subprocess.run", _boom)
+    monkeypatch.setattr("integrations.build_prep.subprocess.run", _boom)
 
-    _run_prep("cargo gen", ["cargo", "generate-lockfile"], tmp_path, 60, uuid.uuid4())
+    _run_prep("cargo gen", ["cargo", "generate-lockfile"], tmp_path, 60, uuid.uuid4(), _ignore)
 
 
 # ---------------------------------------------------------------------------
@@ -573,7 +578,7 @@ def test_run_prep_passes_only_allowlisted_env(
     ``subprocess.run`` excludes those keys and includes only the
     documented allowlist.
     """
-    from tasks.scan_source import _run_prep
+    from integrations.build_prep import _run_prep
 
     monkeypatch.setenv("DT_API_KEY", "super-secret-dt-key")
     monkeypatch.setenv("SECRET_KEY", "super-secret-jwt-signing-key")
@@ -595,8 +600,8 @@ def test_run_prep_passes_only_allowlisted_env(
         captured["env"] = kwargs.get("env")
         return _FakeResult()
 
-    monkeypatch.setattr("tasks.scan_source.subprocess.run", _capture)
-    _run_prep("go mod tidy", ["go", "mod", "tidy"], tmp_path, 60, uuid.uuid4())
+    monkeypatch.setattr("integrations.build_prep.subprocess.run", _capture)
+    _run_prep("go mod tidy", ["go", "mod", "tidy"], tmp_path, 60, uuid.uuid4(), _ignore)
 
     env = captured["env"]
     assert env is not None, "subprocess.run must receive a scrubbed env, not inherit os.environ"
@@ -617,7 +622,7 @@ def test_run_prep_seeds_dotnet_telemetry_optout(
     Otherwise ``dotnet restore`` phones home on first invocation, which
     is both noisy and a covert exfil channel for any env we ship later.
     """
-    from tasks.scan_source import _run_prep
+    from integrations.build_prep import _run_prep
 
     monkeypatch.delenv("DOTNET_CLI_TELEMETRY_OPTOUT", raising=False)
     monkeypatch.delenv("DOTNET_NOLOGO", raising=False)
@@ -633,8 +638,8 @@ def test_run_prep_seeds_dotnet_telemetry_optout(
         captured["env"] = kwargs.get("env")
         return _FakeResult()
 
-    monkeypatch.setattr("tasks.scan_source.subprocess.run", _capture)
-    _run_prep("dotnet restore", ["dotnet", "restore"], tmp_path, 60, uuid.uuid4())
+    monkeypatch.setattr("integrations.build_prep.subprocess.run", _capture)
+    _run_prep("dotnet restore", ["dotnet", "restore"], tmp_path, 60, uuid.uuid4(), _ignore)
 
     env = captured["env"]
     assert env["DOTNET_CLI_TELEMETRY_OPTOUT"] == "1"
@@ -642,7 +647,7 @@ def test_run_prep_seeds_dotnet_telemetry_optout(
 
 
 # ---------------------------------------------------------------------------
-# _classify_license_category + _LICENSE_CATEGORY_DEFAULTS — CLAUDE.md alignment
+# _classify_license_category + _LICENSE_CATEGORY_DEFAULTS - CLAUDE.md alignment
 # ---------------------------------------------------------------------------
 
 
@@ -654,7 +659,7 @@ def test_run_prep_seeds_dotnet_telemetry_optout(
         ("Apache-2.0", "allowed"),
         ("BSD-3-Clause", "allowed"),
         ("ISC", "allowed"),
-        # Allowed — Phase E catalog expansion
+        # Allowed - Phase E catalog expansion
         ("BSL-1.0", "allowed"),
         ("Artistic-2.0", "allowed"),
         ("PostgreSQL", "allowed"),
@@ -669,7 +674,7 @@ def test_run_prep_seeds_dotnet_telemetry_optout(
         ("MPL-2.0", "conditional"),
         ("EPL-2.0", "conditional"),
         ("CDDL-1.0", "conditional"),
-        # Conditional — Phase E catalog expansion (share-alike / reciprocal)
+        # Conditional - Phase E catalog expansion (share-alike / reciprocal)
         ("OFL-1.1", "conditional"),
         ("CC-BY-SA-4.0", "conditional"),
         ("MS-RL", "conditional"),
@@ -732,7 +737,7 @@ def test_classify_license_category_resolves_compound_expressions(
 
 
 # ---------------------------------------------------------------------------
-# _extract_spdx_ids — CycloneDX licenses[] shape parsing
+# _extract_spdx_ids - CycloneDX licenses[] shape parsing
 # ---------------------------------------------------------------------------
 
 
@@ -851,7 +856,7 @@ def test_extract_spdx_ids_keeps_first_reference_url() -> None:
 
 
 def test_extract_spdx_ids_skips_unrecognized_freetext_license_name() -> None:
-    """A `name`-only entry the alias normalizer does not recognize is skipped —
+    """A `name`-only entry the alias normalizer does not recognize is skipped -
     persisting a raw free-text name would pollute the license surfaces."""
     from tasks.scan_source import _extract_spdx_ids
 

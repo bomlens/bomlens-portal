@@ -56,7 +56,7 @@ cannot become an arbitrary-file-read: nothing about a project or a scan
 request chooses what gets mounted there, only the operator's deployment
 configuration does.
 
-Before 0.27.0 the path was `/etc/trusca/registry`. The compose file in 0.31.1
+Before 0.27.0 the path was `/etc/trusca/registry`. The compose file in 0.31.2
 still mounts the directory at both paths, so `MVN_ARGS`,
 `NPM_CONFIG_USERCONFIG` and `PIP_CONFIG_FILE` values that still name the old
 path keep working. The worker logs `registry_config_path_deprecated` for each
@@ -107,7 +107,7 @@ Scope the credential to the exact registry host, using the
 line applies to every registry npm resolves against for the install -
 including one the scanned project's own `package.json` names in a
 `publishConfig.registry` field - so never use the unscoped form for a
-credential you mount into the worker:
+credential you mount into the container:
 
 ```ini
 @myorg:registry=https://registry.internal.example.com/
@@ -133,20 +133,25 @@ cp /path/to/settings.xml ./secrets/registry/settings.xml
 cp /path/to/.npmrc ./secrets/registry/.npmrc
 ```
 
-`docker-compose.yml` already mounts this directory read-only on the
-scan-pipeline worker (`worker-scan` in production,
-`celery-worker` in dev) - an absent or empty directory is harmless, the same
-as this repository's cosign key mount.
+`docker-compose.yml` already mounts this directory read-only on
+`worker-build`, the container that runs the package managers, and on no other
+service. An absent or empty directory is harmless, the same as this
+repository's cosign key mount.
 
 `.netrc` is the one file with no pointer variable (see below), so it needs a
 second, explicit mount to land at the right place. Add it in
 `docker-compose.override.yml` next to `docker-compose.yml`, which an upgrade
 leaves alone (a line you uncomment in `docker-compose.yml` is lost when the file
-is replaced). Create the file first:
+is replaced). `worker-build` needs it for the packages, and `worker-scan` for a git
+clone that uses the same login; leave out the one you do not need. Create the
+file first:
 
 ```yaml
 # docker-compose.override.yml
 services:
+  worker-build:
+    volumes:
+      - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}/.netrc:/home/trustedoss/.netrc:ro
   worker-scan:
     volumes:
       - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}/.netrc:/home/trustedoss/.netrc:ro
@@ -160,7 +165,7 @@ commented out next to its directory mount.
 
 ### With Helm
 
-Create the Secret yourself, then let the chart mount it on the scan worker
+Create the Secret yourself, then let the chart mount it on the build worker
 alone:
 
 ```bash
@@ -171,12 +176,12 @@ kubectl -n trustedoss create secret generic trustedoss-registry-config \
   --from-file=.netrc=./.netrc
 ```
 
-Include only the files you use, and keep the matching `worker.scan.extraEnv` line and mount
+Include only the files you use, and keep the matching `worker.build.extraEnv` line and mount
 below only for those.
 
 ```yaml
 worker:
-  scan:
+  build:
     extraVolumes:
       - name: registry-config
         secret:
@@ -191,11 +196,13 @@ worker:
       PIP_CONFIG_FILE: /etc/bomlens-portal/registry/pip.conf
 ```
 
-`worker.scan.*` is scoped to the scan-pipeline worker alone - unlike the
+`worker.build.*` is scoped to `worker-build` alone - unlike the
 chart-wide `env.extraVolumes`/`env.extraEnv` used for a
 [private certificate authority](./private-ca.md), which land on backend,
-beat and both workers. A registry credential a source scan needs has no
-reason to be readable from a pod that never runs `cdxgen`.
+beat and the other workers but not on `worker-build`. A registry credential a
+source scan needs has no reason to be readable from a pod that never runs `cdxgen`.
+Values you set under `worker.scan` for this in an earlier release go under
+`worker.build` now; the chart's notes name the ones it still finds there.
 
 For `.netrc`, mount the same Secret a second time with an explicit `subPath`
 so it lands at `$HOME/.netrc` (this image's `HOME` is `/home/trustedoss`)
@@ -234,8 +241,8 @@ Then create the containers again, because `docker-compose restart` does not read
 Check that the worker has the files and the values:
 
 ```bash
-docker-compose exec worker-scan ls -a /etc/bomlens-portal/registry
-docker-compose exec worker-scan env | grep -E 'MVN_ARGS|NPM_CONFIG_USERCONFIG|PIP_CONFIG_FILE'
+docker-compose exec worker-build ls -a /etc/bomlens-portal/registry
+docker-compose exec worker-build env | grep -E 'MVN_ARGS|NPM_CONFIG_USERCONFIG|PIP_CONFIG_FILE'
 ```
 
 **There is no `MAVEN_SETTINGS` environment variable**, and setting one does
@@ -250,7 +257,7 @@ scanning.)
 `NPM_CONFIG_USERCONFIG` and `PIP_CONFIG_FILE` are not `cdxgen` features -
 they are npm's and pip's own documented environment variables for an
 alternate config-file path. `cdxgen` does nothing special for them beyond
-inheriting the worker's environment when it shells out to `npm install` /
+inheriting the environment of `worker-build` when it shells out to `npm install` /
 `pip install`, the same way any subprocess would.
 
 `.netrc` has no pointer variable of its own. Every tool that honours it -
@@ -273,8 +280,9 @@ an environment variable.
 - **One shared credential set per worker, not per project or team.** Unlike
   the container-image registry credentials, which are scoped per
   organisation and matched against the image being pulled, everything under
-  `/etc/bomlens-portal/registry` is visible to every source scan the scan-pipeline
-  worker runs. If different teams need different private-registry
+  `/etc/bomlens-portal/registry` is visible to every source scan that
+  `worker-build` runs, the build code of the scanned project included. Use an
+  account that can only read packages. If different teams need different private-registry
   credentials, they currently share one worker-wide set; per-project scoping
   is not implemented.
 - **Read-only, and never derived from scan input.** The mount path is fixed

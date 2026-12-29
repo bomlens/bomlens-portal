@@ -32,7 +32,7 @@ image:
   # Frontend image (React SPA on nginx, listens on :8080).
   frontendRepository: ghcr.io/bomlens/bomlens-portal-frontend
   # Tag applied to ALL three images. Kept in lock-step with Chart.yaml appVersion.
-  tag: "0.31.1"
+  tag: "0.31.2"
   # Optional per-image digests (`sha256:` + 64 hex characters). A digest pins
   # the exact image bytes: when set, that image renders as
   # `<repository>@<digest>` and `tag` is not used for it. Left empty, the
@@ -265,8 +265,8 @@ env:
 
   # Private package-registry auth for source-scan dependency resolution
   # (Maven / npm / pip) is NOT set here. It is scoped to
-  # worker-scan only (the one workload that runs cdxgen itself) via
-  # worker.scan.extraEnv / extraVolumes / extraVolumeMounts below, rather
+  # worker-build only (the one workload that runs cdxgen itself) via
+  # worker.build.extraEnv / extraVolumes / extraVolumeMounts below, rather
   # than through the four-workload mechanism above - see that block's
   # comment for the full walkthrough.
 
@@ -1099,10 +1099,43 @@ worker:
           passwordSecretName: ""
           passwordSecretKey: password
 
+    # Variables, volumes and mounts for worker-scan only. The settings of the
+    # package managers go to worker.build below. A .netrc for `git clone` stays
+    # here: mount it at /home/trustedoss/.netrc with a subPath.
+    extraEnv: {}
+    extraVolumes: []
+    extraVolumeMounts: []
+
+  # -------------------------------------------------------------------------
+  # Build worker. Runs the build tools of in-process source scans and of Go
+  # reachability analysis, one build at a time, in a pod that gets none of the
+  # portal's settings, secrets or volumes. worker-scan sends it the source and
+  # reads the SBOM back.
+  #
+  # Needs networkPolicy.enabled, on a CNI that enforces it: the policy is what
+  # keeps a build from the database, Redis and the rest of the cluster.
+  # -------------------------------------------------------------------------
+  build:
+    # Turn it off only when env.scan.engine is bomlens. Go reachability is not
+    # analysed then.
+    enabled: true
+    # Always 1: worker-scan needs every request to reach the same pod.
+    replicaCount: 1
+    # How long one build may take before it is ended (WORKER_BUILD_JOB_SECONDS).
+    jobSeconds: 5400
+    # A build that needs more memory than the limit ends, and its scan fails.
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: "4"
+        memory: 6Gi
+
     # Private package-registry auth for source-scan dependency resolution
-    # (Maven / npm / pip). Scoped to worker-scan ONLY (unlike
+    # (Maven / npm / pip). Scoped to worker-build ONLY (unlike
     # the top-level env.extraVolumes/extraEnv, which land on backend / beat /
-    # both workers) - this is the one workload that runs cdxgen itself, so
+    # the workers) - this is the one workload that runs a package manager, so
     # the in-process pipeline's credential files belong here alone. The
     # BomLens engine does not read them: its own files are
     # worker.engine.extraVolumes above, and while a scan runs their copies are
@@ -1157,7 +1190,7 @@ worker:
     #     --from-file=.npmrc=./.npmrc
     #
     #   worker:
-    #     scan:
+    #     build:
     #       extraVolumes:
     #         - name: registry-config
     #           secret:
@@ -1520,6 +1553,50 @@ networkPolicy:
     #     ports:
     #       - port: 8081
     #         protocol: TCP
+    extraEgress: []
+
+  # The build worker (worker.build). Ingress: worker-scan only. Egress: DNS and
+  # the addresses packages are downloaded from. An internal package registry
+  # or proxy goes to extraEgress here, not under workerScan: builds are what
+  # reaches it.
+  workerBuild:
+    dns:
+      namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    internet:
+      enabled: true
+      ports:
+        - port: 443
+          protocol: TCP
+        - port: 80
+          protocol: TCP
+        - port: 22
+          protocol: TCP
+        - port: 9418
+          protocol: TCP
+      ipBlocks:
+        - cidr: 0.0.0.0/0
+          except:
+            - 10.0.0.0/8
+            - 172.16.0.0/12
+            - 192.168.0.0/16
+            - 100.64.0.0/10
+            - 169.254.0.0/16
+            - 127.0.0.0/8
+        - cidr: ::/0
+          except:
+            - fc00::/7
+            - fe80::/10
+            - ::1/128
     extraEgress: []
 
   # The engine worker (worker.engine). Same shape as workerScan, plus the

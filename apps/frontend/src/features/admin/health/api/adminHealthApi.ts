@@ -23,6 +23,7 @@ export type HealthComponentName =
   | "active_scans"
   | "last_24h_errors"
   | "vulnerability_rematch"
+  | "worker_build"
   | "gate_verdict_repost"
   | "beat"
   | "backup"

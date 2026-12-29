@@ -137,6 +137,7 @@ jobs:
             --set env.scan.engine=inprocess \
             --set env.scan.containerEngine=inprocess \
             --set worker.engine.enabled=false \
+            --set networkPolicy.enabled=true \
             --set env.secret.secretKey=ci-smoke-secret-key-0123456789abcdef \
             --set env.secret.apiKeyHmacSecret=ci-smoke-hmac-key-abcdef0123456789 \
             --set env.secret.githubAppEncryptionKey=ci-smoke-github-app-key-YWJjZGVmMDEyMzQ1Njc4OQ== \

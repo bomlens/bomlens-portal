@@ -15,8 +15,9 @@ group, so they miss a membership held on a parent group, and they miss a
 demotion held on a child group of the key's group.
 
 What a key may reach is decided from the key row's scope, separately from the
-role. That also holds for a key issued by a super admin: a project or team key
-stays inside its scope here.
+role. A project or team key issued by a super admin has no super-admin rights:
+its principal carries the role it holds in its own group
+(``CurrentUser.api_key_roles``), and that role is the one used here.
 """
 
 from __future__ import annotations
@@ -119,6 +120,9 @@ async def effective_project_role(
             await session.execute(select(Group.path).where(Group.id == team_id))
         ).scalar_one_or_none()
         path = list(stored or [])
+    if user.api_key_roles is not None:
+        # The key's own grant, not the issuer's memberships (CurrentUser).
+        return group_service.effective_role_at(user.api_key_roles, path, team_id)
     rows = await session.execute(
         select(Membership.team_id, Membership.role).where(
             Membership.user_id == user.id,

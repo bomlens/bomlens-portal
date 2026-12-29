@@ -4,11 +4,11 @@ Copyright 2026 BomLens Portal contributors
 */ -}}
 {{- /*
 NetworkPolicy for worker-scan (issue #572), rendered only when
-networkPolicy.enabled. worker-scan runs the scanned project's own build
-tooling through cdxgen, so this is the pod whose network reach matters most.
+networkPolicy.enabled. The scanned project's own build tooling runs in
+worker-build, which has a policy of its own (networkpolicy-worker-build.yaml).
 Ingress: none (Celery workers pull from the broker; the liveness probe is an
 exec, not a network call). Egress: DNS, the bundled datastores or the
-operator's external-datastore rules, the public internet on a short port list,
+operator's external-datastore rules, worker-build, the public internet on a short port list,
 and operator extras. See values.yaml networkPolicy for each rule.
 */ -}}
 {{- if .Values.networkPolicy.enabled -}}
@@ -64,6 +64,16 @@ spec:
               app.kubernetes.io/component: redis
       ports:
         - port: {{ .Values.redis.service.port }}
+          protocol: TCP
+    {{- end }}
+    {{- if include "trustedoss.build.enabled" . }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "trustedoss.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: worker-build
+      ports:
+        - port: 8090
           protocol: TCP
     {{- end }}
     {{- with $np.externalDatastoreEgress }}

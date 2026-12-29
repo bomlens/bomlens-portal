@@ -14,7 +14,7 @@ Engineers maintaining a GitHub repository that uses GitHub Actions. You need an 
 :::
 
 :::note Action source
-Use the in-repo composite action at `actions/scan/action.yml` directly via `uses: bomlens/bomlens-portal/actions/scan@v0.31.1` (referenced from this monorepo). A standalone Marketplace publication is on the roadmap.
+Use the in-repo composite action at `actions/scan/action.yml` directly via `uses: bomlens/bomlens-portal/actions/scan@v0.31.2` (referenced from this monorepo). A standalone Marketplace publication is on the roadmap.
 :::
 
 ## Before you begin
@@ -37,8 +37,9 @@ Do Setup steps 1 to 3 before you commit the workflow: it reads the secret and th
 variable they create, and without them it runs with empty values.
 
 Pull request comments are optional. The portal posts them with its own GitHub
-token, so a portal administrator has to set `GITHUB_TOKEN` first
-([How the PR comment is posted](#how-the-pr-comment-is-posted)). Without it the
+token, so a portal administrator has to set `GITHUB_TOKEN` and
+`PR_COMMENT_REPOSITORIES` first
+([How the PR comment is posted](#how-the-pr-comment-is-posted)). Without them the
 check works and no comment appears.
 
 ## Quick start
@@ -72,7 +73,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: BomLens Portal SCA scan
-        uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+        uses: bomlens/bomlens-portal/actions/scan@v0.31.2
         with:
           api-url: https://<your-host>
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -200,7 +201,7 @@ Use them in subsequent steps:
 ```yaml
 - name: BomLens Portal SCA scan
   id: sca
-  uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.2
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -221,7 +222,7 @@ Use them in subsequent steps:
 Useful while you are seeding policies and don't want to block PRs yet:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.2
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -234,7 +235,7 @@ The PR comment still posts; the check stays green.
 ### Container scan
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.2
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -253,7 +254,7 @@ Use two portal projects, one for the source and one for the image, and run two s
 
 ```yaml
 - name: SCA — source
-  uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.2
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -261,7 +262,7 @@ Use two portal projects, one for the source and one for the image, and run two s
     scan-kind: source
 
 - name: SCA — container
-  uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.2
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -280,7 +281,7 @@ Create the second project in the portal and store its UUID as the variable `TRUS
 Apply the gate only on `main`, advisory on PRs:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.2
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -320,7 +321,7 @@ normal for all three data-driven axes, and an option that fires on a normal
 state is one that gets switched off within a week, which protects nothing.
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.2
   id: sca
   with:
     api-url: https://<your-host>
@@ -345,7 +346,7 @@ permissions:
   security-events: write   # required by upload-sarif
 
 steps:
-  - uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+  - uses: bomlens/bomlens-portal/actions/scan@v0.31.2
     id: sca
     with:
       api-url: https://<your-host>
@@ -492,7 +493,7 @@ git ls-remote https://github.com/bomlens/bomlens-portal 'refs/tags/<tag>^{}'
 ```
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@<commit-sha>  # v0.31.1
+- uses: bomlens/bomlens-portal/actions/scan@<commit-sha>  # v0.31.2
 ```
 
 ## What the ref does {#how-the-ref-becomes-a-retention-key}
@@ -511,7 +512,7 @@ The PR comment is posted **server-side by the portal**, not by your workflow. Th
 
 The comment is idempotent: re-running the workflow on the same PR updates the existing comment in place. The portal finds it by the marker `<!-- trustedoss-sca-bot -->` in the comment body. It scans the PR's most recent 500 comments looking for that marker, so on a thread longer than that it posts a new comment instead of updating.
 
-The comment goes to the repository in the project's **Git URL**. The portal answers `422` when the workflow runs in another repository, or when the project has no Git URL.
+The comment goes to the repository in the project's **Git URL**. The portal answers `422` when the workflow runs in another repository, or when the project has no Git URL. It also answers `422` when `PR_COMMENT_REPOSITORIES` does not allow the repository for the project's group; an empty list allows none. See [Repositories the tokens may comment on](../admin-guide/vcs-connections.md#comment-repositories).
 
 How the comment treats findings an approved exception released is described under [Approved exceptions](gate-mode.md#exceptions).
 
@@ -559,12 +560,13 @@ See [API keys](../admin-guide/api-keys.md).
 
 ### PR comment did not appear
 
-Four possibilities:
+Five possibilities:
 
 - The workflow was triggered by `push`, not `pull_request` — only PR events get a comment.
 - The portal's `GITHUB_TOKEN` / `TRUSTEDOSS_GITHUB_TOKEN` env is unset, expired, or lacks write access to the target repo's pull requests. The comment is posted by the portal with its own credentials, not by the workflow's `GITHUB_TOKEN`, so granting the job more permission changes nothing. Operators rotate or extend the token in the portal `.env` and create the backend container again with `docker-compose stop backend`, `docker-compose rm -f backend` and `docker-compose up -d backend`.
 - The PR number reaching the portal was wrong or absent. The action reads it from `github.event.pull_request.number`, which is empty outside `pull_request` events.
 - The project's **Git URL** is empty or names another repository, for example after a rename. Correct it in the project settings.
+- `PR_COMMENT_REPOSITORIES` on the portal does not allow the repository for the project's group. The job log shows `Repository Not Allowed` and the group's id, which a portal administrator [adds to the list](../admin-guide/vcs-connections.md#comment-repositories).
 
 ### Need to skip on a chore PR
 
@@ -600,7 +602,7 @@ jobs:
           echo "scan=${scan}" >> "$GITHUB_OUTPUT"
       - name: BomLens Portal SCA scan
         if: steps.changed.outputs.scan == 'true'
-        uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+        uses: bomlens/bomlens-portal/actions/scan@v0.31.2
         with:
           api-url: https://<your-host>
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}

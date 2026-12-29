@@ -80,7 +80,7 @@
     "spdx-tv": true
   },
   "scan_status": "succeeded",
-  "source_tree_root_entries": 4,
+  "source_tree_root_entries": 3,
   "vulnerabilities": [
     "CVE-2024-29041|express@4.18.2|medium",
     "CVE-2024-43796|express@4.18.2|low",

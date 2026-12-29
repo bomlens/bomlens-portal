@@ -28,8 +28,9 @@ import pytest
 
 import tasks
 from core import config, login_throttle
-from integrations import govulncheck, sbom_scope_filter
+from integrations import sbom_scope_filter
 from integrations.bomlens import engine as bomlens_engine
+from integrations.build_worker import client as build_worker
 from integrations.scan_executor import factory
 from integrations.scan_executor.inprocess import InProcessExecutor
 from services import diagnostics_settings as settings
@@ -146,6 +147,7 @@ def _source_scan(tmp_path: Path) -> dict[str, Any]:
         patch.setattr(scan_source, "_run_scanoss_stage", lambda **_: used.update(scanoss=True))
         patch.setattr(factory, "scan_executor_mode", _keep("executor", config.scan_executor_mode))
         patch.setattr(factory, "LocalDockerExecutor", InProcessExecutor)
+        patch.setattr(build_worker, "BuildWorkerExecutor", InProcessExecutor)
         patch.setattr(
             InProcessExecutor,
             "generate_sbom",
@@ -254,15 +256,14 @@ def _analyses_reachability(tmp_path: Path) -> bool:
         )
         return SimpleNamespace(id="task")
 
-    def _analyse(*, module_dir: Path) -> Any:
+    def _analyse(*, module_dir: Path, **_: Any) -> Any:
         analysed.append(module_dir)
         return SimpleNamespace(analysed=False)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
         patch.setattr(scan_reachability, "sync_session_scope", _session)
-        patch.setattr(scan_reachability, "refuse_build_with_docker_access", lambda _: None)
-        patch.setattr(govulncheck, "run_govulncheck", _analyse)
+        patch.setattr(scan_reachability, "analyse_go_module", _analyse)
         patch.setattr(scan_reachability.scan_reachability_task, "apply_async", _run)
         source_preservation_service.preserve_scan_source(
             scan_id=scan_id,

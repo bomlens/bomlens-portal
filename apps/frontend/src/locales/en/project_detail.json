@@ -201,7 +201,7 @@
       "stage_approvals": "Approval queue: conditional-license components were not added to the review queue.",
       "stage_scanoss": "Vendored code identification: copied open-source files may be unidentified.",
       "stage_preserve": "Source preservation: the scanned source was not kept for the file viewer.",
-      "stage_reachability": "Reachability analysis: it was not started.",
+      "stage_reachability": "Reachability analysis: it was not done, so findings of Go modules do not say whether the code is reached.",
       "stage_matching": "Vulnerability matching: some distribution packages were not matched, so their vulnerabilities are missing. One operating system is matched per SBOM.",
       "reason_failed": "failed",
       "reason_timeout": "timed out",

@@ -23,7 +23,7 @@ Python engineers scripting against the API (CI glue, internal dashboards, bulk o
 pip install bomlens_portal_client-<version>-py3-none-any.whl
 ```
 
-`<version>` is the release version, for example `0.31.1`. Pin the wheel's version to your deployment's version. A newer server may have added fields the older client's models don't know about (harmless, extra response fields are ignored) or renamed an operation (which the older client would call under the old name and get a 404 for).
+`<version>` is the release version, for example `0.31.2`. Pin the wheel's version to your deployment's version. A newer server may have added fields the older client's models don't know about (harmless, extra response fields are ignored) or renamed an operation (which the older client would call under the old name and get a 404 for).
 
 The package was called `trusca_client` before 0.27.0. The wheel still contains a `trusca_client` alias that re-exports `bomlens_portal_client` and raises a `DeprecationWarning` on import, so existing scripts keep running. Change the imports to `bomlens_portal_client`; the alias will be removed in a later release.
 

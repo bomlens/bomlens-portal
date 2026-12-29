@@ -118,6 +118,12 @@ def run(*, quiet: bool) -> int:
     if warning := public_address_warning():
         print(f"check-config: warning: {warning}", file=sys.stderr)
 
+    # Comments only, so a wrong entry here does not keep the portal down.
+    from services.comment_repositories import comment_repository_warnings
+
+    for warning in comment_repository_warnings():
+        print(f"check-config: warning: {warning}", file=sys.stderr)
+
     if not quiet:
         accessor_word = "accessor" if len(accessors) == 1 else "accessors"
         print(f"check-config: {len(accessors)}/{len(accessors)} {accessor_word} OK")

@@ -235,17 +235,55 @@ Content-Type: application/json
 
 ## 배포 기본 연결 {#deployment-default}
 
-`GITHUB_TOKEN`과 `GITLAB_TOKEN`(그리고 `GITLAB_API_BASE`)은 지금처럼 동작합니다.
-이 값들이 배포 기본 연결입니다. 풀 리퀘스트 코멘트 엔드포인트는
-`VCS_CONNECTIONS_ENABLED` 설정과 상관없이 이 값을 쓰고, 출력도 바뀌지 않습니다.
+`GITHUB_TOKEN`과 `GITLAB_TOKEN`(그리고 `GITLAB_API_BASE`)이 배포 기본 연결입니다.
+풀 리퀘스트 코멘트 엔드포인트는 `VCS_CONNECTIONS_ENABLED` 설정과 상관없이 이 값을 씁니다.
 포털이 이 토큰의 게시 계정을 기록해 두지 않으므로 커밋 상태 게시에는 쓰지
 않습니다.
+
+### 토큰으로 코멘트할 수 있는 저장소 {#comment-repositories}
+
+`PR_COMMENT_REPOSITORIES`에는 저장소와, 그 저장소에 코멘트할 수 있는 그룹을 짝지어
+적습니다. 비어 있으면 풀 리퀘스트와 머지 요청 코멘트를 게시하지 않습니다.
+
+```bash
+PR_COMMENT_REPOSITORIES=github:acme/shop=11111111-2222-4333-8444-555555555555,gitlab:platform=66666666-7777-4888-9999-aaaaaaaaaaaa
+```
+
+항목은 쉼표로 구분하고, 각 항목은 세 부분으로 적습니다.
+
+- `github:` 또는 `gitlab:`. 토큰이 속한 호스트입니다. `github:`는 github.com만 뜻하며,
+  GitHub Enterprise Server에는 코멘트를 게시하지 않습니다. `gitlab:`은 `GITLAB_API_BASE`에
+  적은 서버입니다.
+- 저장소(`acme/shop`), 또는 그 위의 소유자나 그룹(`acme`). 소유자나 그룹을 적으면 그
+  아래 저장소가 모두 포함됩니다. 이름 전체를 비교하므로 `acme`에 `acme-labs/shop`은
+  포함되지 않습니다. 대소문자는 구분하지 않습니다. `.git`과 호스트 이름은 적지 않습니다.
+  `gitlab:git.example.com/platform`이 아니라 `gitlab:platform`으로 적습니다.
+- `=` 뒤에 포털 그룹의 id. 프로젝트가 속한 그룹을 적습니다.
+  [권한 상속](./users-and-teams.md#nested-groups)이 켜져 있으면 그 위의 그룹도 됩니다.
+  `*`는 모든 그룹을 허용합니다. 모든 프로젝트가 써도 되는 저장소에만 쓰십시오.
+
+풀 리퀘스트나 머지 요청 하나에는 포털 코멘트가 하나만 있습니다. 같은 저장소에 허용된
+프로젝트들은 그 코멘트를 함께 고쳐 쓰므로, 마지막으로 게시한 프로젝트의 결과가 남습니다.
+
+그룹 id는 화면에 나오지 않습니다. super_admin이 `GET /v1/admin/teams?search=<그룹 이름>`의
+`id` 필드에서 확인합니다. `search`가 없으면 목록이 한 페이지에 50개씩 나오며, `page_size`로
+200개까지 늘릴 수 있습니다. 코멘트가 거절될 때 받는 `422` 응답에도 프로젝트가 속한 그룹의 id가 있고,
+CI 작업 로그에 그대로 나옵니다.
+
+`.env`를 고친 뒤에는 `docker-compose stop backend`, `docker-compose rm -f backend`,
+`docker-compose up -d backend`로 백엔드 컨테이너를 다시 만드십시오. Helm에서는
+`env.extraEnv`에 설정합니다.
+
+형식이 틀린 항목과 없는 그룹을 적은 항목은 아무것도 허용하지 않습니다. `install.sh`,
+`upgrade.sh`, Helm의 설정 검사는 형식이 틀린 항목이 몇 번째인지 출력하고, 설정한 토큰마다
+그 호스트의 쓸 수 있는 항목이 없으면 그 사실도 알립니다. 백엔드는 시작할 때 같은 내용과 없는 그룹을
+적은 항목의 위치를 `pr_comment_repositories` 로그로 남깁니다.
 
 :::warning 0.32.0부터 폐기 예정
 배포 기본 연결은 폐기 예정이며, 0.32.0 릴리스에서 공지합니다. 이후의 minor 릴리스가
 풀 리퀘스트 코멘트를 저장된 연결로 옮기고 `GITHUB_TOKEN`, `GITLAB_TOKEN`과 `TRUSTEDOSS_`로
 시작하는 같은 변수를 제거합니다. 어느 릴리스인지는 그 릴리스 노트에 적습니다. 그전까지는
-바뀌는 것이 없습니다. 코멘트에 이 변수가 필요하므로 그대로 두십시오.
+코멘트에 이 변수가 필요하므로 그대로 두십시오.
 
 미리 준비하려면 변수가 가리키는 호스트마다(`GITHUB_TOKEN`은 공개 GitHub API,
 `GITLAB_TOKEN`은 `GITLAB_API_BASE`) 연결을 등록하고 그 연결을 쓰는 그룹에 결합하십시오.

@@ -94,6 +94,7 @@ const COMPONENT_LINKS: Partial<
   active_scans: { to: "/admin/scans", label: "scans" },
   last_24h_errors: { to: "/admin/scans", label: "scans" },
   queues: { to: "/admin/scans", label: "scans" },
+  worker_build: { to: "/admin/scans", label: "scans" },
   engine: { to: "/admin/scans", label: "scans" },
   disk: { to: "/admin/disk", label: "disk" },
 };

@@ -9,15 +9,19 @@ sidebar_label: GitLab CI
 
 The portal ships an `include`-able GitLab CI template that mirrors the GitHub Action: it triggers a scan, polls until terminal, and evaluates the build gate. The template is a single job; you can extend or override any field.
 
-:::note MR comments need two settings
-The template posts the SCA report as a merge request note. Two things have to
-be set on the portal for that to work:
+:::note MR comments need settings on the portal
+The template posts the SCA report as a merge request note. For that to work, set
+these on the portal:
 
 - `GITLAB_TOKEN`, a token that may write notes on the projects you scan. It is
   deployment-wide, so the portal comments as one identity everywhere.
 - `GITLAB_API_BASE`, if you self-host. It defaults to
   `https://gitlab.com/api/v4`, and a self-hosted instance is
   `https://gitlab.example.com/api/v4`.
+
+- `PR_COMMENT_REPOSITORIES`, which pairs each GitLab project or group with the
+  portal group whose projects may comment there. Empty, no note is posted. See
+  [Repositories the tokens may comment on](../admin-guide/vcs-connections.md#comment-repositories).
 
 The note goes to the repository in the project's **Git URL**, on the host of
 `GITLAB_API_BASE`. The portal answers `422` for any other repository, or when the
@@ -55,7 +59,7 @@ Replace `<your-host>` with the address of your portal.
 ```yaml
 # .gitlab-ci.yml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.1/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.2/templates/gitlab-ci.yml'
 
 variables:
   TRUSTEDOSS_API_URL: 'https://<your-host>'
@@ -163,7 +167,7 @@ The gate result's `gate` is `pass` or `fail`. Any other value stops the job with
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.1/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.2/templates/gitlab-ci.yml'
 
 variables:
   TRUSTEDOSS_API_URL: 'https://<your-host>'
@@ -184,7 +188,7 @@ Override the rules of the included job. The job still needs a job that extends i
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.1/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.2/templates/gitlab-ci.yml'
 
 sca:
   extends: .trustedoss-sca
@@ -199,7 +203,7 @@ The second rule runs the scan in every merge request pipeline as well. Drop it t
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.1/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.2/templates/gitlab-ci.yml'
 
 trustedoss:scan-container:
   extends: .trustedoss-sca
@@ -212,7 +216,7 @@ trustedoss:scan-container:
 
 ### Pin to a tag
 
-Pin the `include` URL to a release tag (`v0.31.1`) instead of `main` for reproducible pipelines.
+Pin the `include` URL to a release tag (`v0.31.2`) instead of `main` for reproducible pipelines.
 
 ## Anatomy of the template (advanced)
 
@@ -273,7 +277,8 @@ The step only runs in merge request pipelines (`CI_PIPELINE_SOURCE` is `merge_re
 1. `GITLAB_TOKEN` is set on the portal and has not expired.
 2. The token's user may write notes on the project you scan.
 3. On a self-hosted GitLab, `GITLAB_API_BASE` points at your instance (`https://gitlab.example.com/api/v4`).
-4. The `WARN:` line in the job log names the reason the portal gave.
+4. `PR_COMMENT_REPOSITORIES` [allows the project for its portal group](../admin-guide/vcs-connections.md#comment-repositories). If not, the job log says `Repository Not Allowed` and names the group's id.
+5. The `WARN:` line in the job log names the reason the portal gave.
 
 ### Job runs out of time at the polling step
 

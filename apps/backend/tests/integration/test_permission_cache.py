@@ -492,9 +492,19 @@ async def test_a_key_principal_is_never_stored(client, monkeypatch) -> None:
         role="developer",
         api_key_read_only=True,
     )
+    group_id = uuid.uuid4()
+    team_key = CurrentUser(
+        id=uuid.uuid4(),
+        email="ci3@example.com",
+        role="group_admin",
+        team_ids=[group_id],
+        team_roles={group_id: "group_admin"},
+        api_key_roles={group_id: "group_admin"},
+    )
 
     security._remember_principal(scoped, 60)
     security._remember_principal(read_only, 60)
+    security._remember_principal(team_key, 60)
 
     assert security._principal_cache == {}
 

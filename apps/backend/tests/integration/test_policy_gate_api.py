@@ -600,6 +600,7 @@ async def test_post_pr_comment_posted_writes_audit_row(client, monkeypatch) -> N
 
     monkeypatch.setattr(pg, "post_pr_comment", _fake_post)
     monkeypatch.setattr(pg, "_resolve_github_token", lambda: "ghp_test_token")
+    monkeypatch.setenv("PR_COMMENT_REPOSITORIES", "github:trustedoss/portal=*")
 
     response = await client.post(
         f"/v1/scans/{scan_id}/post-pr-comment",
@@ -701,6 +702,11 @@ async def test_a_comment_goes_to_the_projects_own_repository(
     monkeypatch.setenv("GITLAB_API_BASE", GITLAB_API)
     monkeypatch.setattr(pg, "post_pr_comment", forge)
     monkeypatch.setattr(pg, "_resolve_comment_token", lambda _provider: "token")
+    # Every repository named below is allowed; which one is the project's is asked here.
+    monkeypatch.setenv(
+        "PR_COMMENT_REPOSITORIES",
+        "github:acme=*,github:other=*,gitlab:acme=*,gitlab:gitlab=*",
+    )
     _, team, user = await _seed_team_and_user(client)
     project_id = await _seed_project(client, team_id=team.id, git_url=git_url)
     scan_id = await _seed_succeeded_scan(client, project_id=project_id)

@@ -25,7 +25,7 @@ HOST_DIR = "${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}"
 
 @pytest.mark.parametrize(
     ("compose_file", "service"),
-    [("docker-compose.yml", "worker-scan"), ("docker-compose.dev.yml", "celery-worker")],
+    [("docker-compose.yml", "worker-build"), ("docker-compose.dev.yml", "worker-build")],
 )
 def test_both_registry_paths_are_mounted_from_one_host_directory(
     compose_file: str, service: str
@@ -46,7 +46,7 @@ POINTERS = ("MVN_ARGS", "NPM_CONFIG_USERCONFIG", "PIP_CONFIG_FILE")
 
 
 def test_only_the_worker_with_the_files_gets_the_names_that_point_at_them() -> None:
-    """worker-scan runs cdxgen and has the mount, and gets each name as before
+    """worker-build runs cdxgen and has the mount, and gets each name as before
     (empty when .env leaves it out). No other service does: on worker-engine a
     value would name a file that is not there."""
     services = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))[
@@ -57,8 +57,8 @@ def test_only_the_worker_with_the_files_gets_the_names_that_point_at_them() -> N
         for name, service in services.items()
         if isinstance(service.get("environment"), dict)
     }
-    assert "worker-engine" in given
-    assert given.pop("worker-scan") == {name: f"${{{name}:-}}" for name in POINTERS}
+    assert {"worker-engine", "worker-scan"} <= set(given)
+    assert given.pop("worker-build") == {name: f"${{{name}:-}}" for name in POINTERS}
     assert not any(given.values()), given
 
 

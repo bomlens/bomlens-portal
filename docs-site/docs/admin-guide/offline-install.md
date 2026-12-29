@@ -37,7 +37,7 @@ The images are traefik, postgres, redis, `docker-socket-proxy`,
 `bomlens-portal-backend`, `bomlens-portal-backend-worker` and
 `bomlens-portal-frontend`. The script reads the list from
 `docker-compose.yml`, and an air-gapped `docker-compose up` needs all of them.
-`bomlens-portal-backend-worker` is used by five services: `worker-scan`, `worker-default`, `worker-security-check`, `beat` and `worker-engine`.
+`bomlens-portal-backend-worker` is used by six services: `worker-scan`, `worker-build`, `worker-default`, `worker-security-check`, `beat` and `worker-engine`.
 Bundles built by 0.30.2 and earlier leave out `docker-socket-proxy`; build the
 bundle with this release's script.
 
@@ -57,7 +57,7 @@ they fall back to `docker-compose.yml`'s own defaults. Override either
 explicitly:
 
 ```bash
-bash scripts/bundle-offline.sh --tag 0.31.1 --registry ghcr.io/bomlens
+bash scripts/bundle-offline.sh --tag 0.31.2 --registry ghcr.io/bomlens
 ```
 
 Pick a different output path with `-o`/`--output`:
@@ -115,7 +115,7 @@ Compose files as a convenience copy, but `scripts/install.sh` itself still
 needs to exist there), then run:
 
 ```bash
-bash scripts/install.sh --offline /path/to/bomlens-portal-offline-bundle-0.31.1.tar
+bash scripts/install.sh --offline /path/to/bomlens-portal-offline-bundle-0.31.2.tar
 ```
 
 Combine with `--no-prompt` for a fully unattended air-gapped install (see
@@ -123,7 +123,7 @@ Combine with `--no-prompt` for a fully unattended air-gapped install (see
 `INSTALL_*` non-interactive knobs `--no-prompt` reads):
 
 ```bash
-bash scripts/install.sh --no-prompt --offline /path/to/bomlens-portal-offline-bundle-0.31.1.tar
+bash scripts/install.sh --no-prompt --offline /path/to/bomlens-portal-offline-bundle-0.31.2.tar
 ```
 
 With `--offline` set, `install.sh`:
@@ -328,7 +328,7 @@ portal stores credentials for container scans of a private registry is in
 
 The Helm chart runs the BomLens engine by default, and its images come from
 ghcr.io (see [BomLens engine images](#bomlens-engine-images)), so an air-gapped
-Helm install must pin the in-process engine. Set all three values:
+Helm install must pin the in-process engine. Set all four values:
 
 ```yaml
 env:
@@ -338,7 +338,13 @@ env:
 worker:
   engine:
     enabled: false
+networkPolicy:
+  enabled: true
 ```
+
+The network policy limits [the build worker](../installation/helm.md#build-worker). Add the
+internal package mirrors to `networkPolicy.workerBuild.extraEgress` and
+`networkPolicy.workerScan.extraEgress`.
 
 Without them the chart's engine requirements apply and the install is refused
 until they are met.

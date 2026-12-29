@@ -56,9 +56,11 @@ from sqlalchemy import select, update
 from core.config import priority_storage_enabled, workspace_root
 from core.db import sync_session_scope
 from integrations import govulncheck as gv
-from integrations.scan_executor.docker_guard import (
-    DockerApiReachable,
-    refuse_build_with_docker_access,
+from integrations.build_worker.client import (
+    BuildWorkerBusy,
+    BuildWorkerError,
+    BuildWorkerTimeout,
+    analyse_go_module,
 )
 from models import (
     Component,
@@ -71,6 +73,7 @@ from models import (
 from services.finding_priority_store import request_recompute
 from services.priority_debt import inputs_changed, pairs_read_from
 from services.source_preservation_service import scan_source_tarball_path
+from tasks._scan_pipeline import record_stage_outcome
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.scan_reachability")
@@ -84,6 +87,12 @@ _GO_PURL_PREFIX = "pkg:golang/"
 # slip / device / symlink into the worker.
 _MAX_EXTRACT_MEMBERS = 200_000
 _MAX_EXTRACT_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB uncompressed ceiling
+
+# worker-build runs one build at a time. Wait a little for it, then give the
+# worker slot back and try again, for as long as a long build can take.
+_BUSY_WAIT_SECONDS = 60
+_BUSY_RETRY_SECONDS = 120
+_BUSY_RETRIES = 45
 
 
 @celery_app.task(  # type: ignore[misc]
@@ -108,10 +117,18 @@ def scan_reachability_task(self: Any, scan_id: str) -> None:
     workspace = Path(workspace_root()) / f"reach-{scan_uuid}"
     try:
         _run(scan_uuid=scan_uuid, workspace=workspace)
+    except BuildWorkerBusy:
+        # A build holds worker-build; analyse later instead of not at all.
+        if self.request.retries >= _BUSY_RETRIES:
+            log.warning("reachability_build_worker_busy", scan_id=str(scan_uuid))
+            record_stage_outcome(scan_uuid, "reachability", "timeout")
+            return
+        raise self.retry(countdown=_BUSY_RETRY_SECONDS, max_retries=_BUSY_RETRIES) from None
     except SoftTimeLimitExceeded:
         # Reachability is best-effort; a timeout just means "leave findings as
         # they are". We don't mark the scan failed — the scan already succeeded.
         log.warning("reachability_timed_out", scan_id=str(scan_uuid))
+        record_stage_outcome(scan_uuid, "reachability", "timeout")
     except Exception as exc:  # noqa: BLE001 — enrichment must never crash loudly
         # Any unexpected error degrades to "no reachability signal written".
         # Re-raising would have Celery retry; reachability is not worth a retry
@@ -162,15 +179,22 @@ def _run(*, scan_uuid: uuid.UUID, workspace: Path) -> None:
         log.info("reachability_no_go_module", scan_id=str(scan_uuid))
         return
 
-    # 4. Run govulncheck (the adapter never raises — empty result on any skip).
-    #    It loads the scanned module's code, so not where the Docker API is
-    #    reachable (security review on #522, H1): refused, findings left NULL.
+    # 4. Run govulncheck. It loads the scanned module with the Go tools, so it
+    #    runs in worker-build. Without one the findings stay NULL.
     try:
-        refuse_build_with_docker_access("govulncheck")
-    except DockerApiReachable as exc:
-        log.error("reachability_refused_docker_reachable", error=str(exc))
+        result = analyse_go_module(
+            scan_id=str(scan_uuid),
+            source_dir=source_dir,
+            module_dir=module_dir,
+            wait_seconds=_BUSY_WAIT_SECONDS,
+        )
+    except BuildWorkerBusy:
+        raise
+    except BuildWorkerError as exc:
+        log.error("reachability_build_worker_failed", error=str(exc)[:300])
+        outcome = "timeout" if isinstance(exc, BuildWorkerTimeout) else "unavailable"
+        record_stage_outcome(scan_uuid, "reachability", outcome)
         return
-    result = gv.run_govulncheck(module_dir=module_dir)
     if not result.analysed:
         log.info("reachability_not_analysed", scan_id=str(scan_uuid))
         return

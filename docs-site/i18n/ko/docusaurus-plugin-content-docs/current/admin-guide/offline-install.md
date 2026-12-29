@@ -37,7 +37,7 @@ sidebar_label: 오프라인 설치 번들
 읽으며, 망 분리된 `docker-compose up`에는 이 이미지가 모두 필요합니다. 0.30.2
 이하에서 만든 번들에는 `docker-socket-proxy`가 없으므로, 이 릴리스의 스크립트로
 번들을 만드십시오.
-`bomlens-portal-backend-worker`는 서비스 다섯 개(`worker-scan`, `worker-default`, `worker-security-check`, `beat`, `worker-engine`)가 씁니다.
+`bomlens-portal-backend-worker`는 서비스 여섯 개(`worker-scan`, `worker-build`, `worker-default`, `worker-security-check`, `beat`, `worker-engine`)가 씁니다.
 
 ## 1. 연결된 호스트에서 번들 만들기
 
@@ -54,7 +54,7 @@ bash scripts/bundle-offline.sh
 오버라이드합니다.
 
 ```bash
-bash scripts/bundle-offline.sh --tag 0.31.1 --registry ghcr.io/bomlens
+bash scripts/bundle-offline.sh --tag 0.31.2 --registry ghcr.io/bomlens
 ```
 
 출력 경로는 `-o`/`--output`으로 바꿀 수 있습니다.
@@ -111,7 +111,7 @@ Compose/env 파일을 복사한 다음 전체를 하나의 출력 tar로 묶습�
 있어야 합니다) 다음을 실행합니다.
 
 ```bash
-bash scripts/install.sh --offline /path/to/bomlens-portal-offline-bundle-0.31.1.tar
+bash scripts/install.sh --offline /path/to/bomlens-portal-offline-bundle-0.31.2.tar
 ```
 
 완전히 무인으로 진행되는 망 분리 설치를 원하면 `--no-prompt`와 함께
@@ -119,7 +119,7 @@ bash scripts/install.sh --offline /path/to/bomlens-portal-offline-bundle-0.31.1.
 [UAT 체크리스트](../contributor-guide/uat-checklist.md) 참고).
 
 ```bash
-bash scripts/install.sh --no-prompt --offline /path/to/bomlens-portal-offline-bundle-0.31.1.tar
+bash scripts/install.sh --no-prompt --offline /path/to/bomlens-portal-offline-bundle-0.31.2.tar
 ```
 
 `--offline`을 지정하면 `install.sh`는 다음을 합니다.
@@ -317,7 +317,7 @@ install` 전에 이미지를 그 레지스트리로 올려야 합니다. Compose
 
 Helm 차트는 BomLens 엔진을 기본으로 실행하고 엔진 이미지는 ghcr.io에서 받으므로
 ([BomLens 엔진 이미지](#bomlens-engine-images) 참고), 망 분리 Helm 설치는 기존
-방식(in-process) 엔진으로 고정해야 합니다. 값 세 개를 모두 설정하십시오.
+방식(in-process) 엔진으로 고정해야 합니다. 값 네 개를 모두 설정하십시오.
 
 ```yaml
 env:
@@ -327,7 +327,12 @@ env:
 worker:
   engine:
     enabled: false
+networkPolicy:
+  enabled: true
 ```
+
+네트워크 정책은 [빌드 작업자](../installation/helm.md#build-worker)의 연결을 제한합니다. 사내 패키지
+미러는 `networkPolicy.workerBuild.extraEgress`와 `networkPolicy.workerScan.extraEgress`에 추가하십시오.
 
 설정하지 않으면 차트의 엔진 요구 사항이 적용되어, 충족하기 전까지 설치가 거부됩니다.
 

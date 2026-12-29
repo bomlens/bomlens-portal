@@ -600,6 +600,7 @@
         "active_scans": "실행 중 스캔",
         "last_24h_errors": "최근 24시간 오류",
         "vulnerability_rematch": "CVE 재매칭",
+        "worker_build": "빌드 워커",
         "gate_verdict_repost": "게이트 판정 재게시",
         "beat": "스케줄러(beat)",
         "backup": "자동 백업",
@@ -624,6 +625,13 @@
           "stopped_idle": "응답한 워커가 없고, beat가 작업을 보내는데도 {{count}}분 동안 시작된 작업이 없습니다. 워커 컨테이너를 확인하세요",
           "stopped_idle_other": "응답한 워커가 없고, beat가 작업을 보내는데도 {{count}}분 동안 시작된 작업이 없습니다. 워커 컨테이너를 확인하세요",
           "no_reply": "시간 안에 응답한 워커가 없습니다. 바빠서일 수 있으니, 계속되면 워커 컨테이너를 확인하세요"
+        },
+        "worker_build": {
+          "answering": "빌드 워커 {{count}}대가 응답했습니다",
+          "answering_other": "빌드 워커 {{count}}대가 응답했습니다",
+          "no_report": "최근 몇 분 동안 빌드 워커의 상태를 보고한 스캔 워커가 없습니다",
+          "missing": "빌드 워커가 응답하지 않아 Go 도달 가능성을 분석하지 못합니다. worker-build 서비스를 시작하세요",
+          "missing_scans": "빌드 워커가 응답하지 않아 소스 스캔이 실패합니다. worker-build 서비스를 시작하세요"
         },
         "redis": {
           "ping_false": "PING이 false를 반환했습니다"
