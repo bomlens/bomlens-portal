@@ -62,7 +62,8 @@ POST  /v1/change-requests/{change_request_id}/cancel
   `malicious_exceptions`. 실패하던 빌드가 이 변경으로 통과할 수 있습니다.
 - 그룹을 다른 상위 그룹 아래로 옮기는 것. 이동의 감사 기록에는 빌드 게이트 정책이나
   검사별 정책이 약해지는 프로젝트의 전체 수와 ID(최대 100개)가 남습니다. 이동으로 달라지는
-  라이선스 정책은 세지 않습니다. 서비스 등급을 낮추는 이동은 거절됩니다.
+  라이선스 정책과, 이동으로 적용되거나 적용되지 않게 되는 그룹
+  [예외](gate-result-checks.md#exceptions-in-gate)는 세지 않습니다. 서비스 등급을 낮추는 이동은 거절됩니다.
 - `sca`나 `container` 점검의 [기준 출처](../admin-guide/security-check-uploads.md#baseline-source)를
   고르는 것. 프로젝트의 팀 관리자에게 알림이 갑니다.
 

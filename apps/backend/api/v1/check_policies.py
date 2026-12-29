@@ -39,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import Match
 from starlette.types import Scope
 
-from api.v1.policy_write_response import policy_problem, write_response
+from api.v1.policy_write_response import policy_problem, settings_out, write_response
 from core.config import check_policies_write_enabled
 from core.db import get_db
 from core.ratelimit import security_finding_mutation_limit
@@ -53,7 +53,6 @@ from schemas.check_policy import (
     GroupCheckPoliciesOut,
     OrganizationCheckPoliciesOut,
     PolicyChangeSettingsIn,
-    PolicyChangeSettingsOut,
     PolicyWriteOut,
     ProjectCheckPoliciesOut,
 )
@@ -291,7 +290,7 @@ async def organization_check_policies_endpoint(
             organization_id=view.organization_id,
             rows=[CheckPolicyRowOut.model_validate(row) for row in view.rows],
             floors=[_effective(item) for item in view.floors],
-            settings=PolicyChangeSettingsOut(**view.settings),
+            settings=settings_out(view.settings),
             policy_revision=view.policy_revision,
         )
     )

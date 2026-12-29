@@ -89,6 +89,7 @@ from core.config import (
     block_priority_enabled,
     change_requests_enabled,
     check_policies_write_enabled,
+    gate_reflects_exceptions_for_all,
     group_cascade_enabled,
 )
 from core.security import CurrentUser
@@ -295,13 +296,19 @@ class Judgment:
     #: Groups whose effective value, or whose own (unfloored) group value,
     #: changes in any field. Writing and deciding need authority over each.
     changed_groups: tuple[uuid.UUID, ...] = ()
+    #: For a write that turns ``gate_reflects_exceptions`` on: the projects
+    #: whose gate goes from fail to pass with it, None when not worked out.
+    turns_exceptions_on: bool = False
+    gate_passing_project_count: int | None = None
 
     @property
     def is_loosening(self) -> bool:
         return self.classification == "loosening"
 
     def payload(self) -> dict[str, Any]:
+        passing = {"gate_passing_project_count": self.gate_passing_project_count}
         return {
+            **(passing if self.turns_exceptions_on else {}),
             "loosened": [_loosened_entry(item) for item in self.loosened],
             "loosened_count": self.loosened_count,
             "affected_project_count": self.affected_project_count,
@@ -1042,6 +1049,17 @@ def _settings_of(organization: Organization) -> dict[str, Any]:
     return {name: getattr(organization, name) for name in sorted(ORGANIZATION_SETTING_FIELDS)}
 
 
+async def _project_count(session: AsyncSession, organization_id: uuid.UUID) -> int:
+    """The organization's projects, archived ones included."""
+    stmt = (
+        select(func.count())
+        .select_from(Project)
+        .join(Team, Team.id == Project.group_id)
+        .where(Team.organization_id == organization_id)
+    )
+    return int((await session.execute(stmt)).scalar_one())
+
+
 def validate_settings(changes: Mapping[str, Any]) -> dict[str, Any]:
     unknown = set(changes) - ORGANIZATION_SETTING_FIELDS
     if unknown:
@@ -1084,14 +1102,35 @@ async def write_settings(
             name: (before[name], value) for name, value in clean.items() if before[name] != value
         }
         classification = crs.classify("org_setting", diff)
+        exceptions_on = diff.get("gate_reflects_exceptions", (None, None))[1] is True
+        # A value of the deployment decides for every organization, so the
+        # stored one changes no verdict while it is set.
+        decided = gate_reflects_exceptions_for_all() is not None
         loosened = tuple(
-            FieldLoosening(None, name, was, now)
+            FieldLoosening(
+                None, name, was, now, hidden=decided and name == "gate_reflects_exceptions"
+            )
             for name, (was, now) in sorted(diff.items())
             if loosens(name, was, now)
         )
         judgment = Judgment(
             classification=classification, loosened=loosened, loosened_count=len(loosened)
         )
+        if exceptions_on:
+            from services import stated_gate  # it imports this module's importers
+
+            projects = await _project_count(session, organization_id)
+            judgment = replace(
+                judgment,
+                turns_exceptions_on=True,
+                affected_project_count=projects,
+                loosened_project_count=0 if decided else projects,
+                gate_passing_project_count=(
+                    0
+                    if decided
+                    else await stated_gate.projects_exceptions_would_pass(session, organization_id)
+                ),
+            )
         if not diff:
             # Nothing to change: no request, no revision.
             await session.rollback()

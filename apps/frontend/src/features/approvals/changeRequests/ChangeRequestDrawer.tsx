@@ -106,6 +106,8 @@ function Detail({ request }: { request: ChangeRequest }) {
   const rows = changeRows(request, t);
   const exempt = exemptProjects(request);
   const loosenedProjects = Number(request.payload.loosened_project_count ?? 0);
+  // Only on a request to leave exceptions out of the gate; null: not worked out.
+  const passing = request.payload.gate_passing_project_count as number | null | undefined;
   const failure = decide.isError
     ? changeRefusal(decide.error, t, "decide")
     : cancel.isError
@@ -204,6 +206,13 @@ function Detail({ request }: { request: ChangeRequest }) {
       {loosenedProjects > 0 ? (
         <p className="text-xs text-muted-foreground" data-testid="change-request-reach">
           {t("changes.drawer.loosened_projects", { count: loosenedProjects })}
+        </p>
+      ) : null}
+      {passing !== undefined ? (
+        <p className="text-xs text-muted-foreground" data-testid="change-request-passing">
+          {passing === null
+            ? t("changes.drawer.passing_unknown")
+            : t("changes.drawer.passing_projects", { count: passing })}
         </p>
       ) : null}
       {exempt.length > 0 ? (

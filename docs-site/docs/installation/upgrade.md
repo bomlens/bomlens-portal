@@ -293,10 +293,11 @@ On Helm, `--reuse-values` keeps the old chart's `false`; use
 
 To turn it on for an existing organization, a super admin sends
 `{"gate_reflects_exceptions": true}` to
-[its settings](../reference/check-policies-api.md#settings). The change lets
-builds pass that failed before, so where the organization asks for approval of
-loosening changes another super admin approves it. `false` turns it off again; only
-an organization that asks for approval of every change (`all`) holds that too.
+[its settings](../reference/check-policies-api.md#settings)
+([command](../reference/check-policies-api.md#turn-on-gate-exceptions)).
+There is no screen for it. The change lets builds pass that failed before, so
+where the organization asks for approval of loosening changes another super
+admin approves it. `false` turns it off again; only an organization that asks for approval of every change (`all`) holds that too.
 
 Where it is on, the project header, the Releases tab and the release comparison
 state the same verdict as the gate result. Before you turn it on, know that:

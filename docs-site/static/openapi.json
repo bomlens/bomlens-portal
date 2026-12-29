@@ -18503,6 +18503,20 @@
             "title": "Gate Reflects Exceptions",
             "type": "boolean"
           },
+          "gate_reflects_exceptions_decided_by": {
+            "description": "`deployment` while `GATE_FIELD_REFLECTS_EXCEPTIONS` is set.",
+            "enum": [
+              "organization",
+              "deployment"
+            ],
+            "title": "Gate Reflects Exceptions Decided By",
+            "type": "string"
+          },
+          "gate_reflects_exceptions_in_force": {
+            "description": "What the build gate does now, whoever decided it.",
+            "title": "Gate Reflects Exceptions In Force",
+            "type": "boolean"
+          },
           "policy_change_approval": {
             "enum": [
               "off",
@@ -18516,7 +18530,9 @@
         "required": [
           "policy_change_approval",
           "gate_policy_floor",
-          "gate_reflects_exceptions"
+          "gate_reflects_exceptions",
+          "gate_reflects_exceptions_in_force",
+          "gate_reflects_exceptions_decided_by"
         ],
         "title": "PolicyChangeSettingsOut",
         "type": "object"
@@ -18579,6 +18595,18 @@
             ],
             "title": "Classification",
             "type": "string"
+          },
+          "gate_passing_project_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only for a write that turns `gate_reflects_exceptions` on: the projects whose gate fails on their current scan and passes with it, when the write was made. Null when it took too long to work out.",
+            "title": "Gate Passing Project Count"
           },
           "loosened": {
             "description": "Fields that resolve weaker after the write (at most 100).",

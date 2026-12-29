@@ -143,6 +143,7 @@ CI 작업은 끝없이 기다리지 않습니다. `TRUSTEDOSS_VERDICT_TIMEOUT`�
 
 ## 쓰기 {#write}
 
+<!-- docs-uat: id=check-policy-put kind=manual tier=manual -->
 ```http
 PUT /v1/check-policies/groups/{group_id}/gates/sast
 Content-Type: application/json
@@ -227,6 +228,7 @@ Content-Type: application/json
 
 ## 변경 설정 {#settings}
 
+<!-- docs-uat: id=check-policy-settings-put kind=manual tier=manual -->
 ```http
 PUT /v1/check-policies/organizations/{organization_id}/settings
 Content-Type: application/json
@@ -244,6 +246,29 @@ Content-Type: application/json
 `gate_reflects_exceptions`를 켜는 것은
 완화입니다. `loosening_only`나 `all`에서는 변경 요청이 되고, 다른 슈퍼 관리자가
 결정합니다. 판단에는 쓰기 전의 설정 값을 씁니다.
+
+### 빌드 게이트의 예외 반영 켜기 {#turn-on-gate-exceptions}
+
+이 설정을 바꾸는 화면은 없습니다. 슈퍼 관리자가 API로 켭니다. 조직 UUID는
+`GET /v1/admin/organizations`의 응답에서, 토큰은
+[토큰과 ID 얻기](api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
+<!-- docs-uat: id=gate-reflects-exceptions-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
+```bash
+curl -sS -X PUT "https://<your-host>/v1/check-policies/organizations/<organization-uuid>/settings" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
+  -d '{"gate_reflects_exceptions": true}'
+```
+
+`200`이면 바로 적용된 것이고, `202`이면 다른 슈퍼 관리자의 승인을 기다리는 변경 요청이
+만들어진 것입니다. 두 응답 모두 조직의 프로젝트 수(`affected_project_count`)와, 그중 현재
+스캔의 게이트가 `fail`에서 `pass`로 바뀔 프로젝트 수(`gate_passing_project_count`)를 알려
+줍니다. 계산이 너무 오래 걸리면 뒤의 값은 null입니다. 변경 요청에는 요청한 시점의 수가 남습니다.
+
+같은 경로에서 `/settings`를 빼고 `GET`을 보내면 저장된 값(`gate_reflects_exceptions`), 지금
+게이트에 적용되는 값(`gate_reflects_exceptions_in_force`), 그 값을 정한 곳
+(`gate_reflects_exceptions_decided_by`)을 볼 수 있습니다. 정한 곳은 `organization`이며,
+`GATE_FIELD_REFLECTS_EXCEPTIONS`를 지정한 배포에서는 `deployment`입니다.
 
 ## 게이트 정책, 적용 제외 선언, 근거 업로드 키 {#other-writes}
 

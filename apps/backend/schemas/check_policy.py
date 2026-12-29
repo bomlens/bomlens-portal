@@ -172,6 +172,12 @@ class PolicyChangeSettingsOut(BaseModel):
         description="The organization's own value. A deployment that sets "
         "`GATE_FIELD_REFLECTS_EXCEPTIONS` decides for every organization instead."
     )
+    gate_reflects_exceptions_in_force: bool = Field(
+        description="What the build gate does now, whoever decided it."
+    )
+    gate_reflects_exceptions_decided_by: Literal["organization", "deployment"] = Field(
+        description="`deployment` while `GATE_FIELD_REFLECTS_EXCEPTIONS` is set."
+    )
 
 
 class ProjectCheckPoliciesOut(BaseModel):
@@ -252,6 +258,12 @@ class PolicyWriteOut(BaseModel):
     )
     loosened_project_count: int = Field(
         description="Of those, the projects judged more loosely afterwards."
+    )
+    gate_passing_project_count: int | None = Field(
+        default=None,
+        description="Only for a write that turns `gate_reflects_exceptions` on: the "
+        "projects whose gate fails on their current scan and passes with it, when "
+        "the write was made. Null when it took too long to work out.",
     )
 
 

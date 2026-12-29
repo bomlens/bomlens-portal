@@ -279,8 +279,8 @@ docker-compose up -d
 업그레이드하십시오.
 
 기존 조직에서 켜려면 슈퍼 관리자가 [조직 설정](../reference/check-policies-api.md#settings)에
-`{"gate_reflects_exceptions": true}`를 보냅니다. 실패하던 빌드가 통과할 수 있는 변경이므로,
-완화에 승인을 요구하는 조직에서는 다른 슈퍼 관리자가 승인해야 합니다. `false`를 보내면 다시
+`{"gate_reflects_exceptions": true}`를 보냅니다([명령](../reference/check-policies-api.md#turn-on-gate-exceptions)).
+화면에서는 켤 수 없습니다. 실패하던 빌드가 통과할 수 있는 변경이므로, 완화에 승인을 요구하는 조직에서는 다른 슈퍼 관리자가 승인해야 합니다. `false`를 보내면 다시
 꺼집니다. 모든 변경에 승인을 요구하는 조직(`all`)에서만 이 변경도 승인을 기다립니다.
 
 설정이 켜진 조직에서는 프로젝트 헤더, 릴리스 탭, 릴리스 비교가 게이트 결과와 같은 판정을

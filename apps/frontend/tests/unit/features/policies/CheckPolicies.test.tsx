@@ -109,7 +109,7 @@ beforeEach(() => {
           organization_id: "o1",
           rows: [],
           floors: [effective("sast", "observe")],
-          settings: { policy_change_approval: approval, gate_policy_floor: false, gate_reflects_exceptions: true },
+          settings: { policy_change_approval: approval, gate_policy_floor: false, gate_reflects_exceptions: true, gate_reflects_exceptions_in_force: true, gate_reflects_exceptions_decided_by: "organization" },
           policy_revision: 1,
         },
       };

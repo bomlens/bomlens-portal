@@ -42,6 +42,7 @@ from typing import Any
 from sqlalchemy import (
     DateTime,
     Integer,
+    Select,
     String,
     Text,
     and_,
@@ -66,7 +67,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from core.config import priority_storage_enabled, services_enabled
+from core.config import group_cascade_enabled, priority_storage_enabled, services_enabled
 from core.security import CurrentUser
 from models import (
     ComponentVersion,
@@ -513,7 +514,7 @@ def gate_exception_in_force(
     (unit 4-08, ``services.gate_checks``). The one way the gate path reads an
     exception.
 
-    Stricter than :func:`_excepted_now` in two ways, both of which only keep
+    Stricter than :func:`_excepted_now` in three ways, all of which only keep
     a finding counted:
 
     * the exception must still be ``approved``: one revoked in a transaction
@@ -523,7 +524,9 @@ def gate_exception_in_force(
       Its ``location_uri`` comes from an upload under a key that is not the
       baseline key, so whoever sends it could place a finding under a
       covered path (the 2a-15 note on the gate path). A finding or rule
-      exception still releases it (D4-14).
+      exception still releases it (D4-14);
+    * a group's exception releases only while the project is in that group or,
+      with the cascade on, below it (:func:`_group_reaches`).
 
     Past its last day an exception releases nothing, whether or not the
     expiry sweep has cleared the column yet. With ``path_patterns`` false a
@@ -555,6 +558,17 @@ def gate_exception_in_force_id(
     )
 
 
+def projects_recording_an_exception(check_type: str) -> Select[tuple[uuid.UUID]]:
+    """The projects with a finding of ``check_type`` that records an exception,
+    in force or not: the only ones a gate that reads exceptions can judge
+    differently."""
+    return (
+        select(F.project_id)
+        .where(F.active_exception_id.is_not(None), F.check_type == check_type)
+        .distinct()
+    )
+
+
 def _gate_in_force_where(
     finding: Any, today: date | None, path_patterns: bool
 ) -> tuple[ColumnElement[bool], ...]:
@@ -565,7 +579,25 @@ def _gate_in_force_where(
         FindingException.status == EXCEPTION_ACTIVE_STATUS,
         FindingException.expires_on >= day,
         or_(~pr_only, FindingException.scope_kind != "path_pattern"),
+        or_(FindingException.scope_kind != "group_rule", _group_reaches(finding)),
         *(() if path_patterns else (FindingException.scope_kind != "path_pattern",)),
+    )
+
+
+def _group_reaches(finding: Any) -> ColumnElement[bool]:
+    """The group of :class:`FindingException` is the group of the finding's
+    project or, with the cascade on, one above it: the same groups
+    :func:`gate_exception_candidates` reads. The finding records an exception
+    until the next recompute, and a move of its group is not one."""
+    own: ColumnElement[bool] = Group.id == FindingException.group_id
+    if group_cascade_enabled():
+        own = or_(own, FindingException.group_id == func.any(Group.path))
+    return exists(
+        select(literal(1))
+        .select_from(Project)
+        .join(Group, Group.id == Project.group_id)
+        .where(Project.id == finding.project_id, own)
+        .correlate(finding, FindingException)
     )
 
 
