@@ -514,10 +514,12 @@ jobs:
         if: matrix.start == 'upgrade'
         run: helm upgrade "$RELEASE" charts/trustedoss -n "$NS" -f "$VALUES" --timeout 20m
 
-      - name: The scan worker and worker-build run
+      - name: The datastores, the scan worker and worker-build run
         run: |
-          for name in worker-build worker-scan; do
-            kubectl -n "$NS" rollout status "deployment/$RELEASE-trustedoss-$name" --timeout=600s
+          # The datastores too: a Service has no address until its pod is ready.
+          for name in statefulset/postgres deployment/redis deployment/worker-build \
+            deployment/worker-scan; do
+            kubectl -n "$NS" rollout status "${name%%/*}/$RELEASE-trustedoss-${name#*/}" --timeout=600s
           done
 
       - name: The scan worker reaches the datastores, worker-build only the internet
