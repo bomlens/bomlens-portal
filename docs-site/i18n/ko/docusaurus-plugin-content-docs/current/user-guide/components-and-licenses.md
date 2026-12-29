@@ -92,7 +92,9 @@ cdxgen은 해석된 모든 노드를 기록하므로, 산출물과 함께 배포
 - **npm** — 프로젝트의 `package-lock.json`이 `dev`로 분류한 패키지를
   제거합니다. lockfile이 다루지 않는 패키지는 항상 유지합니다(모노레포의 중첩
   manifest는 루트 lockfile에 없습니다). 즉 dev 의존성이라는 명확한 근거가 있는
-  컴포넌트만 제거합니다.
+  컴포넌트만 제거합니다. lockfile이 64 MiB, JSON 구분 기호 800만 개, 패키지
+  20만 개 가운데 하나라도 넘으면 읽지 않거나 일부만 읽으며, 스캔의 **개요**에
+  표시합니다.
 - **테스트·예제·벤치마크 디렉터리**(모든 생태계) - cdxgen이 컴포넌트를 읽은
   manifest가 모두 `test`, `tests`, `__tests__`, `testdata`, `fixtures`, `e2e`,
   `example(s)`, `sample(s)`, `demo(s)`, `benchmark(s)`, `bench` 중 하나라는

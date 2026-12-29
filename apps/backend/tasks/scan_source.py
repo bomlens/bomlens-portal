@@ -53,7 +53,6 @@ Workspace:
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import re
@@ -62,7 +61,7 @@ import subprocess
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
@@ -118,7 +117,7 @@ from integrations._size_guard import enforce_jsonb_row_size_limit
 from integrations._subprocess_env import scrubbed_env_for_git
 from integrations.bomlens import contract as bomlens_contract
 from integrations.bomlens import engine as bomlens_engine
-from integrations.build_worker.client import BuildWorkerError
+from integrations.build_worker.client import BuildWorkerCancelled, BuildWorkerError
 from integrations.dependency_graph import (
     compute_depths,
     graph_depths_from_sbom,
@@ -208,6 +207,7 @@ from tasks._progress import (
 )
 from tasks._scan_pipeline import (
     ScanSaveDeferred,
+    is_cancelled,
     mark_failed,
     mark_succeeded,
     record_stage_outcome,
@@ -413,6 +413,9 @@ def _run_source_task(self: Any, scan_id: str, *, engine: str) -> None:
         # and let the user (or admin) update the project row.
         log.warning("scan_source_fetch_aborted", error=str(exc))
         _record_terminal_failure(scan_uuid, f"fetch aborted: {exc}")
+    except BuildWorkerCancelled:
+        # The row already says so, and nothing is written over it.
+        log.info("scan_source_cancelled_while_waiting")
     except BuildWorkerError as exc:
         # worker-build is missing, stopped or refused the build. Terminal: the
         # tools are not run on this worker instead.
@@ -666,6 +669,7 @@ def _run_pipeline(
             # propagates, and the per-scan line budget caps runaway tools
             # (publish_log enforces it internally).
             line_callback=_make_line_callback(scan_uuid, stage="cdxgen"),
+            cancel_check=lambda: is_cancelled(scan_uuid),
             on_prep_outcome=lambda reason: record_stage_outcome(scan_uuid, "prep", reason),
         )
         cdxgen_result = cdxgen_adapter.CdxgenResult(
@@ -2970,7 +2974,7 @@ def _merge_cocoapods_components(
 ) -> None:
     """Fill CocoaPods components back into the SBOM from Podfile.lock (Phase L).
 
-    Same copy-then-commit shape as ``_apply_scope_filter``: merge into a deep
+    Same copy-then-commit shape as ``_apply_scope_filter``: merge into an editable
     copy, rewrite the on-disk file atomically, and only then swap the
     in-memory document — persist, signing and Trivy can never see diverging
     documents. Best-effort throughout; ``dependency_scope`` stays NULL for
@@ -2980,7 +2984,7 @@ def _merge_cocoapods_components(
         lock_data = cocoapods_lockfile.read_podfile_lock(source_dir)
         if lock_data is None:
             return
-        working = copy.deepcopy(cdxgen_result.sbom)
+        working = sbom_scope_filter.editable_copy(cdxgen_result.sbom)
         merged = cocoapods_lockfile.merge_into_sbom(working, lock_data)
         if merged <= 0:
             return
@@ -3034,8 +3038,8 @@ def _stamp_document_metadata(
 ) -> None:
     """Record what the SBOM says about itself, on disk and in memory.
 
-    Same copy-then-commit shape as the scope filter: the statements go onto a
-    deep copy, the on-disk file is rewritten atomically, and only then is the
+    Same copy-then-commit shape as the scope filter: the statements go onto an
+    editable copy, the on-disk file is rewritten atomically, and only then is the
     in-memory document swapped. A failed rewrite leaves both consistent and the
     scan continues with an unstamped SBOM — degraded, never fatal.
 
@@ -3043,7 +3047,7 @@ def _stamp_document_metadata(
     scan, unlike a supplier SBOM we merely re-serve.
     """
     try:
-        working = copy.deepcopy(cdxgen_result.sbom)
+        working = sbom_scope_filter.editable_copy(cdxgen_result.sbom)
         sbom_document_metadata.stamp_document_metadata(working, scan_kind="source")
         if not sbom_scope_filter.rewrite_sbom_file(cdxgen_result.sbom_path, working):
             return
@@ -3064,7 +3068,7 @@ def _apply_scope_filter(
 ) -> None:
     """Filter the cdxgen SBOM down to the deployable runtime set (Phase K).
 
-    Copy-then-commit transactional shape: the filter runs on a deep copy, the
+    Copy-then-commit transactional shape: the filter runs on an editable copy, the
     on-disk file (the same file Trivy later reads) is rewritten atomically,
     and only after that succeeds is the in-memory document swapped. A failed
     rewrite therefore degrades to "filter skipped" with memory and disk still
@@ -3075,7 +3079,7 @@ def _apply_scope_filter(
         return
     try:
         npm_lock = read_lockfile(source_dir)
-        working = copy.deepcopy(cdxgen_result.sbom)
+        working = sbom_scope_filter.editable_copy(cdxgen_result.sbom)
         result = sbom_scope_filter.filter_sbom_to_runtime_scope(
             working,
             npm_lock=npm_lock,
@@ -4138,15 +4142,37 @@ def persist_sbom_components(
         budget_seconds=license_fetch_scan_budget_seconds(),
         breaker_threshold=license_fetch_consecutive_failure_limit(),
     )
+    over_limit: list[str] = []
     try:
         with enrichment_budget(budget):
             _persist_sbom_components_impl(
-                session, scan_uuid=scan_uuid, sbom=sbom, source_dir=source_dir
+                session,
+                scan_uuid=scan_uuid,
+                sbom=sbom,
+                source_dir=source_dir,
+                on_lockfile_over_limit=over_limit.append,
             )
     finally:
         _prefetch_local.value = None
+    if over_limit:
+        _record_lockfile_over_limit(session, scan_uuid)
     _record_scope_rule(session, scan_uuid, engine_result=engine_result)
     _record_license_enrichment(session, scan_uuid, budget)
+
+
+def _record_lockfile_over_limit(session: Session, scan_uuid: uuid.UUID) -> None:
+    """Say that the npm lockfile was not, or not wholly, read.
+
+    The scope filter reads the same file under the same limits before this, so
+    one record covers both. Commits with the rows it is about.
+    """
+    # Some unit tests persist through a fake session that has no ``get``.
+    get = getattr(session, "get", None)
+    scan = get(Scan, scan_uuid) if get is not None else None
+    if scan is not None:
+        scan.scan_metadata = scan_outcome.add_stage_outcome(
+            scan.scan_metadata, stage="scope_filter", reason="too_large"
+        )
 
 
 def _record_scope_rule(session: Session, scan_uuid: uuid.UUID, *, engine_result: bool) -> None:
@@ -4202,6 +4228,7 @@ def _persist_sbom_components_impl(
     scan_uuid: uuid.UUID,
     sbom: dict[str, Any],
     source_dir: Path | None = None,
+    on_lockfile_over_limit: Callable[[str], None] | None = None,
 ) -> None:
     """The original per-component walk (#398 prefetch note above).
 
@@ -4266,7 +4293,11 @@ def _persist_sbom_components_impl(
     components = sbom_component_walk.iter_components(sbom.get("components"))
     # W4-D: load npm lockfile once. None for non-npm projects or when the
     # lockfile is absent / malformed — downstream callers degrade silently.
-    npm_lock = read_lockfile(source_dir) if source_dir is not None else None
+    npm_lock = (
+        read_lockfile(source_dir, on_over_limit=on_lockfile_over_limit)
+        if source_dir is not None
+        else None
+    )
     if npm_lock is not None:
         log.info(
             "npm_lockfile_loaded",

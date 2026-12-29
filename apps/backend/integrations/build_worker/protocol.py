@@ -83,6 +83,8 @@ MAX_FRAME_BYTES: Final = 1024 * 1024
 MAX_SBOM_BYTES: Final = 128 * 1024 * 1024
 MAX_SBOM_MARKS: Final = 12_000_000
 MAX_COMPONENTS: Final = 250_000
+#: As for an uploaded SBOM. A real one nests a handful of levels.
+MAX_SBOM_DEPTH: Final = 64
 MAX_LOCKFILE_BYTES: Final = 64 * 1024 * 1024
 #: Everything that is not a file: log lines, stages, heartbeats.
 MAX_EVENT_BYTES: Final = 256 * 1024 * 1024

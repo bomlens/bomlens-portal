@@ -256,7 +256,7 @@ def test_run_pipeline_falls_back_to_full_cdxgen_when_reuse_extraction_fails(
 
     class _FakeExecutor:
         def generate_sbom(  # type: ignore[no-untyped-def]
-            self, request, *, stage, line_callback, on_prep_outcome
+            self, request, *, stage, line_callback, cancel_check, on_prep_outcome
         ):
             full_pipeline_calls.append("generate_sbom")
             out_dir = request.output_dir
