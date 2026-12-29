@@ -288,6 +288,8 @@ admin to approve it. Both answers give the number of the organization's projects
 (`affected_project_count`) and of those whose gate would go from `fail` to
 `pass` on their current scan (`gate_passing_project_count`, null when that took
 too long to work out). A change request keeps the numbers of the moment it was made.
+If `GATE_FIELD_REFLECTS_EXCEPTIONS` is set, changed or removed after that,
+approving the request is refused with 409: reject it and ask again.
 
 `GET` on the same path without `/settings` shows the stored value
 (`gate_reflects_exceptions`), what the gate does now

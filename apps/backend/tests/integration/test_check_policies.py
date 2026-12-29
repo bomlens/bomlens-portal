@@ -838,6 +838,95 @@ async def test_a_request_to_read_exceptions_says_how_many_projects_it_reaches(
         assert [item["hidden"] for item in said["loosened"]] == [hidden]
 
 
+@pytest.mark.parametrize("wanted", [True, False])
+@pytest.mark.parametrize(("then", "now"), [("true", ""), ("false", ""), ("", "false")])
+async def test_an_exceptions_request_applies_only_under_the_value_it_was_judged_with(
+    client: AsyncClient,
+    enabled: None,
+    monkeypatch: pytest.MonkeyPatch,
+    then: str,
+    now: str,
+    wanted: bool,
+) -> None:
+    world = await _world(client)
+    async with _factory(client)() as session:
+        await session.execute(
+            update(Organization)
+            .where(Organization.id == world.org.id)
+            .values(gate_reflects_exceptions=not wanted, policy_change_approval="all")
+        )
+        await session.commit()
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", then)
+    asked = await client.put(
+        f"/v1/check-policies/organizations/{world.org.id}/settings",
+        json={"gate_reflects_exceptions": wanted},
+        headers=_bearer(world.super_admin),
+    )
+    assert asked.status_code == 202, asked.text
+    request_id = asked.json()["change_request_id"]
+
+    async def stored() -> bool:
+        async with _factory(client)() as session:
+            organization = await session.get(Organization, world.org.id)
+            assert organization is not None
+            return bool(organization.gate_reflects_exceptions)
+
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", now)
+    refused = await _decide(client, world.super_admin2, request_id)
+    assert refused.status_code == 409, refused.text
+    assert "GATE_FIELD_REFLECTS_EXCEPTIONS" in refused.json()["detail"]
+    assert await stored() is not wanted
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", then)
+
+    async def remember(judged: Any) -> None:
+        async with _factory(client)() as session:
+            request = await session.get(ChangeRequest, uuid.UUID(request_id))
+            assert request is not None
+            kept = {k: v for k, v in request.payload.items() if k != "judged_with"}
+            request.payload = kept if judged is None else {**kept, "judged_with": judged}
+            await session.commit()
+
+    in_force = {"": None, "true": True, "false": False}[then]
+    await remember(None)
+    assert (await _decide(client, world.super_admin2, request_id)).status_code == 409
+    await remember({"gate_reflects_exceptions_for_all": in_force})
+    assert (await _decide(client, world.super_admin2, request_id)).status_code == 200
+    assert await stored() is wanted
+
+
+async def test_the_projects_are_counted_after_the_role_check_and_before_the_lock(
+    client: AsyncClient, enabled: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = await _world(client)
+    path = f"/v1/check-policies/organizations/{world.org.id}/settings"
+    counted: list[uuid.UUID] = []
+
+    async def passing(session: Any, organization_id: uuid.UUID) -> int | None:
+        counted.append(organization_id)
+        async with _factory(client)() as other:
+            # Free: another write would not wait.
+            await other.execute(
+                select(Organization)
+                .where(Organization.id == organization_id)
+                .with_for_update(nowait=True)
+            )
+        return 2
+
+    monkeypatch.setattr(stated_gate, "projects_exceptions_would_pass", passing)
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", "")
+    admin, on = _bearer(world.super_admin), {"gate_reflects_exceptions": True}
+    # On already: nothing to count.
+    assert (await client.put(path, json=on, headers=admin)).status_code == 200
+    off = await client.put(path, json={"gate_reflects_exceptions": False}, headers=admin)
+    assert off.status_code == 200, off.text
+    refused = await client.put(path, json=on, headers=_bearer(world.child_admin))
+    assert refused.status_code == 403, refused.text
+    assert counted == []
+    asked = await client.put(path, json=on, headers=admin)
+    assert (asked.status_code, counted) == (202, [world.org.id])
+    assert asked.json()["gate_passing_project_count"] == 2
+
+
 # ---------------------------------------------------------------------------
 # Reads and deletes
 # ---------------------------------------------------------------------------

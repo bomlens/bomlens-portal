@@ -264,6 +264,8 @@ curl -sS -X PUT "https://<your-host>/v1/check-policies/organizations/<organizati
 만들어진 것입니다. 두 응답 모두 조직의 프로젝트 수(`affected_project_count`)와, 그중 현재
 스캔의 게이트가 `fail`에서 `pass`로 바뀔 프로젝트 수(`gate_passing_project_count`)를 알려
 줍니다. 계산이 너무 오래 걸리면 뒤의 값은 null입니다. 변경 요청에는 요청한 시점의 수가 남습니다.
+그 뒤에 `GATE_FIELD_REFLECTS_EXCEPTIONS`를 지정하거나 바꾸거나 없애면 요청을 승인할 때 409로
+거절됩니다. 이때는 요청을 거절하고 다시 요청하십시오.
 
 같은 경로에서 `/settings`를 빼고 `GET`을 보내면 저장된 값(`gate_reflects_exceptions`), 지금
 게이트에 적용되는 값(`gate_reflects_exceptions_in_force`), 그 값을 정한 곳

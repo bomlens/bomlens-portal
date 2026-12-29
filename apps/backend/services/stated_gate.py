@@ -24,6 +24,7 @@ same code decides.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
@@ -172,9 +173,9 @@ async def stated_current_verdicts(
     }
 
 
-#: Longest a statement of :func:`projects_exceptions_would_pass` may run, and
-#: the most projects it judges; past either the number is not worked out.
-PREVIEW_STATEMENT_TIMEOUT_MS = 2_000
+#: Longest :func:`projects_exceptions_would_pass` may take, and the most
+#: projects it judges; past either the number is not worked out.
+PREVIEW_DEADLINE_SECONDS = 2.0
 PREVIEW_PROJECT_LIMIT = 5_000
 _QUERY_CANCELED = "57014"
 
@@ -184,7 +185,8 @@ async def projects_exceptions_would_pass(
 ) -> int | None:
     """How many of the organization's projects have a gate that fails on their
     current scan now and would pass once it reads exceptions. None when that
-    takes too long to work out. Runs in a savepoint and writes nothing.
+    takes too long to work out. Reads one snapshot of its own, so it ends the
+    session's transaction: call it before anything is locked or written.
 
     Only a project with a finding that records an exception can be one."""
     recorded = projects_recording_an_exception("sca").subquery()
@@ -195,29 +197,28 @@ async def projects_exceptions_would_pass(
         .where(Team.organization_id == organization_id, Project.archived_at.is_(None))
         .limit(PREVIEW_PROJECT_LIMIT + 1)
     )
-    savepoint = await session.begin_nested()
+    await session.rollback()
     try:
-        limit = f"{PREVIEW_STATEMENT_TIMEOUT_MS}ms"
-        await session.execute(select(func.set_config("statement_timeout", limit, True)))
-        project_ids = list((await session.execute(stmt)).scalars())
-        if len(project_ids) > PREVIEW_PROJECT_LIMIT:
-            return None
-        results = await evaluate_gates(session, await current_scans(session, project_ids))
-        failing = {p: result for p, result in results.items() if result.gate == "fail"}
-        reflected = await reflect_exceptions_on_current_scans(
-            session, failing, today=datetime.now(tz=UTC).date()
-        )
-        return sum(result.gate == "pass" for result in reflected.values())
+        async with asyncio.timeout(PREVIEW_DEADLINE_SECONDS), checks_snapshot(session):
+            # The server stops a statement by itself too.
+            limit = f"{int(PREVIEW_DEADLINE_SECONDS * 1000)}ms"
+            await session.execute(select(func.set_config("statement_timeout", limit, True)))
+            project_ids = list((await session.execute(stmt)).scalars())
+            if len(project_ids) > PREVIEW_PROJECT_LIMIT:
+                return None
+            results = await evaluate_gates(session, await current_scans(session, project_ids))
+            failing = {p: result for p, result in results.items() if result.gate == "fail"}
+            reflected = await reflect_exceptions_on_current_scans(
+                session, failing, today=datetime.now(tz=UTC).date()
+            )
+            return sum(result.gate == "pass" for result in reflected.values())
+    except TimeoutError:
+        pass
     except DBAPIError as exc:
         if getattr(exc.orig, "sqlstate", None) != _QUERY_CANCELED:
             raise
-        log.warning(
-            "gate.exceptions_preview_not_worked_out", organization_id=str(organization_id)
-        )
-        return None
-    finally:
-        # Also puts the statement timeout back.
-        await savepoint.rollback()
+    log.warning("gate.exceptions_preview_not_worked_out", organization_id=str(organization_id))
+    return None
 
 
 __all__ = [

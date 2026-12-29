@@ -12,6 +12,7 @@ count drops by exactly the criticals an exception released.
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
@@ -625,8 +626,12 @@ async def test_the_projects_that_would_pass_are_counted_and_a_slow_count_is_none
     monkeypatch.setattr(stated_gate, "PREVIEW_PROJECT_LIMIT", 10)
 
     async def slow(session: Any, project_ids: Any) -> Any:
-        return await session.execute(sa.text("select pg_sleep(5)"))
+        # Each statement is within the limit, and all of them are not.
+        for _ in range(50):
+            await session.execute(sa.text("select pg_sleep(0.1)"))
 
-    monkeypatch.setattr(stated_gate, "PREVIEW_STATEMENT_TIMEOUT_MS", 50)
+    monkeypatch.setattr(stated_gate, "PREVIEW_DEADLINE_SECONDS", 0.3)
     monkeypatch.setattr(stated_gate, "current_scans", slow)
+    started = time.monotonic()
     assert await count() is None
+    assert time.monotonic() - started < 3
