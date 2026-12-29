@@ -47,6 +47,8 @@ StageHook = Callable[[str], None]
 # not propagate to a non-child container). The in-process executor ignores it —
 # SIGTERM already reaches its subprocesses.
 CancelCheck = Callable[[], bool]
+#: Told why build preparation ended degraded.
+PrepOutcomeHook = Callable[[str], None]
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,7 @@ class ScanExecutor(ABC):
         stage: StageHook | None = None,
         line_callback: LineCallback | None = None,
         cancel_check: CancelCheck | None = None,
+        on_prep_outcome: PrepOutcomeHook | None = None,
     ) -> SbomGenResult:
         """Run build-prep + cdxgen for ``request`` and return the SBOM."""
         raise NotImplementedError
@@ -132,6 +135,7 @@ class ScanExecutor(ABC):
 __all__ = [
     "CancelCheck",
     "PrepHook",
+    "PrepOutcomeHook",
     "SbomGenRequest",
     "SbomGenResult",
     "ScanExecutor",

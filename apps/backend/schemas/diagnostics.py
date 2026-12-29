@@ -80,6 +80,7 @@ HEALTH_COMPONENTS: Final = (
     "engine",
     "audit_export",
     "gate_verdict_repost",
+    "worker_build",
 )
 
 HEALTH_DETAIL_CODES: Final = (
@@ -139,6 +140,10 @@ HEALTH_DETAIL_CODES: Final = (
     "vulnerability_rematch.up_to_date",
     "vulnerability_rematch.up_to_date_and_no_sbom",
     "vulnerability_rematch.upload_lost",
+    "worker_build.answering",
+    "worker_build.missing",
+    "worker_build.missing_scans",
+    "worker_build.no_report",
 )
 
 SCHEDULE_NAMES: Final = (

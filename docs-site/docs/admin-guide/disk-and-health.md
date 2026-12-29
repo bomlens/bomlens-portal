@@ -27,7 +27,7 @@ Together they let you catch problems before users notice.
 <!-- docs-uat: id=health-api kind=api auth=admin url=/v1/admin/health expect=status:200 tier=nightly -->
 The **/admin/health** page lists every component the portal depends on. Each row shows:
 
-- **Component**: `postgres`, `redis`, `celery`, `beat`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch`, `backup`, `migrations` and `queues`, plus `engine` where an install scans with the BomLens engine, `audit_export` while `AUDIT_EXPORT_URL` is set, and `gate_verdict_repost` while `GATE_VERDICTS_ENABLED` is on. Cards that are `down` come first, then `degraded`, and a card links to the screen where you can look further. `postgres`, `redis` and `migrations` have no such screen. Trivy DB freshness is shown in the **Data feeds** box on the same page (see [Vulnerability data](vulnerability-data.md)).
+- **Component**: `postgres`, `redis`, `celery`, `beat`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch`, `backup`, `migrations`, `queues` and `worker_build`, plus `engine` where an install scans with the BomLens engine, `audit_export` while `AUDIT_EXPORT_URL` is set, and `gate_verdict_repost` while `GATE_VERDICTS_ENABLED` is on. Cards that are `down` come first, then `degraded`, and a card links to the screen where you can look further. `postgres`, `redis` and `migrations` have no such screen. Trivy DB freshness is shown in the **Data feeds** box on the same page (see [Vulnerability data](vulnerability-data.md)).
 - **State** — `ok` (green), `degraded` (yellow), `down` (red). The label rendered in the UI is locale-aware (the EN locale shows "OK / Degraded / Down"), but the API contract emits the lower-case enum above.
 - **Detail**: error message or telemetry summary. A check that cannot read its source is `degraded` with no value; it is not reported as zero or as healthy.
 
@@ -57,8 +57,9 @@ Each row maps to a real probe in `services/admin_health_service.py`:
 | `migrations` | The database revision against the one this release expects. `down` when they differ. When the database is behind, run `alembic upgrade head`. When it is at a revision this release does not know, for example after going back to an older image, run the release the database was upgraded with, or restore a backup taken before the upgrade: there is no downgrade. |
 | `queues` | Messages waiting in the `scan`, `default` and `security_check` queues, against the `QUEUE_BACKLOG_ALERT_*_THRESHOLD` values. One reading: a long queue that is draining is flagged too. |
 | `engine` | Scans waiting in the engine queue, since its worker cannot be asked. `degraded` when their number reaches the scan threshold, or when a scan has waited longer than the scan time limit and no engine scan has started in that time. It is also `degraded` when nothing has read the queue for that long: beat sends the engine worker a clean-up message every 5 minutes. A long wait behind other scans is not flagged. |
+| `worker_build` | Whether `worker-scan` reaches [`worker-build`](./scan-engine.md#build-worker), which runs the build tools of in-process source scans and Go reachability analysis. `worker-scan` checks it every minute and the row shows how many answered. When none does, the row is `down` with `SCAN_ENGINE=inprocess`, because source scans fail, and `degraded` with the BomLens engine. It is also `degraded` when no `worker-scan` has reported for five minutes. |
 
-The portal does not separately probe `backend`, `frontend` or `traefik`: if the dashboard renders, they are up. Workers are judged by the queues they consume, not container by container.
+The portal does not separately probe `backend`, `frontend` or `traefik`: if the dashboard renders, they are up. Workers are judged by the queues they consume, not container by container. `worker-build` consumes no queue, so its row shows what `worker-scan` reports.
 
 ### CVE re-matching row {#cve-re-matching}
 

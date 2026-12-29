@@ -840,6 +840,11 @@ if ! $DC "${COMPOSE_ARGS[@]}" run --rm --no-deps -e AUTO_MIGRATE=false backend p
 fi
 ok "configuration OK"
 
+# Asked first, so a full address pool is not found halfway through.
+# shellcheck source=scripts/lib/build_worker.sh
+source "$ROOT_DIR/scripts/lib/build_worker.sh"
+check_build_network || fail "no network could be made for worker-build (see above), so nothing was started. Correct it and run install.sh again; to keep this .env with --no-prompt, set INSTALL_REUSE_ENV=1."
+
 # Before anything starts: PostgreSQL reads its setup file on the first start
 # only, so a file it cannot read has to be found now.
 # shellcheck source=scripts/lib/mounted_files.sh

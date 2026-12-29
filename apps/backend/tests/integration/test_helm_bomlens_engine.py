@@ -67,7 +67,9 @@ def _merge(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _render(tmp_path: Path, *overrides: dict[str, Any]) -> list[dict[str, Any]]:
+def _render(
+    tmp_path: Path, *overrides: dict[str, Any], chart: Path = CHART_DIR
+) -> list[dict[str, Any]]:
     values: dict[str, Any] = _REQUIRED
     for override in overrides:
         values = _merge(values, override)
@@ -75,7 +77,7 @@ def _render(tmp_path: Path, *overrides: dict[str, Any]) -> list[dict[str, Any]]:
     path.write_text(yaml.safe_dump(values))
     assert HELM is not None
     done = subprocess.run(  # noqa: S603 - fixed argv, test only
-        [HELM, "template", "t", str(CHART_DIR), "-f", str(path)],
+        [HELM, "template", "t", str(chart), "-f", str(path)],
         capture_output=True,
         text=True,
         check=False,
@@ -105,6 +107,7 @@ _PREREQUISITES = {
 _INPROCESS = {
     "worker": {"engine": {"enabled": False}},
     "env": {"scan": {"engine": "inprocess", "containerEngine": "inprocess"}},
+    "networkPolicy": {"enabled": True},
 }
 
 
@@ -344,11 +347,12 @@ def test_a_values_file_the_engine_cannot_work_with_is_refused_with_the_reason(
 ) -> None:
     with pytest.raises(RuntimeError, match=reason) as refused:
         _render(tmp_path, _ENGINE, override)
-    # The way back is in every refusal: all three values, not a hint to look it up.
+    # The way back is in every refusal: every value, not a hint to look it up.
     for fallback in (
         "env.scan.engine=inprocess",
         "env.scan.containerEngine=inprocess",
         "worker.engine.enabled=false",
+        "networkPolicy.enabled=true",
     ):
         assert fallback in str(refused.value)
 

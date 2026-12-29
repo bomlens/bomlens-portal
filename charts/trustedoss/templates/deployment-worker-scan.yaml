@@ -115,6 +115,10 @@ spec:
           env:
             {{- include "trustedoss.runtimeSecretEnv" . | nindent 12 }}
             {{- include "trustedoss.extraEnv" . | nindent 12 }}
+            {{- if include "trustedoss.build.enabled" . }}
+            - name: WORKER_BUILD_URL
+              value: {{ printf "http://%s-worker-build:8090" (include "trustedoss.fullname" .) | quote }}
+            {{- end }}
             {{- include "trustedoss.workerScan.extraEnv" . | nindent 12 }}
           volumeMounts:
             {{- if (.Values.worker.containerSecurityContext).readOnlyRootFilesystem }}

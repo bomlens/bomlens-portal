@@ -91,6 +91,7 @@ from schemas.policy_gate import (
     PostPRCommentRequest,
     PostPRCommentResponse,
 )
+from services.comment_repositories import CommentRepositoryNotAllowed, assert_comment_allowed
 from services.gate_checks import (
     CheckResult,
     SeverityCounts,
@@ -1198,7 +1199,13 @@ async def post_pr_comment_endpoint(
                 provider=payload.provider,
                 repo_full_name=payload.repo_full_name,
             )
-        except SCACommentRepositoryMismatch as exc:
+            await assert_comment_allowed(
+                session,
+                group_id=project.team_id,
+                provider=payload.provider,
+                repo_full_name=payload.repo_full_name,
+            )
+        except (SCACommentRepositoryMismatch, CommentRepositoryNotAllowed) as exc:
             return _problem_for_sca_comment_error(request, exc)
 
     # Comment on the scan the caller named, when that scan actually carries a

@@ -91,7 +91,7 @@ def test_the_engine_worker_reaches_docker_through_the_proxy() -> None:
     )
     # The in-process scan worker has no Docker access at all.
     assert "DOCKER_HOST" not in services["worker-scan"]["environment"]
-    assert services["worker-scan"]["networks"] == ["trustedoss"]
+    assert services["worker-scan"]["networks"] == ["trustedoss", "scan-build"]
 
 
 def test_the_egress_network_is_external_and_named_as_the_default() -> None:

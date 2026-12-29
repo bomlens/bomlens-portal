@@ -606,6 +606,11 @@ fi
 ok "configuration OK"
 owner_migration_preflight docker-compose "${COMPOSE_ARGS[@]}" \
   || fail "the database could not be migrated (see above). Fix that in .env and run upgrade.sh again (containers have not been touched)"
+# Before anything is stopped: this release's stack has a network more.
+# shellcheck source=scripts/lib/build_worker.sh
+source "$ROOT_DIR/scripts/lib/build_worker.sh"
+check_build_network || fail "no network could be made for worker-build (see above), so nothing was stopped. Correct it and run upgrade.sh again."
+check_build_override "${COMPOSE_ARGS[@]}"
 # shellcheck source=scripts/lib/mounted_files.sh
 source "$ROOT_DIR/scripts/lib/mounted_files.sh"
 check_runtime_role docker-compose "${COMPOSE_ARGS[@]}" \
@@ -704,6 +709,7 @@ print_rollback_steps() {
   note "  1. Set IMAGE_TAG=${rollback_version:-<previous-version>} in .env (it names ${target_version:-this release} now)."
   note "     restore.sh starts the stack with that tag; left as it is, this release migrates the restored database again."
   note "  2. Follow \"Rollback\" in the upgrade guide with backup=${rollback_backup:-<the backup taken before this upgrade>}."
+  note "     Its checkout step matters: docker-compose.yml and IMAGE_TAG have to be of the same release."
   if [ "$upgrade_continued" = true ]; then
     note "     It was taken on $(date -r "${rollback_backup}/postgres.sql.gz" '+%Y-%m-%d %H:%M'); what was changed in the portal after that is lost."
     note "     The backup this run took is ${pre_upgrade_backup}. It fits ${rollback_version} only if the schema had not changed by then."

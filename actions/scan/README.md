@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: BomLens Portal SCA scan
-        uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+        uses: bomlens/bomlens-portal/actions/scan@v0.31.2
         with:
           api-url: https://trustedoss.example.com
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -97,7 +97,7 @@ That's it. The action:
 Useful while you're seeding policies and don't want to block PRs yet.
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -108,7 +108,7 @@ Useful while you're seeding policies and don't want to block PRs yet.
 ### Container scan instead of source scan
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -121,7 +121,7 @@ Useful while you're seeding policies and don't want to block PRs yet.
 
 ```yaml
 - id: sca
-  uses: bomlens/bomlens-portal/actions/scan@v0.31.1
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -171,7 +171,7 @@ git ls-remote https://github.com/bomlens/bomlens-portal 'refs/tags/<tag>^{}'
 ```
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@<commit-sha>  # v0.31.1
+- uses: bomlens/bomlens-portal/actions/scan@<commit-sha>  # v0.31.2
 ```
 
 ---
@@ -197,7 +197,7 @@ The action does **not** require Docker.
 | `404 project ... not found` | `project-id` is wrong, or the project is hidden from the API key's owner. The portal answers 404 on some cross-team requests so that it does not reveal which projects exist. |
 | Polling times out at 30 min | The scan is taking longer than 30 min. Bump `poll-timeout-seconds`, or check the Admin → Scans dashboard for stuck workers. |
 | `jq is required but was not found` | Self-hosted runner without jq. Add `apt-get install -y jq` (Debian/Ubuntu) or `apk add jq` (Alpine) to your runner image. |
-| PR comment not appearing | `GITHUB_TOKEN` / `TRUSTEDOSS_GITHUB_TOKEN` must be configured on the portal side, with write access to the repository's pull requests. The action itself only calls the portal and does not call api.github.com. The portal's GitHub App connection is used for commit statuses, not for this comment. |
+| PR comment not appearing | `GITHUB_TOKEN` / `TRUSTEDOSS_GITHUB_TOKEN` must be configured on the portal side, with write access to the repository's pull requests, and `PR_COMMENT_REPOSITORIES` must allow the repository for the project's group. The action itself only calls the portal and does not call api.github.com. The portal's GitHub App connection is used for commit statuses, not for this comment. |
 
 ---
 

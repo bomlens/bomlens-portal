@@ -188,9 +188,8 @@ def _values() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def test_default_install_renders_no_networkpolicy_or_servicemonitor() -> None:
+def test_default_install_renders_no_servicemonitor() -> None:
     kinds = {kind for kind, _ in _inventory(_render())}
-    assert "NetworkPolicy" not in kinds
     assert "ServiceMonitor" not in kinds
 
 
@@ -386,10 +385,6 @@ def test_notes_warn_when_the_policy_covers_default_queue_tasks() -> None:
     assert "extraEgress" in warning
 
 
-def test_notes_do_not_warn_without_the_policy() -> None:
-    assert _default_queue_warning(_render_notes()) == ""
-
-
 def test_notes_do_not_warn_once_worker_scan_takes_only_the_scan_queue() -> None:
     notes = _render_notes(
         "--set",
@@ -402,9 +397,7 @@ def test_notes_do_not_warn_once_worker_scan_takes_only_the_scan_queue() -> None:
 
 def _policy(*extra: str) -> dict[str, Any]:
     docs = _render("--set", "networkPolicy.enabled=true", *extra)
-    policies = [d for d in docs if d["kind"] == "NetworkPolicy"]
-    assert len(policies) == 1, f"expected one NetworkPolicy, got {_inventory(docs)}"
-    return policies[0]
+    return _find(docs, "NetworkPolicy", f"{_FULLNAME}-worker-scan")
 
 
 def _rules_with_pod_component(policy: dict[str, Any], component: str) -> list[dict[str, Any]]:
@@ -439,7 +432,7 @@ def test_networkpolicy_selects_worker_scan_only_and_denies_ingress() -> None:
 def test_networkpolicy_selector_matches_the_worker_scan_pod_labels() -> None:
     """A selector that matches no pod is a policy that does nothing."""
     docs = _render("--set", "networkPolicy.enabled=true")
-    policy = next(d for d in docs if d["kind"] == "NetworkPolicy")
+    policy = _find(docs, "NetworkPolicy", f"{_FULLNAME}-worker-scan")
     scan = _find(docs, "Deployment", f"{_FULLNAME}-worker-scan")
     pod_labels = scan["spec"]["template"]["metadata"]["labels"]
     selector = policy["spec"]["podSelector"]["matchLabels"]

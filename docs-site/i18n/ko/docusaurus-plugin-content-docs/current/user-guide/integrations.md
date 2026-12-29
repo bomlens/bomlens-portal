@@ -189,7 +189,7 @@ GitLab에 등록할 URL — `https://<your-host>/v1/webhooks/gitlab`.
 ## 트러블슈팅
 
 - **API에서 HTTP 401** — 자격증명 문제(헤더 없음, 잘못된 Bearer 형식, 알 수 없는 prefix, 서명 불일치, 폐기됨, 만료됨).
-- **API에서 HTTP 403** — 자격증명은 유효하지만 Key의 scope가 리소스를 커버하지 않음(예: `team`-scope Key가 `org` 전용 엔드포인트 호출). 더 넓은 scope의 Key를 새로 발급하거나 다른 엔드포인트를 호출하세요.
+- **API에서 HTTP 403** — 자격증명은 유효하지만 Key가 읽기 전용이거나, scope가 그 리소스를 포함하지 않거나, 발급자의 역할이 낮습니다. 일부 엔드포인트는 scope 밖의 프로젝트에 `404`로 답합니다. 그 프로젝트를 포함하는 scope로 Key를 발급하세요. [scope 모델](../admin-guide/api-keys.md#scope-model)을 참고하세요.
 - **API에서 HTTP 429** — Key별 레이트 리밋에 도달. `Retry-After` 헤더가 대기 시간을 알려줍니다. 백오프 후 재시도.
 - **GitHub Webhook이 401** — `X-Hub-Signature-256` 검증 실패. 시크릿 일치 여부와 GitHub가 **raw** body 기준으로 HMAC을 계산하는지(재직렬화된 JSON이 아님) 확인.
 - **GitLab Webhook이 401** — `X-Gitlab-Token` 헤더 값이 프로젝트 `webhook_secret`과 일치하지 않음.

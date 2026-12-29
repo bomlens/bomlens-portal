@@ -71,6 +71,10 @@ services:
     volumes:
       - /etc/ssl/corp/ca-bundle.pem:/etc/ssl/corp-ca.pem:ro
     environment: *corp-ca-env
+  worker-build:
+    volumes:
+      - /etc/ssl/corp/ca-bundle.pem:/etc/ssl/corp-ca.pem:ro
+    environment: *corp-ca-env
   worker-default:
     volumes:
       - /etc/ssl/corp/ca-bundle.pem:/etc/ssl/corp-ca.pem:ro
@@ -135,6 +139,29 @@ there. The mount goes to the backend, the scheduler and the workers
 (`worker-default`, `worker-scan` and, by default, `worker-engine`), and not
 to the frontend or Redis, which make no outbound calls.
 
+`worker-build`, which runs the package managers of in-process scans, gets none
+of the `env.*` values. Give it the certificate under its own keys, with the
+same names:
+
+```yaml
+worker:
+  build:
+    extraVolumes:
+      - name: corp-ca
+        secret:
+          secretName: corp-ca
+    extraVolumeMounts:
+      - name: corp-ca
+        mountPath: /etc/ssl/corp-ca.pem
+        subPath: ca-bundle.pem
+        readOnly: true
+    extraEnv:
+      SSL_CERT_FILE: /etc/ssl/corp-ca.pem
+      NODE_EXTRA_CA_CERTS: /etc/ssl/corp-ca.pem
+      REQUESTS_CA_BUNDLE: /etc/ssl/corp-ca.pem
+      GIT_SSL_CAINFO: /etc/ssl/corp-ca.pem
+```
+
 The engine's own containers are a separate case. The engine worker passes a Job
 only the proxy variables, `GOPROXY`, `GOSUMDB`, the
 [package registry addresses](./scan-engine.md#engine-registries) and the BomLens build settings,
@@ -153,8 +180,8 @@ build settings, with the scan
 workspace and the Trivy database mounted. The override above does not reach those
 containers, so a package source or registry behind a private authority needs the
 authority in the engine image's own trust store, which BomLens Portal does not
-change. Scans with `SCAN_ENGINE=inprocess` run in `worker-scan`, which the override
-does cover.
+change. Scans with `SCAN_ENGINE=inprocess` run in `worker-scan` and `worker-build`,
+which the override does cover.
 
 ## Pointing the tools at it
 
@@ -240,6 +267,8 @@ services:
     environment: *proxy-env
   worker-scan:
     environment: *proxy-env
+  worker-build:
+    environment: *proxy-env
   worker-default:
     environment: *proxy-env
   worker-engine:
@@ -260,7 +289,8 @@ registry and package mirrors (a leading dot covers a whole domain) when the
 proxy cannot reach them.
 
 A proxy that re-signs TLS also needs its certificate authority, which is the
-rest of this page. With Helm, set the same six names under `env.extraEnv`.
+rest of this page. With Helm, set the same six names under `env.extraEnv`, and
+under `worker.build.extraEnv` for the package managers of in-process scans.
 
 ## Checking it worked
 
@@ -280,6 +310,9 @@ tls_trust.outbound  process=worker  authorities=140 bundled_authorities=120 sour
 tls_trust.outbound  process=worker  authorities=140 bundled_authorities=120 source=SSL_CERT_FILE path=/etc/ssl/corp-ca.pem
 tls_trust.outbound  process=beat    authorities=140 bundled_authorities=120 source=SSL_CERT_FILE path=/etc/ssl/corp-ca.pem
 ```
+
+`worker-build` writes no such line. Check its variables with
+`docker-compose exec worker-build env`.
 
 Look for all of them, one `process=worker` line from each worker (`worker-scan`, `worker-default` and `worker-engine`). Compose
 gives each service its own environment, so a certificate configured for one

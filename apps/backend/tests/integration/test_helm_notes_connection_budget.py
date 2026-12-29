@@ -373,6 +373,8 @@ def _notes_total(tmp_path: Path, *args: str) -> int:
             "env.scan.containerEngine=inprocess",
             "--set",
             "worker.engine.enabled=false",
+            "--set",
+            "networkPolicy.enabled=true",
         ),
     ],
     ids=["defaults", "three-engine-workers", "no-engine"],

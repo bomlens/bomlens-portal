@@ -347,6 +347,7 @@ async def test_get_system_health_returns_the_components_in_order(
         "backup",
         "migrations",
         "queues",
+        "worker_build",
     ]
 
 
@@ -464,7 +465,7 @@ async def test_get_system_health_shows_the_repost_only_while_gate_verdicts_are_o
 
     monkeypatch.setattr(admin_health_service, "gate_verdicts_enabled", lambda: True)
     on = await get_system_health()
-    assert on.components[-1] == probe
+    assert on.components[-2] == probe  # worker_build is last
 
 
 def test_the_last_repost_run_round_trips_through_redis(monkeypatch: pytest.MonkeyPatch) -> None:

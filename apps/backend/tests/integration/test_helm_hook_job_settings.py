@@ -65,7 +65,11 @@ def _render_upgrade(tmp_path: Path, *values: dict[str, Any]) -> dict[str, dict[s
 def test_every_portal_workload_gets_the_extra_settings(
     tmp_path: Path, engine: dict[str, Any]
 ) -> None:
-    for name, pod in _render_upgrade(tmp_path, engine, _EXTRA).items():
+    pods = _render_upgrade(tmp_path, engine, _EXTRA)
+    # It runs the build code of scanned projects, so it has worker.build only.
+    build = str(pods.pop("worker-build"))
+    assert not [part for part in ("PGSSLMODE", "operator-settings", "db-ca") if part in build]
+    for name, pod in pods.items():
         (container,) = pod["containers"]
         env = {e["name"]: e.get("value") for e in container.get("env", [])}
         assert env.get("PGSSLMODE") == "verify-full", name

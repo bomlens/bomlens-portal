@@ -445,7 +445,69 @@ without the isolation it relies on, at render time and with the reason.
 {{- end -}}
 {{- end -}}
 {{- if $missing -}}
-{{- fail (printf "the BomLens scan engine cannot run with this values file. Fix: %s. Or keep the in-process engine: set env.scan.engine=inprocess, env.scan.containerEngine=inprocess and worker.engine.enabled=false (see the administrator guide, section engine-helm)." (join "; " $missing)) -}}
+{{- fail (printf "the BomLens scan engine cannot run with this values file. Fix: %s. Or keep the in-process engine: set env.scan.engine=inprocess, env.scan.containerEngine=inprocess, worker.engine.enabled=false and networkPolicy.enabled=true (see the administrator guide, section engine-helm)." (join "; " $missing)) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+"true" while worker.build is on. Every template asks here, so values kept from
+a chart without the key end in one message, whichever template renders first.
+*/}}
+{{- define "trustedoss.build.enabled" -}}
+{{- if not (kindIs "map" .Values.worker.build) -}}
+{{- fail "these values have no worker.build, which this chart version added: they were kept from an earlier release (helm upgrade --reuse-values). Upgrade with --reset-then-reuse-values (Helm 3.14 or later) or with your values file" -}}
+{{- end -}}
+{{- if .Values.worker.build.enabled -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+What the operator gives the other workloads and builds may need, and
+worker.build does not have: where it is set and its name, never its value.
+*/}}
+{{- define "trustedoss.build.notGiven" -}}
+{{- $own := .Values.worker.build.extraEnv | default dict -}}
+{{- $found := list -}}
+{{- $used := "^(?i)(https?_proxy|no_proxy|ssl_cert_(file|dir)|requests_ca_bundle|node_.*|git_ssl_.*|goproxy|gosumdb|goflags|mvn_args|maven_.*|gradle_.*|_?java_.*|jdk_java_options|pip_.*|npm_.*|nuget_.*|cargo_.*|bundle_.*|cdxgen_.*)$" -}}
+{{- range $where, $env := dict "env.extraEnv" .Values.env.extraEnv "worker.scan.extraEnv" .Values.worker.scan.extraEnv -}}
+{{- range $name := keys ($env | default dict) | sortAlpha -}}
+{{- if and (regexMatch $used $name) (not (hasKey $own $name)) -}}
+{{- $found = append $found (printf "%s.%s" $where $name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if .Values.env.extraEnvFrom -}}
+{{- $found = append $found "env.extraEnvFrom" -}}
+{{- end -}}
+{{- $volumes := list -}}
+{{- range .Values.worker.build.extraVolumes -}}{{- $volumes = append $volumes .name -}}{{- end -}}
+{{- range $where, $list := dict "env.extraVolumes" .Values.env.extraVolumes "worker.scan.extraVolumes" .Values.worker.scan.extraVolumes -}}
+{{- range $list -}}
+{{- if not (has .name $volumes) -}}
+{{- $found = append $found (printf "%s (%s)" $where .name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and .Values.networkPolicy.workerScan.extraEgress (not .Values.networkPolicy.workerBuild.extraEgress) -}}
+{{- $found = append $found "networkPolicy.workerScan.extraEgress" -}}
+{{- end -}}
+{{- join ", " $found -}}
+{{- end -}}
+
+{{/*
+The build worker (worker.build). Refuses a values file that would run scanned
+projects' builds without the network policy they rely on, or leave in-process
+source scans with nowhere to build.
+*/}}
+{{- define "trustedoss.build.validate" -}}
+{{- if include "trustedoss.build.enabled" . -}}
+{{- if not .Values.networkPolicy.enabled -}}
+{{- fail "worker.build.enabled needs networkPolicy.enabled=true, on a CNI that enforces it: worker-build runs the build tools of scanned projects, and the policy is what keeps them from the database, Redis and other workloads. Set networkPolicy.enabled=true and list internal package registries in networkPolicy.workerBuild.extraEgress. An installation whose env.scan.engine is bomlens can set worker.build.enabled=false in its place." -}}
+{{- end -}}
+{{- if ne (int .Values.worker.build.replicaCount) 1 -}}
+{{- fail "worker.build.replicaCount must be 1: worker-scan needs every request to reach the same worker-build pod" -}}
+{{- end -}}
+{{- else if ne .Values.env.scan.engine "bomlens" -}}
+{{- fail "env.scan.engine=inprocess needs worker.build.enabled=true: source scans run their build tools in worker-build" -}}
 {{- end -}}
 {{- end -}}
 

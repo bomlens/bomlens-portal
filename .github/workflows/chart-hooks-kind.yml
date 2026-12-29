@@ -86,6 +86,8 @@ jobs:
             replicaCount: 0
           beat:
             replicaCount: 0
+          networkPolicy:
+            enabled: true
           VALUES
           )
           # Shared by the steps below: one helm release with the Jobs watched.

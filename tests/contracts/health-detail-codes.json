@@ -56,6 +56,10 @@
     "vulnerability_rematch.overdue_and_no_sbom",
     "vulnerability_rematch.up_to_date",
     "vulnerability_rematch.up_to_date_and_no_sbom",
-    "vulnerability_rematch.upload_lost"
+    "vulnerability_rematch.upload_lost",
+    "worker_build.answering",
+    "worker_build.missing",
+    "worker_build.missing_scans",
+    "worker_build.no_report"
   ]
 }

@@ -345,6 +345,9 @@ jobs:
           POSTGRES_USER: trustedoss
           POSTGRES_DB: trustedoss
         run: scripts/ci/policy-approval-smoke.sh fresh http://localhost:8000
+      # The scan above is the mock backend's; this one builds real projects.
+      - name: A project's build sees nothing of the portal
+        run: docker-compose exec -T celery-worker python - < scripts/ci/build_isolation.py
 
       # FINDING_HISTORY_ENABLED and POSTURE_SNAPSHOTS_ENABLED are on by default
       # (0.31.1) and nothing in this job sets them: a baseline SARIF upload
@@ -404,6 +407,26 @@ jobs:
           docker-compose -f docker-compose.yml ps
           docker-compose -f docker-compose.yml logs --tail=200 backend
           exit 1
+
+      # The steps above run docker-compose.dev.yml. This starts the two workers
+      # of the production file, with the image built above, and builds in them.
+      - name: The same check on the production compose file
+        env:
+          IMAGE_TAG: from-this-checkout
+          TRIVY_DB_BOOTSTRAP_ON_START: "false"
+        run: |
+          set -euo pipefail
+          image="$(docker inspect -f '{{.Image}}' "$(docker-compose ps -q worker-build)")"
+          docker tag "$image" "ghcr.io/bomlens/bomlens-portal-backend-worker:${IMAGE_TAG}"
+          docker-compose stop -t 30
+          production=(docker-compose -p production-file -f docker-compose.yml.bak)
+          trap '"${production[@]}" logs --tail=50 worker-build; "${production[@]}" down -v -t 10' EXIT
+          "${production[@]}" up -d --no-deps postgres redis worker-build worker-scan
+          for _ in $(seq 1 30); do
+            if "${production[@]}" exec -T postgres pg_isready -q; then break; fi
+            sleep 2
+          done
+          "${production[@]}" exec -T worker-scan python - npm python < scripts/ci/build_isolation.py
 
       - name: Dump compose logs on failure
         if: failure()
@@ -480,7 +503,7 @@ jobs:
           # `worker-scan` + `worker-default` (both use the SAME
           # bomlens-portal-backend-worker image, so this is still three distinct
           # first-party IMAGES, just four SERVICES).
-          docker-compose -f docker-compose.yml pull backend worker-scan worker-default worker-security-check frontend
+          docker-compose -f docker-compose.yml pull backend worker-scan worker-build worker-default worker-security-check frontend
           echo "all three first-party images pulled for amd64"
 
   # ===========================================================================
@@ -764,8 +787,8 @@ jobs:
       - name: Stage 3 - boot worker-scan + worker-default + beat + frontend
         run: |
           set -euo pipefail
-          docker-compose -f docker-compose.yml pull worker-scan worker-default worker-security-check beat frontend
-          docker-compose -f docker-compose.yml up -d postgres redis backend worker-scan worker-default worker-security-check beat frontend
+          docker-compose -f docker-compose.yml pull worker-scan worker-build worker-default worker-security-check beat frontend
+          docker-compose -f docker-compose.yml up -d postgres redis backend worker-scan worker-build worker-default worker-security-check beat frontend
           echo "waiting for worker-scan and worker-default healthy..."
           for _ in $(seq 1 30); do
             scan_healthy=$(docker-compose -f docker-compose.yml ps worker-scan | grep -c healthy || true)
@@ -778,7 +801,7 @@ jobs:
           done
           echo "::error::worker-scan/worker-default never became healthy on the app-role runtime"
           docker-compose -f docker-compose.yml ps
-          docker-compose -f docker-compose.yml logs --tail=120 worker-scan worker-default worker-security-check
+          docker-compose -f docker-compose.yml logs --tail=120 worker-scan worker-build worker-default worker-security-check
           exit 1
 
       # Seed the first super_admin via the RUNTIME (app role, DML INSERT) — the

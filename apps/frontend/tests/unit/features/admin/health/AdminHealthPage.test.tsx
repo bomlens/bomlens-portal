@@ -301,6 +301,25 @@ describe("AdminHealthPage", () => {
       );
     });
 
+    it.each([
+      ["worker_build.missing_scans", "so source scans fail"],
+      ["worker_build.missing", "Go reachability is not analyzed"],
+      ["worker_build.no_report", "No scan worker has reported"],
+    ])("says what a missing build worker means (%s)", async (code, text) => {
+      mockedGet.mockResolvedValue(
+        fixture([
+          component("worker_build", { status: "down", detail: "raw", detail_code: code }),
+        ]),
+      );
+      renderPage();
+      await waitFor(() => {
+        expect(screen.getByTestId("admin-health-detail")).toHaveTextContent(text);
+      });
+      expect(document.querySelector('[data-component="worker_build"]')).toHaveTextContent(
+        "Build worker",
+      );
+    });
+
     it("interpolates the params a named state carries", async () => {
       mockedGet.mockResolvedValue(
         fixture([

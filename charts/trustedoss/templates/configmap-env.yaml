@@ -4,6 +4,7 @@ Copyright 2026 BomLens Portal contributors
 */ -}}
 {{- /* Refuses an engine setting the chart cannot make work, before anything renders. */ -}}
 {{- include "trustedoss.engine.validate" . -}}
+{{- include "trustedoss.build.validate" . -}}
 {{/*
 Shared non-secret environment for backend / worker / beat.
 

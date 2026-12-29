@@ -78,6 +78,7 @@ def forge_requests(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
 
     monkeypatch.setattr("api.v1.policy_gate.post_pr_comment", post)
     monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    monkeypatch.setenv("PR_COMMENT_REPOSITORIES", "github:acme/app=*")
     return sent
 
 

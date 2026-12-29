@@ -18,6 +18,7 @@ from integrations._line_streamer import LineCallback
 from integrations.scan_executor.base import (
     CancelCheck,
     PrepHook,
+    PrepOutcomeHook,
     SbomGenRequest,
     SbomGenResult,
     ScanExecutor,
@@ -41,6 +42,7 @@ class InProcessExecutor(ScanExecutor):
         stage: StageHook | None = None,
         line_callback: LineCallback | None = None,
         cancel_check: CancelCheck | None = None,
+        on_prep_outcome: PrepOutcomeHook | None = None,
     ) -> SbomGenResult:
         # Build preparation and cdxgen run the scanned project's code; never
         # where the Docker API is reachable (security review on #522, H1).

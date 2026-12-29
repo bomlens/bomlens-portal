@@ -192,6 +192,24 @@ networkPolicy.workerScan.extraEgress. See docs-site/docs/installation/helm.md
 {{- end }}
 
 {{- /*
+Settings the build tools may need and worker-build does not have.
+*/}}
+{{- if include "trustedoss.build.enabled" . }}
+{{- with include "trustedoss.build.notGiven" . }}
+
+WARNING: the build tools of source scans run in worker-build, which is given
+only what worker.build sets. These are set elsewhere:
+  {{ . }}
+If builds need them, repeat them under worker.build: extraEnv for a proxy, a
+certificate, GOPROXY or a package registry, extraVolumes and extraVolumeMounts
+for the files they name (.netrc, settings.xml, a certificate), and
+networkPolicy.workerBuild.extraEgress for an address inside your network. Do not
+copy a credential of the portal: a scanned project's build can read them.
+See docs-site/docs/installation/helm.md "Build worker".
+{{- end }}
+{{- end }}
+
+{{- /*
 The engine's isolation rests on NetworkPolicy enforcement, which the chart
 cannot detect: a CNI that does not enforce it (the default flannel, for
 example) leaves the engine's network-less Jobs with a network.

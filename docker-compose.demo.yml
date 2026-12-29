@@ -211,6 +211,13 @@ services:
           cpus: "0.4"
           memory: 384M
 
+  # A build and the scan worker's own tools take turns, so this is not on top of
+  # worker-scan's use at the same moment.
+  worker-build:
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: "1.5"
+
   worker-default:
     environment:
       <<: *demo-scan-env

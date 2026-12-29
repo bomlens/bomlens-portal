@@ -187,7 +187,7 @@ URL to register at GitLab: `https://<your-host>/v1/webhooks/gitlab`.
 ## Troubleshooting
 
 - **HTTP 401 from the API** — credential problem (no header, malformed Bearer, unknown prefix, signature mismatch, revoked, expired).
-- **HTTP 403 from the API** — credential is valid but the key's scope does not cover the resource (e.g. `team`-scope key hitting an `org`-only endpoint). Issue a new key with a broader scope, or call a different endpoint.
+- **HTTP 403 from the API**: credential is valid, but the key is read-only, its scope does not cover the resource, or its issuer's role is too low. Some endpoints answer `404` for a project outside the scope. Issue a key whose scope covers the project; see [Scope model](../admin-guide/api-keys.md#scope-model).
 - **HTTP 429 from the API** — you hit the per-key rate limit. The `Retry-After` header tells you how long to wait. Back off and retry.
 - **GitHub webhook returns 401** — `X-Hub-Signature-256` did not validate. Confirm the secret matches and that GitHub is computing HMAC over the **raw** body, not a re-serialised JSON.
 - **GitLab webhook returns 401** — the `X-Gitlab-Token` header value does not match the project's `webhook_secret`.

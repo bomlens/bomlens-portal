@@ -104,12 +104,12 @@ jobs:
 
       - name: Bring up backend + worker
         run: |
-          docker compose -f docker-compose.dev.yml up -d backend celery-worker
+          docker compose -f docker-compose.dev.yml up -d backend celery-worker worker-build
 
       - name: Wait for stack healthy
         run: |
           set -euo pipefail
-          services=(postgres redis backend celery-worker)
+          services=(postgres redis backend celery-worker worker-build)
           deadline=$(( $(date +%s) + 240 ))
           while :; do
             healthy=0

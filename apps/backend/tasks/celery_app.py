@@ -175,6 +175,9 @@ _TASK_INCLUDES = [
     # Beat hooks, NOT tasks: when beat started and what it published, for the
     # scheduled-tasks screen. Listed so the beat process connects them.
     "tasks.beat_state_boot",
+    # Worker boot hook, NOT a task: a scan worker reports whether worker-build
+    # answers.
+    "tasks.build_worker_report",
     # ER61: worker boot hook, NOT a task. Stops a worker that registered none
     # of our tasks, which can otherwise consume and discard the work it cannot
     # run. Listed here for the same reason as the hooks above, and this one

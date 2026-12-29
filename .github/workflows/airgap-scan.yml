@@ -119,12 +119,12 @@ jobs:
             alembic upgrade head
 
       - name: Bring up backend + worker (network still open)
-        run: docker-compose -f docker-compose.dev.yml up -d backend celery-worker
+        run: docker-compose -f docker-compose.dev.yml up -d backend celery-worker worker-build
 
       - name: Wait for stack healthy
         run: |
           set -euo pipefail
-          services=(postgres redis backend celery-worker)
+          services=(postgres redis backend celery-worker worker-build)
           deadline=$(( $(date +%s) + 240 ))
           while :; do
             healthy=0
@@ -211,7 +211,7 @@ jobs:
           echo "Bootstrapped project $project_id"
 
       # ---------------------------------------------------------------------
-      # Cut ALL FOUR containers' egress, not just the worker's.
+      # Cut EVERY container's egress, not just the worker's.
       #
       # docker-compose (V1) has no per-service "detach this network" verb, and
       # hand-rolling `docker run` replicas of each service's env vars and
@@ -221,11 +221,11 @@ jobs:
       # only through an `internal: true` network - without duplicating that
       # config:
       #   1. create a bridge network with no external gateway (--internal)
-      #   2. for each of postgres, redis, backend, celery-worker: attach it
+      #   2. for each of postgres, redis, backend, celery-worker, worker-build: attach it
       #      to airgap-internal under its compose service-name alias (so the
-      #      others can still resolve it), then disconnect it from whatever
-      #      network compose put it on (its only route to the internet)
-      #   3. restart backend + celery-worker so their DB/Redis connections
+      #      others can still resolve it), then disconnect it from every
+      #      network compose put it on (its routes to the internet)
+      #   3. restart backend + celery-worker + worker-build so their DB/Redis connections
       #      re-dial over the new network rather than sockets bound to an
       #      interface that no longer exists. postgres/redis are pure
       #      listeners (0.0.0.0) - not restarted, no outbound connection of
@@ -246,21 +246,23 @@ jobs:
 
           docker network create --driver bridge --internal airgap-internal
 
-          for svc in postgres redis backend celery-worker; do
+          for svc in postgres redis backend celery-worker worker-build; do
             cid=$(docker-compose -f docker-compose.dev.yml ps -q "$svc")
             [ -n "$cid" ] || { echo "::error::no running container for service $svc"; exit 1; }
 
-            default_net=$(docker inspect "$cid" \
-              --format '{{json .NetworkSettings.Networks}}' | jq -r 'keys[0]')
-            [ -n "$default_net" ] && [ "$default_net" != "null" ] || \
-              { echo "::error::could not resolve $svc's current network"; exit 1; }
+            nets=$(docker inspect "$cid" \
+              --format '{{json .NetworkSettings.Networks}}' | jq -r 'keys[]')
+            [ -n "$nets" ] || \
+              { echo "::error::could not resolve $svc's current networks"; exit 1; }
 
             docker network connect --alias "$svc" airgap-internal "$cid"
-            docker network disconnect "$default_net" "$cid"
-            echo "$svc: moved off $default_net onto airgap-internal"
+            for net in $nets; do
+              docker network disconnect "$net" "$cid"
+              echo "$svc: moved off $net onto airgap-internal"
+            done
           done
 
-          docker-compose -f docker-compose.dev.yml restart backend celery-worker
+          docker-compose -f docker-compose.dev.yml restart backend celery-worker worker-build
 
       # Structural proof, not a behavioural one: postgres:17.2-alpine and
       # redis:7.4-alpine ship no curl/wget to probe with from inside, so this
@@ -269,10 +271,10 @@ jobs:
       # `--internal` one, which Docker never attaches a default route or NAT
       # masquerade rule to. backend/celery-worker get the same check here
       # plus a live curl-to-the-internet check below (both have curl).
-      - name: Verify all four containers are internal-only
+      - name: Verify every container is internal-only
         run: |
           set -euo pipefail
-          for svc in postgres redis backend celery-worker; do
+          for svc in postgres redis backend celery-worker worker-build; do
             cid=$(docker-compose -f docker-compose.dev.yml ps -q "$svc")
             nets=$(docker inspect "$cid" --format '{{json .NetworkSettings.Networks}}' | jq -r 'keys | join(",")')
             if [ "$nets" != "airgap-internal" ]; then
@@ -285,7 +287,7 @@ jobs:
       - name: Wait for backend + worker healthy again (egress-cut)
         run: |
           set -euo pipefail
-          services=(backend celery-worker)
+          services=(backend celery-worker worker-build)
           deadline=$(( $(date +%s) + 180 ))
           while :; do
             healthy=0
@@ -306,7 +308,7 @@ jobs:
       - name: Sanity-check egress is actually cut
         run: |
           set -euo pipefail
-          for svc in backend celery-worker; do
+          for svc in backend celery-worker worker-build; do
             if docker-compose -f docker-compose.dev.yml exec -T "$svc" \
                  curl -m 5 -sS https://ghcr.io/v2/ -o /dev/null; then
               echo "::error::$svc can still reach the internet after the network cutover - the egress-cut step did not work, the rest of this job proves nothing"

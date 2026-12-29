@@ -15,7 +15,8 @@ sidebar_label: 개요
 
 | 버전 | 날짜 | 데이터베이스 마이그레이션 | 비고 |
 |---|---|---|---|
-| [0.31.1](./v0.31.1.md) | 2026-12-28 | 없음 | GitLab merged results, 스캔 엔진 1.19.0, 엔진의 패키지 저장소. 바뀌는 기본값이 있으므로 [업그레이드 전에 확인할 것](./v0.31.1.md#before)을 먼저 읽으십시오. |
+| [0.31.2](./v0.31.2.md) | 2026-12-29 | 없음 | 스캔의 빌드 도구를 별도 컨테이너에서 실행하고, 코멘트를 받을 저장소를 설정에 적습니다. [업그레이드 전에 확인할 것](./v0.31.2.md#before)을 먼저 읽으십시오. GHSA-pq2c-xqhx-pxqv, GHSA-h37j-rrrv-m9px, GHSA-586j-mpch-jg36을 고칩니다. |
+| [0.31.1](./v0.31.1.md) | 2026-12-28 | 없음 | GitLab merged results, 스캔 엔진 1.19.0, 엔진의 패키지 저장소. 바뀌는 기본값이 있으므로 [업그레이드 전에 확인할 것](./v0.31.1.md#before)을 먼저 읽으십시오. GHSA-99c6-24c4-f966, GHSA-wf2g-52rg-vc7q, GHSA-744q-cw76-gj68을 고칩니다. |
 | [0.31.0](./v0.31.0.md) | 2026-12-26 | 있음, `0117`과 `0119`부터 `0145`까지 | 커밋별 병합 게이트, 발견 항목 우선순위, 서비스. 모두 기본 꺼짐입니다. 먼저 0.30.1 또는 0.30.2에서 판정 이전을 끝내십시오. GHSA-fqqx-h83h-gw9x, GHSA-3365-p365-jwqv, GHSA-5x52-hcg7-3hc2를 고칩니다. |
 | [0.30.2](./v0.30.2.md) | 2026-12-25 | 없음 | GHSA-g9x5-gcpj-c8r6을 고칩니다. 0.30.0이나 0.30.1 대신 이 버전으로 올리십시오. |
 | [0.30.1](./v0.30.1.md) | 2026-12-18 | 있음, `0116` | 0.31.0 전에 반드시 거쳐야 하는 버전입니다. 0.30.2가 이 내용을 포함합니다. |
@@ -44,6 +45,12 @@ sidebar_label: 개요
 
 | 권고 | 심각도 | 영향받는 버전 | 고친 버전 |
 |---|---|---|---|
+| [GHSA-pq2c-xqhx-pxqv](https://github.com/bomlens/bomlens-portal/security/advisories/GHSA-pq2c-xqhx-pxqv) | 높음 | 0.20.0부터 0.31.1까지 | 0.31.2 |
+| [GHSA-h37j-rrrv-m9px](https://github.com/bomlens/bomlens-portal/security/advisories/GHSA-h37j-rrrv-m9px) | 중간 | 0.20.0부터 0.31.1까지 | 0.31.2 |
+| [GHSA-586j-mpch-jg36](https://github.com/bomlens/bomlens-portal/security/advisories/GHSA-586j-mpch-jg36) | 중간 | 0.20.0부터 0.31.1까지 | 0.31.2 |
+| [GHSA-99c6-24c4-f966](https://github.com/bomlens/bomlens-portal/security/advisories/GHSA-99c6-24c4-f966) | 중간 | 0.20.0부터 0.31.0까지 | 0.31.1 |
+| [GHSA-wf2g-52rg-vc7q](https://github.com/bomlens/bomlens-portal/security/advisories/GHSA-wf2g-52rg-vc7q) | 중간 | 0.20.0부터 0.31.0까지 | 0.31.1 |
+| [GHSA-744q-cw76-gj68](https://github.com/bomlens/bomlens-portal/security/advisories/GHSA-744q-cw76-gj68) | 중간 | 0.20.0부터 0.31.0까지 | 0.31.1 |
 | [GHSA-fqqx-h83h-gw9x](https://github.com/bomlens/bomlens-portal/security/advisories/GHSA-fqqx-h83h-gw9x) | 중간 | 0.22.0부터 0.30.2까지 | 0.31.0 |
 | [GHSA-3365-p365-jwqv](https://github.com/bomlens/bomlens-portal/security/advisories/GHSA-3365-p365-jwqv) | 높음 | 0.22.0부터 0.30.2까지 | 0.31.0 |
 | [GHSA-5x52-hcg7-3hc2](https://github.com/bomlens/bomlens-portal/security/advisories/GHSA-5x52-hcg7-3hc2) | 중간 | 0.20.0부터 0.30.2까지 | 0.31.0 |

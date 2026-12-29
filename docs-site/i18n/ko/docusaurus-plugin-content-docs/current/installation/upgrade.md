@@ -49,8 +49,9 @@ grep '^IMAGE_TAG=' .env
 
 | 지금 쓰는 버전 | 아래 단계 외에 읽을 곳 |
 |---|---|
-| 0.30.2 이하 | [0.31.0으로 올릴 때](#upgrade-0-31-0)와 [0.31.1로 올릴 때](#upgrade-0-31-1). 0.21.0 미만이면 [컨테이너 스캔 식별자 교정](#container-scan-identity)도 읽습니다 |
-| 0.31.0 | [0.31.1로 올릴 때](#upgrade-0-31-1) |
+| 0.30.2 이하 | [0.31.0으로 올릴 때](#upgrade-0-31-0), [0.31.1로 올릴 때](#upgrade-0-31-1), [0.31.2로 올릴 때](#upgrade-0-31-2). 0.21.0 미만이면 [컨테이너 스캔 식별자 교정](#container-scan-identity)도 읽습니다 |
+| 0.31.0 | [0.31.1로 올릴 때](#upgrade-0-31-1)와 [0.31.2로 올릴 때](#upgrade-0-31-2) |
+| 0.31.1 | [0.31.2로 올릴 때](#upgrade-0-31-2) |
 
 ## 2단계 — 업그레이드 래퍼 실행
 
@@ -324,6 +325,69 @@ docker-compose up -d
 저장소의 기본 브랜치 이름을 바꾸면 **프로젝트 설정**의 **기본 브랜치**도 바꾸고, 이어서
 `metadata.ref`에 새 브랜치 이름을 적어 한 번 스캔하십시오. 그 소스 스캔이 성공하기 전에는, 새 이름을
 받기만 한 스캔을 기본 브랜치의 스캔으로 세지 않습니다.
+
+## 0.31.2로 올릴 때 {#upgrade-0-31-2}
+
+0.31.2에는 데이터베이스 마이그레이션이 없습니다. 기존 방식 소스 스캔의 빌드 도구와 Go 도달 가능성 분석을 실행하는 컨테이너 `worker-build`([빌드 작업자](../admin-guide/scan-engine.md#build-worker))와 Docker 네트워크 `trustedoss-scan-build`가 하나씩 늘어납니다. Docker가 이 네트워크를 만들 수 없으면 `scripts/upgrade.sh`는 실행 중인 서비스를 건드리기 전에 멈춥니다.
+
+해당하는 항목을 업그레이드 전에 처리하십시오.
+
+| 해당하는 경우 | 업그레이드 전에 할 일 |
+|---|---|
+| 포털이 `GITHUB_TOKEN`이나 `GITLAB_TOKEN`으로 풀 리퀘스트나 머지 요청에 코멘트를 게시함 | [저장소를 적습니다](#comment-repositories-0-31-2). 적기 전에는 코멘트를 게시하지 않습니다 |
+| 슈퍼 관리자가 발급한 `team`이나 `project` API 키 하나를 파이프라인이 여러 팀에 씀 | [팀마다 키를 발급합니다](#scoped-keys-0-31-2) |
+| Docker Compose로 설치함 | 다른 서비스가 쓰는 메모리 외에 `worker-build`의 빌드가 쓸 메모리를 6GB까지 확보합니다. 메모리가 적은 호스트에서는 `WORKER_BUILD_MEMORY_LIMIT`으로 상한을 낮춥니다. 이때 그보다 많이 쓰는 빌드는 실패합니다. 빌드하는 동안 소스 사본이 디스크에 네 벌까지 있을 수 있습니다. Docker 네트워크를 하나 더 만들 수 있어야 합니다 |
+| 덮어쓰기 파일에서 `worker-scan`을 바꿈(프록시, 인증서, 패키지 레지스트리 파일) | `worker-build`에도 같은 항목을 추가합니다. 추가하지 않은 덮어쓰기 파일은 `scripts/upgrade.sh`가 알려 줍니다. git clone용 `.netrc`는 `worker-scan`에 그대로 두고, 패키지용은 `worker-build`에 둡니다 |
+| `SCAN_ENGINE=inprocess` | 빌드는 한 번에 하나씩 실행됩니다. 스캔이 기다리면 [컨테이너를 늘립니다](./docker-compose.md#build-worker-capacity). 의존성은 스캔마다 다시 받습니다. `.env`에서 `SCAN_SOFT_TIME_LIMIT_SECONDS`를 늘렸다면 `WORKER_BUILD_JOB_SECONDS`(90분)도 함께 늘립니다. 컴포넌트가 약 40,000개를 넘는 아주 큰 저장소는 [SBOM 크기 상한](../admin-guide/scan-engine.md#build-worker)에 걸릴 수 있습니다 |
+| `SCAN_EXECUTOR=local_docker` | `SCAN_WORKSPACE_VOLUME`과 `SCAN_SIDECAR_NETWORK`를 설정하고 Docker Engine 26 이상을 씁니다. 그렇지 않으면 `worker-build`에서 빌드합니다. `SCAN_SIDECAR_NETWORK`에는 포털 컨테이너가 쓰는 네트워크를 적을 수 없습니다. `SCAN_VOLUMES_FROM_ACK`와 `SCAN_WORKER_CONTAINER`는 더 이상 읽지 않습니다 |
+| 데이터베이스나 Redis가 compose 밖에 있거나 호스트 방화벽 규칙을 따로 씀 | 빌드가 연결할 수 있는 주소를 정합니다. `worker-build`는 전용 네트워크 `trustedoss-scan-build`에서 연결하므로 다른 네트워크에 맞춘 규칙은 적용되지 않습니다. [이 네트워크의 규칙](../admin-guide/scan-engine.md#build-worker)을 참고하십시오 |
+| Helm으로 설치함 | [네트워크 정책을 켜고 `worker-build`에 필요한 설정을 넣습니다](#helm-0-31-2) |
+| `SCANOSS_ENABLED=true` | 스캔 대상 저장소의 `scanoss.json`은 더 이상 적용하지 않습니다 |
+| `docker-compose.dev.yml`을 씀 | PostgreSQL과 Redis는 `127.0.0.1`에서만 연결을 받습니다. 다른 장비에서는 SSH 터널을 씁니다 |
+
+업그레이드한 뒤 이미 악성으로 표시된 컴포넌트가 있는지 한 번 확인하십시오. 매주 하는 새로 고침은 새로 표시한 패키지만 알립니다. 표시된 전체 수는 **관리 > 시스템 상태**에 나옵니다. 하나라도 있으면 프로젝트 목록을 `?gate=blocked`로 열고(이런 패키지는 기본 설정에서 빌드 게이트를 막습니다) 각 프로젝트의 개요에서 **알려진 악성 패키지**를 확인하십시오.
+
+볼륨 `worker-scan-cache`와 `worker-default-cache`는 더 이상 쓰지 않습니다. 자동으로 지우지 않으므로, 목록을 확인하고 이전 버전으로 되돌릴 계획이 없을 때 지우십시오.
+
+<!-- docs-uat: id=upgrade-0-31-2-old-volumes kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+docker volume ls --filter name=worker-scan-cache --filter name=worker-default-cache
+```
+
+이전 릴리스로 되돌리려면 [롤백](#롤백)처럼 그 릴리스의 compose 파일과 `IMAGE_TAG`를 함께 쓰십시오. 0.31.2의 파일에 이전 이미지를 쓰면 `worker-build`가 시작하지 않고 그 이유를 로그에 남깁니다.
+
+### Helm의 네트워크 정책과 빌드 작업자 설정 {#helm-0-31-2}
+
+- **values.** values 파일이나 `--reset-then-reuse-values`(Helm 3.14 이상)로 업그레이드하십시오. `--reuse-values`를 쓰면 이전 values에 `worker.build`가 없어 업그레이드가 멈추며, 바뀌는 것은 없습니다.
+- **네트워크 정책.** `networkPolicy.enabled`가 꺼져 있으면 `true`로 설정하십시오. 기본값대로 `worker.build.enabled`가 켜져 있는 동안 필요하며, 정책을 적용하는 CNI도 있어야 합니다. BomLens 엔진을 쓰는 설치에서는 이미 켜져 있습니다.
+- **빌드에 필요한 설정.** `worker-build`는 `env.extraEnv`, `env.extraEnvFrom`, `env.extraVolumes`, `worker.scan.extraEnv`, `worker.scan.extraVolumes`의 값을 받지 않습니다. 빌드에 필요한 것은 아래 자리에 다시 적으십시오.
+
+  | 설정 | 적을 곳 |
+  |---|---|
+  | 프록시(`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`), 인증서(`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`), `GOPROXY`, `GOSUMDB`, `PIP_INDEX_URL`, `npm_config_*`, `MVN_ARGS` | `worker.build.extraEnv` |
+  | 위 설정이 가리키는 파일과 `.netrc`, `.npmrc`, `pip.conf`, `settings.xml` | `worker.build.extraVolumes`와 `extraVolumeMounts` |
+  | 사내 네트워크의 주소 | `networkPolicy.workerBuild.extraEgress` |
+
+  이 값은 스캔 대상 프로젝트의 빌드도 읽을 수 있습니다. 패키지를 읽기만 할 수 있는 계정을 쓰고 포털의 자격증명은 옮기지 마십시오. 다른 곳에만 설정된 항목은 `helm upgrade`가 출력하는 안내에 값 없이 이름으로 나옵니다.
+- **메모리와 디스크.** 상한은 `worker.build.resources.limits.memory`(6GiB)입니다. 노드에는 소스 사본을 둘 디스크 여유가 필요합니다.
+
+[Helm의 빌드 작업자](./helm.md#build-worker)를 참고하십시오.
+
+### 코멘트를 받을 저장소 {#comment-repositories-0-31-2}
+
+`PR_COMMENT_REPOSITORIES`에는 포털이 자체 토큰으로 코멘트할 수 있는 저장소와 프로젝트가 속한 그룹을 짝지어 적습니다. 기본값은 비어 있으며, 이때 포털은 코멘트를 게시하지 않습니다. `GITHUB_TOKEN`, `GITLAB_TOKEN`이나 `TRUSTEDOSS_`로 시작하는 같은 변수를 설정한 설치에 해당합니다. `.env`(Helm은 `env.extraEnv`)에 추가하십시오.
+
+```ini
+PR_COMMENT_REPOSITORIES=github:acme/shop=<그룹 id>,gitlab:platform=<그룹 id>
+```
+
+그룹 id는 super_admin이 `GET /v1/admin/teams?search=<그룹 이름>`으로 확인합니다. 토큰마다 그 호스트의 항목을 적고, 경로에 호스트 이름은 넣지 마십시오. 설정하기 전에도 CI 작업은 실패하지 않고 이유를 출력합니다. [토큰으로 코멘트할 수 있는 저장소](../admin-guide/vcs-connections.md#comment-repositories)를 참고하십시오.
+
+### 슈퍼 관리자가 발급한 team, project 키 {#scoped-keys-0-31-2}
+
+이 키는 자기 범위 안에서 팀 관리자(읽기 전용 키는 viewer) 권한으로 동작합니다. 키 하나를 여러 팀에 쓰는 파이프라인이 있으면 업그레이드 전에 팀이나 프로젝트마다 키를 발급하거나 `org` 키로 바꾸십시오.
+
+상위 그룹이 소유한 서비스의 배포를 보고할 때는 그 그룹의 `team` 키나 `org` 키를 쓰십시오. 하위 그룹의 키와 그 그룹에 속한 프로젝트의 키는 404를 받습니다. [API 키](../admin-guide/api-keys.md)를 참고하십시오.
 
 ## 0.31.1로 올릴 때 {#upgrade-0-31-1}
 
@@ -1062,14 +1126,14 @@ docker-compose 1.29가 Docker Engine 26 이상에서 컨테이너를 재생성�
 
 <!-- docs-uat: id=upgrade-tail-logs kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-docker-compose -f docker-compose.yml logs --tail=200 backend worker-scan worker-default worker-engine worker-security-check
+docker-compose -f docker-compose.yml logs --tail=200 backend worker-scan worker-build worker-default worker-engine worker-security-check
 ```
 
 backend는 떠 있는데 worker가 떠 있지 않으면 스캔이 큐에 쌓이기만 합니다. 기본 엔진에서는 스캔이 `worker-engine`에서 실행됩니다. 워커를 수동으로 재시작:
 
 <!-- docs-uat: id=upgrade-restart-workers kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-docker-compose -f docker-compose.yml restart worker-scan worker-default worker-engine worker-security-check beat
+docker-compose -f docker-compose.yml restart worker-scan worker-build worker-default worker-engine worker-security-check beat
 ```
 
 ### 이미지 풀 거부 (403 / 401)

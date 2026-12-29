@@ -48,6 +48,7 @@ ComponentName = Literal[
     "postgres",
     "redis",
     "celery",
+    "worker_build",
     "disk",
     "active_scans",
     "last_24h_errors",

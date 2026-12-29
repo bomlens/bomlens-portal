@@ -7524,6 +7524,10 @@
                   "vulnerability_rematch.up_to_date",
                   "vulnerability_rematch.up_to_date_and_no_sbom",
                   "vulnerability_rematch.upload_lost",
+                  "worker_build.answering",
+                  "worker_build.missing",
+                  "worker_build.missing_scans",
+                  "worker_build.no_report",
                   "other"
                 ],
                 "type": "string"
@@ -7568,7 +7572,8 @@
               "queues",
               "engine",
               "audit_export",
-              "gate_verdict_repost"
+              "gate_verdict_repost",
+              "worker_build"
             ],
             "title": "Name",
             "type": "string"
@@ -12969,6 +12974,7 @@
               "active_scans",
               "last_24h_errors",
               "vulnerability_rematch",
+              "worker_build",
               "gate_verdict_repost",
               "beat",
               "backup",
@@ -18022,7 +18028,7 @@
             "type": "string"
           },
           "repo_full_name": {
-            "description": "The project's full path. The name says `repo` because the whole surface speaks GitHub, down to `post-pr-comment` in the path; the format is the provider's. GitHub takes `owner/repo` and nothing longer. GitLab takes the full path including any groups it nests under, such as `group/subgroup/project`. Validated per provider so the service never builds an API path out of a segment count it did not expect. It must be the repository of the project's `git_url`, except in a dry run (422 otherwise).",
+            "description": "The project's full path. The name says `repo` because the whole surface speaks GitHub, down to `post-pr-comment` in the path; the format is the provider's. GitHub takes `owner/repo` and nothing longer. GitLab takes the full path including any groups it nests under, such as `group/subgroup/project`. Validated per provider so the service never builds an API path out of a segment count it did not expect. It must be the repository of the project's `git_url`, and `PR_COMMENT_REPOSITORIES` must allow it for the project's group, except in a dry run (422 otherwise).",
             "maxLength": 140,
             "minLength": 3,
             "title": "Repo Full Name",
@@ -30750,7 +30756,7 @@
   "info": {
     "description": "Open-source SCA and security posture: dependencies, pipeline results, and evidence in one place. CVE, license compliance, and SBOM management with EPSS prioritization, VEX consumption, CI build gating, and Trivy-backed CVE matching with weekly DB refresh + automatic re-matching on new vulnerability data, plus DevSecOps posture from SARIF results uploaded by CI.",
     "title": "BomLens Portal API",
-    "version": "0.31.1"
+    "version": "0.31.2"
   },
   "openapi": "3.1.0",
   "paths": {

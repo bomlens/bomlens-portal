@@ -59,6 +59,7 @@ _BASE_ALLOWLIST: frozenset[str] = frozenset(
     {
         "PATH",
         "HOME",
+        "TMPDIR",
         "LANG",
         "LC_ALL",
         "TZ",
@@ -312,6 +313,17 @@ def _build_env(
 # ---------------------------------------------------------------------------
 
 
+def scrubbed_env_for_git() -> dict[str, str]:
+    """Env dict for the worker's own git: the shared names, and what an operator
+    sets for git and ssh themselves."""
+    return _build_env(
+        explicit=_BASE_ALLOWLIST
+        | {name for name in os.environ if name.startswith("GIT_")}
+        | {"SSH_AUTH_SOCK"},
+        defaults=_GENERIC_DEFAULTS,
+    )
+
+
 def scrubbed_env_for_prep() -> dict[str, str]:
     """Env dict for the lockfile-resolver subprocesses."""
     return _build_env(
@@ -393,6 +405,11 @@ _SCANCODE_EXTRA_ALLOWLIST: frozenset[str] = frozenset(
 )
 
 
+#: For the tools written in Python: neither they nor the processes they start
+#: load a module from the folder they run in.
+_NO_MODULES_FROM_CWD: dict[str, str] = {"PYTHONSAFEPATH": "1"}
+
+
 def scrubbed_env_for_scancode() -> dict[str, str]:
     """Env dict for the scancode invocation (PR-A2).
 
@@ -409,7 +426,7 @@ def scrubbed_env_for_scancode() -> dict[str, str]:
     """
     return _build_env(
         explicit=_BASE_ALLOWLIST | _SCANCODE_EXTRA_ALLOWLIST,
-        defaults=_GENERIC_DEFAULTS,
+        defaults={**_GENERIC_DEFAULTS, **_NO_MODULES_FROM_CWD},
     )
 
 
@@ -443,7 +460,7 @@ def scrubbed_env_for_scanoss() -> dict[str, str]:
     """
     return _build_env(
         explicit=_BASE_ALLOWLIST | _SCANOSS_EXTRA_ALLOWLIST,
-        defaults=_GENERIC_DEFAULTS,
+        defaults={**_GENERIC_DEFAULTS, **_NO_MODULES_FROM_CWD},
     )
 
 

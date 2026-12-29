@@ -237,6 +237,7 @@ async def _read_outside_the_database(answers: _Answers) -> None:
             "beat": read_beat_state,
             "queues": health._read_queues,
             "redis_version": _redis_version,
+            "worker_build": health._probe_worker_build,
         }
         if _verdicts_in_use():
             reads["gate_verdict_repost"] = health.read_repost_run
@@ -494,6 +495,7 @@ def _health(answers: _Answers, now: datetime) -> list[out.DiagnosticsComponent]:
         rows["gate_verdict_repost"] = lambda: health.judge_repost(
             answers.get("gate_verdict_repost")
         )
+    rows["worker_build"] = lambda: answers.get("worker_build")
     return [_component(name, judge) for name, judge in rows.items()]
 
 

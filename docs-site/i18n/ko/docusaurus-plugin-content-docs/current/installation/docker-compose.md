@@ -142,10 +142,10 @@ git clone https://github.com/bomlens/bomlens-portal.git
 cd bomlens-portal
 ```
 
-포크를 운영한다면 포크 레포를 클론하세요. 재현 가능한 설치를 위해 릴리스 태그로 체크아웃합니다. `v0.31.1`은 이 글을 쓴 시점의 최신 릴리스이며, 가장 새 릴리스는 [릴리스 노트](../release-notes/index.md)에서 확인합니다.
+포크를 운영한다면 포크 레포를 클론하세요. 재현 가능한 설치를 위해 릴리스 태그로 체크아웃합니다. `v0.31.2`는 이 글을 쓴 시점의 최신 릴리스이며, 가장 새 릴리스는 [릴리스 노트](../release-notes/index.md)에서 확인합니다.
 
 ```bash
-git checkout v0.31.1
+git checkout v0.31.2
 ```
 
 ## 2단계 — 설치 마법사 실행
@@ -233,6 +233,8 @@ Compose 배포에 오케스트레이터를 얹지 않기로 했고, 그래서 �
   차지합니다.
 - **`worker-scan`** - 스캔 파이프라인의 나머지(SBOM 반입, 도달 가능성 분석)를
   실행하고, `SCAN_ENGINE=inprocess`에서는 스캔 자체도 실행합니다.
+- **`worker-build`** - `worker-scan`이 맡긴 빌드 도구(기존 방식 스캔의 빌드 준비와
+  cdxgen, 그리고 govulncheck)를 실행합니다. 한 번에 빌드 하나만 하며 큐에서 작업을 가져오지 않습니다.
 - **`worker-default`** - 그 밖의 백그라운드 작업(알림, 감사 반출, 티켓
   웹훅, 카탈로그 갱신 beat, 스캔 일정 폴링)을 실행합니다. 짧고 잦은
   작업이라 시간 단위로 도는 스캔 뒤에 절대 줄 서면 안 됩니다. 이
@@ -289,7 +291,9 @@ docker-compose rm -f
 docker-compose up -d
 ```
 
-`SCAN_ENGINE=inprocess`에서는 `.env`에 `WORKER_REPLICAS=4`를 적어 `worker-scan`을 늘리고 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](#apply-env-changes) 참고). `worker-default`를 늘려도 스캔
+`SCAN_ENGINE=inprocess`에서는 `.env`에 `WORKER_REPLICAS=4`를 적어 `worker-scan`을 늘리고 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](#apply-env-changes) 참고).
+
+`worker-default`를 늘려도 스캔
 처리량은 늘지 않습니다. `up`에 `-f docker-compose.yml`을 붙이지 마십시오.
 덮어쓰기 파일이 적용되지 않습니다. 명령줄의 `--scale`은 다음
 `docker-compose up -d`(`scripts/upgrade.sh` 안의 것 포함)까지만 유효하고, 그 뒤에는
@@ -326,6 +330,25 @@ docker-compose up -d
 임계값·쿨다운 설정은 [환경변수 - 큐 적체 알림](../reference/env-variables.md)을,
 알림이 왔을 때 할 일은 [온콜 런북](../admin-guide/oncall-runbook.md)을
 보세요.
+
+### `worker-build`를 둘 이상 실행하기 {#build-worker-capacity}
+
+기존 방식 소스 스캔은 한 번에 프로젝트 하나만 빌드하는 `worker-build`를 함께 쓰며, 이 컨테이너는 기본으로 하나입니다. 스캔은 차례를 `SCAN_SOFT_TIME_LIMIT_SECONDS`의 절반까지 기다린 뒤 실패합니다.
+
+`worker-build`를 둘 이상 실행하려면 먼저 공개키를 넘겨야 합니다. 컨테이너가 여럿이면 공개키를 받아 시작한 것만 쓰므로, 공개키가 없으면 기존 방식 스캔은 이 설정의 이름을 적은 오류와 함께 실패합니다. 공개키는 다음 명령으로 출력합니다.
+
+```bash
+docker-compose exec -T worker-scan python -m integrations.build_worker.public_key
+```
+
+출력한 값을 `.env`에 `WORKER_BUILD_PUBLIC_KEY`로 적습니다. 비밀값이 아닙니다. 이 값은 현재 `SECRET_KEY`에 맞춰 만들어지므로 `SECRET_KEY`를 바꾸면 다시 출력해 함께 바꾸십시오. `worker-build`에는 `SECRET_KEY`를 설정하지 마십시오. 그다음 덮어쓰기 파일에 개수를 적고 컨테이너를 다시 만듭니다(`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`). 컨테이너마다 `WORKER_BUILD_MEMORY_LIMIT`(기본 6GB)까지 쓸 수 있으므로 둘이면 12GB까지 씁니다.
+
+```yaml
+services:
+  worker-build:
+    deploy:
+      replicas: 2
+```
 
 ## 종단 간 첫 성공 체크리스트 (30분)
 

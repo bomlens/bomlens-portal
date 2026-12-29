@@ -9,8 +9,8 @@ sidebar_label: GitLab CI
 
 포털은 GitHub Action을 미러링하는 `include` 가능한 GitLab CI 템플릿을 제공합니다 — 스캔을 트리거하고 최종 상태까지 폴링한 다음 빌드 게이트를 평가합니다. 템플릿은 단일 잡이며, 어떤 필드든 확장하거나 오버라이드할 수 있습니다.
 
-:::note MR 코멘트에는 설정 둘이 필요합니다
-템플릿이 SCA 보고서를 머지 요청 노트로 답니다. 그러려면 포털에 두 가지를 설정해야
+:::note MR 코멘트에는 포털 설정이 필요합니다
+템플릿이 SCA 보고서를 머지 요청 노트로 답니다. 그러려면 포털에 다음을 설정해야
 합니다.
 
 - `GITLAB_TOKEN` 입니다. 스캔 대상 프로젝트에 노트를 쓸 수 있는 토큰이어야 합니다.
@@ -18,6 +18,10 @@ sidebar_label: GitLab CI
 - 자체 호스팅이라면 `GITLAB_API_BASE` 입니다. 기본값이
   `https://gitlab.com/api/v4` 이고, 자체 호스팅은
   `https://gitlab.example.com/api/v4` 형태입니다.
+
+- `PR_COMMENT_REPOSITORIES` 입니다. GitLab 프로젝트나 그룹마다 그곳에 코멘트할 수 있는
+  포털 그룹을 짝지어 적습니다. 비어 있으면 노트를 게시하지 않습니다.
+  [토큰으로 코멘트할 수 있는 저장소](../admin-guide/vcs-connections.md#comment-repositories)를 봅니다.
 
 노트는 `GITLAB_API_BASE`의 호스트에서 프로젝트의 **Git URL**에 적힌 저장소에
 답니다. 다른 저장소이거나 프로젝트에 Git URL이 없으면 포털은 `422`로 답하고, 작업
@@ -52,7 +56,7 @@ GitLab CI/CD를 사용하는 GitLab 프로젝트를 운영하는 엔지니어. �
 ```yaml
 # .gitlab-ci.yml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.1/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.2/templates/gitlab-ci.yml'
 
 variables:
   TRUSTEDOSS_API_URL: 'https://<your-host>'
@@ -159,7 +163,7 @@ masked 플래그는 잡 로그에 Key가 그대로 노출되는 것을 막습니
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.1/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.2/templates/gitlab-ci.yml'
 
 variables:
   TRUSTEDOSS_API_URL: 'https://<your-host>'
@@ -180,7 +184,7 @@ include한 잡의 rules를 오버라이드합니다. 이 잡을 확장하는 잡
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.1/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.2/templates/gitlab-ci.yml'
 
 sca:
   extends: .trustedoss-sca
@@ -195,7 +199,7 @@ sca:
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.1/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.2/templates/gitlab-ci.yml'
 
 trustedoss:scan-container:
   extends: .trustedoss-sca
@@ -208,7 +212,7 @@ trustedoss:scan-container:
 
 ### 태그 핀
 
-재현 가능한 파이프라인을 위해 `include` URL을 `main`이 아닌 릴리스 태그(`v0.31.1`)에 고정하세요.
+재현 가능한 파이프라인을 위해 `include` URL을 `main`이 아닌 릴리스 태그(`v0.31.2`)에 고정하세요.
 
 ## 템플릿 해부 (고급)
 
@@ -269,7 +273,8 @@ GitLab은 빈 변수를 제거합니다. 관련 환경 / 브랜치에 `TRUSTEDOS
 1. 포털에 `GITLAB_TOKEN`이 설정되어 있고 만료되지 않았는지 확인합니다.
 2. 토큰의 사용자가 스캔 대상 프로젝트에 노트를 쓸 수 있는지 확인합니다.
 3. 자체 호스팅 GitLab이면 `GITLAB_API_BASE`가 해당 인스턴스(`https://gitlab.example.com/api/v4`)를 가리키는지 확인합니다.
-4. 잡 로그의 `WARN:` 줄에 포털이 알려 준 이유가 있는지 읽습니다.
+4. `PR_COMMENT_REPOSITORIES`가 [프로젝트의 포털 그룹에 그 저장소를 허용하는지](../admin-guide/vcs-connections.md#comment-repositories) 확인합니다. 허용하지 않으면 잡 로그에 `Repository Not Allowed`와 그룹 id가 나옵니다.
+5. 잡 로그의 `WARN:` 줄에 포털이 알려 준 이유가 있는지 읽습니다.
 
 ### 폴링 단계에서 잡이 시간 초과
 

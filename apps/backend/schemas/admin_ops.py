@@ -414,6 +414,7 @@ class HealthComponent(BaseModel):
         "active_scans",
         "last_24h_errors",
         "vulnerability_rematch",
+        "worker_build",
         # Unit 4-13: only while GATE_VERDICTS_ENABLED is on.
         "gate_verdict_repost",
         "beat",

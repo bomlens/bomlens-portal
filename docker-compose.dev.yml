@@ -185,16 +185,6 @@ x-backend-env: &backend-env
   COSIGN_KEY_PASSWORD_ENCRYPTED: ${COSIGN_KEY_PASSWORD_ENCRYPTED:-}
   COSIGN_KEY_REKOR_UPLOAD_ENABLED: ${COSIGN_KEY_REKOR_UPLOAD_ENABLED:-false}
   COSIGN_TIMEOUT_SECONDS: ${COSIGN_TIMEOUT_SECONDS:-120}
-  # #400 - private package-registry auth for source-scan dependency
-  # resolution (Maven / npm / pip). Empty by default; mirrors
-  # the block on docker-compose.yml's worker-scan - see that file for the
-  # full rationale (cdxgen's MVN_ARGS mechanism, why there is no
-  # MAVEN_SETTINGS variable, why NPM_CONFIG_USERCONFIG / PIP_CONFIG_FILE
-  # are plain npm/pip behaviour). The config-file directory is mounted on
-  # celery-worker below from REGISTRY_CONFIG_HOST_PATH.
-  MVN_ARGS: ${MVN_ARGS:-}
-  NPM_CONFIG_USERCONFIG: ${NPM_CONFIG_USERCONFIG:-}
-  PIP_CONFIG_FILE: ${PIP_CONFIG_FILE:-}
   # W6-#44 — Trivy DB lifecycle (worker bootstrap + weekly refresh). H-6:
   # the cache lives on the shared `trivy-cache` named volume (worker rw,
   # backend ro) so the backend's admin/health Trivy panel and admin/disk
@@ -229,6 +219,7 @@ x-backend-env: &backend-env
   GITHUB_APP_TOKEN_HTTP_TIMEOUT_SECONDS: ${GITHUB_APP_TOKEN_HTTP_TIMEOUT_SECONDS:-10}
   GITHUB_TOKEN: ${GITHUB_TOKEN:-}
   TRUSTEDOSS_GITHUB_TOKEN: ${TRUSTEDOSS_GITHUB_TOKEN:-}
+  PR_COMMENT_REPOSITORIES: ${PR_COMMENT_REPOSITORIES:-}
   PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL:-}
   HOST_TEXT_LANGUAGE: ${HOST_TEXT_LANGUAGE:-en}
   # compose-env-var wiring audit: vulnerability matching (KEV catalog,
@@ -312,8 +303,6 @@ x-backend-env: &backend-env
   SCAN_SIDECAR_MEMORY: ${SCAN_SIDECAR_MEMORY:-4g}
   SCAN_SIDECAR_NETWORK: ${SCAN_SIDECAR_NETWORK:-}
   SCAN_SIDECAR_PIDS_LIMIT: ${SCAN_SIDECAR_PIDS_LIMIT:-4096}
-  SCAN_VOLUMES_FROM_ACK: ${SCAN_VOLUMES_FROM_ACK:-}
-  SCAN_WORKER_CONTAINER: ${SCAN_WORKER_CONTAINER:-}
   SCAN_WORKSPACE_MOUNT: ${SCAN_WORKSPACE_MOUNT:-/tmp/trustedoss}
   SCAN_WORKSPACE_VOLUME: ${SCAN_WORKSPACE_VOLUME:-}
   # Where the scan-workspace volume is mounted below. Not read from .env: the
@@ -505,7 +494,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-trustedoss}
       POSTGRES_DB: ${POSTGRES_DB:-trustedoss}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -520,7 +509,7 @@ services:
     restart: unless-stopped
     logging: *logging
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -623,6 +612,7 @@ services:
       # bug-hunter 검증용: 가장 느린 scancode(첫 파티 소스 라이선스) 단계를 스킵해 real 스캔을 단축한다.
       # 컴포넌트(cdxgen)·취약점(Trivy)은 그대로 — 핵심 데이터 유지. 검증 후 이 줄을 지우면 원복된다.
       SCANCODE_MAX_FILES: "0"
+      WORKER_BUILD_URL: http://worker-build:8090
     volumes:
       - ./apps/backend:/app
       # Marathon bundle 3 (D2) — tasks.backup writes via pg_dump directly.
@@ -636,29 +626,14 @@ services:
       # (created by scripts/cosign-keygen.sh). Mounted at /cosign so
       # COSIGN_KEY_PATH=/cosign/cosign.key. Empty/absent → unsigned (best-effort).
       - ${COSIGN_KEYS_HOST_PATH:-./secrets/cosign}:/cosign:ro
-      # #400 - private package-registry auth for source-scan dependency
-      # resolution. Default ./secrets/registry, mounted read-only at the
-      # FIXED path /etc/bomlens-portal/registry - see docker-compose.yml's
-      # worker-scan volumes for the full rationale (why the path is fixed,
-      # why settings.xml/.npmrc/pip.conf need the matching MVN_ARGS /
-      # NPM_CONFIG_USERCONFIG / PIP_CONFIG_FILE above to take effect, and
-      # the .netrc bind-mount-creates-a-directory gotcha). Empty/absent dir
-      # is harmless, same as the cosign mount above.
-      - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}:/etc/bomlens-portal/registry:ro
-      # Also at the pre-0.27.0 path for one release; see docker-compose.yml.
-      - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}:/etc/trusca/registry:ro
-      # Uncomment ONLY if you created <REGISTRY_CONFIG_HOST_PATH>/.netrc -
-      # see docker-compose.yml for why an absent source file is unsafe here.
-      # - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}/.netrc:/home/trustedoss/.netrc:ro
       # W6-#44 / H-6 — Trivy DB cache (bootstrap + weekly refresh write here).
       # Shared with backend (read-only there) for health / disk telemetry.
       - trivy-cache:/var/lib/trivy
       # The dev stack has one worker, so it takes the security check queue and
       # its files too. Production gives them a worker of their own.
       - security-checks-data:/var/lib/trustedoss/security-checks
-      # No Docker socket. This worker runs scanned projects' builds, and a
-      # worker that can reach the Docker API refuses them (and every task but
-      # the BomLens engine's): integrations/scan_executor/docker_guard.py.
+      # No Docker socket. A worker that can reach the Docker API refuses every
+      # task but the BomLens engine's: integrations/scan_executor/docker_guard.py.
     depends_on:
       postgres:
         condition: service_healthy
@@ -672,6 +647,9 @@ services:
       # `docker-compose up` that includes a new revision.
       backend:
         condition: service_healthy
+    networks:
+      - default
+      - scan-build
     healthcheck:
       test:
         - "CMD-SHELL"
@@ -680,6 +658,68 @@ services:
       timeout: 15s
       retries: 5
       start_period: 60s
+
+  # Runs the scanned projects' build tools, with nothing of the portal's in
+  # it. See worker-build in docker-compose.yml.
+  worker-build:
+    <<: *worker-build
+    image: trustedoss/backend-worker:dev
+    restart: unless-stopped
+    logging: *logging
+    command: python -s -m integrations.build_worker.server
+    stop_grace_period: 60s
+    environment:
+      APP_ENV: ${APP_ENV:-dev}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # The path worker-scan uses, so an SBOM names the same files.
+      WORKSPACE_HOST_PATH: /tmp/trustedoss
+      WORKER_BUILD_JOB_SECONDS: ${WORKER_BUILD_JOB_SECONDS:-5400}
+      # Set it before running more than one of these; see .env.example.
+      WORKER_BUILD_PUBLIC_KEY: ${WORKER_BUILD_PUBLIC_KEY:-}
+      CDXGEN_FETCH_LICENSE: ${CDXGEN_FETCH_LICENSE:-}
+      GOVULNCHECK_MAX_OUTPUT_BYTES: ${GOVULNCHECK_MAX_OUTPUT_BYTES:-67108864}
+      GOVULNCHECK_TIMEOUT_SECONDS: ${GOVULNCHECK_TIMEOUT_SECONDS:-600}
+      MVN_ARGS: ${MVN_ARGS:-}
+      NPM_CONFIG_USERCONFIG: ${NPM_CONFIG_USERCONFIG:-}
+      PIP_CONFIG_FILE: ${PIP_CONFIG_FILE:-}
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 4096
+    tmpfs:
+      - /tmp:exec,mode=1777,size=1g
+    volumes:
+      # A disk of its own for each container, emptied after every build.
+      - ./apps/backend:/app:ro
+      - /tmp/trustedoss
+      - /home/trustedoss
+      # #400 - private package-registry auth for source-scan dependency
+      # resolution. Default ./secrets/registry, mounted read-only at the
+      # FIXED path /etc/bomlens-portal/registry - see docker-compose.yml's
+      # worker-build volumes for the full rationale (why the path is fixed,
+      # why settings.xml/.npmrc/pip.conf need the matching MVN_ARGS /
+      # NPM_CONFIG_USERCONFIG / PIP_CONFIG_FILE above to take effect, and
+      # the .netrc bind-mount-creates-a-directory gotcha). Empty/absent dir
+      # is harmless, same as the cosign mount above.
+      - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}:/etc/bomlens-portal/registry:ro
+      # Also at the pre-0.27.0 path for one release; see docker-compose.yml.
+      - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}:/etc/trusca/registry:ro
+      # Uncomment ONLY if you created <REGISTRY_CONFIG_HOST_PATH>/.netrc -
+      # see docker-compose.yml for why an absent source file is unsafe here.
+      # - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}/.netrc:/home/trustedoss/.netrc:ro
+    networks:
+      - scan-build
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8090/v1/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    # Honoured by plain `docker-compose up`, unlike `deploy.resources`.
+    mem_limit: ${WORKER_BUILD_MEMORY_LIMIT:-6g}
+    cpus: "2.0"
 
   # Celery Beat — picks up the periodic schedule registered in
   # tasks.celery_app (Trivy DB refresh, vulnerability re-match, backup and
@@ -763,4 +803,7 @@ networks:
   # SCAN_SIDECAR_NETWORK=<compose-project>_scan-egress. A production deployment
   # should further constrain egress to the needed registries via a firewall/proxy.
   scan-egress:
+    driver: bridge
+  # worker-build and the worker that sends it sources; nothing else joins.
+  scan-build:
     driver: bridge

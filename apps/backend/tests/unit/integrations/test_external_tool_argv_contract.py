@@ -402,7 +402,7 @@ _CASES: list[ArgvCase] = [
     ArgvCase(
         key="scanoss",
         invoke=_invoke_scanoss,
-        required=frozenset({"scanoss-py", "scan", "--output", "--apiurl"}),
+        required=frozenset({"scanoss-py", "scan", "--output", "--apiurl", "--skip-settings-file"}),
         forbidden=frozenset({"--key"}),
     ),
     ArgvCase(
@@ -559,8 +559,9 @@ _ADAPTER_CALL_SITES: dict[tuple[str, str], str] = {
 # Files that legitimately spawn subprocesses but are out of scope for this
 # unit (see module docstring): the streaming helper itself, and the Docker
 # sidecar executor (a different call shape: `docker run <adapter-image>` on
-# the tool's behalf, not the tool binary itself).
-_CENSUS_EXCLUDE_FILES = {"_line_streamer.py"}
+# the tool's behalf, not the tool binary itself). build_prep.py starts the
+# package managers, whose commands test_build_prep.py checks one by one.
+_CENSUS_EXCLUDE_FILES = {"_line_streamer.py", "build_prep.py"}
 
 
 def _census_call_sites() -> set[tuple[str, str]]:

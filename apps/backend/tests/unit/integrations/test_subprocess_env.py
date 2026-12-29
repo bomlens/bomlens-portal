@@ -490,8 +490,8 @@ def test_the_git_ca_variables_reach_the_clone(monkeypatch: pytest.MonkeyPatch) -
     fixed by anything in the allowlist, and a source scan stopped at its first
     step with the rest of the pipeline correctly configured.
 
-    The clone runs on the prep env (``scan_source._scrubbed_env`` is
-    ``scrubbed_env_for_prep``), so that is the builder under test.
+    git inside a build (a dependency fetched from a repository) runs on the
+    prep env, so that is the builder under test.
     """
     monkeypatch.setenv("GIT_SSL_CAINFO", "/etc/ssl/corporate-ca.pem")
     monkeypatch.setenv("GIT_SSL_CAPATH", "/etc/ssl/corporate-certs")
@@ -500,18 +500,6 @@ def test_the_git_ca_variables_reach_the_clone(monkeypatch: pytest.MonkeyPatch) -
 
     assert env["GIT_SSL_CAINFO"] == "/etc/ssl/corporate-ca.pem"
     assert env["GIT_SSL_CAPATH"] == "/etc/ssl/corporate-certs"
-
-
-def test_the_clone_uses_the_env_these_variables_are_in() -> None:
-    """The forwarding above is only worth anything if the clone uses that env.
-
-    ``scan_source`` aliases its scrubbed-env helper, so a future change that
-    pointed the clone at a different builder would leave the test above
-    passing and the clone still broken.
-    """
-    from tasks import scan_source
-
-    assert scan_source._scrubbed_env is scrubbed_env_for_prep
 
 
 def test_curl_ca_bundle_is_deliberately_not_forwarded(
