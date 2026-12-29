@@ -301,9 +301,8 @@ does change on an upgraded portal:
   (`env.checkPoliciesWrite=false` for Helm) before you upgrade.
 - On Helm, upgrade with `--reset-then-reuse-values` (Helm 3.14 or later), which
   takes the new chart's defaults and keeps the values you set yourself. With
-  `--reuse-values` the old chart's defaults stay: a chart that already had the
-  two keys keeps them `false`, and a chart that did not (0.30.2 or earlier) gets
-  both on.
+  `--reuse-values` the 0.31.2 chart's `false` stays for the two keys. From an
+  older chart the upgrade stops.
 - A person who signs up after the upgrade gets an organization of their own,
   which is new and therefore `loosening_only`. They are its only
   administrator, so a super admin decides their requests.
@@ -500,7 +499,8 @@ Go findings that were **Not analyzed** can read **Reachable** or **Not
 reachable**. Nothing changes until that scan.
 
 - **When Not reachable is stored.** It is stored when all of the
-  module's code was analyzed and the build holds an affected version. A finding
+  module's own code was analyzed, neither it nor a dependency has code that needs
+  cgo, and the build holds an affected version. A finding
   that read **Not reachable** can read **Not analyzed** after the next scan. This
   is the case in many repositories: a module with files for another operating
   system, a generator script marked `//go:build ignore` or a `tools.go` with a

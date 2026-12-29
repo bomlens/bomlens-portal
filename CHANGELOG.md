@@ -59,8 +59,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   the build gate reads it.
 - After the next source scan of a Go project: findings can move between
   "Reachable", "Not reachable" and "Not analyzed". "Not reachable" is stored only
-  when all code of the module and its dependencies was analyzed, code that needs cgo
-  included. With `reachable_critical_only`, a
+  when all of the module's own code was analyzed and neither it nor a dependency has
+  code that needs cgo. With `reachable_critical_only`, a
   build that passed can then be blocked.
 
 **Before you upgrade**
@@ -250,8 +250,9 @@ Operation and CI:
 - The Postman collection lists each admin request once, and its default base URL is
   `https://portal.example.com`.
 - The malicious package list and the end-of-life dates are from 2026-12-29. The list
-  has 55 more packages than the one of 2026-12-27, and the build gate blocks a
-  component on it.
+  has 55 more packages than the one of 2026-12-27. A listed version is flagged at the
+  next scan or weekly refresh, and the build gate blocks it unless you turned that
+  condition off.
 - A release is revealed only after an offline install from a bundle of its own images
   succeeds.
 

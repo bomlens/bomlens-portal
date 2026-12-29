@@ -39,10 +39,9 @@ upstream OCI registry with `env.trivy.dbRepository`. See
 
 ## Quick start (bundled datastores, evaluation)
 
-The chart is not published to a registry yet, so install it from a checkout.
+The chart is not published to a registry, so install it from a checkout.
 Its `appVersion` and the default `image.tag` are the portal release you checked
-out, so a default install gets that release's images. Publishing is tracked in
-[issue #81](https://github.com/bomlens/bomlens-portal/issues/81).
+out, so a default install gets that release's images.
 
 Give the chart the address of the Kubernetes API server first
 (`kubectl get endpoints kubernetes` shows the address and port), in a values

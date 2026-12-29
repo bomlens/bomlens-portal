@@ -218,7 +218,7 @@ Do not use `scripts/release.sh`. It is an older helper that creates a tag and pu
 6. Watch the `release-gate` job. When it goes green the Release is public and
    marked `latest` automatically — no manual step is needed.
 
-## Publishing the Helm chart
+## The Helm chart
 
 The chart is not published to a registry, and no `chart-vX.Y.Z` tag is pushed for a
 release: users install it from a checkout. Such a tag would start
