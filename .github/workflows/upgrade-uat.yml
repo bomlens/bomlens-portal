@@ -305,6 +305,9 @@ jobs:
           git show "v${PREVIOUS_TAG}:docker-compose.yml" > docker-compose.previous.yml
           git show "v${PREVIOUS_TAG}:docker-compose.smoke.yml" > docker-compose.smoke.previous.yml
           git show "v${PREVIOUS_TAG}:.env.example" > "${RUNNER_TEMP}/previous.env.example"
+          # Releases before 0.31.2 have no worker-build.
+          service="$(grep -oE '^  worker-build:' docker-compose.previous.yml | tr -d ' :' || true)"
+          echo "PREVIOUS_BUILD_WORKER=${service}" >> "$GITHUB_ENV"
           grep -E 'image: .*(backend|frontend)' docker-compose.previous.yml | sort -u
 
       - name: Start a stand-in GitLab for merge request comments
@@ -325,13 +328,13 @@ jobs:
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml config \
             | grep -E 'image: .*(backend|frontend)' | sort -u
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
-            pull backend worker-scan worker-build worker-default frontend
+            pull backend worker-scan ${PREVIOUS_BUILD_WORKER} worker-default frontend
           # Cold initdb can outlast the backend's fixed DB wait, and production
           # heals that with `restart: unless-stopped`. Gate on health below
           # rather than on this exit code (same reasoning as the release gate).
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
             -f scripts/ci/loopback-ports.yml up -d \
-            postgres redis backend worker-scan worker-build worker-default beat frontend || true
+            postgres redis backend worker-scan ${PREVIOUS_BUILD_WORKER} worker-default beat frontend || true
 
       - name: Wait for the previous release to be healthy
         env:
@@ -350,7 +353,7 @@ jobs:
               fi
               docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
                 -f scripts/ci/loopback-ports.yml up -d \
-                postgres redis backend worker-scan worker-build worker-default beat frontend
+                postgres redis backend worker-scan ${PREVIOUS_BUILD_WORKER} worker-default beat frontend
               docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml ps
               exit 0
             fi
@@ -405,9 +408,11 @@ jobs:
           git show "v${IMAGE_TAG}:docker-compose.yml" > docker-compose.previous.yml
           git show "v${IMAGE_TAG}:docker-compose.smoke.yml" > docker-compose.smoke.previous.yml
           git show "v${IMAGE_TAG}:.env.example" > "${RUNNER_TEMP}/previous.env.example"
+          PREVIOUS_BUILD_WORKER="$(grep -oE '^  worker-build:' docker-compose.previous.yml | tr -d ' :' || true)"
+          echo "PREVIOUS_BUILD_WORKER=${PREVIOUS_BUILD_WORKER}" >> "$GITHUB_ENV"
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
             -f scripts/ci/loopback-ports.yml up -d \
-            postgres redis backend worker-scan worker-build worker-default beat frontend
+            postgres redis backend worker-scan ${PREVIOUS_BUILD_WORKER} worker-default beat frontend
           for i in $(seq 1 30); do
             curl -fsS http://localhost:8000/health >/dev/null 2>&1 && exit 0
             sleep 6
@@ -501,7 +506,7 @@ jobs:
         run: |
           set -euo pipefail
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
-            stop backend worker-scan worker-build worker-default beat frontend
+            stop backend worker-scan ${PREVIOUS_BUILD_WORKER} worker-default beat frontend
           # Remove the backend container specifically so the next `up` creates
           # it fresh from the new image instead of recreating in place, which
           # docker-compose 1.29.x does badly (KeyError: 'ContainerConfig').
@@ -600,8 +605,8 @@ jobs:
           # The previous release's workers and frontend run again, so upgrade.sh
           # meets a whole running stack.
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
-            start worker-scan worker-build worker-default beat frontend
-          for service in postgres redis backend worker-scan worker-build worker-default beat frontend; do
+            start worker-scan ${PREVIOUS_BUILD_WORKER} worker-default beat frontend
+          for service in postgres redis backend worker-scan ${PREVIOUS_BUILD_WORKER} worker-default beat frontend; do
             if [ -z "$(docker ps -q --filter "label=com.docker.compose.service=${service}")" ]; then
               echo "::error::${service} is not running before the upgrade"
               exit 1
@@ -680,7 +685,7 @@ jobs:
             echo "::error::upgrade.sh got past the pull; it failed for another reason"
             exit 1
           fi
-          for service in postgres redis backend worker-scan worker-build worker-default beat frontend; do
+          for service in postgres redis backend worker-scan ${PREVIOUS_BUILD_WORKER} worker-default beat frontend; do
             if [ -z "$(docker ps -q --filter "label=com.docker.compose.service=${service}")" ]; then
               echo "::error::${service} stopped although upgrade.sh failed before touching containers"
               exit 1
