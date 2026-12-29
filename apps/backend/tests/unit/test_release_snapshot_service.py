@@ -303,18 +303,20 @@ async def test_list_releases_paginates(db_session: AsyncSession) -> None:
     from services.release_snapshot_service import list_release_snapshots
 
     team, user, project = await _make_project(db_session)
+    # Each listing ends the transaction, which expires the loaded row.
+    project_id = project.id
     base = datetime(2026, 5, 20, tzinfo=UTC)
     ids = []
     for i in range(3):
         ids.append(
             await _make_scan(
-                db_session, project_id=project.id, created_at=base + timedelta(days=i), n_high=1
+                db_session, project_id=project_id, created_at=base + timedelta(days=i), n_high=1
             )
         )
     actor = principal_for(user, team_ids=[team.id], role="developer")
 
     page1, total = await list_release_snapshots(
-        db_session, project_id=project.id, actor=actor, page=1, size=2
+        db_session, project_id=project_id, actor=actor, page=1, size=2
     )
     assert total == 3
     assert len(page1) == 2
@@ -322,7 +324,7 @@ async def test_list_releases_paginates(db_session: AsyncSession) -> None:
     assert [i["scan_id"] for i in page1] == [ids[2], ids[1]]
 
     page2, _ = await list_release_snapshots(
-        db_session, project_id=project.id, actor=actor, page=2, size=2
+        db_session, project_id=project_id, actor=actor, page=2, size=2
     )
     assert [i["scan_id"] for i in page2] == [ids[0]]
 
