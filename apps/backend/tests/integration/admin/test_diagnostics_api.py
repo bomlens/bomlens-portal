@@ -463,7 +463,10 @@ async def test_it_says_what_the_screens_say(
             document = _document(await client.get(PATH, headers=headers))
             page = await health.get_system_health()
             async with _session() as session:
-                schedules = await tasks.list_schedules(session)
+                # At the document's time: a state changes when a due time passes.
+                schedules = await tasks.list_schedules(
+                    session, now=datetime.fromisoformat(document["created_at"])
+                )
             async with _session() as session:
                 size = await session.scalar(
                     text("SELECT pg_database_size(current_database())")
