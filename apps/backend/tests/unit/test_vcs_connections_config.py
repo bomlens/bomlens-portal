@@ -67,7 +67,7 @@ def test_the_chart_the_template_and_every_reference_say_on() -> None:
 def test_the_guides_say_what_posting_needs_and_what_stays(root: Path) -> None:
     upgrade = (root / "installation" / "upgrade.md").read_text()
     section = upgrade.split("{#vcs-connections-default}")[1].split("\n## ")[0]
-    for said in (f"{NAME}=false", "GATE_VERDICTS_ENABLED", "GITHUB_APP_ENCRYPTION_KEY"):
+    for said in (f"{NAME}=false", "GATE_VERDICTS_ENABLED=false", "GITHUB_APP_ENCRYPTION_KEY"):
         assert said in section, said
     guide = (root / "admin-guide" / "vcs-connections.md").read_text()
     intro = guide.split("{#screen}")[0]

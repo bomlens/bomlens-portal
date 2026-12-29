@@ -49,9 +49,9 @@ const connection: connectionsApi.VcsConnection = {
   updated_at: "2026-12-20T00:00:00Z",
 };
 
-function flag(on: boolean) {
+function flag(on: boolean, verdicts = true) {
   vi.mocked(getAbout).mockResolvedValue({
-    features: { vcs_connections: on },
+    features: { vcs_connections: on, gate_verdicts: verdicts },
   } as never);
 }
 
@@ -215,8 +215,11 @@ describe("StatusPublisherNotice", () => {
     posting_account: null,
   };
 
-  it("draws nothing and asks nothing while the switch is off", async () => {
-    flag(false);
+  it.each([
+    ["connections", false, true],
+    ["verdicts", true, false],
+  ])("draws nothing and asks nothing while %s are off", async (_, connections, verdicts) => {
+    flag(connections, verdicts);
     const { container } = wrap(<StatusPublisherNotice projectId="p-1" />);
     await waitFor(() => expect(getAbout).toHaveBeenCalled());
     expect(container.querySelector("[data-testid^=status-publisher]")).toBeNull();
@@ -229,6 +232,20 @@ describe("StatusPublisherNotice", () => {
     const notice = await screen.findByTestId("status-publisher");
     expect(notice).toHaveAttribute("data-reason", "no_binding");
     expect(notice).toHaveAttribute("data-would-post", "false");
+  });
+
+  it.each([
+    ["no_binding", "info"],
+    ["no_git_url", "info"],
+    ["host_mismatch", "warning"],
+    ["namespace_not_allowed", "warning"],
+    ["git_url_unsupported", "warning"],
+  ] as const)("shows the reason %s as %s", async (reason, tone) => {
+    vi.mocked(connectionsApi.getStatusPublisher).mockResolvedValue({ ...none, reason });
+    wrap(<StatusPublisherNotice projectId="p-1" />);
+    expect(await screen.findByTestId("status-publisher")).toHaveClass(
+      `border-status-${tone}-border`,
+    );
   });
 
   it("names the connection and its posting account", async () => {

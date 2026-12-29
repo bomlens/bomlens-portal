@@ -40,14 +40,15 @@ sidebar (`/admin/connections`).
   switch of each live credential and the namespaces for its account-wide
   installations. Nothing changes until you press **Save** on that credential.
 
-On a project's **Settings** tab, a read-only notice says which connection
-would post commit statuses for the project, or why none would: no Git URL, no
-connection bound to the group, a different host, or a repository outside the
-allowed namespaces. It reads the configuration only and does not contact the
-host, so a token the host has since refused does not show there. It also does
-not yet say whether the host's merge settings require the status. A viewer
-sees only whether statuses would be posted and, if not, why. The connection's
-name, address and posting account are shown to developers and above.
+While `GATE_VERDICTS_ENABLED` is on, a read-only notice on a project's
+**Settings** tab says which connection would post commit statuses for the
+project, or why none would: no Git URL, no connection bound to the group, a
+different host, or a repository outside the allowed namespaces. It reads the
+configuration only and does not contact the host, so a token the host has
+since refused does not show there. It also does not yet say whether the host's
+merge settings require the status. A viewer sees only whether statuses would
+be posted and, if not, why. The connection's name, address and posting account
+are shown to developers and above.
 
 The same operations are available over the API, described below.
 

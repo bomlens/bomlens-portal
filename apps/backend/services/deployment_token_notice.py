@@ -71,7 +71,7 @@ async def warn_deployment_default_tokens(session: AsyncSession) -> list[str]:
             host=host,
             detail=(
                 f"{name} (the deployment default connection) is deprecated. A code host "
-                f"connection for {host} is stored, and commit statuses already use it. "
+                f"connection for {host} is stored; commit statuses use it when they are posted. "
                 f"PR comments still use {name} until a later release moves them to "
                 "stored connections, so keep it set until that release."
             ),

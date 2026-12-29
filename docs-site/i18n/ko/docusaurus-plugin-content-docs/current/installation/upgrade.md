@@ -249,16 +249,16 @@ docker-compose up -d
 
 ## 0.32.0으로 업그레이드: 코드 호스트 연결이 켜집니다 {#vcs-connections-default}
 
-`VCS_CONNECTIONS_ENABLED`가 기본으로 켜집니다. 슈퍼 관리자에게 **코드 연결** 화면과 API가
-생기고, 프로젝트의 **설정** 탭에 어떤 [연결](../admin-guide/vcs-connections.md)로 커밋 상태를
-게시하는지 나옵니다. 연결을 등록하고 `GATE_VERDICTS_ENABLED`도 켜야 게시를 시작하며, 이
-설정은 그대로 꺼져 있습니다. 머지 리퀘스트 코멘트는 계속 `GITHUB_TOKEN`과
+`VCS_CONNECTIONS_ENABLED`가 기본으로 켜집니다. 슈퍼 관리자에게
+[연결](../admin-guide/vcs-connections.md)을 관리하는 **코드 호스트 연결**
+화면과 API가 생깁니다. 연결을 등록하고 `GATE_VERDICTS_ENABLED`도 켜야 게시를
+시작하며, 이 설정은 그대로 꺼져 있습니다. 머지 리퀘스트 코멘트는 계속 `GITHUB_TOKEN`과
 `GITLAB_TOKEN`을 씁니다.
 
 - **전에 켰다가 끈 설치.** 그때 저장한 연결과 게시를 허용한 GitHub App 자격 증명을 다시
   씁니다. `GATE_VERDICTS_ENABLED`가 켜져 있으면 업그레이드한 뒤 커밋 상태를 게시하기
-  시작하고, 브랜치 규칙이 이 상태를 필수로 요구하면 실패한 동안 병합이 막힙니다. 저장된
-  연결을 먼저 확인하거나 설정을 끈 채로 두십시오.
+  시작하고, 브랜치 규칙이 이 상태를 필수로 요구하면 실패한 동안 병합이 막힙니다. `.env`에서
+  이 줄을 지운 설치는 업그레이드와 함께 켜집니다. 아래 순서를 따르십시오.
 - **`false`로 적어 둔 값은 그대로입니다.** `.env`에 `VCS_CONNECTIONS_ENABLED=false`나 빈 값이
   있으면 계속 꺼져 있습니다. Helm의 `env.vcsConnections=false`도 같습니다. Helm에서
   `--reuse-values`를 쓰면 이전 차트의 `false`가 남습니다. 새 기본값을 쓰려면
@@ -266,6 +266,18 @@ docker-compose up -d
 - **토큰을 저장하려면 암호화 키가 필요합니다.** 운영 설치는
   [`GITHUB_APP_ENCRYPTION_KEY`](./docker-compose.md#after-the-wizard)를 설정해야 연결을
   저장합니다.
+
+연결을 켠 적이 있다면 상태를 게시하기 전에 저장된 내용을 확인합니다. 연결을 계속 꺼 두려면
+업그레이드하기 전에 `VCS_CONNECTIONS_ENABLED=false`를 적습니다.
+
+1. `.env`에 `GATE_VERDICTS_ENABLED=false`(Helm은 `env.gateVerdicts=false`)를 적고
+   업그레이드합니다. 이 상태에서는 아무것도 게시하지 않습니다.
+2. **코드 호스트 연결** 화면에서 연결마다 그룹과 허용한 네임스페이스를 확인하고, 게시를
+   허용한 GitHub App도 확인합니다.
+3. 더 이상 쓰지 않는 연결은 삭제하고, 코드 호스트에서 그 토큰을 폐기합니다. 연결을
+   삭제해도 토큰은 폐기되지 않습니다.
+4. `GATE_VERDICTS_ENABLED`를 원래 값으로 되돌리고 백엔드, 작업자, beat 프로세스를 다시
+   시작합니다.
 
 ## 0.32.0으로 업그레이드: 승인 대기열이 페이지로 나뉩니다 {#approval-queue-pages}
 

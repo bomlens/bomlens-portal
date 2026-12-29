@@ -376,8 +376,8 @@ def _encrypt(token: str) -> str:
         return encrypt_secret(token.strip())
     except SecretEncryptionError as exc:
         raise VcsConnectionError(
-            "connections cannot be stored because secret encryption is not "
-            "configured on this deployment: set GITHUB_APP_ENCRYPTION_KEY"
+            "connections cannot be stored because GITHUB_APP_ENCRYPTION_KEY "
+            "is not set on this deployment or is not a valid key"
         ) from exc
 
 
@@ -535,12 +535,13 @@ async def create_connection(
     normalized, api_base = _addresses(host_kind, base_url)
     clean_bindings(bindings)
     address = await _screen(api_base)
+    # Before the host call: a token that cannot be stored is not sent.
+    ciphertext = _encrypt(token)
     # The host call happens before the lock and outside any transaction that
     # writes: a slow host must not hold the lock.
     user_id, username = await _verify_token(
         host_kind, api_base, token, address=address, http_client=http_client
     )
-    ciphertext = _encrypt(token)
 
     await _lock(session)
     groups = await _check_groups(session, bindings)
@@ -618,10 +619,11 @@ async def rotate_token(
     # End the read transaction before the host call.
     await session.rollback()
     address = await _screen(api_base)
+    # Before the host call: a token that cannot be stored is not sent.
+    ciphertext = _encrypt(token)
     user_id, username = await _verify_token(
         host_kind, api_base, token, address=address, http_client=http_client
     )
-    ciphertext = _encrypt(token)
 
     await _lock(session)
     row = await _load(session, connection_id, lock=True)

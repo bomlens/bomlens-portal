@@ -1424,6 +1424,33 @@ async def test_a_real_mint_with_a_malformed_encryption_key_is_credential_unavail
     assert type(refused.value.__cause__).__name__ == "SecretEncryptionError"
 
 
+@pytest.mark.usefixtures("enabled")
+async def test_a_token_that_cannot_be_stored_is_not_sent_to_the_host(
+    client, host, monkeypatch
+) -> None:
+    """Create and rotate both end before the host call when the encryption key
+    cannot be used, and the stored connection keeps its token."""
+    _, group, _, admin, _ = await _seed(client)
+    created = await client.post(BASE, headers=_bearer(admin), json=_create_body([group.id]))
+    assert created.status_code == 201, created.text
+    assert host["requests"], "the host confirms a token that can be stored"
+    before = len(host["requests"])
+
+    monkeypatch.setenv("GITHUB_APP_ENCRYPTION_KEY", "not-a-fernet-key")
+    refused = [
+        await client.post(BASE, headers=_bearer(admin), json=_create_body([group.id])),
+        await client.put(
+            f"{BASE}/{created.json()['id']}/token", headers=_bearer(admin), json={"token": TOKEN_B}
+        ),
+    ]
+    for response in refused:
+        assert response.status_code == 422, response.text
+        assert "GITHUB_APP_ENCRYPTION_KEY" in response.json()["detail"]
+    assert len(host["requests"]) == before
+    kept = await client.get(f"{BASE}/{created.json()['id']}", headers=_bearer(admin))
+    assert kept.json()["token_user_id"] == created.json()["token_user_id"]
+
+
 # -- the account name in the audit trail ------------------------------------
 
 

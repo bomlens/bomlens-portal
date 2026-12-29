@@ -7,7 +7,7 @@ sidebar_label: Python SDK
 
 # Python SDK
 
-모든 [릴리스](https://github.com/bomlens/bomlens-portal/releases)는 그 버전의 [OpenAPI 스펙](./api-overview.md)에서 생성한 Python 클라이언트를 wheel과 sdist로 첨부합니다. 스펙은 기본 설치의 것이므로, 기본값이 꺼진 기능(서비스, 게이트 판정, 배포 기록, 코드 호스트 연결 등)의 엔드포인트는 클라이언트에 메서드가 없습니다. 아직 PyPI 패키지는 없으며(로드맵), 배포한 인스턴스의 버전에 맞는 wheel을 해당 릴리스 페이지에서 내려받으면 됩니다.
+모든 [릴리스](https://github.com/bomlens/bomlens-portal/releases)는 그 버전의 [OpenAPI 스펙](./api-overview.md)에서 생성한 Python 클라이언트를 wheel과 sdist로 첨부합니다. 스펙은 기본 설치의 것이므로, 기본값이 꺼진 기능(서비스, 게이트 판정, 배포 기록 등)의 엔드포인트는 클라이언트에 메서드가 없습니다. 아직 PyPI 패키지는 없으며(로드맵), 배포한 인스턴스의 버전에 맞는 wheel을 해당 릴리스 페이지에서 내려받으면 됩니다.
 
 :::note 대상 독자
 `requests` 호출을 손으로 작성하는 대신 타입이 있는 메서드로 부르고 싶은 Python 엔지니어(CI 연동, 사내 대시보드, 일괄 작업 등).
