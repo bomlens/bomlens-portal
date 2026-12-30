@@ -423,6 +423,51 @@ def _scans(world: MatchWorld) -> list[uuid.UUID]:
 # ---------------------------------------------------------------------------
 
 
+async def test_an_exception_for_one_library_leaves_the_other(world: MatchWorld, api: Api) -> None:
+    other = "pkg:github/acme/other@1.0"
+    world.scan(verified(LODASH, other))
+    world.scan(unverified(), hour=1)
+    assert (await api.gate())["source_match"]["blocking_count"] == 2
+    await api.policy(license_exceptions=[_exception()])
+    body = await api.gate()
+    assert body["gate"] == "fail"
+    assert [b["purl"] for b in body["source_match"]["blocking"]] == [other]
+
+
+async def test_the_action_queue_puts_the_worst_build_first(
+    world: MatchWorld, api: Api, tmp_path: Path
+) -> None:
+    from core.db import _ensure_state
+    from main import app
+    from services.action_queue_service import _blocked_for_projects
+
+    world.scan(verified(LODASH, "pkg:github/acme/other@1.0"))
+    world.scan(unverified(), hour=1)
+    less = MatchWorld(world.s, tmp_path, "main")
+    switch(less, on=True)
+    less.scan(verified(LODASH))
+    less.scan(unverified(), hour=1)
+    ids = [less.project_id, world.project_id]
+    with sync_session_scope() as session:
+        for project_id, name in zip(ids, ("a", "z"), strict=True):
+            session.execute(update(Project).where(Project.id == project_id).values(name=name))
+        session.commit()
+    async with _ensure_state(app)() as session:
+        blocked = await _blocked_for_projects(session, project_ids=ids)
+    assert [(b.project_name, b.source_match_blocking_count) for b in blocked] == [
+        ("z", 2),
+        ("a", 1),
+    ]
+    assert blocked[0].blocked_by == ["source_match_unverified"]
+
+
+async def test_no_more_than_fifty_libraries_are_named(world: MatchWorld, api: Api) -> None:
+    world.scan(verified(*(f"pkg:github/acme/l{n:02}@1.0" for n in range(60))))
+    world.scan(unverified(), hour=1)
+    match = (await api.gate())["source_match"]
+    assert (match["blocking_count"], len(match["blocking"])) == (60, 50)
+
+
 def _exception(purl: str = LODASH) -> dict[str, Any]:
     ends = (datetime.now(UTC) + timedelta(days=2)).isoformat()
     return {"spdx_id": GPL, "reason": "agreed", "component_purl": purl, "expires_at": ends}
@@ -477,8 +522,19 @@ async def test_a_policy_made_stricter_during_the_outage_blocks(world: MatchWorld
     assert body["source_match"]["blocking"][0]["forbidden_licenses"] == ["Zlib"]
 
 
-@pytest.mark.parametrize("branch", ["main", "feature/x"])
-async def test_a_verdict_on_the_cve_releases_it(world: MatchWorld, api: Api, branch: str) -> None:
+@pytest.mark.parametrize(
+    ("branch", "status", "gate"),
+    [
+        ("main", "not_affected", "pass"),
+        ("feature/x", "not_affected", "pass"),
+        # The fix was seen on the default branch; another one can still lack it.
+        ("main", "fixed", "pass"),
+        ("feature/x", "fixed", "fail"),
+    ],
+)
+async def test_a_verdict_on_the_cve_releases_it(
+    world: MatchWorld, api: Api, branch: str, status: str, gate: str
+) -> None:
     first = world.start_scan("main")
     world.save(first, found("MIT"))
     cve = world.critical_cve(first)
@@ -492,14 +548,14 @@ async def test_a_verdict_on_the_cve_releases_it(world: MatchWorld, api: Api, bra
     assert body["source_match"]["blocking"][0]["critical_cves"] == [cve]
 
     finding = await _finding(api, first, cve)
-    for status in ("analyzing", "not_affected"):
+    for step in ("analyzing", status):
         response = await api.http.patch(
             f"/v1/vulnerability_findings/{finding}/status",
-            headers=api.headers(),
-            json={"status": status, "justification": "code_not_reachable: not called"},
+            headers=api.headers("group_admin"),
+            json={"status": step, "justification": "code_not_reachable: not called"},
         )
         assert response.status_code == 200, response.text
-    assert (await api.gate(scan))["gate"] == "pass"
+    assert (await api.gate(scan))["gate"] == gate
 
 
 async def _finding(api: Api, scan_id: uuid.UUID, cve: str) -> str:
@@ -568,11 +624,43 @@ async def test_end_of_life_warns_and_does_not_block(
     body = await api.gate(second)
     assert (body["gate"], body["matched_eol_count"], body["eol_gate_count"]) == ("pass", 1, 0)
     assert "1 library found by source matching is past end of life" in body["reason"]
+    # One a manifest declares too is counted with the scan's own components.
+    _change_evidence(second, declared=True)
+    assert "matched_eol_count" not in await api.gate(second)
     # The scan that has it: the same library blocks only when a manifest names it.
     for source, expected in (("scanoss", ("pass", 1, 0)), ("npm", ("fail", 0, 1))):
         _source_of(first, source)
         body = await api.gate(first)
         assert (body["gate"], body.get("matched_eol_count", 0), body["eol_gate_count"]) == expected
+
+
+async def test_end_of_life_of_a_scan_without_a_source_match_is_as_before(
+    world: MatchWorld, api: Api, flagged: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The engine's own snippet scan has the same mark on its components."""
+    monkeypatch.setenv("GATE_EOL_ENABLED", "true")
+    plain = world.scan(None)
+    matched = world.scan(found("MIT"), hour=1)
+    _flag(eol_state="eol", eol_evaluated_at=datetime.now(UTC))
+    for scan in (plain, matched):
+        _source_of(scan, "scanoss")
+    # Read together, as a list of projects is.
+    from core.db import _ensure_state
+    from main import app
+    from services.policy_gate import _component_tallies
+
+    async with _ensure_state(app)() as session:
+        tallies = await _component_tallies(session, [plain, matched], [matched])
+    assert [(tallies[s].eol, tallies[s].eol_matched) for s in (plain, matched)] == [(1, 0), (0, 1)]
+
+
+def _change_evidence(scan_id: uuid.UUID, **values: Any) -> None:
+    with sync_session_scope() as session:
+        result = session.get_one(SourceMatchResult, scan_id)
+        assert result.evidence is not None
+        items = [{**item, **values} for item in result.evidence["components"]]
+        result.evidence = {**result.evidence, "components": items}
+        session.commit()
 
 
 def _without_lodash(scan_id: uuid.UUID) -> None:

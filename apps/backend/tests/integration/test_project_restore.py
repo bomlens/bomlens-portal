@@ -17,7 +17,7 @@ import secrets
 import time
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -29,6 +29,7 @@ from core.crypto import encrypt_secret
 from core.db import sync_session_scope
 from core.security import create_access_token
 from models import AuditLog, Organization, Project, Scan, ScanSchedule, Team, User, WebhookDelivery
+from services import project_restore
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -340,10 +341,18 @@ async def test_a_branch_change_that_waits_too_long_answers_busy(
 @pytest.mark.parametrize("meanwhile", ["demoted", "moved away", "moved along"])
 @pytest.mark.parametrize("archived", [False, True])
 async def test_rights_and_the_group_are_read_again_after_the_wait(
-    client: AsyncClient, archived: bool, meanwhile: str
+    client: AsyncClient, archived: bool, meanwhile: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from models import Membership
 
+    locked: list[Any] = []
+
+    async def lock_rows(session: Any, project: Project) -> None:
+        locked.append(project.team_id)
+        await steps.lock_rows(session, project)
+
+    steps = project_restore._STEPS
+    monkeypatch.setattr(project_restore, "_STEPS", replace(steps, lock_rows=lock_rows))
     scene = await _seed(client, archived=archived)
     async with _factory(client)() as s:
         org = await s.get(Organization, scene.org_id)
@@ -394,6 +403,8 @@ async def test_rights_and_the_group_are_read_again_after_the_wait(
             )
         )
         assert set(groups) == {target_id}
+    # The rows of the group it is in now, not of the one it left.
+    assert locked == ([target_id] if archived else [])
 
 
 async def test_a_long_calculation_is_not_a_busy_project(
