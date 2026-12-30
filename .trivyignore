@@ -122,37 +122,21 @@ CVE-2026-61814 exp:2027-04-09
 # pins it, so those jars are gone and the entries were removed with the bump.
 # The jackson-core entry further down (GHSA-r7wm-3cxj-wff9) went the same way.
 
-# CVE-2026-102554 - com.google.guava:guava 33.4.6-jre / 33.5.0-jre -> 33.7.2 - HIGH
-# Targets (two jars, each vendored by a tool the worker pins):
-#   opt/gradle/lib/guava-33.4.6-jre.jar (Gradle 8.14.6 distribution)
+# CVE-2026-102554 - com.google.guava:guava 33.5.0-jre -> 33.7.2 - HIGH
+# Target (vendored by a tool the worker pins):
 #   usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/@appthreat/atom/
 #     plugins/lib-*  (guava-33.5.0-jre.jar nested inside the atom plugin jar)
-# Upstream fix status: Guava 33.7.2 carries the fix and no release of either
-#   bundling tool ships it. Gradle 8.14.7 (2026-11-11, the newest 8.14) still
-#   bundles guava 33.4.6-jre, checked by listing the release zip. The newest
-#   cdxgen (12.9.2) pins atom 2.5.6, which bundles guava 33.6.0-jre, checked
-#   by listing the npm tarball. Replacing the jar is not an option for
-#   Gradle: it finds third-party jars by the exact file name in its module
-#   classpath, and a 33.7.2 jar put in place of the old one failed with
-#   "Cannot find JAR 'guava-33.4.6-jre.jar' required by module
-#   'gradle-files'" (tried 2026-11-13). Keeping the old file name on a newer
-#   jar would misreport the version. Category (2).
+# Upstream fix status: Guava 33.7.2 carries the fix. On 2026-11-13 the newest cdxgen
+#   (12.9.2) pins atom 2.5.6, which bundles guava 33.6.0-jre, checked by
+#   listing the npm tarball. Gradle 8.14.9 bundles 33.7.2 and the worker pins
+#   it, so its part of this entry was removed with the bump. Category (2).
 # CVSS: HIGH (denial of service through unthrottled memory allocation while
 #   Java-deserializing Guava collections; availability only).
-# Reach: the bytes have to reach Java deserialization inside the Gradle or
-#   atom JVM. atom: same as the msgpack entry above, we never pass
-#   `--evidence`/`--evinse`, so its jars are never loaded. UNREACHED. Gradle:
-#   it runs on the scanned project (integrations/scan_executor/
-#   build_prep_source.sh), and running it executes that project's
-#   build.gradle with full JVM privileges, the same trust boundary as the
-#   malicious build.gradle noted under CVE-2025-67030. A project that can
-#   feed this parser can already run arbitrary code in that process, so the
-#   CVE adds no capability.
-# Re-evaluate: when Gradle publishes a release that bundles guava >= 33.7.2
-#   (`unzip -l gradle-<version>-bin.zip | grep guava`), when cdxgen moves to
-#   an atom that does, or 2027-05-12, whichever is sooner. The id is
-#   suppressed globally, so this entry also hides a vulnerable guava
-#   anywhere else on the image.
+# Reach: same as the msgpack entry above, we never pass
+#   `--evidence`/`--evinse`, so atom's jars are never loaded. UNREACHED.
+# Re-evaluate: when cdxgen moves to an atom that bundles guava >= 33.7.2, or
+#   2027-05-12, whichever is sooner. The id is suppressed globally, so this
+#   entry also hides a vulnerable guava anywhere else on the image.
 CVE-2026-102554 exp:2027-05-12
 
 # ============================================================================
