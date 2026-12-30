@@ -41,7 +41,6 @@ from services.scan_resolution import resolve_snapshot_scan_id
 from services.source_match_access import (
     SourceMatchProjectNotFound,
     reachable_project,
-    require_role,
 )
 from services.source_match_switch import matching_on
 
@@ -51,6 +50,7 @@ _FIRST: Final = literal(f"$[0 to {MAX_LISTED - 1}]", JSONPATH)
 
 
 async def _role(session: AsyncSession, actor: CurrentUser, project_id: uuid.UUID) -> str:
+    """Every role in the project's group may read it: viewer is the least one."""
     _, role = await reachable_project(
         session,
         actor,
@@ -59,7 +59,6 @@ async def _role(session: AsyncSession, actor: CurrentUser, project_id: uuid.UUID
         resource_id=project_id,
         deny=SourceMatchProjectNotFound,
     )
-    require_role(role, READ_MIN_ROLE)
     return role
 
 
@@ -205,11 +204,9 @@ async def project_source_match(
     )
 
 
-async def has_source_match(
-    session: AsyncSession, actor: CurrentUser, project_id: uuid.UUID
-) -> bool:
-    """Whether :func:`project_source_match` has anything to show the caller, of
-    any scan. A project that was never matched costs one statement."""
+async def has_source_match(session: AsyncSession, project_id: uuid.UUID) -> bool:
+    """Whether :func:`project_source_match` has anything to show, of any scan.
+    For a caller who may read the project, which is who may read its match."""
     result, evidence = SourceMatchResult, SourceMatchEvidence
     found = await session.scalar(
         select(
@@ -222,13 +219,7 @@ async def has_source_match(
             )
         )
     )
-    if not found:
-        return False
-    try:
-        await _role(session, actor, project_id)
-    except SourceMatchProjectNotFound:
-        return False
-    return True
+    return bool(found)
 
 
 __all__ = ["READ_MIN_ROLE", "has_source_match", "project_source_match"]

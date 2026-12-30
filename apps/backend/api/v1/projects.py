@@ -591,7 +591,7 @@ async def get_project_endpoint(
         )
         for check_type, state in await project_pair_states(session, project.id)
     ]
-    body.has_source_match = await has_source_match(session, actor, project.id) or None
+    body.has_source_match = await has_source_match(session, project.id) or None
     return Response(
         content=body.model_dump_json(),
         status_code=status.HTTP_200_OK,

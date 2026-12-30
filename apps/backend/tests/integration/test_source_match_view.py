@@ -15,10 +15,11 @@ from httpx import ASGITransport, AsyncClient
 
 from core.db import sync_session_scope
 from core.security import create_access_token
-from models import Project, Team
+from models import Organization, Project, Team
 from schemas.source_match import MAX_LISTED
 from services.source_match import AlsoDeclared, LeftOut
-from services.source_match_projects import project_view
+from services.source_match_projects import project_view, release_evidence
+from services.source_match_view import project_source_match
 from tests._db_required import migrate_to_head
 from tests._helpers import make_membership, make_user, principal_for
 from tests._source_match_settings import one_registration  # noqa: F401 - a fixture
@@ -88,6 +89,28 @@ async def api(world: MatchWorld) -> AsyncIterator[Caller]:
     transport = ASGITransport(app=app, raise_app_exceptions=False)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         yield Caller(client, world.project_id, tokens)
+
+
+async def _release(world: MatchWorld, api: Caller) -> None:
+    from core.db import _ensure_state
+    from main import app
+
+    async with _ensure_state(app)() as session:
+        admin = principal_for(await make_user(session, is_superuser=True))
+        project = await session.get(Project, world.project_id)
+        assert project is not None
+        organization = await session.get(Organization, await _organization_of(session, project))
+        assert organization is not None
+        organization.policy_change_approval = "off"
+        await session.commit()
+        done = await release_evidence(session, admin, world.project_id, justification="checked")
+        assert done.change_request is None
+
+
+async def _organization_of(session: Any, project: Project) -> uuid.UUID:
+    team = await session.get(Team, project.group_id)
+    found: uuid.UUID = team.organization_id
+    return found
 
 
 async def test_a_project_that_never_matched_has_nothing(world: MatchWorld, api: Caller) -> None:
@@ -173,6 +196,43 @@ async def test_an_unconfirmed_match_says_why_and_what_the_scan_is_judged_on(
     assert (body["release_pending"], body["evidence"][0]["state"]) == (True, "release_pending")
 
 
+async def test_released_evidence_is_said_to_be_released(
+    world: MatchWorld, api: Caller
+) -> None:
+    world.scan(verified(LODASH))
+    scan = world.scan(unverified(), hour=1)
+    switch(world, on=False)
+    await _release(world, api)
+    # Also after matching is on again: the scan stays released.
+    for on in (False, True):
+        switch(world, on=on)
+        body = await api.read(scan_id=scan)
+        assert (body["result"]["evidence_state"], body["evidence"]) == ("released", [])
+        assert body["result"]["library_count"] == 1
+
+
+async def test_evidence_of_a_branch_nobody_named_is_listed(
+    world: MatchWorld, api: Caller
+) -> None:
+    world.rename_default_branch(None)
+    world.scan(verified(LODASH), None)
+    body = await api.read()
+    assert [row["ref"] for row in body["evidence"]] == [None]
+    assert body["evidence_count"] == 1
+
+
+async def test_a_key_is_not_told_the_address(world: MatchWorld, api: Caller) -> None:
+    from core.db import _ensure_state
+    from main import app
+
+    world.scan(verified(LODASH))
+    async with _ensure_state(app)() as session:
+        admin = principal_for(await make_user(session, is_superuser=True))
+        for actor, host in ((admin, HOST), (replace(admin, via_api_key=True), None)):
+            found = await project_source_match(session, actor, world.project_id)
+            assert found.result is not None and found.result.host == host
+
+
 async def test_evidence_without_a_library_is_not_waiting_to_be_released(
     world: MatchWorld, api: Caller
 ) -> None:
@@ -210,6 +270,8 @@ async def test_who_may_read_it(world: MatchWorld, api: Caller, state: str) -> No
     assert (await api.get("")).status_code == 401
     refused = await api.get("stranger")
     assert refused.status_code == 404
+    hidden = await api.get("stranger", "")
+    assert hidden.status_code in (403, 404) and "has_source_match" not in hidden.text
     # No word on whether the project or its match exists.
     unknown = Caller(api.http, uuid.uuid4(), api.tokens)
     other = await unknown.get("stranger")
