@@ -59,18 +59,18 @@ _HEADS = "refs/heads/"
 #: The whitespace both forms trim around a ref, a source type and a default
 #: branch: ASCII only, as ``btrim`` with this set does in SQL. A no-break or
 #: em space is part of the value in both (security review of 2b-10a, N3).
-_WHITESPACE = " \t\n\r\x0b\x0c"
+REF_WHITESPACE = " \t\n\r\x0b\x0c"
 _REFS = "refs/"
 
 
 def main_line_ref(default_branch: str | None) -> str:
     """The project's main line, as ``_project_main_line_ref`` computes it."""
-    return (default_branch or "").strip(_WHITESPACE) or "main"
+    return (default_branch or "").strip(REF_WHITESPACE) or "main"
 
 
 def _requested_branch(raw: str) -> str | None:
     """The branch a raw requested ref names, or None when it names no branch."""
-    value = raw.strip(_WHITESPACE)
+    value = raw.strip(REF_WHITESPACE)
     if value.startswith(_HEADS):
         value = value[len(_HEADS) :]
     elif value.startswith(_REFS):
@@ -80,7 +80,7 @@ def _requested_branch(raw: str) -> str | None:
 
 def is_uploaded_archive(*, kind: str, metadata: Mapping[str, Any] | None) -> bool:
     """:func:`uploaded_archive_condition` in Python."""
-    source_type = str((metadata or {}).get("source_type", "git")).strip(_WHITESPACE).lower()
+    source_type = str((metadata or {}).get("source_type", "git")).strip(REF_WHITESPACE).lower()
     return kind in _GIT_SOURCE_KINDS and source_type != "git"
 
 
@@ -113,7 +113,7 @@ def is_baseline_scan(
     return branch is not None and branch == main and scan_ref == main
 
 
-def _trim(value: Any, characters: str = _WHITESPACE) -> ColumnElement[Any]:
+def _trim(value: Any, characters: str = REF_WHITESPACE) -> ColumnElement[Any]:
     return func.btrim(value, literal(characters, String))
 
 
@@ -194,6 +194,7 @@ def baseline_scan_condition(
 
 
 __all__ = [
+    "REF_WHITESPACE",
     "baseline_scan_condition",
     "is_baseline_scan",
     "main_line_ref",
