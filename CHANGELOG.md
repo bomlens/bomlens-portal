@@ -65,7 +65,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   See the
   [BomLens changelog](https://github.com/sktelecom/bomlens/blob/v1.19.2/CHANGELOG.md).
 - A free-text license name that lists several licenses, such as
-  `GPL-2.0-only, Apache-2.0` or `LGPL/MIT`, is recorded as each of them, and the
+  `GPL-2.0-only, MIT` or `LGPL/MIT`, is recorded as each of them, and the
   strictest decides the tier. When one cannot be recognized and none of the others is
   conditional or forbidden, the component is `unknown`, and the package registry's
   answer is used only when it is conditional or forbidden. `MPL 1.1/GPL 2.0/LGPL 2.1`
