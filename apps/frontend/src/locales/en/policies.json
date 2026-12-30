@@ -91,6 +91,11 @@
       "reason_label": "Reason",
       "reason_placeholder": "Why this license is allowed here (e.g. legal approval TICKET-123)."
     },
+    "malicious_exceptions": {
+      "title": "Exceptions for malicious packages",
+      "summary": "In effect: {{count}}. Latest expiry: {{date}}.",
+      "help": "They are kept when you save this policy. They are added and removed through the API."
+    },
     "group_exceptions": {
       "title": "Exceptions from parent groups",
       "help": "They apply while this team has no policy of its own. Each one is changed in the group it belongs to.",

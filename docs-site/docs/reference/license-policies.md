@@ -88,7 +88,9 @@ license is forbidden when the portal has stored it as forbidden.
 
 Where no policy applies, an exception for one part of an expression such as
 `GPL-3.0-only AND LicenseRef-Vendor` leaves the other parts as strict as the whole was
-when the catalog does not know them. Add an exception for each such part.
+when the catalog does not know them. Add an exception for each such part. The name after
+`WITH`, as in `GPL-2.0-only WITH Classpath-exception-2.0`, is not a license: an exception
+for the license before it is enough.
 
 While the group's own policy is disabled, adding an exception answers `409`: enable
 the policy or delete it first. Removing an exception is possible at any time. An
@@ -165,8 +167,8 @@ defers a block while you sort the advisory out, it does not retract the finding.
 Matching is on the base purl, so an entry pasted with a version still applies.
 
 A `PUT` without `malicious_exceptions` keeps the entries the policy has, and so does
-saving in the portal, which does not show them. To remove them, send the list without
-them, or an empty list.
+saving in the portal, which shows how many are in effect and when the last one expires.
+To remove them, send the list without them, or an empty list.
 
 ### `compound_operator_strategy`
 

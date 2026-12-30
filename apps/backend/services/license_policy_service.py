@@ -50,7 +50,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from core.audit import bind_audit_team
 from core.authz import can_access_group, super_admin_group_filter, super_admin_reaches
 from core.security import CurrentUser
-from models import GroupLicenseException, License, LicensePolicy, Team
+from models import GroupLicenseException, License, LicensePolicy, Organization, Team
 from schemas.license_policy import (
     _MAX_EXCEPTIONS,
     AppliedLicenseException,
@@ -426,6 +426,13 @@ async def upsert_team_policy(
     _enforce_malicious_ttl(payload.malicious_exceptions)
 
     bind_audit_team(team_id)
+    # A new policy refers to the organization, whose row a move of the group locks
+    # before the group's. In the same order here, neither waits for the other.
+    await session.execute(
+        select(Organization.id)
+        .where(Organization.id == org_id)
+        .with_for_update(read=True, key_share=True)
+    )
     await _lock_group(session, team_id)
 
     existing = (
@@ -785,10 +792,14 @@ async def upsert_org_policy(
 
     existing = (
         await session.execute(
-            select(LicensePolicy).where(
+            select(LicensePolicy)
+            .where(
                 LicensePolicy.organization_id == organization_id,
                 LicensePolicy.team_id.is_(None),
             )
+            # What a request leaves out is kept from this row, so one that waited
+            # must read what the first wrote.
+            .with_for_update()
         )
     ).scalar_one_or_none()
 

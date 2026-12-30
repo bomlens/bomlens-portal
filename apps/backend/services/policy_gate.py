@@ -138,7 +138,12 @@ from services.gate_axis_outcome import (
     classify_axis_outcome,
 )
 from services.gate_policy_service import resolve_for_projects
-from services.license_expression import evaluate_expression
+from services.license_expression import (
+    ExpressionParseError,
+    combine_categories,
+    evaluate_expression,
+    fold_expression,
+)
 from services.license_policy_service import (
     AppliedPolicy,
     JudgingPolicy,
@@ -1139,26 +1144,36 @@ def _with_exceptions(expression: str, purl: str | None, stored: str, policy: Jud
     know has the stored category. So has every other part when the catalog reads the
     whole as less strict than it is stored: it does not say which part made it so. An
     expression that cannot be read keeps its category.
+
+    A name after ``WITH`` that the catalog does not know is that of an SPDX exception
+    such as ``Classpath-exception-2.0``. It is no license and has no category of its
+    own, unless the license before it does not explain the stored one.
     """
     excepted: set[str] = set()
 
     def rank(category: str) -> int:
         return CATEGORY_RANK.get(category, 0)
 
+    strategy = dict(policy.compound_operator_strategy)
+
+    def known(category: str) -> str:
+        return stored if category == "unknown" else category
+
+    def combine(left: str, right: str, operator: str) -> str:
+        if operator == "WITH" and right == "unknown":
+            return left
+        return combine_categories(known(left), known(right), operator, strategy)
+
     def read(resolve: Callable[[str], str]) -> str | None:
-        found = evaluate_expression(
-            expression,
-            resolve_id=resolve,
-            strategy=dict(policy.compound_operator_strategy),
-            unknown_category="unknown",
-        )
-        return None if found.warning else found.category
+        try:
+            return known(fold_expression(expression, resolve_id=resolve, combine=combine))
+        except ExpressionParseError:
+            return None
 
     def by_catalog(spdx_id: str) -> str:
         if has_exception(spdx_id, policy, purl):
             excepted.add(spdx_id)
-        found = _static_default_for(spdx_id)
-        return stored if found == "unknown" else found
+        return _static_default_for(spdx_id)
 
     whole = read(by_catalog)
     if whole is None or not excepted:

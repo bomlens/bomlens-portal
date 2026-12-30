@@ -39,6 +39,7 @@ import {
   emptyPolicyDraft,
   type LicensePolicyOut,
   type LicensePolicyUpsertIn,
+  type MaliciousException,
 } from "@/lib/licensePoliciesApi";
 import { ProblemError } from "@/lib/problem";
 
@@ -68,8 +69,24 @@ function toDraft(policy: LicensePolicyOut): LicensePolicyUpsertIn {
   };
 }
 
+/** Those a save of this scope keeps. A team can be shown the policy it is under,
+ * whose exceptions do not move to a policy of its own. Ended ones are dropped. */
+function keptMaliciousExceptions(
+  policy: LicensePolicyOut | undefined,
+  scope: PolicyScope,
+  targetId: string,
+): MaliciousException[] {
+  if (!policy || policy.team_id !== (scope === "team" ? targetId : null)) {
+    return [];
+  }
+  const now = Date.now();
+  return policy.malicious_exceptions
+    .filter((item) => Date.parse(item.expires_at) > now)
+    .sort((a, b) => Date.parse(b.expires_at) - Date.parse(a.expires_at));
+}
+
 export function PolicyEditorPanel({ scope, targetId, canManage, notify }: Props) {
-  const { t } = useTranslation("policies");
+  const { t, i18n } = useTranslation("policies");
 
   const teamQuery = useTeamPolicy(scope === "team" ? targetId : null);
   const orgQuery = useOrgPolicy(scope === "org" ? targetId : null);
@@ -155,6 +172,8 @@ export function PolicyEditorPanel({ scope, targetId, canManage, notify }: Props)
     );
   }
 
+  const kept = keptMaliciousExceptions(query.data, scope, targetId);
+
   return (
     <div className="flex h-full flex-col" data-testid="policy-editor-panel">
       {noPolicy ? (
@@ -182,6 +201,27 @@ export function PolicyEditorPanel({ scope, targetId, canManage, notify }: Props)
           readOnly={readOnly}
           applied={teamQuery.data?.applied_exceptions}
         />
+        {kept.length > 0 ? (
+          <section
+            className="mt-6 flex flex-col gap-1"
+            data-testid="policy-malicious-exceptions"
+          >
+            <h3 className="text-sm font-medium">
+              {t("policies.malicious_exceptions.title")}
+            </h3>
+            <p className="text-sm">
+              {t("policies.malicious_exceptions.summary", {
+                count: kept.length,
+                date: new Date(kept[0].expires_at).toLocaleDateString(
+                  i18n.language,
+                ),
+              })}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {t("policies.malicious_exceptions.help")}
+            </p>
+          </section>
+        ) : null}
         {scope === "team" && !isForbidden ? (
           <GroupExceptions teamId={targetId} />
         ) : null}

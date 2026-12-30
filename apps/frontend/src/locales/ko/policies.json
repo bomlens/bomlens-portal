@@ -91,6 +91,11 @@
       "reason_label": "사유",
       "reason_placeholder": "이 라이선스를 허용하는 이유 (예: 법무 승인 TICKET-123)."
     },
+    "malicious_exceptions": {
+      "title": "악성 패키지 예외",
+      "summary": "적용 중 {{count}}건, 가장 늦은 만료일 {{date}}",
+      "help": "이 정책을 저장해도 그대로 유지됩니다. 추가하거나 지우려면 API를 사용하세요."
+    },
     "group_exceptions": {
       "title": "상위 그룹의 예외",
       "help": "팀에 자체 정책이 없는 동안 적용됩니다. 예외를 바꾸려면 예외가 속한 그룹에서 바꾸세요.",

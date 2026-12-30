@@ -31,6 +31,7 @@ from models import (
     License,
     LicenseFinding,
     LicensePolicy,
+    Organization,
     Project,
     Scan,
     ScanComponent,
@@ -54,6 +55,7 @@ from services.license_policy_service import (
     get_policy,
     list_license_exceptions,
     remove_license_exception,
+    upsert_org_policy,
     upsert_team_policy,
 )
 from services.policy_gate import (
@@ -319,6 +321,16 @@ async def test_without_a_policy_an_exception_never_makes_a_license_stricter(
         # It cannot be read.
         ("Named AND (", "forbidden", "Named", True),
         ("GPL-3.0-only AND Unnamed", "conditional", "GPL-3.0-only", False),
+        # The name after WITH is no license, so nothing is left without the base.
+        ("GPL-2.0-only WITH Classpath-exception-2.0", "forbidden", "GPL-2.0-only", False),
+        ("Named WITH Some-exception", "forbidden", "Named", False),
+        ("(GPL-2.0-only WITH Some-exception) AND MIT", "forbidden", "GPL-2.0-only", False),
+        ("GPL-2.0-only WITH Some-exception", "forbidden", "Some-exception", True),
+        ("(GPL-2.0-only WITH Some-exception) AND Unnamed", "forbidden", "GPL-2.0-only", True),
+        ("(GPL-2.0-only WITH Named) AND Named", "forbidden", "GPL-2.0-only", True),
+        # Unless it is one, or can be what the whole is forbidden for.
+        ("GPL-2.0-only WITH AGPL-3.0-only", "forbidden", "GPL-2.0-only", True),
+        ("MIT WITH Some-condition", "forbidden", "MIT", True),
     ],
 )
 def test_without_a_policy_the_other_parts_stay_as_stored(
@@ -816,6 +828,66 @@ async def test_changes_of_a_group_at_the_same_time_follow_each_other(
         await other_engine.dispose()
     left = {row.spdx_id for row in await world.rows(group)}
     assert left == ({"A", "B"} if change == "add" else set())
+
+
+async def test_a_policy_waits_for_the_organization_before_it_holds_the_group(
+    session: AsyncSession,
+) -> None:
+    """A move of the group locks both in this order. A policy that held the group
+    first and then waited for the organization would stop both for good."""
+    world = await _world(session)
+    (group,) = world.groups
+    actor, group_id = world.actor(group), group.id
+    organization_id = group.organization_id
+    other_engine = create_async_engine(database_url(), future=True)
+    try:
+        async with AsyncSession(other_engine, expire_on_commit=False) as other:
+            await session.execute(
+                select(Organization.id).where(Organization.id == organization_id).with_for_update()
+            )
+            waiting = asyncio.ensure_future(
+                upsert_team_policy(
+                    other, actor, team_id=group_id, payload=LicensePolicyUpsertIn(name="new")
+                )
+            )
+            done, _ = await asyncio.wait({waiting}, timeout=1)
+            assert not done
+            # Free, as the policy does not hold it yet.
+            await session.execute(
+                select(Team.id).where(Team.id == group_id).with_for_update(nowait=True)
+            )
+            await session.commit()
+            assert (await asyncio.wait_for(waiting, timeout=20)).name == "new"
+    finally:
+        await other_engine.dispose()
+
+
+async def test_a_change_of_the_organizations_policy_keeps_what_the_one_before_wrote(
+    session: AsyncSession,
+) -> None:
+    def entry(name: str, days: float) -> dict[str, str]:
+        ends = _soon(days).isoformat()
+        return {"component_purl": f"pkg:npm/{name}", "reason": "r", "expires_at": ends}
+
+    world = await _world(session)
+    policy = await world.policy(None, malicious_exceptions=[entry("ended", -1)])
+    actor, organization_id = principal_for(world.admin, role="super_admin"), world.org_id
+    payload = LicensePolicyUpsertIn(name="later")
+    other_engine = create_async_engine(database_url(), future=True)
+    try:
+        async with AsyncSession(other_engine, expire_on_commit=False) as other:
+            policy.malicious_exceptions = [entry("ended", -1), entry("new", 2)]
+            await session.flush()
+            waiting = asyncio.ensure_future(
+                upsert_org_policy(other, actor, organization_id=organization_id, payload=payload)
+            )
+            done, _ = await asyncio.wait({waiting}, timeout=1)
+            assert not done
+            await session.commit()
+            kept = (await asyncio.wait_for(waiting, timeout=20)).malicious_exceptions
+    finally:
+        await other_engine.dispose()
+    assert [item["component_purl"] for item in kept] == ["pkg:npm/new"]
 
 
 async def test_the_same_exception_added_twice_at_once_is_a_conflict(

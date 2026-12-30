@@ -70,6 +70,7 @@ const NONE: TeamLicensePolicyOut = {
   name: null,
   category_overrides: {},
   license_exceptions: [],
+  malicious_exceptions: [],
   unknown_license_category: "conditional",
   compound_operator_strategy: {
     AND: "most_restrictive",

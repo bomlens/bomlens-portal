@@ -238,7 +238,7 @@ def _tokenize(expression: str) -> list[str]:
 # ``A WITH e OR B`` parses as ``(A WITH e) OR B``.
 
 
-def _combine_categories(
+def combine_categories(
     left: str,
     right: str,
     operator: str,
@@ -508,7 +508,7 @@ def evaluate_expression(
         return category
 
     def _combine(left: str, right: str, operator: str) -> str:
-        return _combine_categories(left, right, operator, resolved_strategy)
+        return combine_categories(left, right, operator, resolved_strategy)
 
     try:
         category = fold_expression(
@@ -536,6 +536,7 @@ __all__ = [
     "ExpressionParseError",
     "ExpressionResult",
     "and_operands",
+    "combine_categories",
     "evaluate_expression",
     "fold_expression",
     "join_all_apply",

@@ -118,6 +118,7 @@ function policyFixture(
     name: "Engineering policy",
     category_overrides: { "MPL-2.0": "forbidden" },
     license_exceptions: [],
+    malicious_exceptions: [],
     unknown_license_category: "conditional",
     compound_operator_strategy: {
       AND: "most_restrictive",
@@ -487,6 +488,50 @@ describe("PoliciesPage + editor", () => {
     expect(mockedUpsertTeam.mock.calls[0][1].license_exceptions).toEqual([
       { ...own, expires_at: "2027-01-10T00:00:00Z" },
     ]);
+  });
+
+  const waiver = (expires_at: string) => ({
+    component_purl: "pkg:npm/a",
+    reason: "checked",
+    expires_at,
+  });
+  const WAIVERS = [
+    waiver("2099-01-10T12:00:00Z"),
+    waiver("2099-03-20T12:00:00Z"),
+    waiver("2099-02-15T12:00:00Z"),
+    // Ended, so a save drops it.
+    waiver("2020-01-01T12:00:00Z"),
+  ];
+
+  it("shows the malicious package exceptions a save keeps, and leaves them out of it", async () => {
+    const user = userEvent.setup();
+    mockedGetTeam.mockResolvedValue(
+      policyFixture({ malicious_exceptions: WAIVERS }),
+    );
+    mockedUpsertTeam.mockResolvedValue(policyFixture());
+    renderPage(`/policies?policy=team:${TEAM_ID}`);
+    await findSeededEditor();
+
+    const kept = screen.getByTestId("policy-malicious-exceptions");
+    expect(kept).toHaveTextContent(
+      `In effect: 3. Latest expiry: ${new Date("2099-03-20T12:00:00Z").toLocaleDateString("en")}.`,
+    );
+    expect(within(kept).queryByRole("button")).toBeNull();
+    await user.click(screen.getByTestId("policy-save"));
+    await waitFor(() => expect(mockedUpsertTeam).toHaveBeenCalledTimes(1));
+    expect(mockedUpsertTeam.mock.calls[0][1]).not.toHaveProperty(
+      "malicious_exceptions",
+    );
+  });
+
+  it.each([
+    ["the organization's policy", { team_id: null, malicious_exceptions: WAIVERS }],
+    ["only ended ones", { malicious_exceptions: [WAIVERS[3]] }],
+  ])("shows no kept malicious package exceptions for %s", async (_name, over) => {
+    mockedGetTeam.mockResolvedValue(policyFixture(over));
+    renderPage(`/policies?policy=team:${TEAM_ID}`);
+    await findSeededEditor();
+    expect(screen.queryByTestId("policy-malicious-exceptions")).toBeNull();
   });
 
   it("surfaces the validation message when the save returns 422", async () => {
