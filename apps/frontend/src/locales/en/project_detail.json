@@ -322,7 +322,7 @@
         "forbidden": "forbidden license {{name}}",
         "malicious": "known-malicious package",
         "more": "{{count}} more",
-        "resolve_unconfirmed": "To resolve this, scan again once the match service answers, add an exception for the license or package, or record a verdict on the CVE. An exception needs no new scan.",
+        "resolve_unconfirmed": "To resolve this, scan again once the match service answers, add an exception for the license or package, or record a verdict on the CVE. An exception needs no new scan. Matching can pause for up to a day after repeated failures.",
         "resolve_hidden_by_declaration": "To resolve this, remove the copy from the source and scan again, add an exception for the license or package, or record a verdict on the CVE. An exception needs no new scan.",
         "resolve_release_pending": "To resolve this, ask a group administrator to release the evidence, add an exception for the license or package, or record a verdict on the CVE. None of them needs a new scan.",
         "exceptions": "Add an exception for a license"
