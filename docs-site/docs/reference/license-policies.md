@@ -83,7 +83,12 @@ When the policy in effect forbids the license, the exception needs an `expires_a
 within `LICENSE_WAIVE_MAX_DAYS`, also when that policy belongs to a parent group or
 to the organization. The `422` names whose policy it is. An exception added without
 such a date, while the license was not forbidden, stops applying once the policy in
-effect forbids the license. Add it again with a date.
+effect forbids the license. Add it again with a date. Where no policy applies, a
+license is forbidden when the portal has stored it as forbidden.
+
+Where no policy applies, an exception for one part of an expression such as
+`GPL-3.0-only AND LicenseRef-Vendor` leaves the other parts as strict as the whole was
+when the catalog does not know them. Add an exception for each such part.
 
 While the group's own policy is disabled, adding an exception answers `409`: enable
 the policy or delete it first. Removing an exception is possible at any time. An
