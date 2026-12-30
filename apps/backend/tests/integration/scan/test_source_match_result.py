@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import Session
 
@@ -28,6 +28,7 @@ from core.db import sync_session_scope
 from integrations.bomlens.contract import BomLensContractError
 from models import (
     Component,
+    ComponentApproval,
     ComponentVersion,
     License,
     LicenseFinding,
@@ -51,6 +52,7 @@ from services.source_match import (
 from services.vulnerability_matching import _load_matched_component_index
 from tasks._scan_pipeline import mark_succeeded
 from tasks.bomlens_result import apply_bomlens_result
+from tasks.scan_source import _auto_create_conditional_approvals
 from tasks.source_match_result import judge_source_match
 from tests._db_required import migrate_to_head
 from tests._source_match_world import MatchWorld, purls, remove_worlds
@@ -583,6 +585,31 @@ def test_a_list_of_declared_licences_is_judged_as_it_is_stored(world: MatchWorld
     assert carried != ("mitgpl" in _forbidden(scan_id))
 
 
+@pytest.mark.parametrize("name", ["GPL-2.0-only", "Custom AND GPL-2.0-only"])
+def test_a_restricted_licence_declared_by_name_only_keeps_the_evidence(
+    world: MatchWorld, name: str
+) -> None:
+    """The scan stores the MIT license and not the name, so nothing else blocks."""
+    mitgpl = "pkg:github/example/mitgpl@1.0.0"
+    _scan(world, hour=0)
+
+    def declare(document: dict[str, Any]) -> None:
+        document["components"].append(
+            {
+                "type": "library",
+                "name": "mit-gpl",
+                "version": "1.0.0",
+                "purl": mitgpl,
+                "licenses": [{"license": {"id": "MIT"}}, {"license": {"name": name}}],
+            }
+        )
+
+    scan_id = _scan(world, hour=1, edits={"sbom.cyclonedx": declare})
+    assert {spdx_id for spdx_id, _, _ in _licenses(scan_id, mitgpl)} == {"MIT"}
+    assert "mitgpl" not in _forbidden(scan_id)
+    assert _carried(world, scan_id) == [(mitgpl, "declared_otherwise")]
+
+
 def test_the_declared_licence_is_read_as_the_scan_ends(world: MatchWorld) -> None:
     """A registry can have answered with another one since the SBOM was read."""
     _scan(world, hour=0)
@@ -901,6 +928,42 @@ def test_the_answers_are_not_kept(world: MatchWorld) -> None:
             select(ScanArtifact.storage_path).where(ScanArtifact.scan_id == scan_id)
         ).all()
     assert paths and not [p for p in paths if "raw" in Path(p).name]
+
+
+def test_a_changed_licence_of_a_match_is_asked_about_again(world: MatchWorld) -> None:
+    """In the order of the pipeline: the components first, then the approvals."""
+
+    def scan(hour: int, licence: str) -> list[tuple[str, list[str] | None]]:
+        def edit(document: dict[str, Any]) -> None:
+            for component in document["components"]:
+                if component["name"] == "openssl":
+                    component["licenses"] = [{"license": {"id": licence}}]
+
+        edits = {"sbom.cyclonedx": edit, "vendored.cyclonedx": edit}
+        scan_id = _scan(world, hour=hour, edits=edits)
+        _auto_create_conditional_approvals(scan_uuid=scan_id, project_id=world.project_id)
+        mine = ComponentApproval.project_id == world.project_id
+        with sync_session_scope() as session:
+            rows = session.scalars(
+                select(ComponentApproval)
+                .join(Component, Component.id == ComponentApproval.component_id)
+                .where(mine, Component.name == "openssl")
+                .order_by(ComponentApproval.created_at)
+            )
+            found = [(str(row.status), row.decided_license_ids) for row in rows]
+            session.execute(
+                update(ComponentApproval)
+                .where(mine, ComponentApproval.status == "pending")
+                .values(
+                    status="approved", decided_license_ids=[licence], decided_at=datetime.now(UTC)
+                )
+            )
+            session.commit()
+        return found
+
+    assert scan(0, "MPL-2.0") == [("pending", None)]
+    assert scan(1, "MPL-2.0") == [("approved", ["MPL-2.0"])]
+    assert scan(2, "EPL-2.0") == [("approved", ["MPL-2.0"]), ("pending", None)]
 
 
 def test_the_gate_blocks_on_any_licence_of_a_match(world: MatchWorld) -> None:

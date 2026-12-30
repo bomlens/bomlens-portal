@@ -27,6 +27,7 @@ import {
   upsertTeamPolicy,
   type LicensePolicyListPage,
   type LicensePolicyOut,
+  type TeamLicensePolicyOut,
   type LicensePolicyUpsertIn,
   type ListLicensePoliciesParams,
 } from "@/lib/licensePoliciesApi";
@@ -94,7 +95,7 @@ export function useLicensePolicies(
 
 export function useTeamPolicy(
   teamId: string | null,
-): UseQueryResult<LicensePolicyOut, Error> {
+): UseQueryResult<TeamLicensePolicyOut, Error> {
   return useQuery({
     queryKey: teamPolicyQueryKey(teamId),
     queryFn: () => getTeamPolicy(teamId!),

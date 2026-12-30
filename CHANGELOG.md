@@ -44,9 +44,22 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   component as that project or that scan has it. The project must be one you can open.
   Without them it answers as before. The answer gains `project_name`, `scan_id`,
   `is_current_scan`, `scan_created_at` and `scan_release`.
+- `GET /v1/license-policies/teams/{team_id}/exceptions` lists the license exceptions
+  on a team: its own, those of the groups above it and those of the policy in effect.
 
 ### Changed
 
+- A license exception added to a team without a license policy of its own is kept with
+  the team. The policy of the parent group or the organization stays in effect for
+  everything else, the exception applies in addition to it, and removing it restores
+  the earlier result. If that policy forbids the license, the exception needs an expiry
+  within `LICENSE_WAIVE_MAX_DAYS`. Policies and exceptions that exist already are not
+  changed. See
+  [License exceptions of a group](https://bomlens.github.io/bomlens-portal/docs/reference/license-policies#group-exceptions).
+- The team `GET` of a license policy and the `POST` and `DELETE` of an exception answer
+  with the policy the team is under and gain `applied_exceptions` (which group each
+  exception belongs to, whether it is in force and why not) and `policy_in_effect`.
+  Adding an exception while the team's own policy is disabled answers `409`.
 - The BomLens scan engine is updated from 1.19.0 to 1.19.2, and its cdxgen
   images from 13.8.0 to 13.9.0. Results can differ from earlier scans of the
   same target:

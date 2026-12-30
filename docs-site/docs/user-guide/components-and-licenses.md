@@ -366,14 +366,17 @@ components stay `unknown` because the registry is unreachable.
 
 A **Forbidden** row on the **Compliance** tab has an **Add exception…** button
 in its **Exception** column. An exception lets one component past the build
-gate despite that license, and is recorded as a component-scoped exception in
-the team's [license policy](../reference/license-policies.md).
+gate despite that license. It is kept in the team's
+[license policy](../reference/license-policies.md), or with the team when it has
+no policy of its own; [the policy above the team](../reference/license-policies.md#group-exceptions)
+stays in effect.
 
 1. Click **Add exception…** on the forbidden row. The dialog lists every
    component under that license that has a package URL.
 2. Choose the component. A component that already has an exception shows an
    **Exception** badge with its reason on hover, and a **Remove exception**
-   button that puts it back under the build gate.
+   button that puts it back under the build gate. An exception set above the team
+   has no such button: it is removed where it was added.
 3. Enter a **Reason**, which is kept as the audit record, and an **Expires**
    date. A forbidden license can only get a temporary exception, so the expiry
    is required and capped by `LICENSE_WAIVE_MAX_DAYS` (90 days by default).
