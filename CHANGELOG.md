@@ -29,6 +29,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   memory limit of the container. Check this if you run it with less than the
   default limit of 1 GB. Remove a volume of your own that you mounted on this
   service's `/tmp`.
+- Components whose license name lists several licenses, with a slash (`MIT/GPL`) too,
+  can move to a stricter tier at their next scan (see Changed), and a forbidden one
+  fails the build gate. Where the recorded licenses of a component change, an approval
+  that was already decided is asked for once more. Stored scans keep their licenses
+  and verdicts until the project is scanned again; no background job changes them.
 
 ### Added
 
@@ -60,6 +65,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
   See the
   [BomLens changelog](https://github.com/sktelecom/bomlens/blob/v1.19.2/CHANGELOG.md).
+- A free-text license name that lists several licenses, such as
+  `GPL-2.0-only, Apache-2.0` or `LGPL/MIT`, is recorded as each of them, and the
+  strictest decides the tier. When one cannot be recognized and none of the others is
+  conditional or forbidden, the component is `unknown`, and the package registry's
+  answer is used only when it is conditional or forbidden. `MPL 1.1/GPL 2.0/LGPL 2.1`
+  is read as a choice. Names of one license, such as `Apache License, Version 2.0`,
+  are read as before.
 
 ### Fixed
 
