@@ -34,6 +34,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   fails the build gate. Where the recorded licenses of a component change, an approval
   that was already decided is asked for once more. Stored scans keep their licenses
   and verdicts until the project is scanned again; no background job changes them.
+- The package registry's answer no longer replaces an expression that names several
+  licenses, such as `GPL-3.0-only AND MIT`, so such a component can move to a stricter
+  tier at its next scan (see Changed).
 
 ### Added
 
@@ -66,12 +69,21 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   See the
   [BomLens changelog](https://github.com/sktelecom/bomlens/blob/v1.19.2/CHANGELOG.md).
 - A free-text license name that lists several licenses, such as
-  `GPL-2.0-only, Apache-2.0` or `LGPL/MIT`, is recorded as each of them, and the
+  `GPL-2.0-only, MIT` or `LGPL/MIT`, is recorded as each of them, and the
   strictest decides the tier. When one cannot be recognized and none of the others is
   conditional or forbidden, the component is `unknown`, and the package registry's
   answer is used only when it is conditional or forbidden. `MPL 1.1/GPL 2.0/LGPL 2.1`
   is read as a choice. Names of one license, such as `Apache License, Version 2.0`,
   are read as before.
+- A CycloneDX export writes the licenses of a component that all apply as one `AND`
+  expression instead of separate entries, which can be read as a choice. A tool that
+  reads only `license.id` or `license.name` needs to read `expression` too.
+- An `AND` expression longer than 64 characters, from a scan or an uploaded SBOM, is
+  recorded license by license. It was left out before, so a component can move to a
+  stricter tier at its next scan.
+- The package registry is no longer asked about a component whose expression names
+  several licenses, whatever its length. Before, a permissive answer could replace the
+  expression.
 
 ### Fixed
 
