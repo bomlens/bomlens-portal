@@ -71,6 +71,12 @@ STEP_REASONS: Final = (
 ROLE_SBOM_CYCLONEDX: Final = "sbom.cyclonedx"
 ROLE_VULNERABILITIES_TRIVY: Final = "vulnerabilities.trivy"
 ROLE_LICENSE_SCAN_SCANCODE: Final = "license-scan.scancode"
+#: What a source match found, as merged into the SBOM; its answer as the service
+#: gave it; and the items a person decides on. The last two list the scanned
+#: files and are marked sensitive.
+ROLE_VENDORED_CYCLONEDX: Final = "vendored.cyclonedx"
+ROLE_VENDORED_RAW: Final = "vendored.raw"
+ROLE_MATCH_REVIEW_QUEUE: Final = "match-review.queue"
 
 #: A manifest lists one entry per step and per output file; a few hundred KiB
 #: at most. Anything far larger is not a manifest this engine wrote.
@@ -211,6 +217,8 @@ class Output:
     path: str
     sha256: str
     bytes: int
+    #: The file quotes or lists the scanned sources.
+    sensitive: bool = False
 
 
 @dataclass(frozen=True)
@@ -324,7 +332,14 @@ def _parse_output(raw: Any, index: int) -> Output:
     size = _require(raw, "bytes", where)
     if not isinstance(size, int) or isinstance(size, bool) or size < 0:
         raise BomLensContractError(f"BomLens result manifest field {where}.bytes is not a size")
-    return Output(role=role, path=path, sha256=sha256.lower(), bytes=size)
+    return Output(
+        role=role,
+        path=path,
+        sha256=sha256.lower(),
+        bytes=size,
+        # Anything but a plain false counts, so a malformed mark is not a pass.
+        sensitive=raw.get("sensitive", False) is not False,
+    )
 
 
 def parse_manifest(document: Any) -> EngineResult:
@@ -461,6 +476,7 @@ class VerifiedOutput:
     sha256: str
     data: bytes
     document: dict[str, Any]
+    sensitive: bool = False
 
 
 def read_output(output_dir: Path, output: Output, *, limit: int | None = None) -> VerifiedOutput:
@@ -500,7 +516,14 @@ def read_output(output_dir: Path, output: Output, *, limit: int | None = None) -
     document = _decode_json(data, what)
     if not isinstance(document, dict):
         raise BomLensContractError(f"{what} is not a JSON object")
-    return VerifiedOutput(role=output.role, name=name, sha256=digest, data=data, document=document)
+    return VerifiedOutput(
+        role=output.role,
+        name=name,
+        sha256=digest,
+        data=data,
+        document=document,
+        sensitive=output.sensitive,
+    )
 
 
 __all__ = [

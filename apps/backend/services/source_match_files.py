@@ -32,7 +32,9 @@ from integrations.bomlens.contract import (
     MANIFEST_NAME,
     MAX_MANIFEST_BYTES,
     MAX_OUTPUT_BYTES,
+    ROLE_MATCH_REVIEW_QUEUE,
     ROLE_SBOM_CYCLONEDX,
+    ROLE_VENDORED_RAW,
     EngineResult,
 )
 
@@ -42,7 +44,7 @@ FOLDER_NAME: Final = "match-reviews"
 #: A copy in progress. A leftover once it is a day old.
 TEMP_PREFIX: Final = ".tmp-"
 #: The outputs a review needs. All of them, or none is kept.
-REVIEW_INPUT_ROLES: Final = (ROLE_SBOM_CYCLONEDX, "vendored.raw", "match-review.queue")
+REVIEW_INPUT_ROLES: Final = (ROLE_SBOM_CYCLONEDX, ROLE_VENDORED_RAW, ROLE_MATCH_REVIEW_QUEUE)
 #: The manifest has no role of its own.
 MANIFEST_ROLE: Final = "manifest"
 

@@ -80,6 +80,12 @@ from tasks.scan_source import (
     _persist_detected_licenses_or_skip,
     persist_sbom_components,
 )
+from tasks.source_match_result import (
+    MatchedLibrary,
+    is_matched,
+    persist_matched_components,
+    split_matched,
+)
 
 log = structlog.get_logger("tasks.bomlens_result")
 
@@ -101,10 +107,8 @@ _NON_PACKAGE_TYPES: Final = ("file", "operating-system")
 #: has its own default for a missing version, which is what it should get.
 _UNKNOWN_VERSION: Final = "UNKNOWN"
 
-#: BomLens property naming the tool that identified a vendored component, and
-#: the value the in-process pipeline records as ``raw_data.source`` for the
-#: same thing (``tasks.scan_source._SCANOSS_SOURCE``).
-_IDENTIFIED_BY: Final = "bomlens:identifiedBy"
+#: What the in-process pipeline records as ``raw_data.source`` for a component
+#: found by its files (``tasks.scan_source._SCANOSS_SOURCE``).
 _SCANOSS: Final = "scanoss"
 
 #: The only Trivy JSON report schema this reader accepts.
@@ -119,7 +123,8 @@ class AppliedBomLensResult:
     """What :func:`apply_bomlens_result` persisted."""
 
     result: EngineResult
-    sbom_path: Path
+    #: ``None`` when the engine marked the SBOM sensitive.
+    sbom_path: Path | None
     sbom: dict[str, Any]
     components_left_out: int
     findings_persisted: int
@@ -281,11 +286,7 @@ def _component_for_persistence(
         out["purl"] = purl_without_qualifiers(purl)
     if out.get("version") == _UNKNOWN_VERSION:
         out.pop("version")
-    properties = out.get("properties")
-    if isinstance(properties, list) and any(
-        isinstance(p, dict) and p.get("name") == _IDENTIFIED_BY and p.get("value") == _SCANOSS
-        for p in properties
-    ):
+    if is_matched(out):
         out.setdefault("source", _SCANOSS)
     nested = out.get("components")
     if isinstance(nested, list):
@@ -393,7 +394,7 @@ def trivy_report_problem(report: dict[str, Any], *, sbom_has_components: bool) -
     return None
 
 
-def _keep_verified(artifact_dir: Path, verified: VerifiedOutput) -> Path:
+def _keep_verified(artifact_dir: Path, verified: VerifiedOutput) -> Path | None:
     """Write the bytes that were checked to a file BomLens Portal owns, and return it.
 
     The artifact row then points at exactly what was hashed and parsed, never
@@ -401,7 +402,14 @@ def _keep_verified(artifact_dir: Path, verified: VerifiedOutput) -> Path:
 
     A file already at that path that is a symbolic link is refused, never
     followed: the copy must land where the artifact row says it is.
+
+    An output the engine marked sensitive is left out, and ``None`` returned: a
+    scan's artifacts can be downloaded, and such a file quotes or lists the
+    scanned sources.
     """
+    if verified.sensitive:
+        log.warning("bomlens_sensitive_output_not_kept", role=clip(verified.role))
+        return None
     artifact_dir.mkdir(parents=True, exist_ok=True)
     path = artifact_dir / verified.name
     try:
@@ -414,6 +422,16 @@ def _keep_verified(artifact_dir: Path, verified: VerifiedOutput) -> Path:
         raise
     with os.fdopen(fd, "wb") as fh:
         fh.write(verified.data)
+    return path
+
+
+def _keep_artifact(
+    scan_uuid: uuid.UUID, artifact_dir: Path, kind: str, verified: VerifiedOutput
+) -> Path | None:
+    """Keep ``verified`` and record it as an artifact of the scan, or neither."""
+    path = _keep_verified(artifact_dir, verified)
+    if path is not None:
+        _persist_artifact(scan_uuid, kind=kind, path=path, sha256=verified.sha256)
     return path
 
 
@@ -512,9 +530,11 @@ def _first_failed_step(result: EngineResult) -> str | None:
     return next((s.id for s in result.steps if s.status == "failed"), None)
 
 
-#: Decides what a run's source match says, from the run's manifest and output
-#: folder.
-SourceMatchJudge = Callable[[EngineResult, Path], source_match.SourceMatchOutcome]
+#: Decides what a run's source match says, from the run's manifest, its output
+#: folder and the libraries that are stored.
+SourceMatchJudge = Callable[
+    [EngineResult, Path, tuple[MatchedLibrary, ...]], source_match.SourceMatchOutcome
+]
 
 
 def _keep_review(
@@ -605,17 +625,20 @@ def apply_bomlens_result(
     license_scan = _read_license_scan(result, output_dir)
 
     persisted, left_out = sbom_for_persistence(sbom.document, container_image=container_image)
-    match = None if judge_source_match is None else judge_source_match(result, output_dir)
+    declared, matched = split_matched(persisted)
+    match = None if judge_source_match is None else judge_source_match(result, output_dir, matched)
     kept_review = None if match is None else _keep_review(scan_uuid, match, result, output_dir)
     detected_failed = False
     with sync_session_scope() as session:
         persist_sbom_components(
             session,
             scan_uuid=scan_uuid,
-            sbom=persisted,
+            sbom=declared,
             source_dir=source_dir,
             engine_result=True,
         )
+        if matched:
+            persist_matched_components(session, scan_uuid=scan_uuid, libraries=matched)
         if license_scan.detections:
             detected_failed = _persist_detected_licenses_or_skip(
                 session,
@@ -637,16 +660,9 @@ def apply_bomlens_result(
         session.commit()
     if detected_failed:
         record_stage_outcome(scan_uuid, "detected_licenses")
-    sbom_path = _keep_verified(keep_dir, sbom)
-    _persist_artifact(scan_uuid, kind="sbom_cyclonedx", path=sbom_path, sha256=sbom.sha256)
+    sbom_path = _keep_artifact(scan_uuid, keep_dir, "sbom_cyclonedx", sbom)
     if license_scan.verified is not None:
-        scancode_path = _keep_verified(keep_dir, license_scan.verified)
-        _persist_artifact(
-            scan_uuid,
-            kind="scancode_result",
-            path=scancode_path,
-            sha256=license_scan.verified.sha256,
-        )
+        _keep_artifact(scan_uuid, keep_dir, "scancode_result", license_scan.verified)
     detections_persisted = 0 if detected_failed else len(license_scan.detections)
     log.info(
         "bomlens_components_persisted",
@@ -661,8 +677,7 @@ def apply_bomlens_result(
         raise BomLensVulnerabilityScanFailed(problem or "the run recorded no Trivy report")
 
     trivy_report = go_stdlib.portal_trivy_report(trivy.document, sbom.document)
-    trivy_path = _keep_verified(keep_dir, trivy)
-    _persist_artifact(scan_uuid, kind="trivy_sbom_report", path=trivy_path, sha256=trivy.sha256)
+    _keep_artifact(scan_uuid, keep_dir, "trivy_sbom_report", trivy)
 
     def save_findings() -> int:
         with sync_session_scope() as session:

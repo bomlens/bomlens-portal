@@ -168,7 +168,7 @@ class MatchWorld:
         apply_bomlens_result(
             scan_uuid=scan_id,
             output_dir=output,
-            judge_source_match=None if outcome is None else lambda _result, _dir: outcome,
+            judge_source_match=None if outcome is None else lambda _result, _dir, _matched: outcome,
         )
         return output
 
