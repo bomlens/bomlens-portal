@@ -5449,7 +5449,7 @@
         "type": "object"
       },
       "ComponentDetailResponse": {
-        "description": "Drawer payload for a single component in a project's latest scan.",
+        "description": "Drawer payload for a single component, as one scan of one project has it.",
         "properties": {
           "component_id": {
             "format": "uuid",
@@ -5610,6 +5610,11 @@
             "title": "Id",
             "type": "string"
           },
+          "is_current_scan": {
+            "description": "True when that scan is the one the project's current state is read from.",
+            "title": "Is Current Scan",
+            "type": "boolean"
+          },
           "license": {
             "anyOf": [
               {
@@ -5688,6 +5693,11 @@
             "title": "Project Id",
             "type": "string"
           },
+          "project_name": {
+            "description": "Name of the project the values are of.",
+            "title": "Project Name",
+            "type": "string"
+          },
           "purl": {
             "anyOf": [
               {
@@ -5703,6 +5713,30 @@
             "additionalProperties": true,
             "title": "Raw Data",
             "type": "object"
+          },
+          "scan_created_at": {
+            "description": "When that scan was created.",
+            "format": "date-time",
+            "title": "Scan Created At",
+            "type": "string"
+          },
+          "scan_id": {
+            "description": "The scan the values were read from.",
+            "format": "uuid",
+            "title": "Scan Id",
+            "type": "string"
+          },
+          "scan_release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The release name that scan carries, if it has one.",
+            "title": "Scan Release"
           },
           "severity_max": {
             "enum": [
@@ -5737,6 +5771,10 @@
           "id",
           "component_id",
           "project_id",
+          "project_name",
+          "scan_id",
+          "is_current_scan",
+          "scan_created_at",
           "name",
           "version",
           "license_category",
@@ -42115,6 +42153,44 @@
               "format": "uuid",
               "title": "Component Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Optional. Read the component as this project has it: from the project's current scan, or from its newest succeeded scan that holds the component when the current one does not. Without it the newest succeeded scan among all the projects you can open answers. A project you cannot open → 404.",
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional. Read the component as this project has it: from the project's current scan, or from its newest succeeded scan that holds the component when the current one does not. Without it the newest succeeded scan among all the projects you can open answers. A project you cannot open → 404.",
+              "title": "Project Id"
+            }
+          },
+          {
+            "description": "Optional. Read the component from this succeeded scan only. A scan that is not ``project_id``'s, when that is given, or that does not hold the component → 404.",
+            "in": "query",
+            "name": "scan_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional. Read the component from this succeeded scan only. A scan that is not ``project_id``'s, when that is given, or that does not hold the component → 404.",
+              "title": "Scan Id"
             }
           }
         ],

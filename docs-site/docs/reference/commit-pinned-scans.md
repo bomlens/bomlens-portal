@@ -130,9 +130,11 @@ Two exceptions:
   of an older commit, or the newest merged result when there is none. Judging old code
   of the ref is more conservative than the pass a ref without any succeeded
   scan gets. A ref with no succeeded scan still gets that pass.
-- The component drawer (`GET /v1/components/{id}`) shows the latest scan that
-  saw the component among the projects you can open, so a component only an
-  older-commit pin saw still opens.
+- The component detail (`GET /v1/components/{id}`) with a `project_id` reads the
+  project's current result, and the project's latest scan that saw the component
+  when the current result does not have it. So a component only an older-commit pin
+  saw still opens. With a `scan_id` it reads that scan only. With neither it reads
+  the latest scan that saw the component among all the projects you can open.
 
 Such scans are removed by the keep-last and max-age policy, like ref-less
 scans, because no later scan supersedes them.

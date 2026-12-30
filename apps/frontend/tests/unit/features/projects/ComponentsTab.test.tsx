@@ -116,6 +116,11 @@ function detail(
     id: "00000000-0000-0000-0000-alpha0000000",
     component_id: "pkg-0000-0000-0000-000000000000",
     project_id: "11111111-1111-1111-1111-111111111111",
+    project_name: "Project One",
+    scan_id: "scan-now",
+    is_current_scan: true,
+    scan_created_at: "2026-05-01T00:00:00Z",
+    scan_release: null,
     name: "Alpha",
     version: "1.0.0",
     purl: "pkg:npm/alpha@1.0.0",
@@ -346,7 +351,10 @@ describe("ComponentsTab", () => {
       expect(screen.getByTestId("component-drawer")).toBeInTheDocument();
     });
     await waitFor(() => {
-      expect(mockedGet).toHaveBeenCalledWith(alpha.id);
+      expect(mockedGet).toHaveBeenCalledWith(alpha.id, {
+        projectId: "proj-1",
+        scanId: undefined,
+      });
     });
     await waitFor(() => {
       expect(screen.getByTestId("component-drawer-meta")).toBeInTheDocument();
