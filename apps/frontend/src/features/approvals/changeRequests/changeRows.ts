@@ -228,6 +228,25 @@ function knownRows(request: ChangeRequest, t: TFunction): DiffRow[] {
           loosened: false,
         },
       ];
+    case "source_match": {
+      const named = Array.isArray(payload.components) ? payload.components.map(record) : [];
+      const lines = named.map((item) => {
+        const licenses = Array.isArray(item.licenses) ? item.licenses.join(", ") : "";
+        const name = [item.name, item.version].filter(Boolean).join(" ");
+        return licenses ? `${name} (${licenses})` : name;
+      });
+      const more = Number(payload.component_count ?? named.length) - named.length;
+      if (more > 0) lines.push(t("approvals:changes.drawer.exempt_more", { count: more }));
+      return [
+        {
+          field: "source_match_components",
+          label: t("approvals:changes.field.source_match_components"),
+          before: lines.join("; "),
+          after: t("approvals:changes.value.none"),
+          loosened: false,
+        },
+      ];
+    }
     default:
       return [];
   }

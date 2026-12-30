@@ -14,6 +14,7 @@ export const CHANGE_REQUEST_KINDS = [
   "org_setting",
   "service_attribute",
   "service_link",
+  "source_match",
 ] as const;
 
 export type ChangeRequestKind = (typeof CHANGE_REQUEST_KINDS)[number];

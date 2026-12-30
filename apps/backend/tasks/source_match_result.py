@@ -48,8 +48,7 @@ from models import ComponentVersion, ScanComponent
 from models.source_match import MATCH_UNVERIFIED, MATCH_VERIFIED
 from services import sbom_component_walk
 from services.eol import eol_catalog
-from services.license_expression import ExpressionParseError, fold_expression
-from services.license_normalize import normalize_license_name
+from services.license_expression import and_operands, fold_expression
 from services.malicious import malicious_catalog
 from services.purl_build import purl_without_version
 from services.sbom_conformance import sanitize_jsonb_text
@@ -64,6 +63,7 @@ from tasks.scan_source import (
     _persist_vendored_licenses,
     _purl_package_type,
     _purl_pinned_to_version,
+    _read_license_name,
     _version_key,
 )
 
@@ -134,19 +134,6 @@ def _purl(value: Any, name: str) -> str:
     return re.sub(r"^pkg:npm/@", "pkg:npm/%40", purl)
 
 
-def _join(left: tuple[str, ...], right: tuple[str, ...], operator: str) -> tuple[str, ...]:
-    """Fold an SPDX expression into the operands of its outermost ``AND``."""
-    if operator == "AND":
-        return left + right
-    sides = []
-    for side in (left, right):
-        if len(side) > 1:
-            side = tuple(f"({part})" if " OR " in part else part for part in side)
-        text = " AND ".join(side)
-        sides.append(f"({text})" if len(side) > 1 else text)
-    return (f" {operator} ".join(sides),)
-
-
 def _license_keys(text: str) -> tuple[str, ...]:
     """``text`` as it fits the licence catalog.
 
@@ -158,10 +145,7 @@ def _license_keys(text: str) -> tuple[str, ...]:
     """
     if len(text) <= _SPDX_ID_MAX_LENGTH:
         return (text,)
-    try:
-        parts = fold_expression(text, resolve_id=lambda token: (token,), combine=_join)
-    except ExpressionParseError:
-        parts = (text,)
+    parts = and_operands(text)
     keys: list[str] = []
     for part in parts:
         category = _classify_license_category(part)
@@ -190,14 +174,16 @@ def _licenses(component: dict[str, Any]) -> tuple[str, ...]:
         held = entry.get("license")
         held = held if isinstance(held, dict) else {}
         name = held.get("name")
-        for value in (
-            held.get("id"),
-            (normalize_license_name(name) or name) if isinstance(name, str) else None,
-            entry.get("expression"),
-        ):
-            text = storable_text(value) if isinstance(value, str) else ""
-            if text:
-                found.update(dict.fromkeys(_license_keys(text)))
+        names: list[Any] = []
+        if isinstance(name, str):
+            read = _read_license_name(name, component.get("purl"))
+            # The name itself stays where it holds a license nobody could read.
+            names = [*read.ids, name] if read.unread or not read.ids else read.ids
+        for values in ([held.get("id")], names, [entry.get("expression")]):
+            texts = [storable_text(value) for value in values if isinstance(value, str)]
+            if any(texts):
+                for text in filter(None, texts):
+                    found.update(dict.fromkeys(_license_keys(text)))
                 break
     return tuple(found)
 

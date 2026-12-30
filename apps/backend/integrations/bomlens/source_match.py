@@ -125,9 +125,12 @@ def match_origin(url: str) -> str:
         raise MatchAddressRefused("the match service address must not hold a login")
     if "?" in text or "#" in text or parts.path.rstrip("/") not in ("", SCAN_PATH):
         raise MatchAddressRefused("the match service address must be a host and a port only")
-    host = host.rstrip(".").lower()
+    host = host.removesuffix(".").lower()
     if not host:
         raise MatchAddressRefused("the match service address names no host")
+    if len(host) > 253 or any(not 0 < len(label) < 64 for label in host.split(".")):
+        # No name server can answer for it, and Python fails to look it up.
+        raise MatchAddressRefused("the match service address does not name a valid host")
     shown = f"[{host}]" if ":" in host else host
     default = {"https": 443, "http": 80}[parts.scheme]
     shown += f":{port}" if port not in (None, default) else ""

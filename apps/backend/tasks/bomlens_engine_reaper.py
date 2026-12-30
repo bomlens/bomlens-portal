@@ -30,6 +30,10 @@ API: every five minutes from beat when the BomLens engine is in use, and right
 away when a scan is cancelled. It never touches a container without the
 engine label.
 
+It also removes the env files a killed worker left in the temporary folder
+(:func:`remove_env_files`), as every worker does when it starts and every
+engine scan before its first container.
+
 It also removes the copies of the Maven and Gradle settings files a killed
 worker left in a scan's workspace (:func:`reclaim_registry_copies`): only the
 engine worker can tell that no container still needs them.
@@ -43,14 +47,17 @@ That path can go once no installation upgrades from such a release.
 from __future__ import annotations
 
 import os
+import stat
 import subprocess  # noqa: S404 - the docker CLI, fixed arguments
+import tempfile
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import structlog
+from celery.signals import worker_ready
 from sqlalchemy import select
 
 from core.config import (
@@ -346,16 +353,66 @@ def reclaim_registry_copies(backend: Any | None = None, *, now: datetime | None 
     return removed
 
 
+#: What the runner package calls the file that hands a container its settings.
+#: It is there while ``docker create`` runs, which gets two minutes.
+_ENV_FILE_PREFIX: Final = "bomlens-env-"
+_ENV_FILE_MAX_AGE_SECONDS: Final = 600
+
+
+def remove_env_files(*, now: float | None = None) -> int:
+    """Remove the env files a killed worker left; the count removed.
+
+    Only this user's own regular files with the runner's prefix: the folder can
+    be the host's ``/tmp``, where anybody may put a file or a link of that name.
+    """
+    oldest = (time.time() if now is None else now) - _ENV_FILE_MAX_AGE_SECONDS
+    removed = 0
+    try:
+        with os.scandir(tempfile.gettempdir()) as entries:
+            named = [entry for entry in entries if entry.name.startswith(_ENV_FILE_PREFIX)]
+    except OSError:
+        log.warning("bomlens_env_files_not_listed", exc_info=True)
+        return 0
+    for entry in named:
+        try:
+            found = entry.stat(follow_symlinks=False)
+            if (
+                stat.S_ISREG(found.st_mode)
+                and found.st_uid == os.geteuid()
+                and found.st_mtime < oldest
+            ):
+                os.unlink(entry.path)
+                removed += 1
+        except FileNotFoundError:
+            continue
+        except OSError:
+            log.warning("bomlens_env_file_not_removed", exc_info=True)
+    if removed:
+        log.warning("bomlens_env_files_removed", count=removed)
+    return removed
+
+
+@worker_ready.connect  # type: ignore[misc]
+def _on_worker_ready(**_: Any) -> None:
+    remove_env_files()
+
+
 @celery_app.task(  # type: ignore[misc]
     name="trustedoss.bomlens_engine_reaper",
 )
 def bomlens_engine_reaper_task() -> dict[str, Any]:
     """Celery entry point (engine queue, see ``tasks.celery_app``)."""
+    env_files = remove_env_files()
     counts = reap_engine_containers()
     # The containers of the runner before the package were Docker containers.
     legacy = remove_legacy_containers() if scan_engine_backend() == "docker" else 0
     copies = reclaim_registry_copies()
-    return {**(counts or {}), "legacy_removed": legacy, "registry_copies_removed": copies}
+    return {
+        **(counts or {}),
+        "legacy_removed": legacy,
+        "registry_copies_removed": copies,
+        "env_files_removed": env_files,
+    }
 
 
 def enqueue_reap(app: Any | None = None) -> None:
@@ -371,5 +428,6 @@ __all__ = [
     "enqueue_reap",
     "reap_engine_containers",
     "reclaim_registry_copies",
+    "remove_env_files",
     "remove_legacy_containers",
 ]

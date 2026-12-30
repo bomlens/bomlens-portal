@@ -25,7 +25,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from . import Base
 
 #: What is watched, by the page that shows it.
-ALERT_GROUPS: Final = ("disk", "backup", "audit_export", "tasks")
+ALERT_GROUPS: Final = ("disk", "backup", "audit_export", "tasks", "source_match")
 ALERT_SEVERITIES: Final = ("warning", "critical")
 ALERT_EVENTS: Final = ("problem", "recovered")
 
@@ -37,7 +37,8 @@ def _one_of(column: str, values: tuple[str, ...]) -> str:
 class OperatorAlertState(Base):
     __tablename__ = "operator_alert_states"
 
-    #: ``disk:<volume>``, ``backup``, ``audit_export`` or ``task:<beat entry>``.
+    #: ``disk:<volume>``, ``backup``, ``audit_export``, ``source_match`` or
+    #: ``task:<beat entry>``.
     subject: Mapped[str] = mapped_column(String(160), primary_key=True)
     #: Since when it has been bad, whatever the severity.
     bad_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

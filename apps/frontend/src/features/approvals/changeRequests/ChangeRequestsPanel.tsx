@@ -42,7 +42,7 @@ const REVISION_TONE: Record<BaseRevisionState, StatusPillTone> = {
 };
 
 const SERVICE_KINDS: readonly string[] = ["service_attribute", "service_link"];
-const PROJECT_KINDS: readonly string[] = ["not_applicable", "baseline_key"];
+const PROJECT_KINDS: readonly string[] = ["not_applicable", "baseline_key", "source_match"];
 
 /**
  * What the request is about: the group, project or service by name, a short id

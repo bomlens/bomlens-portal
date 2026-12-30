@@ -672,7 +672,7 @@ class _InventoryCounts(NamedTuple):
     edges: int
 
 
-def _license_ids(pkg: dict[str, Any]) -> list[str]:
+def _license_ids(pkg: dict[str, Any], purl: str | None = None) -> list[str]:
     """Trivy's ``Licenses`` strings as separate ids, one per license.
 
     Not joined with ``OR`` the way the source pipeline joins a cdxgen list. A
@@ -695,7 +695,8 @@ def _license_ids(pkg: dict[str, Any]) -> list[str]:
             continue
         text = value.strip()
         key = "id" if _SINGLE_LICENSE_TOKEN.fullmatch(text) else "name"
-        for spdx_id, _url in _extract_spdx_ids({"licenses": [{"license": {key: text}}]}):
+        component = {"purl": purl, "licenses": [{"license": {key: text}}]}
+        for spdx_id, _url in _extract_spdx_ids(component):
             if spdx_id not in ids:
                 ids.append(spdx_id)
     return ids
@@ -774,7 +775,7 @@ def _persist_package_inventory(
             if cv.id in licensed:
                 continue
             licensed.add(cv.id)
-            for spdx_id in _license_ids(pkg):
+            for spdx_id in _license_ids(pkg, cv.purl_with_version):
                 license_row = _get_or_create_license(session, spdx_id=spdx_id, reference_url=None)
                 session.add(
                     LicenseFinding(

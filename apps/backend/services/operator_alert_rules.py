@@ -40,11 +40,13 @@ NOTICE_RETENTION: Final = timedelta(days=30)
 #: A worker's clock against the database's.
 CLOCK_SLACK: Final = timedelta(seconds=60)
 
-Group = Literal["disk", "backup", "audit_export", "tasks"]
+Group = Literal["disk", "backup", "audit_export", "tasks", "source_match"]
 Severity = Literal["warning", "critical"]
 
 BACKUP: Final = "backup"
 AUDIT_EXPORT: Final = "audit_export"
+#: The match service is paused after failures. Nothing reads or tells it yet.
+SOURCE_MATCH: Final = "source_match"
 _DISK: Final = "disk:"
 _TASK: Final = "task:"
 
@@ -62,6 +64,8 @@ def group_of(subject: str) -> Group:
         return "disk"
     if subject.startswith(_TASK):
         return "tasks"
+    if subject == SOURCE_MATCH:
+        return "source_match"
     return "backup" if subject == BACKUP else "audit_export"
 
 
@@ -297,6 +301,7 @@ __all__ = [
     "RECOVERY_HOLD",
     "REPEAT_DAILY",
     "REPEAT_WEEKLY",
+    "SOURCE_MATCH",
     "UNKNOWN",
     "Decision",
     "Group",

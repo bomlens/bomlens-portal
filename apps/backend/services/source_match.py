@@ -39,7 +39,6 @@ from sqlalchemy.sql.selectable import ScalarSelect
 from integrations.bomlens.contract import EngineResult, storable_text
 from models import ComponentVersion, Project, Scan, Vulnerability, VulnerabilityFinding
 from models.source_match import (
-    EVIDENCE_ACTIVE,
     MATCH_UNVERIFIED,
     MATCH_VERIFIED,
     MATCH_WITHDRAWN,
@@ -62,6 +61,7 @@ from services.baseline_scan import (
     main_line_ref,
 )
 from services.source_match_files import KeptReview
+from services.source_match_switch import evidence_state, lock_project, lock_registration
 
 log = structlog.get_logger("source_match")
 
@@ -317,6 +317,8 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
     result = session.get(SourceMatchResult, scan.id)
     if result is None:
         return
+    session.execute(lock_registration(exclusive=False))
+    session.execute(lock_project(scan.project_id, exclusive=False))
     if result.status == MATCH_VERIFIED:
         components = list((result.evidence or {}).get("components") or [])
         try:
@@ -409,7 +411,8 @@ def _write_evidence(
         "scan_id": scan.id,
         "scan_created_at": scan.created_at,
         "generation": generation,
-        "state": EVIDENCE_ACTIVE,
+        # The match may have been turned off while the scan ran.
+        "state": evidence_state(scan.project_id),
         "updated_at": func.now(),
     }
     statement = insert(SourceMatchEvidence).values(
