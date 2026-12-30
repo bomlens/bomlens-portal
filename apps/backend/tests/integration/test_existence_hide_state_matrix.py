@@ -40,6 +40,11 @@ reach a state-derived 409:
                                        → the 404 of an unknown user (not the 409,
                                           429 or 503); pinned over HTTP in
                                           admin/test_admin_password_reset_mail.py
+  - source match settings and release × nothing registered, off, on, archived
+                                       → 404 of an unknown project (stranger) / 403
+                                          (viewer, developer), not the 409, 412 or
+                                          422 a group admin gets; pinned over HTTP in
+                                          test_source_match_settings_api.py
   - org verdict list   × outsider       → VerdictNotFound (not a readable list)
   - effective verdict  × outsider       → VerdictNotFound (not the project's answer)
   - key issuance × unowned service account → ServiceAccountNotFound (not
