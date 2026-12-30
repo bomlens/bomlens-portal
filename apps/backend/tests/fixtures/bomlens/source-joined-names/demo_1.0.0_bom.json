@@ -1,0 +1,480 @@
+{
+  "annotations": [
+    {
+      "annotator": {
+        "component": {
+          "authors": [
+            {
+              "name": "OWASP Foundation"
+            }
+          ],
+          "bom-ref": "pkg:npm/@cdxgen/cdxgen@13.9.0",
+          "group": "@cdxgen",
+          "name": "cdxgen",
+          "publisher": "OWASP Foundation",
+          "purl": "pkg:npm/%40cdxgen/cdxgen@13.9.0",
+          "type": "application",
+          "version": "13.9.0"
+        }
+      },
+      "bom-ref": "metadata-annotations",
+      "subjects": [
+        "pkg:npm/demo@1.0.0"
+      ],
+      "text": "This Software Bill-of-Materials (SBOM) document was created on Wednesday, December 30, 2026 with cdxgen. The data was captured during the build lifecycle phase. The document describes an application named 'demo' with version '1.0.0'.",
+      "timestamp": "2026-12-30T08:10:10Z"
+    }
+  ],
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "pkg:npm/eng1192-agpl-apache@1.0.0",
+      "evidence": {
+        "identity": [
+          {
+            "concludedValue": "package-lock.json",
+            "confidence": 1,
+            "field": "purl",
+            "methods": [
+              {
+                "confidence": 1,
+                "technique": "manifest-analysis",
+                "value": "package-lock.json"
+              }
+            ]
+          }
+        ]
+      },
+      "group": "",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "eng1192-agpl-apache",
+      "properties": [
+        {
+          "name": "cdx:license:category",
+          "value": "Unstated License"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "package-lock.json"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "permissive"
+        }
+      ],
+      "purl": "pkg:npm/eng1192-agpl-apache@1.0.0",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
+      "bom-ref": "pkg:npm/eng1192-gpl-apache@1.0.0",
+      "evidence": {
+        "identity": [
+          {
+            "concludedValue": "package-lock.json",
+            "confidence": 1,
+            "field": "purl",
+            "methods": [
+              {
+                "confidence": 1,
+                "technique": "manifest-analysis",
+                "value": "package-lock.json"
+              }
+            ]
+          }
+        ]
+      },
+      "group": "",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "eng1192-gpl-apache",
+      "properties": [
+        {
+          "name": "cdx:license:category",
+          "value": "Unstated License"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "package-lock.json"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "permissive"
+        }
+      ],
+      "purl": "pkg:npm/eng1192-gpl-apache@1.0.0",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
+      "bom-ref": "pkg:npm/eng1192-gpl-bsd@1.0.0",
+      "evidence": {
+        "identity": [
+          {
+            "concludedValue": "package-lock.json",
+            "confidence": 1,
+            "field": "purl",
+            "methods": [
+              {
+                "confidence": 1,
+                "technique": "manifest-analysis",
+                "value": "package-lock.json"
+              }
+            ]
+          }
+        ]
+      },
+      "group": "",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "name": "eng1192-gpl-bsd",
+      "properties": [
+        {
+          "name": "cdx:license:category",
+          "value": "Unstated License"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "package-lock.json"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "permissive"
+        }
+      ],
+      "purl": "pkg:npm/eng1192-gpl-bsd@1.0.0",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
+      "bom-ref": "pkg:npm/eng1192-gpl-mit@1.0.0",
+      "evidence": {
+        "identity": [
+          {
+            "concludedValue": "package-lock.json",
+            "confidence": 1,
+            "field": "purl",
+            "methods": [
+              {
+                "confidence": 1,
+                "technique": "manifest-analysis",
+                "value": "package-lock.json"
+              }
+            ]
+          }
+        ]
+      },
+      "group": "",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2.0-only, MIT",
+            "properties": [
+              {
+                "name": "cdx:license:category",
+                "value": "Unstated License"
+              },
+              {
+                "name": "cdx:license:foss",
+                "value": "false"
+              },
+              {
+                "name": "cdx:license:osiApproved",
+                "value": "false"
+              },
+              {
+                "name": "cdx:license:fsfLibre",
+                "value": "false"
+              },
+              {
+                "name": "cdx:license:deprecated",
+                "value": "false"
+              }
+            ]
+          }
+        }
+      ],
+      "name": "eng1192-gpl-mit",
+      "properties": [
+        {
+          "name": "cdx:license:category",
+          "value": "Unstated License"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "package-lock.json"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "strong-copyleft"
+        }
+      ],
+      "purl": "pkg:npm/eng1192-gpl-mit@1.0.0",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
+      "bom-ref": "pkg:npm/eng1192-gpl3-mit@1.0.0",
+      "evidence": {
+        "identity": [
+          {
+            "concludedValue": "package-lock.json",
+            "confidence": 1,
+            "field": "purl",
+            "methods": [
+              {
+                "confidence": 1,
+                "technique": "manifest-analysis",
+                "value": "package-lock.json"
+              }
+            ]
+          }
+        ]
+      },
+      "group": "",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "eng1192-gpl3-mit",
+      "properties": [
+        {
+          "name": "cdx:license:category",
+          "value": "Unstated License"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "package-lock.json"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "permissive"
+        }
+      ],
+      "purl": "pkg:npm/eng1192-gpl3-mit@1.0.0",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
+      "bom-ref": "pkg:npm/eng1192-slash@1.0.0",
+      "evidence": {
+        "identity": [
+          {
+            "concludedValue": "package-lock.json",
+            "confidence": 1,
+            "field": "purl",
+            "methods": [
+              {
+                "confidence": 1,
+                "technique": "manifest-analysis",
+                "value": "package-lock.json"
+              }
+            ]
+          }
+        ]
+      },
+      "group": "",
+      "licenses": [
+        {
+          "license": {
+            "name": "LGPL/MIT",
+            "properties": [
+              {
+                "name": "cdx:license:category",
+                "value": "Unstated License"
+              },
+              {
+                "name": "cdx:license:foss",
+                "value": "false"
+              },
+              {
+                "name": "cdx:license:osiApproved",
+                "value": "false"
+              },
+              {
+                "name": "cdx:license:fsfLibre",
+                "value": "false"
+              },
+              {
+                "name": "cdx:license:deprecated",
+                "value": "false"
+              }
+            ]
+          }
+        }
+      ],
+      "name": "eng1192-slash",
+      "properties": [
+        {
+          "name": "cdx:license:category",
+          "value": "Unstated License"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "package-lock.json"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "weak-copyleft"
+        }
+      ],
+      "purl": "pkg:npm/eng1192-slash@1.0.0",
+      "type": "library",
+      "version": "1.0.0"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [],
+      "ref": "pkg:npm/eng1192-gpl-apache@1.0.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:npm/eng1192-agpl-apache@1.0.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:npm/eng1192-gpl3-mit@1.0.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:npm/eng1192-gpl-bsd@1.0.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:npm/eng1192-gpl-mit@1.0.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:npm/eng1192-slash@1.0.0"
+    },
+    {
+      "dependsOn": [
+        "pkg:npm/eng1192-agpl-apache@1.0.0",
+        "pkg:npm/eng1192-gpl-apache@1.0.0",
+        "pkg:npm/eng1192-gpl-bsd@1.0.0",
+        "pkg:npm/eng1192-gpl-mit@1.0.0",
+        "pkg:npm/eng1192-gpl3-mit@1.0.0",
+        "pkg:npm/eng1192-slash@1.0.0"
+      ],
+      "ref": "pkg:npm/demo@1.0.0"
+    }
+  ],
+  "metadata": {
+    "authors": [
+      {
+        "name": "BomLens 1.19.2"
+      }
+    ],
+    "component": {
+      "bom-ref": "pkg:npm/demo@1.0.0",
+      "group": "",
+      "name": "demo",
+      "properties": [
+        {
+          "name": "bomlens:source:versionPinning",
+          "value": "pinned"
+        }
+      ],
+      "type": "application",
+      "version": "1.0.0"
+    },
+    "lifecycles": [
+      {
+        "phase": "pre-build"
+      }
+    ],
+    "properties": [
+      {
+        "name": "cdx:bom:componentSrcFiles",
+        "value": "package-lock.json"
+      },
+      {
+        "name": "cdx:bom:componentTypes",
+        "value": "npm"
+      },
+      {
+        "name": "bomlens:pipeline-step-failed",
+        "value": "license-fetch"
+      },
+      {
+        "name": "bomlens:prep-step-applied",
+        "value": "npm-production-set"
+      },
+      {
+        "name": "bomlens:excluded-paths",
+        "value": "**/test/**, **/tests/**, **/spec/**, **/fixtures/**, **/testdata/**, **/__tests__/**, **/e2e/**, **/example/**, **/examples/**, **/sample/**, **/samples/**, **/bench/**, **/benches/**, **/benchmark/**, **/benchmarks/**, **/demo/**, **/demos/**, **/playground/**, **/.github/workflows/**, **/gradle/wrapper/**, **/vendor/**/package-lock.json"
+      },
+      {
+        "name": "bomlens:undeclared-fields",
+        "value": "unknown-to-author"
+      },
+      {
+        "name": "bomlens:sbom-author-source",
+        "value": "tool"
+      }
+    ],
+    "timestamp": "2026-12-30T08:10:10Z",
+    "tools": {
+      "components": [
+        {
+          "authors": [
+            {
+              "name": "OWASP Foundation"
+            }
+          ],
+          "bom-ref": "pkg:npm/@cdxgen/cdxgen@13.9.0",
+          "group": "@cdxgen",
+          "name": "cdxgen",
+          "publisher": "OWASP Foundation",
+          "purl": "pkg:npm/%40cdxgen/cdxgen@13.9.0",
+          "type": "application",
+          "version": "13.9.0"
+        },
+        {
+          "name": "BomLens",
+          "publisher": "SK Telecom",
+          "type": "application",
+          "version": "1.19.2"
+        }
+      ]
+    }
+  },
+  "serialNumber": "urn:uuid:0485c123-5ce7-4b0f-8be8-d7722801c856",
+  "services": [],
+  "specVersion": "1.6",
+  "version": 1,
+  "compositions": [
+    {
+      "aggregate": "complete",
+      "dependencies": [
+        "pkg:npm/demo@1.0.0",
+        "pkg:npm/eng1192-agpl-apache@1.0.0",
+        "pkg:npm/eng1192-gpl-apache@1.0.0",
+        "pkg:npm/eng1192-gpl-bsd@1.0.0",
+        "pkg:npm/eng1192-gpl-mit@1.0.0",
+        "pkg:npm/eng1192-gpl3-mit@1.0.0",
+        "pkg:npm/eng1192-slash@1.0.0"
+      ]
+    }
+  ]
+}
