@@ -167,7 +167,11 @@ from services.dependency_scope import (
 from services.engine_login import FETCHED_REF_KEY
 from services.eol import eol_catalog
 from services.license_expression import evaluate_expression
-from services.license_normalize import normalize_license_name
+from services.license_normalize import (
+    LicenseNames,
+    normalize_license_name,
+    read_license_names,
+)
 from services.malicious import malicious_catalog
 from services.purl_build import purl_without_version
 from services.sbom_conformance import sanitize_jsonb_text
@@ -4840,6 +4844,33 @@ def _classify_license_category(spdx_id: str | None) -> str:
 _OS_PACKAGE_TYPES: Final[frozenset[str]] = frozenset({"deb", "rpm", "apk"})
 
 
+def _read_license_name(name: str, purl: object) -> LicenseNames:
+    """The licenses of a free-text name, read as the package's ecosystem means it."""
+    return read_license_names(
+        name,
+        _LICENSE_CATEGORY_DEFAULTS,
+        slash_is_choice=isinstance(purl, str) and _purl_package_type(purl) == "cargo",
+    )
+
+
+def _lists_an_unread_license(cdxgen_component: dict[str, Any]) -> bool:
+    """Whether a name of the component lists a license that nobody could read."""
+    entries = cdxgen_component.get("licenses")
+    for entry in entries if isinstance(entries, list) else ():
+        held = entry.get("license") if isinstance(entry, dict) else None
+        name = held.get("name") if isinstance(held, dict) and not held.get("id") else None
+        if isinstance(name, str) and _read_license_name(name, cdxgen_component.get("purl")).unread:
+            return True
+    return False
+
+
+def _stored_rank(choice: list[str]) -> int:
+    """How strict a component is with *choice* stored as one ``OR`` expression."""
+    combined = " OR ".join(choice)
+    # Too long for the column is not stored, and so unknown.
+    return _CATEGORY_RANK[_classify_license_category(combined)] if len(combined) <= 64 else 0
+
+
 def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str | None]]:
     """Pull (spdx_id, reference_url) tuples out of a cdxgen component entry.
 
@@ -4857,7 +4888,7 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
     MPL-1.1]`` set classifies as conditional, not forbidden — whenever cdxgen
     emits the full multi-license set for a component. A single id/expression
     passes through unchanged. Free-text ``name``-only entries are run through
-    :func:`services.license_normalize.normalize_license_name` (Phase E): a
+    :func:`services.license_normalize.read_license_names` (Phase E): a
     recognized alias ("Apache License, Version 2.0" → ``Apache-2.0``) is
     recovered as its SPDX id, and an unrecognized name is skipped (persisting a
     raw free-text name would pollute the license surfaces).
@@ -4865,6 +4896,11 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
     Returns ``[]`` or a single ``(combined, url)`` tuple. The combined string is
     bounded to the ``License.spdx_id`` column width (64); a longer one is
     skipped (rare).
+
+    One name can hold several licenses ("GPL-2.0-only, Apache-2.0"). It does not
+    say whether one can be chosen, so all of them apply and each comes back as
+    its own tuple. Beside other entries they are one ``AND`` group of the ``OR``,
+    unless the component would be less strict than with one license per name.
 
     OS packages (``pkg:deb``, ``pkg:rpm``, ``pkg:apk``) are the exception: the
     list is every license found in the package's copyright data, all of which
@@ -4880,7 +4916,10 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
     all_apply = isinstance(purl, str) and _purl_package_type(purl) in _OS_PACKAGE_TYPES
     separate: list[tuple[str, str | None]] = []
     ids: list[str] = []
+    # The same with one license per name, as names were read before lists.
+    single: list[str] = []
     ref_url: str | None = None
+    has_list = False
     for entry in licenses:
         if not isinstance(entry, dict):
             continue
@@ -4897,6 +4936,7 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
                 spdx = sanitize_jsonb_text(spdx)
                 if spdx:
                     ids.append(spdx)
+                    single.append(spdx)
                     url = sanitize_jsonb_text(lic["url"]) if isinstance(lic.get("url"), str) else ""
                     separate.append((spdx, url or None))
                     if ref_url is None:
@@ -4904,17 +4944,21 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
                     continue
             # Phase E: no usable SPDX ``id`` — try to recover a canonical id
             # from a free-text ``name`` (e.g. "Apache License, Version 2.0").
-            # ``normalize_license_name`` returns a value only for confidently
+            # ``read_license_names`` returns values only for confidently
             # recognized aliases, drawn from a fixed SPDX-id set, so the result
-            # needs no further sanitizing; an unrecognized name yields None and
-            # the entry is skipped exactly as before.
+            # needs no further sanitizing; an unrecognized name yields none and
+            # the entry is skipped.
             name = lic.get("name")
             if isinstance(name, str) and name:
-                normalized = normalize_license_name(name)
-                if normalized:
-                    ids.append(normalized)
+                one = normalize_license_name(name)
+                if one:
+                    single.append(one)
+                names = _read_license_name(name, purl).ids
+                if names:
+                    has_list |= len(names) > 1
+                    ids.append(names[0] if len(names) == 1 else f"({' AND '.join(names)})")
                     url = sanitize_jsonb_text(lic["url"]) if isinstance(lic.get("url"), str) else ""
-                    separate.append((normalized, url or None))
+                    separate.extend((spdx_id, url or None) for spdx_id in names)
                     if ref_url is None:
                         ref_url = url or None
                     continue
@@ -4923,8 +4967,13 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
             expression = sanitize_jsonb_text(expression)
             if expression:
                 ids.append(expression)
+                single.append(expression)
                 separate.append((expression, None))
-    if all_apply:
+    combined = ids[0] if len(ids) == 1 else " OR ".join(ids)
+    # Reading a name can add a side to the choice. It must not lift what the other
+    # entries say, so the licenses are then kept one by one, and the strictest counts.
+    less_strict = _stored_rank(ids) < _stored_rank(single)
+    if all_apply or less_strict or (has_list and (len(ids) == 1 or len(combined) > 64)):
         kept: list[tuple[str, str | None]] = []
         seen: set[str] = set()
         for spdx_id, entry_url in separate:
@@ -4934,7 +4983,6 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
         return kept
     if not ids:
         return []
-    combined = ids[0] if len(ids) == 1 else " OR ".join(ids)
     out: list[tuple[str, str | None]] = []
     if len(combined) <= 64:
         out.append((combined, ref_url))
@@ -5100,6 +5148,12 @@ def _persist_component_licenses(
         )
 
     if result is None:
+        return
+    if _classify_license_category(result.spdx_id) not in (
+        "conditional",
+        "forbidden",
+    ) and _lists_an_unread_license(cdxgen_component):
+        # The registry names one license, and the document said there is another.
         return
 
     superseded: str | None = None
