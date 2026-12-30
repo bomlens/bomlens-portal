@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -218,6 +219,12 @@ def sources(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     )
     monkeypatch.setattr(readings_module, "read_last_runs", answers({}))
     monkeypatch.setattr(readings_module, "probe_audit_export", answers(export))
+    monkeypatch.setenv("SCAN_ENGINE", "bomlens")
+    monkeypatch.delenv("DEMO_READ_ONLY", raising=False)
+    monkeypatch.setattr(
+        readings_module, "live_registration", answers(SimpleNamespace(generation=3, enabled=True))
+    )
+    monkeypatch.setattr(readings_module, "read_paused", lambda generation: generation != 3)
     return monkeypatch
 
 
@@ -234,12 +241,19 @@ def _states(names: tuple[str, ...]) -> tuple[dict[str, str], Any]:
     return {n: checked.readings[n].state for n in names if n in checked.readings}, checked
 
 
-NAMES = ("disk:workspace", "backup", "audit_export", "task:kev-catalog-refresh-daily")
+NAMES = (
+    "disk:workspace",
+    "backup",
+    "audit_export",
+    "task:kev-catalog-refresh-daily",
+    "source_match",
+)
+STATES = ("good", "good", "good", "bad", "good")
 
 
 def test_everything_can_be_read(sources: Any) -> None:
     states, checked = _states(NAMES)
-    assert states == dict(zip(NAMES, ("good", "good", "good", "bad"), strict=True))
+    assert states == dict(zip(NAMES, STATES, strict=True))
     assert checked.unread == frozenset()
     assert checked.restore_known
     assert checked.restored_at == NOW - 5 * DAY
@@ -271,6 +285,8 @@ def test_no_entry_is_late_right_after_a_restore(sources: Any) -> None:
             {"tasks"},
         ),
         ("probe_audit_export", {"audit_export": "unknown"}, set()),
+        ("live_registration", {"source_match": None}, {"source_match"}),
+        ("read_paused", {"source_match": "unknown"}, set()),
         ("read_beat_state", {"task:kev-catalog-refresh-daily": "unknown"}, set()),
     ],
 )
@@ -278,11 +294,11 @@ def test_no_entry_is_late_right_after_a_restore(sources: Any) -> None:
 def test_one_source_that_fails_leaves_the_others(
     sources: Any, source: str, changed: dict[str, str | None], unread: set[str], failure: Any
 ) -> None:
-    if source == "read_beat_state":
+    if source in ("read_beat_state", "read_paused"):
         failure = _fails  # called in a thread
     sources.setattr(readings_module, source, failure)
     states, checked = _states(NAMES)
-    expected = dict(zip(NAMES, ("good", "good", "good", "bad"), strict=True)) | changed
+    expected = dict(zip(NAMES, STATES, strict=True)) | changed
     assert states == {name: state for name, state in expected.items() if state is not None}
     assert checked.unread == unread
     assert checked.restore_known is (source != "read_backup_facts")
@@ -293,6 +309,34 @@ def test_the_export_is_not_watched_while_it_is_off(sources: Any) -> None:
     states, checked = _states(NAMES)
     assert "audit_export" not in states
     assert "audit_export" not in checked.unread
+
+
+@pytest.mark.parametrize(
+    ("paused", "state"), [(True, "bad"), (False, "good"), (None, "unknown")]
+)
+def test_a_paused_match_service_is_told(sources: Any, paused: bool | None, state: str) -> None:
+    sources.setattr(readings_module, "read_paused", lambda _generation: paused)
+    states, checked = _states(("source_match",))
+    assert states == {"source_match": state}
+    assert checked.unread == frozenset()
+
+
+@pytest.mark.parametrize("why", ["nothing registered", "turned off", "another engine", "demo"])
+def test_the_match_service_is_not_watched_while_nothing_is_matched(sources: Any, why: str) -> None:
+    async def registration(_session: Any) -> Any:
+        if why == "nothing registered":
+            return None
+        return SimpleNamespace(generation=3, enabled=why != "turned off")
+
+    sources.setattr(readings_module, "live_registration", registration)
+    sources.setattr(readings_module, "read_paused", lambda _generation: True)
+    if why == "another engine":
+        sources.setenv("SCAN_ENGINE", "inprocess")
+    if why == "demo":
+        sources.setenv("DEMO_READ_ONLY", "true")
+    states, checked = _states(("source_match",))
+    assert states == {}
+    assert checked.unread == frozenset()
 
 
 def test_a_running_backup_is_unknown(sources: Any) -> None:

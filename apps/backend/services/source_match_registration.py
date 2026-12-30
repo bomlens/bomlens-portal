@@ -35,8 +35,8 @@ from core.security import CurrentUser
 from core.url_guard import CodeHostValidationError, screen_code_host, screen_code_host_name
 from integrations.bomlens.source_match import MatchAddressRefused, match_origin
 from integrations.vcs.pinning import environment_proxy_for
-from models import Project
-from models.source_match import SourceMatchEvidence
+from models import Project, Scan
+from models.source_match import SourceMatchEvidence, SourceMatchResult
 from models.source_match_registration import (
     APPLY_TO_ALL,
     SOURCE_MATCH_SCOPES,
@@ -157,6 +157,44 @@ async def projects_without_branch(
     )
 
 
+@dataclass(frozen=True)
+class LastMatch:
+    """The newest scan with a result under the registration."""
+
+    project_id: uuid.UUID
+    project_name: str
+    scan_id: uuid.UUID
+    at: datetime
+    status: str
+    reason: str | None
+
+
+async def last_match(session: AsyncSession, actor: CurrentUser) -> LastMatch | None:
+    _assert_super_admin(actor)
+    row = await live_registration(session)
+    if row is None:
+        return None
+    result = SourceMatchResult
+    found = (
+        await session.execute(
+            select(
+                Project.id,
+                Project.name,
+                result.scan_id,
+                result.created_at,
+                result.status,
+                result.reason,
+            )
+            .join(Scan, Scan.id == result.scan_id)
+            .join(Project, Project.id == Scan.project_id)
+            .where(result.generation == row.generation)
+            .order_by(result.created_at.desc(), result.scan_id)
+            .limit(1)
+        )
+    ).first()
+    return None if found is None else LastMatch(*found)
+
+
 def _assert_super_admin(actor: CurrentUser | None) -> None:
     if actor is None or actor.via_api_key or not is_super_admin(actor):
         raise SourceMatchAdminNotFound()
@@ -176,7 +214,7 @@ async def _open_change(session: AsyncSession, actor: CurrentUser) -> SourceMatch
     return await live_registration(session)
 
 
-def _refuse_in_demo() -> None:
+def refuse_in_demo() -> None:
     if demo_read_only():
         raise SourceMatchForbidden("a public demo does not send scanned code anywhere")
 
@@ -292,7 +330,7 @@ async def save_registration(
     ``expected`` is the tag the caller read (:func:`registration_etag`).
     """
     _assert_super_admin(actor)
-    _refuse_in_demo()
+    refuse_in_demo()
     if not engine_matches():
         raise SourceMatchConflict(
             "engine_unsupported", "source scans of this deployment do not run on the BomLens engine"
@@ -384,6 +422,7 @@ async def delete_registration(
 __all__ = [
     "KEEP",
     "KeepKey",
+    "LastMatch",
     "NO_REGISTRATION",
     "ProjectsWithoutBranch",
     "RegistrationInput",
@@ -391,8 +430,10 @@ __all__ = [
     "delete_registration",
     "engine_matches",
     "get_registration",
+    "last_match",
     "live_registration",
     "projects_without_branch",
+    "refuse_in_demo",
     "registration_etag",
     "save_registration",
 ]

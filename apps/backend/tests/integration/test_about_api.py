@@ -197,6 +197,20 @@ async def test_about_reports_the_commit_status_guard(
     assert features["commit_status_guard"] is expected
 
 
+@pytest.mark.parametrize(
+    ("engine", "demo", "expected"),
+    [("bomlens", "false", True), ("bomlens", "true", None), ("inprocess", "false", None)],
+)
+async def test_about_says_whether_source_scans_can_be_matched(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, engine: str, demo: str, expected: Any
+) -> None:
+    """Not whether a match service is registered: that is for some people only."""
+    monkeypatch.setenv("SCAN_ENGINE", engine)
+    monkeypatch.setenv("DEMO_READ_ONLY", demo)
+    features = (await client.get("/v1/about")).json()["features"]
+    assert features.get("source_match") is expected
+
+
 @pytest.mark.parametrize("value", ["false", "", "maybe"])
 async def test_about_leaves_out_the_gate_exception_switch_while_off(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, value: str

@@ -23,7 +23,7 @@ import structlog
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.config import audit_export_url
+from core.config import audit_export_url, demo_read_only
 from models.task_run import TaskRun
 from schemas.admin_ops import AdminDiskItem, HealthComponent
 from services.admin_disk_service import read_volumes
@@ -49,6 +49,7 @@ from services.operator_alert_rules import (
     BACKUP,
     CLOCK_SLACK,
     GOOD,
+    SOURCE_MATCH,
     UNKNOWN,
     Group,
     Reading,
@@ -58,6 +59,8 @@ from services.operator_alert_rules import (
     judge_schedule,
     task_subject,
 )
+from services.source_match_pause import read_paused
+from services.source_match_registration import engine_matches, live_registration
 from services.task_run_recorder import task_run_retention_days
 
 log = structlog.get_logger("services.operator_alerts")
@@ -70,6 +73,7 @@ OPERATOR_ALERT_BEAT_ENTRY_NAME: Final = "operator-alert-check-five-minutely"
 DATABASE_READ_SECONDS: Final = 10.0
 DATABASE_TOTAL_SECONDS: Final = 40.0
 _BEAT_READ_SECONDS: Final = 5.0
+_PAUSE_READ_SECONDS: Final = 5.0
 #: How long past its time limit a retry of the backup may still be on its way.
 #: A ``retrying`` row can stay the last one for ever.
 _RETRY_WAIT: Final = timedelta(hours=1)
@@ -209,6 +213,28 @@ async def _try(what: str, read: Callable[[], Awaitable[T]]) -> T | None:
         return None
 
 
+async def _matched_generation(session: AsyncSession) -> int:
+    """The generation scans are matched under now; 0 for none."""
+    if demo_read_only() or not engine_matches():
+        return 0
+    row = await live_registration(session)
+    return row.generation if row is not None and row.enabled else 0
+
+
+async def _match_reading(generation: int) -> Reading:
+    paused = await _try(
+        "source_match_pause",
+        lambda: blocking_read(
+            "operator_alerts.source_match_pause",
+            lambda: read_paused(generation),
+            seconds=_PAUSE_READ_SECONDS,
+        ),
+    )
+    if paused is None:
+        return UNKNOWN
+    return Reading("bad") if paused else GOOD
+
+
 async def read_all(now: datetime) -> Checked:
     """Every reading, within a minute whatever hangs."""
     readings: dict[str, Reading] = {}
@@ -266,7 +292,12 @@ async def read_all(now: datetime) -> Checked:
 
             component = await _try("audit_export", lambda: database.read(export))
             readings[AUDIT_EXPORT] = UNKNOWN if component is None else reading_of(component)
+        generation = await _try("source_match", lambda: database.read(_matched_generation))
 
+    if generation is None:
+        unread.add("source_match")
+    elif generation:
+        readings[SOURCE_MATCH] = await _match_reading(generation)
     return Checked(readings, frozenset(unread), facts is not None, restored_at)
 
 

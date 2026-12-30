@@ -217,6 +217,14 @@
     "operator_alert_tasks_recovered": {
       "title": "The scheduled tasks are running again",
       "body": "Every scheduled task reported before has started again."
+    },
+    "operator_alert_source_match_problem": {
+      "title": "Source matching is paused",
+      "body": "The match service failed for several projects. Scans go on without it for now, and the build gate still counts the libraries found before. Open Source matching in the administration menu."
+    },
+    "operator_alert_source_match_recovered": {
+      "title": "Source matching is no longer paused",
+      "body": "The next source scan asks the match service again."
     }
   },
   "alert_level": {

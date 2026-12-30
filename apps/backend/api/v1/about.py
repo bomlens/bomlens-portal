@@ -30,6 +30,7 @@ from core.config import (
     check_policies_write_enabled,
     commit_status_forgery_check_enabled,
     commit_status_pending_enabled,
+    demo_read_only,
     dependency_scope_excluded_enabled,
     deployment_records_enabled,
     external_package_lookup_enabled,
@@ -54,6 +55,7 @@ from services.about_service import (
     product_identity,
     read_document,
 )
+from services.source_match_registration import engine_matches
 
 log = structlog.get_logger("api.about")
 
@@ -139,6 +141,9 @@ async def get_about(
                 if dependency_scope_excluded_enabled()
                 else {}
             ),
+            # Source scans can be matched here. Whether a service is registered
+            # is only said where the caller's role has been looked at.
+            **({"source_match": True} if engine_matches() and not demo_read_only() else {}),
         },
     )
 

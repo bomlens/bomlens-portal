@@ -45,13 +45,18 @@ def _keys(generation: int) -> tuple[str, str]:
     return f"{base}:failures", f"{base}:paused"
 
 
-def is_paused(generation: int) -> bool:
+def read_paused(generation: int) -> bool | None:
+    """``None`` when Redis cannot be read."""
     try:
         with _client() as client:
             return bool(client.exists(_keys(generation)[1]))
     except redis.RedisError:
         log.warning("source_match_pause_unreadable")
-        return False
+        return None
+
+
+def is_paused(generation: int) -> bool:
+    return bool(read_paused(generation))
 
 
 def record_failure(generation: int, project_id: uuid.UUID) -> None:
@@ -84,6 +89,7 @@ __all__ = [
     "PAUSE_SECONDS",
     "PROJECTS_BEFORE_PAUSE",
     "is_paused",
+    "read_paused",
     "record_failure",
     "record_success",
 ]

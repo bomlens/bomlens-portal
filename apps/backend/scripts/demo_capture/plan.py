@@ -712,6 +712,10 @@ EXCLUDED: Mapping[str, str] = {
     "/v1/projects/{project_id}/source-match": (
         "Asked only for a project with a source match; the capture has none."
     ),
+    "/v1/projects/{project_id}/source-match/settings": (
+        "Asked only where source scans can be matched; the demo's engine cannot."
+    ),
+    "/v1/admin/source-match": "The page is offered only where source scans can be matched.",
     "/v1/projects/{project_id}/source-file": "No scan in the capture kept a source tree to open.",
     "/v1/projects/{project_id}/vulnerability-report.pdf": (
         "The PDF draws its text as font glyph ids, so the leak check cannot read it."

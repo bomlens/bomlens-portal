@@ -79,6 +79,7 @@ from . import (
     sca_verdict_cutover,
     scans,
     sign_in_failures,
+    source_match,
     tasks,
     teams,
     ticket_credentials,
@@ -125,6 +126,7 @@ router.include_router(tasks.router)
 router.include_router(report_downloads.router)
 router.include_router(diagnostics.router)
 router.include_router(sign_in_failures.router)
+router.include_router(source_match.router)
 
 
 __all__ = ["router"]
