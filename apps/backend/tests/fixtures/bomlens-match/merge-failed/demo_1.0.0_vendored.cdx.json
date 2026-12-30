@@ -1,0 +1,338 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-30T00:19:13Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "scanoss"
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "bomlens:scanoss:status",
+        "value": "matched"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "nopurl",
+      "version": "2.0.0",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "mitgpl",
+      "version": "1.0.0",
+      "purl": "pkg:github/example/mitgpl",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2.0-only"
+          }
+        },
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/mitgpl"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "named",
+      "purl": "pkg:github/example/named",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache License, Version 2.0"
+          }
+        },
+        {
+          "license": {
+            "name": "Example Source Licence"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/named"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "onegpl",
+      "version": "1.0.0",
+      "purl": "pkg:github/example/onegpl",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2.0-only"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/onegpl"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "sixlic",
+      "version": "1.0.0",
+      "purl": "pkg:github/example/sixlic",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        },
+        {
+          "license": {
+            "name": "BSD-2-Clause"
+          }
+        },
+        {
+          "license": {
+            "name": "BSD-3-Clause"
+          }
+        },
+        {
+          "license": {
+            "name": "GPL-2.0-only"
+          }
+        },
+        {
+          "license": {
+            "name": "ISC"
+          }
+        },
+        {
+          "license": {
+            "name": "LGPL-2.1-or-later"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/sixlic"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "twogpl",
+      "version": "1.0.0",
+      "purl": "pkg:github/example/twogpl",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2.0-only"
+          }
+        },
+        {
+          "license": {
+            "name": "GPL-3.0-only"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/twogpl"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "openssl",
+      "version": "1.1.1w",
+      "purl": "pkg:github/openssl/openssl",
+      "licenses": [
+        {
+          "license": {
+            "name": "OpenSSL"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/openssl/openssl"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "lodash.js",
+      "version": "4.17.21",
+      "purl": "pkg:npm/lodash",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:npm/lodash"
+        }
+      ]
+    }
+  ]
+}

@@ -169,6 +169,7 @@ from services.eol import eol_catalog
 from services.license_expression import evaluate_expression
 from services.license_normalize import normalize_license_names
 from services.malicious import malicious_catalog
+from services.purl_build import purl_without_version
 from services.sbom_conformance import sanitize_jsonb_text
 from services.sbom_signature import (
     KIND_ATTEST_CERT,
@@ -4087,7 +4088,7 @@ def _prefetch_component_catalog(session: Session, sbom: dict[str, Any]) -> _Cata
             continue
         name = _component_text_field(raw.get("name"), "unknown")
         version = _component_text_field(raw.get("version"), "0.0.0")
-        component_purl = _purl_without_version(purl)
+        component_purl = purl_without_version(purl)
         package_type = _purl_package_type(purl)
         purl_requests.setdefault(component_purl, (name, package_type))
         version_requests.setdefault(purl, (component_purl, version))
@@ -4361,7 +4362,7 @@ def _persist_sbom_components_impl(
         package_type = _purl_package_type(purl)
 
         component = _get_or_create_component(
-            session, purl=_purl_without_version(purl), name=name, package_type=package_type
+            session, purl=purl_without_version(purl), name=name, package_type=package_type
         )
         component_version = _get_or_create_component_version(
             session,
@@ -5484,7 +5485,7 @@ def _persist_vendored_components(
 
         component = _get_or_create_component(
             session,
-            purl=_purl_without_version(purl),
+            purl=purl_without_version(purl),
             name=name,
             package_type=package_type,
         )
@@ -5733,14 +5734,6 @@ def _purl_package_type(purl: str) -> str:
         if slash > 0:
             return rest[:slash]
     return "unknown"
-
-
-def _purl_without_version(purl: str) -> str:
-    """Strip ``@version`` from a purl, returning a stable component identity."""
-    at = purl.rfind("@")
-    if at > 0:
-        return purl[:at]
-    return purl
 
 
 def _purl_pinned_to_version(purl: str, version: str) -> str:

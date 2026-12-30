@@ -1,0 +1,48 @@
+# Provenance of the source match fixtures
+
+Output of the published BomLens image for a source scan with
+`IDENTIFY_VENDORED=true` and `BOMLENS_KEEP_MATCHES=true`, captured on 2026-12-30
+on linux/amd64 through `bomlens-runner` 1.19.2 (contract 1.7.0).
+
+| | |
+|---|---|
+| Image | `ghcr.io/sktelecom/bomlens:1.19.2@sha256:c1ff5cf6928be54c32e512602107432fa9a6014b791085c53ab12cb803b4d12d` |
+| Trivy database | the one of the recapture input bundle, with `BOMLENS_TRIVY_DB_MAX_AGE_DAYS=365` |
+
+**The match answers are made up.** No match service was asked. The engine and
+`capture/fake_match_server.py` ran on a Docker network with no way out, and the
+server gave the answers in `capture/answers.json`. The scanned C files were
+generated for this and are copies of nothing, so a name such as `openssl` in the
+results says nothing about that library. Everything after the answer is what the
+engine makes of it, unedited.
+
+| Case | Scanned | The service |
+|---|---|---|
+| `matched` | two files for each library, one for `single`, and an npm lock file with `lodash` 4.17.21 | port 8080, `answers.json` |
+| `no-match` | `src/single/only.c` and a file no answer names. One matching file is too few for a component, so it is only an item to review | port 8080 |
+| `refused` | as `no-match` | a port nothing listens on |
+| `gone` | as `no-match` | port 8081, HTTP 410 |
+| `unreadable` | as `matched` | port 8082, JSON of the wrong shape |
+| `not-json` | as `matched` | port 8083, a web page with status 200 |
+| `error-object` | as `matched` | port 8084, status 200 and `{"error": "..."}` |
+| `status-object` | as `matched` | port 8085, status 200 and `{"status": "failed", "message": "..."}` |
+| `empty-object`, `null`, `empty-list` | as `matched` | ports 8086 to 8088, status 200 and `{}`, `null` and `[]` |
+| `error-list` | as `matched` | port 8089, status 200 and `{"errors": [{...}]}` |
+| `merge-failed` | as `matched` | port 8080. Stage 2 also got `MERGE_ROOT_TYPE=none`, which the merge script refuses |
+| `no-source` | as `no-match` | port 8080, not asked. Stage 2 also got `SOURCE_ROOT=/no-such-folder` |
+
+The runner does not pass the two settings of the last cases; they were added to
+its `docker create` command.
+
+In `not-json` the engine reports `no-match`. The client dropped the answer, left
+it in `bad_json-*.txt`, and went on.
+
+In `error-object` and `status-object` the client fails and the engine reports
+`unavailable`. In `empty-object`, `null` and `empty-list` it reports `no-match`,
+and the only trace is that `vendored.raw` holds `{}`: in `no-match` it has a list
+for each file. In `error-list` it reports `no-match` too, and `vendored.raw` holds
+that answer.
+
+Only the files the adapter reads are kept, so a manifest also lists outputs that
+are not here. In some cases stage 1 could not look licences up without a network,
+so `generate` is degraded.

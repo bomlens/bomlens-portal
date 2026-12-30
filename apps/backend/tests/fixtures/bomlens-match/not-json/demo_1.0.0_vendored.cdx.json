@@ -1,0 +1,23 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-30T00:17:56Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "scanoss"
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "bomlens:scanoss:status",
+        "value": "no-match"
+      }
+    ]
+  },
+  "components": []
+}
