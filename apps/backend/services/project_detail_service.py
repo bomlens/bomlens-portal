@@ -192,7 +192,7 @@ _VALID_ORDER = frozenset({"asc", "desc"})
 # ---------------------------------------------------------------------------
 
 
-from core.authz import assert_team_access  # noqa: E402
+from core.authz import assert_team_access, team_scope_filter  # noqa: E402
 
 # All cross-team guards in this module flow through `assert_team_access`
 # so the `authz.cross_team_attempt` log shape is centralized.
@@ -1101,8 +1101,10 @@ async def get_component_detail(
     """
     Return the drawer payload for a single component_version.
 
-    The component_version is anchored on the *latest scan* of any project
-    where it appears that the actor can access. If no such scan exists (the
+    The component_version is anchored on the *latest scan* among the projects
+    the actor can access. The access filter is part of that choice, not a check
+    on its result: the catalogue row is shared, so the newest scan of all may
+    be another group's. If no such scan exists (the
     component only appears in projects the actor cannot read), we raise
     :class:`ComponentNotFound` (404) so we don't leak existence.
     """
@@ -1135,7 +1137,6 @@ async def get_component_detail(
             Component.id.label("component_id"),
             Component.name.label("component_name"),
             Project.id.label("project_id"),
-            Project.team_id.label("team_id"),
             Scan.id.label("scan_id"),
             ScanComponent.raw_data.label("raw_data"),
             ScanComponent.depth.label("depth"),
@@ -1155,6 +1156,7 @@ async def get_component_detail(
         # Anchor on SUCCEEDED scans only (not ``project.latest_scan_id``); the
         # most recent one containing this cv is the project's current view of it.
         .where(cast(Scan.status, String) == "succeeded")
+        .where(team_scope_filter(actor))
         # Deliberately no current_result_candidate(): this is "the latest scan
         # that observed the component" (superseded scans included), so a
         # component seen only in a pin of an older commit still opens.
@@ -1174,21 +1176,34 @@ async def get_component_detail(
     cv_result = await session.execute(cv_stmt)
     row = cv_result.first()
     if row is None:
-        raise ComponentNotFound(f"component {component_version_id} not found")
 
-    # Hide existence: 404 rather than 403. Components are global rows;
-    # leaking that one exists across teams is undesirable.
-    await assert_team_access(
-        session,
-        actor,
-        row.team_id,
-        log=log,
-        resource="component_detail",
-        resource_id=str(component_version_id),
-        deny=lambda: ComponentNotFound(
-            f"component {component_version_id} not found"
-        ),
-    )
+        def hidden() -> ComponentNotFound:
+            return ComponentNotFound(f"component {component_version_id} not found")
+
+        # Hide existence: 404 rather than 403, the same as for an unknown id.
+        # Another group's component is still logged, as every denied read is.
+        owner = (
+            await session.execute(
+                select(Project.team_id)
+                .join(Scan, Scan.project_id == Project.id)
+                .join(ScanComponent, ScanComponent.scan_id == Scan.id)
+                .where(ScanComponent.component_version_id == component_version_id)
+                .where(cast(Scan.status, String) == "succeeded")
+                .order_by(Scan.created_at.desc(), Scan.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if owner is not None:
+            await assert_team_access(
+                session,
+                actor,
+                owner,
+                log=log,
+                resource="component_detail",
+                resource_id=str(component_version_id),
+                deny=hidden,
+            )
+        raise hidden()
 
     usage = row.dependency_scope if row.dependency_scope in ("required", "optional") else None
     if row.dependency_scope == EXCLUDED_SCOPE and dependency_scope_excluded_enabled():

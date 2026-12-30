@@ -52,6 +52,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- The component detail (`GET /v1/components/{id}`) shows the newest scan among the
+  projects you can open. A component in your project no longer answers 404 when another
+  group scanned the same version later.
 - The static demo's system health page no longer shows the scan workers as down:
   the demo has none, so the two rows are left out with a note. Its "updated"
   times no longer lie in the future.

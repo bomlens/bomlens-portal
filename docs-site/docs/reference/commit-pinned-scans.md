@@ -131,8 +131,8 @@ Two exceptions:
   of the ref is more conservative than the pass a ref without any succeeded
   scan gets. A ref with no succeeded scan still gets that pass.
 - The component drawer (`GET /v1/components/{id}`) shows the latest scan that
-  saw the component, as before, so a component only an older-commit pin saw
-  still opens.
+  saw the component among the projects you can open, so a component only an
+  older-commit pin saw still opens.
 
 Such scans are removed by the keep-last and max-age policy, like ref-less
 scans, because no later scan supersedes them.
