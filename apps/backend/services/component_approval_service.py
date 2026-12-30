@@ -47,7 +47,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import structlog
-from sqlalchemy import String, and_, cast, func, select, update
+from sqlalchemy import String, and_, cast, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -67,6 +67,7 @@ from models.scan import (  # explicit import avoids implicit lazy load
     Scan,
     ScanComponent,
 )
+from models.source_match import MATCH_VERIFIED, SourceMatchResult
 from services.group_role import assert_may_write_project
 
 if TYPE_CHECKING:
@@ -611,10 +612,13 @@ async def create_approval(
 
 # ``raw_data.source`` of the license findings the opt-in SCANOSS stage writes.
 # That stage (5.5) runs after the approvals stage (4.5), so the set a scan
-# compares never contains them; the set a decision records must not either, or
-# a component with a SCANOSS license would differ on every scan and re-open
-# each time. Mirrors ``tasks.scan_source._SCANOSS_SOURCE`` (a contract test
-# pins the two together; importing the task module here would invert layers).
+# compares never contains them; the set a decision records must not either, or a
+# component with a SCANOSS license would differ on every scan and re-open each
+# time. A scan by the BomLens engine is not like that: what its source match
+# found is stored with the components, before the approvals stage, and the scan
+# has a ``source_match_results`` row from the same transaction. Mirrors
+# ``tasks.scan_source._SCANOSS_SOURCE`` (a contract test pins the two together;
+# importing the task module here would invert layers).
 _LATE_LICENSE_SOURCES: tuple[str, ...] = ("scanoss",)
 
 
@@ -628,7 +632,7 @@ def _license_set_select(
     trimmed so stray whitespace from a tool's output cannot make the same
     license look like a change. Findings written after the approvals stage
     (``_LATE_LICENSE_SOURCES``) are left out, so both sides see the same
-    license sources.
+    license sources. Those of a source match are written before it and count.
 
     Returned as a statement rather than executed because the decision route
     runs on an async session and the scan pipeline on a sync one. Both build
@@ -647,8 +651,11 @@ def _license_set_select(
         .where(
             LicenseFinding.scan_id == scan_id,
             ComponentVersion.component_id.in_(list(component_ids)),
-            func.coalesce(LicenseFinding.raw_data["source"].astext, "").not_in(
-                _LATE_LICENSE_SOURCES
+            or_(
+                func.coalesce(LicenseFinding.raw_data["source"].astext, "").not_in(
+                    _LATE_LICENSE_SOURCES
+                ),
+                exists().where(SourceMatchResult.scan_id == scan_id),
             ),
         )
         .distinct()
@@ -729,6 +736,22 @@ async def current_license_set(
         return []
     rows = (await session.execute(_license_set_select(scan_id, [component_id]))).tuples().all()
     return _group_license_sets([component_id], rows)[component_id]
+
+
+def _match_not_confirmed(session: Session, scan_id: uuid.UUID) -> bool:
+    """Whether the scan was to be matched and its match does not count, so that
+    licenses only a match finds are missing from its sets."""
+    status = session.scalar(
+        select(SourceMatchResult.status).where(SourceMatchResult.scan_id == scan_id)
+    )
+    return status is not None and status != MATCH_VERIFIED
+
+
+def _answered(decided: list[str] | None, current: list[str], *, may_lack: bool) -> bool:
+    """Whether a decision on the *decided* licenses covers the *current* ones."""
+    if decided is None:
+        return False
+    return decided == current or (may_lack and set(current) < set(decided))
 
 
 def _latest_decided_license_sets(
@@ -892,8 +915,10 @@ def auto_create_pending_approvals(
         An approval covers the component, not a version, so a set that
         differs (a later version under another license) re-opens it, and so
         does a decision with no recorded set (NULL, decided before migration
-        0093). Without *scan_id* there is no current set to compare, and every
-        component without an open approval is enrolled as before.
+        0093). In a scan whose source match is not confirmed, a set that only
+        lacks some of the recorded licenses does not. Without *scan_id* there is
+        no current set to compare, and every component without an open approval
+        is enrolled as before.
 
     Implementation (QA follow-up Low — was per-row SAVEPOINT, now set-based):
       The previous implementation looped one component at a time with a
@@ -949,10 +974,11 @@ def auto_create_pending_approvals(
         decided_sets = _latest_decided_license_sets(
             session, project_id=project_id, component_ids=requested_ids
         )
+        may_lack = _match_not_confirmed(session, scan_id)
         unique_ids = [
             cid
             for cid in requested_ids
-            if decided_sets.get(cid) is None or decided_sets[cid] != current_sets[cid]
+            if not _answered(decided_sets.get(cid), current_sets[cid], may_lack=may_lack)
         ]
     skipped_decided = len(requested_ids) - len(unique_ids)
 
