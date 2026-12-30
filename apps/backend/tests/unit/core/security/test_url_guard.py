@@ -605,6 +605,8 @@ def test_is_ssh_git_url(url: str, ssh: bool) -> None:
         # NAT64.
         ("64:ff9b::7f00:1", False, False),
         ("64:ff9b::a9fe:a9fe", False, False),
+        # With a scope id, which says nothing about the address.
+        ("fd00:ec2::254%1", False, False),
         # Carrying none.
         ("2606:2800:220:1:248:1893:25c8:1946", True, True),
         ("fd12::1", False, True),
@@ -644,8 +646,9 @@ def test_an_address_that_carries_an_ipv4_one_is_judged_by_both(
         ("::ffff:1.2.3.4", {"1.2.3.4"}),
         ("2002:102:304::", {"1.2.3.4"}),
         ("64:ff9b::102:304", {"1.2.3.4"}),
-        ("2001:0:102:304:0:0:fafb:f9f8", {"1.2.3.4", "5.4.6.7"}),
+        ("2001:0:102:304::fafb:f9f8", {"1.2.3.4", "5.4.6.7"}),
         ("2606:4700::1111", set()),
+        ("fe80::1%eth0", set()),
         ("1.2.3.4", set()),
     ],
 )
@@ -654,4 +657,4 @@ def test_the_ipv4_addresses_an_address_carries(address: str, carried: set[str]) 
 
     ip = ipaddress.ip_address(address)
     first, *others = _with_carried_ipv4(ip)
-    assert first == ip and {str(other) for other in others} == carried
+    assert str(first) == address.partition("%")[0] and {str(other) for other in others} == carried

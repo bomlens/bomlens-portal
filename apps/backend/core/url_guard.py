@@ -299,9 +299,11 @@ _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 
 def _with_carried_ipv4(ip: ipaddress._BaseAddress) -> list[ipaddress._BaseAddress]:
-    """``ip`` and the IPv4 addresses it carries, where a connection can end."""
+    """``ip`` without its scope id, and the IPv4 addresses it carries: where a
+    connection can end."""
     found = [ip]
     if isinstance(ip, ipaddress.IPv6Address):
+        found = [ipaddress.IPv6Address(int(ip))]
         carried = [ip.ipv4_mapped, ip.sixtofour, *(ip.teredo or ())]
         if ip in _NAT64:
             carried.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
