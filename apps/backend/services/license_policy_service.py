@@ -36,12 +36,12 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 import structlog
-from sqlalchemy import ARRAY, and_, func, literal, or_, select
+from sqlalchemy import ARRAY, String, and_, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,7 +50,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from core.audit import bind_audit_team
 from core.authz import can_access_group, super_admin_group_filter, super_admin_reaches
 from core.security import CurrentUser
-from models import GroupLicenseException, LicensePolicy, Team
+from models import GroupLicenseException, License, LicensePolicy, Team
 from schemas.license_policy import (
     _MAX_EXCEPTIONS,
     AppliedLicenseException,
@@ -272,6 +272,7 @@ def _enforce_forbidden_ttl(
     category_overrides: dict[str, Any] | None,
     unknown_posture: str,
     policy: LicensePolicy | None = None,
+    stored_forbidden: Collection[str] = (),
 ) -> None:
     """Reject any waiver on a forbidden license that has no expiry, or one that
     outlives the ``LICENSE_WAIVE_MAX_DAYS`` cap. Raises 422.
@@ -281,6 +282,8 @@ def _enforce_forbidden_ttl(
     so an override that demotes a forbidden license to conditional correctly
     skips the requirement, and one that promotes a license to forbidden enforces
     it. *policy* is the one the message names, when it is not the caller's own.
+    *stored_forbidden* are the licenses forbidden without any policy, see
+    :func:`_stored_forbidden`.
     """
     max_days = _max_waive_days()
     cap = _now() + timedelta(days=max_days)
@@ -288,7 +291,8 @@ def _enforce_forbidden_ttl(
     if policy is not None:
         by = f" (license policy of {_owner_of(policy)})"
     for exc in exceptions:
-        if _base_category(exc.spdx_id, category_overrides, unknown_posture) != "forbidden":
+        category = _base_category(exc.spdx_id, category_overrides, unknown_posture)
+        if category != "forbidden" and exc.spdx_id not in stored_forbidden:
             continue
         if exc.expires_at is None:
             raise LicensePolicyValidationError(
@@ -337,7 +341,11 @@ def _apply_upsert(row: LicensePolicy, payload: LicensePolicyUpsertIn) -> None:
     row.name = payload.name
     row.category_overrides = dumped["category_overrides"]
     row.license_exceptions = dumped["license_exceptions"]
-    row.malicious_exceptions = _prune_expired_waivers(dumped["malicious_exceptions"])
+    # Left out is not the same as empty: a client that does not know the field, or
+    # does not show it, must not remove what it holds.
+    given = "malicious_exceptions" in payload.model_fields_set
+    held = dumped["malicious_exceptions"] if given else row.malicious_exceptions or []
+    row.malicious_exceptions = _prune_expired_waivers(held)
     row.unknown_license_category = payload.unknown_license_category
     row.compound_operator_strategy = dumped["compound_operator_strategy"]
     row.enabled = payload.enabled
@@ -352,6 +360,34 @@ async def _resolve_team_org(session: AsyncSession, team_id: uuid.UUID) -> uuid.U
         # Existence-hide: don't leak whether the team exists.
         raise LicensePolicyNotFound(f"team {team_id} not found")
     return org_id
+
+
+async def _lock_group(session: AsyncSession, team_id: uuid.UUID) -> None:
+    """Hold the group's row until the change of its policy or exceptions commits.
+
+    Two changes at once then follow each other, also when neither the policy nor the
+    exception exists yet. The one that waited reads what the first wrote. A change
+    of the projects or members of the group does not wait.
+    """
+    found = await session.scalar(
+        select(Team.id).where(Team.id == team_id).with_for_update(key_share=True)
+    )
+    if found is None:
+        raise LicensePolicyNotFound(f"team {team_id} not found")
+
+
+async def _stored_forbidden(session: AsyncSession, spdx_ids: Collection[str]) -> frozenset[str]:
+    """Those of the licenses that are stored as forbidden. A license is judged by
+    that where there is no policy, whatever the catalog says of it now."""
+    if not spdx_ids:
+        return frozenset()
+    rows = await session.scalars(
+        select(License.spdx_id).where(
+            License.spdx_id == func.any(literal(list(spdx_ids), ARRAY(String))),
+            License.category == "forbidden",
+        )
+    )
+    return frozenset(str(spdx_id) for spdx_id in rows)
 
 
 # ---------------------------------------------------------------------------
@@ -390,6 +426,7 @@ async def upsert_team_policy(
     _enforce_malicious_ttl(payload.malicious_exceptions)
 
     bind_audit_team(team_id)
+    await _lock_group(session, team_id)
 
     existing = (
         await session.execute(
@@ -527,6 +564,7 @@ async def add_license_exception(
     """
     spdx_id, purl = exception.spdx_id, exception.component_purl
     org_id = await _require_exception_write(session, actor, team_id, spdx_id, "add")
+    await _lock_group(session, team_id)
     row = await _own_policy_for_update(session, org_id, team_id)
     if row is not None and not row.enabled:
         raise LicensePolicyConflict(
@@ -539,6 +577,7 @@ async def add_license_exception(
         base.category_overrides if base is not None else None,
         base.unknown_license_category if base is not None else _DEFAULT_UNKNOWN_POSTURE,
         policy=base,
+        stored_forbidden=await _stored_forbidden(session, [spdx_id]) if base is None else (),
     )
 
     beside = await _own_exception(session, team_id, spdx_id, purl)
@@ -604,6 +643,7 @@ async def remove_license_exception(
     ``team_admin`` of *team_id*.
     """
     org_id = await _require_exception_write(session, actor, team_id, spdx_id, "remove")
+    await _lock_group(session, team_id)
     row = await _own_policy_for_update(session, org_id, team_id)
     if row is not None:
         entries = row.license_exceptions or []
@@ -653,7 +693,7 @@ def _listed(scope: _Scope) -> list[AppliedLicenseException]:
             component_purl=e.component_purl,
             group_id=e.group_id,
             source="group",
-            in_force=(why := _why_not_under(e, scope.policy, now)) is None,
+            in_force=(why := _why_not_under(e, scope, now)) is None,
             not_in_force_reason=why,
         )
         for e in scope.exceptions
@@ -919,8 +959,8 @@ async def get_effective_policies(
 async def _walk(
     session: AsyncSession, team_ids: Collection[uuid.UUID]
 ) -> dict[uuid.UUID, tuple[LicensePolicy | None, tuple[uuid.UUID, ...]]]:
-    """The policy each group is under, and the groups from it up to the one the
-    policy belongs to (both included; all of them for the organization's)."""
+    """The policy each group is under, and the groups from it up to that policy which
+    have none of their own, enabled or not."""
     walked: dict[uuid.UUID, tuple[LicensePolicy | None, tuple[uuid.UUID, ...]]] = dict.fromkeys(
         team_ids, (None, ())
     )
@@ -956,13 +996,15 @@ async def _walk(
     ).scalars().all()
     # Keyed by organization too: a group's row counts only inside its own.
     by_scope = {(row.organization_id, row.team_id): row for row in rows if row.enabled}
+    own = {(row.organization_id, row.team_id) for row in rows}
     for group_id, _path, org_id in scopes:
         chain = chains[group_id]
-        walked[group_id] = (by_scope.get((org_id, None)), chain)
-        for place, stop in enumerate(chain, start=1):
+        policy = by_scope.get((org_id, None))
+        for place, stop in enumerate(chain):
             if (org_id, stop) in by_scope:
-                walked[group_id] = (by_scope[org_id, stop], chain[:place])
+                policy, chain = by_scope[org_id, stop], chain[:place]
                 break
+        walked[group_id] = (policy, tuple(g for g in chain if (org_id, g) not in own))
     return walked
 
 
@@ -998,8 +1040,12 @@ class AppliedPolicy:
 @dataclass(frozen=True)
 class _Scope:
     policy: LicensePolicy | None
-    #: Of the groups the walk passed, the nearest first.
+    #: Of the groups without a policy of their own, the nearest first. A policy
+    #: replaced those of its group; rows beside one are left only by a portal of an
+    #: earlier version, during an upgrade.
     exceptions: tuple[GroupLicenseException, ...]
+    #: Without a policy, the licenses of ``exceptions`` that are stored as forbidden.
+    stored_forbidden: frozenset[str] = frozenset()
 
 
 async def _load_scopes(
@@ -1016,17 +1062,30 @@ async def _load_scopes(
         )
         for row in rows:
             by_group.setdefault(row.group_id, []).append(row)
-    return {
+    scopes = {
         team_id: _Scope(policy, tuple(e for g in groups for e in by_group.get(g, ())))
         for team_id, (policy, groups) in walked.items()
     }
+    asked = {
+        e.spdx_id
+        for scope in scopes.values()
+        if scope.policy is None
+        for e in scope.exceptions
+        if not e.time_limited
+    }
+    if forbidden := await _stored_forbidden(session, asked):
+        for team_id, scope in scopes.items():
+            if scope.policy is None:
+                scopes[team_id] = replace(scope, stored_forbidden=forbidden)
+    return scopes
 
 
 def _why_not_under(
-    exception: GroupLicenseException, policy: LicensePolicy | None, now: datetime
+    exception: GroupLicenseException, scope: _Scope, now: datetime
 ) -> Literal["expired", "no_expiry", "expiry_too_far"] | None:
-    """Why an exception stored beside *policy* does not apply under it now; None
-    when it applies."""
+    """Why an exception stored beside the policy of *scope* does not apply under it
+    now; None when it applies."""
+    policy = scope.policy
     if exception.expires_at is not None and exception.expires_at < now:
         return "expired"
     if exception.time_limited:
@@ -1038,7 +1097,7 @@ def _why_not_under(
         policy.category_overrides if policy is not None else None,
         policy.unknown_license_category if policy is not None else _DEFAULT_UNKNOWN_POSTURE,
     )
-    if category != "forbidden":
+    if category != "forbidden" and exception.spdx_id not in scope.stored_forbidden:
         return None
     return "no_expiry" if exception.expires_at is None else "expiry_too_far"
 
@@ -1063,7 +1122,7 @@ async def get_applied_policies(
     applied: dict[uuid.UUID, LicensePolicy | AppliedPolicy | None] = {}
     for team_id, scope in (await _load_scopes(session, team_ids)).items():
         policy = scope.policy
-        added = [_as_entry(e) for e in scope.exceptions if _why_not_under(e, policy, now) is None]
+        added = [_as_entry(e) for e in scope.exceptions if _why_not_under(e, scope, now) is None]
         if not added:
             applied[team_id] = policy
         elif policy is None:
@@ -1214,6 +1273,7 @@ async def delete_team_policy(
         raise LicensePolicyForbidden(
             f"actor lacks permission to reset the license policy for team {team_id}"
         )
+    await _lock_group(session, team_id)
 
     row = (
         await session.execute(
@@ -1228,6 +1288,11 @@ async def delete_team_policy(
 
     bind_audit_team(team_id)
     await session.delete(row)
+    for beside in await session.scalars(
+        select(GroupLicenseException).where(GroupLicenseException.group_id == team_id)
+    ):
+        # Replaced by the policy (see ``_load_scopes``): it must not apply again.
+        await session.delete(beside)
     await session.commit()
 
     log.info(

@@ -70,14 +70,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - A license exception added to a team without a license policy of its own is kept with
   the team. The policy of the parent group or the organization stays in effect for
   everything else, the exception applies in addition to it, and removing it restores
-  the earlier result. If that policy forbids the license, the exception needs an expiry
-  within `LICENSE_WAIVE_MAX_DAYS`. Policies and exceptions that exist already are not
+  the earlier result. If that policy forbids the license, or no policy applies and the
+  license is stored as forbidden, the exception needs an expiry within
+  `LICENSE_WAIVE_MAX_DAYS`. Policies and exceptions that exist already are not
   changed. See
   [License exceptions of a group](https://bomlens.github.io/bomlens-portal/docs/reference/license-policies#group-exceptions).
 - The team `GET` of a license policy and the `POST` and `DELETE` of an exception answer
   with the policy the team is under and gain `applied_exceptions` (which group each
   exception belongs to, whether it is in force and why not) and `policy_in_effect`.
+  The `DELETE` for a team without a policy answers `200` with them; it was `404`.
   Adding an exception while the team's own policy is disabled answers `409`.
+- Saving a license policy without `malicious_exceptions`, as the policy editor does, keeps
+  the entries the policy has. An empty list removes them.
 - The BomLens scan engine is updated from 1.19.0 to 1.19.2, and its cdxgen
   images from 13.8.0 to 13.9.0. Results can differ from earlier scans of the
   same target:
