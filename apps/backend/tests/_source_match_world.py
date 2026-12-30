@@ -43,6 +43,7 @@ LODASH = "pkg:npm/lodash@4.17.21"
 #: Bytes that a decode and encode would change.
 REVIEW_FILES = {
     "vendored.raw": ("demo_vendored_raw.json", b'{"a.c": [ ]}\r\n\xff'),
+    "vendored.cyclonedx": ("demo_vendored.cdx.json", b'{ "components": [] }\n'),
     "match-review.queue": ("demo_vendored_review.json", b'{ "files": [] }\n'),
     "match-review.texts": ("demo_vendored_texts.json", b'{"a.c": "int main;"}'),
 }
