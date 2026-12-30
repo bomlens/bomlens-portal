@@ -23,6 +23,7 @@ documented default of ``super_admin_reaches(..., None)``.
 
 from __future__ import annotations
 
+import itertools
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -484,11 +485,19 @@ async def test_transition_approval_queue_over_http(
     token = create_access_token(subject=str(world.admin_id), role=None)
     transport = ASGITransport(app=app, raise_app_exceptions=False)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-        resp = await client.get(
-            "/v1/transition-approvals", headers={"Authorization": f"Bearer {token}"}
-        )
-    assert resp.status_code == 200, resp.text
-    ids = {uuid.UUID(item["id"]) for item in resp.json()["items"]}
+        ids: set[uuid.UUID] = set()
+        # Every page: other tests leave requests in the queue too.
+        for page in itertools.count(1):
+            resp = await client.get(
+                "/v1/transition-approvals",
+                params={"page": page},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert resp.status_code == 200, resp.text
+            items = resp.json()["items"]
+            if not items:
+                break
+            ids |= {uuid.UUID(item["id"]) for item in items}
     assert world.demo_transition_id in ids
     assert (world.other_transition_id in ids) is not demo
 
