@@ -585,29 +585,52 @@ def test_a_list_of_declared_licences_is_judged_as_it_is_stored(world: MatchWorld
     assert carried != ("mitgpl" in _forbidden(scan_id))
 
 
-@pytest.mark.parametrize("name", ["GPL-2.0-only", "Custom AND GPL-2.0-only"])
-def test_a_restricted_licence_declared_by_name_only_keeps_the_evidence(
-    world: MatchWorld, name: str
+@pytest.mark.parametrize(
+    ("name", "differs"),
+    [
+        ("GPL-2.0-only", True),
+        ("Custom AND GPL-2.0-only", True),
+        ("gpl-2.0-only", True),
+        # An organization's policy can forbid these: the second as a license of
+        # its own, the third as an unknown one.
+        ("Elastic-2.0", False),
+        ("Some licence of ours", False),
+    ],
+)
+def test_a_licence_declared_by_a_name_that_is_not_stored_keeps_the_evidence(
+    world: MatchWorld, name: str, differs: bool
 ) -> None:
     """The scan stores the MIT license and not the name, so nothing else blocks."""
     mitgpl = "pkg:github/example/mitgpl@1.0.0"
-    _scan(world, hour=0)
+    licences = [{"license": {"id": "MIT"}}, {"license": {"name": name}}]
+
+    def match(document: dict[str, Any]) -> None:
+        for component in document["components"]:
+            if component["name"] == "mitgpl":
+                component["licenses"] = licences
 
     def declare(document: dict[str, Any]) -> None:
+        match(document)
         document["components"].append(
             {
                 "type": "library",
                 "name": "mit-gpl",
                 "version": "1.0.0",
                 "purl": mitgpl,
-                "licenses": [{"license": {"id": "MIT"}}, {"license": {"name": name}}],
+                "licenses": licences,
             }
         )
 
-    scan_id = _scan(world, hour=1, edits={"sbom.cyclonedx": declare})
+    _scan(world, hour=0, edits={"sbom.cyclonedx": match, "vendored.cyclonedx": match})
+    scan_id = _scan(
+        world, hour=1, edits={"sbom.cyclonedx": declare, "vendored.cyclonedx": match}
+    )
     assert {spdx_id for spdx_id, _, _ in _licenses(scan_id, mitgpl)} == {"MIT"}
-    assert "mitgpl" not in _forbidden(scan_id)
     assert _carried(world, scan_id) == [(mitgpl, "declared_otherwise")]
+    result = world.result(scan_id)
+    assert result is not None and result.evidence is not None
+    noted = [item["purl"] for item in result.evidence.get("differs", [])]
+    assert (mitgpl in noted) is differs
 
 
 def test_the_declared_licence_is_read_as_the_scan_ends(world: MatchWorld) -> None:
