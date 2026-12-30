@@ -324,6 +324,18 @@ engine stored before qualifiers were dropped for container images
 (`?arch=...&distro=debian-12.7`, `&epoch=1`); the in-process lists have none.
 Nothing else from the run was kept; it did not include either engine's SBOM.
 
+## License names
+
+`license-names.json` is the output of the engine's own name reader, `normalize`
+in `docker/lib/spdx-normalize.jq` of BomLens 1.19.2 (commit `5fd15cfe`), for each
+of the names in it:
+
+```
+jq -L docker/lib 'include "spdx-normalize"; map({(.): normalize(.)}) | add' names.json
+```
+
+A name the engine cannot read is there with itself as the value.
+
 ## When to recapture
 
 When the pinned BomLens image changes. A new image can rename steps or change

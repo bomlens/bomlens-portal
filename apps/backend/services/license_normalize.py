@@ -60,6 +60,14 @@ _SEP_RE = re.compile(r"[ ,._/-]+")
 # guess a single SPDX id" — the caller treats it exactly like no match (skip).
 _COMPOUND = object()
 
+# A GPL name with the Classpath exception, and no other license beside it, up to
+# the version.
+_CLASSPATH = (
+    r"^(?!.*(?:lgpl|lesser|library|agpl|affero|cddl|mpl|epl|eclipse|apache|\bmit\b"
+    r"| and | or (?!(?:any )?later)))(?=.*classpath exception)"
+    r".*(?:general public licen[sc]e|\bgpl) ?(?:v|version )?"
+)
+
 # Ordered (pattern, target) rules. Order matters: version-specific and
 # "or later" copyleft rules come first, then the compound guard, then the
 # permissive / weak-copyleft aliases with their own internal ordering
@@ -76,7 +84,20 @@ _RULES: tuple[tuple[re.Pattern[str], object], ...] = tuple(
         (r"(lesser|library) general public.*2 1", "LGPL-2.1-only"),
         (r"(lesser|library) general public.*3.*later", "LGPL-3.0-or-later"),
         (r"(lesser|library) general public.*3", "LGPL-3.0-only"),
+        # A bare "v2" is another license under each title: the Library GPL was
+        # version 2.0, the Lesser GPL began at 2.1. The PyPI classifier "GNU
+        # Lesser General Public License v2 or later (LGPLv2+)" says Lesser.
+        (r"library general public.*(v2|version 2|2 0)\b.*later", "LGPL-2.0-or-later"),
+        (r"library general public.*(v2|version 2|2 0)\b", "LGPL-2.0-only"),
+        (r"lesser general public.*(v2|version 2|2 0)\b.*later", "LGPL-2.1-or-later"),
+        (r"lesser general public.*(v2|version 2|2 0)\b", "LGPL-2.1-only"),
+        # Any other of the two is not read: it must not reach the GPL rules.
+        (r"(lesser|library) general public", _COMPOUND),
         # --- GPL ---
+        (_CLASSPATH + r"3.*later", "GPL-3.0-or-later WITH Classpath-exception-2.0"),
+        (_CLASSPATH + r"3", "GPL-3.0-only WITH Classpath-exception-2.0"),
+        (_CLASSPATH + r"2.*later", "GPL-2.0-or-later WITH Classpath-exception-2.0"),
+        (_CLASSPATH + r"2", "GPL-2.0-only WITH Classpath-exception-2.0"),
         (r"general public.*2.*later", "GPL-2.0-or-later"),
         (r"general public.*2 0|general public.*v2", "GPL-2.0-only"),
         (r"general public.*3.*later", "GPL-3.0-or-later"),
@@ -335,6 +356,9 @@ def _read_part(part: str, categories: Mapping[str, str]) -> str | None:
         if major is None:
             return _GNU_WITHOUT_VERSION[family]
         version = f"{major}.{minor or 0}"
+        if gnu[2] == "lesser " and version == "2.0":
+            # There was none (see the rules above).
+            version = "2.1"
         if version in _GNU_VERSIONS[family]:
             suffix = "or-later" if later and later != " only" else "only"
             return f"{family.upper()}-{version}-{suffix}"
@@ -396,8 +420,12 @@ def read_license_names(
     if len(parts) < 2:
         return alone
 
+    def category(spdx_id: str) -> str | None:
+        # An exception does not change the tier of its license.
+        return categories.get(spdx_id.partition(" WITH ")[0])
+
     def rank(ids: list[str]) -> int:
-        return max((_RANK.get(categories.get(i, ""), 0) for i in ids), default=0)
+        return max((_RANK.get(category(i) or "", 0) for i in ids), default=0)
 
     ids: list[str] = []
     sentences = 0
@@ -421,7 +449,7 @@ def read_license_names(
     if sentences > 1 and len(text) > _MIN_TEXT_LEN and (rank(alone.ids) or not rank(ids)):
         # The text of one license, whose sentences are no list.
         return alone
-    unread |= any(spdx_id not in categories for spdx_id in ids)
+    unread |= any(category(spdx_id) is None for spdx_id in ids)
     if rank(alone.ids) > rank(ids):
         return LicenseNames(alone.ids, unread)
     if not ids or (len(ids) == 1 and not unread):

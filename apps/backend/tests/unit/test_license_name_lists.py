@@ -383,3 +383,23 @@ def test_a_slash_in_a_cargo_manifest_is_a_choice() -> None:
         "GPL-2.0-only",
         "Apache-2.0",
     ]
+
+
+@pytest.mark.parametrize(
+    ("name", "ids"),
+    [
+        (
+            "GNU Lesser General Public License v2 or later (LGPLv2+), MIT",
+            ["LGPL-2.1-or-later", "MIT"],
+        ),
+        ("MIT; GNU Library General Public License v2", ["MIT", "LGPL-2.0-only"]),
+        ("LGPLv2, MIT", ["LGPL-2.0-only", "MIT"]),
+        # The exception does not change the tier.
+        (
+            "MIT, GPLv2 with classpath exception",
+            ["MIT", "GPL-2.0-only WITH Classpath-exception-2.0"],
+        ),
+    ],
+)
+def test_the_lesser_gpl_and_the_classpath_exception_in_a_list(name: str, ids: list[str]) -> None:
+    assert read_license_names(name, CATALOG) == (ids, False)
