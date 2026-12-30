@@ -26,9 +26,10 @@ import string
 import unicodedata
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import chain
 from typing import Any, Final
 
 import structlog
@@ -38,7 +39,15 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.selectable import ScalarSelect
 
 from integrations.bomlens.contract import EngineResult, storable_text
-from models import ComponentVersion, Project, Scan, Vulnerability, VulnerabilityFinding
+from models import (
+    ComponentVersion,
+    License,
+    LicenseFinding,
+    Project,
+    Scan,
+    Vulnerability,
+    VulnerabilityFinding,
+)
 from models.source_match import (
     EVIDENCE_ACTIVE,
     MATCH_UNVERIFIED,
@@ -50,7 +59,6 @@ from models.source_match import (
     ORIGIN_UNREADABLE,
     ORIGIN_UPLOAD,
     REASON_EVIDENCE_TOO_LARGE,
-    REASON_MERGE_FAILED,
     UNVERIFIED_REASONS,
     WITHDRAWN_REASONS,
     SourceMatchEvidence,
@@ -63,6 +71,7 @@ from services.baseline_scan import (
     is_uploaded_archive,
     main_line_ref,
 )
+from services.license_expression import ExpressionParseError, fold_expression
 from services.purl_build import purl_without_version
 from services.source_match_files import KeptReview
 
@@ -83,6 +92,9 @@ _REASONS: Final[Mapping[str, tuple[str | None, ...]]] = {
 }
 
 
+#: Why an item of evidence was carried on (:func:`_carried`).
+CARRIED_NAME_DECLARED: Final = "name_declared"
+CARRIED_DECLARED_OTHERWISE: Final = "declared_otherwise"
 _ASCII_LOWER: Final = {ord(c): c.lower() for c in string.ascii_uppercase}
 
 
@@ -128,13 +140,15 @@ class LeftOut:
 
 
 @dataclass(frozen=True)
-class Differs:
-    """A library that a package manager declared too, with other licences. The
-    declared ones count."""
+class AlsoDeclared:
+    """A library that a package manager declared too, with licences of its own.
+    Those count, and the match's are only compared with them."""
 
     purl: str
     name: str
-    licenses: tuple[str, ...] = ()
+    licenses: tuple[str, ...]
+    #: As the declared component is stored.
+    declared_purl: str
 
 
 @dataclass(frozen=True)
@@ -151,7 +165,7 @@ class SourceMatchOutcome:
     review_count: int | None = None
     #: Of a confirmed match only.
     left_out: tuple[LeftOut, ...] = ()
-    differs: tuple[Differs, ...] = ()
+    also_declared: tuple[AlsoDeclared, ...] = ()
 
     def __post_init__(self) -> None:
         if self.reason not in _REASONS.get(self.status, ()):
@@ -159,7 +173,7 @@ class SourceMatchOutcome:
         if self.status != MATCH_VERIFIED and (
             self.components
             or self.left_out
-            or self.differs
+            or self.also_declared
             or self.review_count is not None
         ):
             raise ValueError("only a confirmed source match has components or a review")
@@ -252,7 +266,7 @@ def on_default_branch(origin: str, ref: str | None, name: str) -> bool:
     return origin == ORIGIN_BRANCH and ref in (None, name)
 
 
-def _library(library: MatchedComponent | SameAddress | LeftOut | Differs) -> dict[str, Any]:
+def _library(library: MatchedComponent | SameAddress | LeftOut | AlsoDeclared) -> dict[str, Any]:
     return {
         "name": storable_text(library.name),
         "licenses": [storable_text(item) for item in library.licenses],
@@ -315,14 +329,16 @@ def record_result(
         try:
             evidence = {
                 "components": _within_limits([_component(c) for c in outcome.components]),
-                **_not_counted(
-                    _within_limits([_library(item) for item in outcome.left_out]),
-                    _within_limits(
-                        [
-                            {"purl": storable_text(item.purl), **_library(item)}
-                            for item in outcome.differs
-                        ]
-                    ),
+                "left_out": _within_limits([_library(item) for item in outcome.left_out]),
+                "also_declared": _within_limits(
+                    [
+                        {
+                            "purl": storable_text(item.purl),
+                            "declared_purl": storable_text(item.declared_purl),
+                            **_library(item),
+                        }
+                        for item in outcome.also_declared
+                    ]
                 ),
             }
         except EvidenceTooLarge:
@@ -370,14 +386,6 @@ def record_result(
     session.flush()
 
 
-def _not_counted(
-    left_out: list[dict[str, Any]], differs: list[dict[str, Any]]
-) -> dict[str, Any]:
-    """What a match recognised and the scan is not judged on."""
-    found = {"left_out": left_out, "differs": differs}
-    return {key: items for key, items in found.items() if items}
-
-
 def clear_result(session: Session, scan_id: uuid.UUID) -> None:
     """Forget what an earlier run of the same scan stored. Its files go with
     the next clean-up, which finds no row for them."""
@@ -396,56 +404,135 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
     result = session.get(SourceMatchResult, scan.id)
     if result is None:
         return
-    noted = result.evidence or {}
-    left_out, differs = noted.get("left_out") or [], noted.get("differs") or []
-    not_counted = _not_counted(left_out, differs)
-    if result.status == MATCH_VERIFIED and _hides_evidence(
-        evidence_for(session, scan), left_out, differs
-    ):
-        # What blocked is still in the source. Declaring a package of that name,
-        # or that package with another licence, is no reason to forget it.
-        log.info("source_match_evidence_not_counted", scan_id=str(scan.id))
-        result.status, result.reason = MATCH_UNVERIFIED, REASON_MERGE_FAILED
-        result.included_count = result.review_count = None
+    pending = result.evidence or {}
+    # What the match recognised and the scan is not judged on.
+    left_out = pending.get("left_out") or []
+    differs = _differing(session, scan.id, pending.get("also_declared") or [])
+    noted = {"left_out": left_out, "differs": differs}
     if result.status == MATCH_VERIFIED:
-        components = list((result.evidence or {}).get("components") or [])
         try:
-            components = _with_critical_cves(session, scan.id, components)
+            components = _with_critical_cves(session, scan.id, pending.get("components") or [])
+            carried = _carried(evidence_for(session, scan), components, left_out, differs)
+            components = _within_limits([*components, *carried])
         except EvidenceTooLarge:
-            log.warning(
-                "source_match_evidence_too_large",
-                scan_id=str(scan.id),
-                components=len(components),
-            )
+            log.warning("source_match_evidence_too_large", scan_id=str(scan.id))
             result.status, result.reason = MATCH_UNVERIFIED, REASON_EVIDENCE_TOO_LARGE
             result.included_count = result.review_count = None
         else:
-            result.evidence = not_counted or None
+            noted["carried"] = carried
+            result.evidence = {key: items for key, items in noted.items() if items} or None
             if current() and _replace_evidence(session, scan, result.generation, components):
                 _make_latest_review(session, scan)
     if result.status != MATCH_VERIFIED:
         copy = _evidence_copy(evidence_for(session, scan)) or {}
-        result.evidence = {**copy, **not_counted} or None
+        result.evidence = {**copy, **{k: items for k, items in noted.items() if items}} or None
     session.flush()
 
 
-def _hides_evidence(
+_Clauses = frozenset[frozenset[str]]
+
+
+def _clauses(licenses: Iterable[str]) -> set[frozenset[str]]:
+    """Licences that all apply, each as the ones a user may choose from."""
+
+    def combine(left: _Clauses, right: _Clauses, operator: str) -> _Clauses:
+        if operator == "AND":
+            return left | right
+        if operator == "OR":
+            return frozenset(one | other for one in left for other in right)
+        names = (" ".join(sorted(chain.from_iterable(side))) for side in (left, right))
+        return frozenset({frozenset({" with ".join(names)})})
+
+    def named(name: str) -> _Clauses:
+        return frozenset({frozenset({name.lower()})})
+
+    found: set[frozenset[str]] = set()
+    for text in licenses:
+        try:
+            clauses: _Clauses = fold_expression(text, resolve_id=named, combine=combine)
+            found |= clauses
+        except ExpressionParseError:
+            found |= named(text)
+    return found
+
+
+def licenses_cover(stored: Iterable[str], matched: Iterable[str]) -> bool:
+    """Whether every licence of ``matched`` applies by what ``stored`` says.
+
+    ``stored`` are a component's licences and all apply; a choice between two
+    (``OR``) is not the same as either.
+    """
+    applying = _clauses(stored)
+    return all(any(one <= wanted for one in applying) for wanted in _clauses(matched))
+
+
+def _differing(
+    session: Session, scan_id: uuid.UUID, also_declared: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Those whose declared component does not have every licence of the match.
+
+    Read from what the scan stored: a registry can have answered since with
+    other licences than the SBOM had.
+    """
+    if not also_declared:
+        return []
+    stored: dict[str, set[str]] = defaultdict(set)
+    rows = session.execute(
+        select(ComponentVersion.purl_with_version, License.spdx_id)
+        .join(LicenseFinding, LicenseFinding.component_version_id == ComponentVersion.id)
+        .join(License, License.id == LicenseFinding.license_id)
+        .where(
+            LicenseFinding.scan_id == scan_id,
+            ComponentVersion.purl_with_version.in_({i["declared_purl"] for i in also_declared}),
+        )
+    )
+    for purl, spdx_id in rows:
+        stored[purl].add(spdx_id or "")
+    return [
+        item
+        for item in also_declared
+        if not licenses_cover(stored[item["declared_purl"]], item["licenses"])
+    ]
+
+
+def _carried(
     evidence: SourceMatchEvidence | None,
+    components: list[dict[str, Any]],
     left_out: list[dict[str, Any]],
     differs: list[dict[str, Any]],
-) -> bool:
-    """Whether a library that is evidence now was found and does not count."""
+) -> list[dict[str, Any]]:
+    """The evidence so far that this match found again and does not count.
+
+    What blocked is still in the source. Declaring a package of that name, or
+    that package with another licence, is no reason to forget it. Each keeps
+    where it was last counted (``carried``), however often it is carried on.
+    """
     if evidence is None or not (left_out or differs):
-        return False
-    names = {name_key(item["name"]) for item in (*left_out, *differs)}
+        return []
+    names = {name_key(item["name"]) for item in left_out}
+    other_names = {name_key(item["name"]) for item in differs}
     # In any version: the copy and the declaration can both have moved on.
     purls = {purl_without_version(item["purl"]).casefold() for item in differs}
-    return any(
-        name_key(library["name"]) in names
-        or purl_without_version(component["purl"]).casefold() in purls
-        for component in evidence.components
-        for library in (component, *component.get("also", ()))
-    )
+    counted = {item["purl"]: item["licenses"] for item in components}
+    found = []
+    for item in evidence.components:
+        own = {name_key(library["name"]) for library in (item, *item.get("also", ()))}
+        if own & names:
+            why = CARRIED_NAME_DECLARED
+        elif own & other_names or purl_without_version(item["purl"]).casefold() in purls:
+            why = CARRIED_DECLARED_OTHERWISE
+        else:
+            continue
+        now = counted.get(item["purl"])
+        if now is not None and licenses_cover(now, item["licenses"]):
+            # It counts as another library of that package URL.
+            continue
+        origin = {
+            "scan_id": str(evidence.scan_id),
+            "scan_created_at": evidence.scan_created_at.isoformat(),
+        }
+        found.append({**item, "carried": {**origin, **item.get("carried", {}), "why": why}})
+    return found
 
 
 def _with_critical_cves(
@@ -470,12 +557,16 @@ def _with_critical_cves(
         for purl, external_id in rows:
             found[purl].add(external_id)
     return _within_limits(
-        [
-            # Those of a declared component are its own, with or without a match.
-            {**item, "critical_cves": sorted(() if item.get("declared") else found[item["purl"]])}
-            for item in components
-        ]
+        [{**item, "critical_cves": sorted(_critical(item, found))} for item in components]
     )
+
+
+def _critical(item: dict[str, Any], found: Mapping[str, set[str]]) -> set[str]:
+    if item.get("carried"):
+        # The scan does not have the component; these are from one that did.
+        return {*item["critical_cves"], *found.get(item["purl"], ())}
+    # Those of a declared component are its own, with or without a match.
+    return set() if item.get("declared") else found.get(item["purl"], set())
 
 
 def _replace_evidence(
@@ -665,7 +756,7 @@ __all__ = [
     "MAX_EVIDENCE_BYTES",
     "MAX_EVIDENCE_COMPONENTS",
     "REPLACED_REVIEW_DAYS",
-    "Differs",
+    "AlsoDeclared",
     "EvidenceTooLarge",
     "LeftOut",
     "MatchedComponent",
@@ -676,6 +767,7 @@ __all__ = [
     "evidence_for",
     "evidence_key",
     "last_fetched_branch",
+    "licenses_cover",
     "name_key",
     "on_default_branch",
     "record_result",

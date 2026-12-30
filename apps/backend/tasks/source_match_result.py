@@ -56,11 +56,12 @@ from services.malicious import malicious_catalog
 from services.purl_build import purl_without_version
 from services.sbom_conformance import sanitize_jsonb_text
 from services.source_match import (
-    Differs,
+    AlsoDeclared,
     LeftOut,
     MatchedComponent,
     SameAddress,
     SourceMatchOutcome,
+    licenses_cover,
     name_key,
 )
 from tasks.scan_source import (
@@ -117,7 +118,7 @@ class MatchedLibrary:
     #: The package URL of the same library as the package manager declared it.
     #: The match then added nothing: it is noted on the declared component.
     declared_purl: str | None = None
-    #: Its licences. Without any, those of the match count for it.
+    #: Its licences as stored. Without any, those of the match count for it.
     declared_licenses: tuple[str, ...] = ()
     #: Other libraries the match gave the same package URL. The SBOM keeps one.
     also: tuple[SameAddress, ...] = ()
@@ -137,7 +138,10 @@ class MatchedLibrary:
 
     @property
     def differs_from_declared(self) -> bool:
-        return not self.licenses_count and set(self.all_licenses) != set(self.declared_licenses)
+        """Whether the match names a licence that the declared ones do not say applies."""
+        return not self.licenses_count and not licenses_cover(
+            self.declared_licenses, self.all_licenses
+        )
 
     @property
     def names(self) -> set[str]:
@@ -262,14 +266,13 @@ class _Declared:
 
     #: Package URLs by the library and version they name.
     purls: dict[tuple[str, str], str]
-    #: Licences by package URL. Only of those that have one the scan can use.
+    #: The licences the scan stores for each package URL that has any.
     licenses: dict[str, tuple[str, ...]]
 
     @classmethod
     def of(cls, sbom: dict[str, Any]) -> _Declared:
         purls: dict[tuple[str, str], str] = {}
         licenses: dict[str, tuple[str, ...]] = {}
-        licensed: set[str] = set()
         components = sbom.get("components")
         for component in sbom_component_walk.iter_components(
             components if isinstance(components, list) else []
@@ -279,10 +282,9 @@ class _Declared:
                 purl = sanitize_jsonb_text(purl)
                 key = (_identity_key(purl_without_version(purl)), _version_key(version))
                 purls.setdefault(key, purl)
-                licenses[purl] = (*licenses.get(purl, ()), *_licenses(component))
-                if _extract_spdx_ids(component):
-                    licensed.add(purl)
-        return cls(purls, {purl: licenses[purl] for purl in licensed})
+                stored = tuple(spdx_id for spdx_id, _ in _extract_spdx_ids(component))
+                licenses[purl] = (*licenses.get(purl, ()), *stored)
+        return cls(purls, licenses)
 
     def matching(self, library: MatchedLibrary) -> MatchedLibrary:
         """``library`` with the declared component that is the same one, if any."""
@@ -319,22 +321,35 @@ def _same_address(library: MatchedLibrary) -> SameAddress:
     return SameAddress(library.name, library.version, library.licenses)
 
 
-def with_dropped(
-    libraries: tuple[MatchedLibrary, ...], recognised: Iterable[Any]
-) -> tuple[MatchedLibrary, ...]:
+def _with_dropped(
+    libraries: Iterable[MatchedLibrary], listed: Iterable[Any], declared: _Declared
+) -> dict[str, MatchedLibrary]:
     """``libraries`` with those the SBOM lost for having the same package URL.
 
     The engine keeps one component for each package URL. The others are still in
-    the match's own list (:func:`recognised_libraries`), and so are their licences.
+    the match's own list, and so are their licences. One of another version is a
+    component of its own; of one version, or of none, they are one.
     """
-    found = list(libraries)
-    place = {_identity_key(library.purl): n for n, library in enumerate(libraries)}
-    known = {name for library in libraries for name in library.names}
-    for library in map(_library, recognised):
-        n = place.get(_identity_key(library.purl))
-        if n is not None and name_key(library.name) not in known:
-            found[n] = replace(found[n], also=(*found[n].also, _same_address(library)))
-    return tuple(found)
+    found = {library.purl_with_version: library for library in libraries}
+    place = {_identity_key(library.purl): key for key, library in found.items()}
+    known = {name for library in found.values() for name in library.names}
+    for library in map(_library, listed):
+        key = place.get(_identity_key(library.purl))
+        if key is None or name_key(library.name) in known:
+            continue
+        if library.version is not None and found[key].version is not None:
+            key = library.purl_with_version
+        _add(found, key, declared.matching(library))
+    return found
+
+
+def _add(found: dict[str, MatchedLibrary], key: str, library: MatchedLibrary) -> None:
+    other = found.get(key)
+    found[key] = (
+        library
+        if other is None
+        else replace(other, also=(*other.also, _same_address(library)))
+    )
 
 
 def recognised_libraries(result: EngineResult, output_dir: Path) -> list[dict[str, Any]]:
@@ -415,40 +430,67 @@ def declared_names(sbom: dict[str, Any]) -> list[Any]:
     ]
 
 
-def with_left_out(
+@dataclass(frozen=True)
+class MatchedLibraries:
+    """What a source match found, read once: what is stored, what the verdict is
+    about and what the evidence holds are the same."""
+
+    libraries: tuple[MatchedLibrary, ...] = ()
+    #: The components of the match's own SBOM, before the engine merged it.
+    listed: tuple[dict[str, Any], ...] = ()
+    #: What the service said about each file. ``None`` when that is not there.
+    answers: dict[str, Any] | None = None
+
+
+def read_matched(
+    result: EngineResult,
+    output_dir: Path,
     libraries: tuple[MatchedLibrary, ...],
-    recognised: Iterable[Any],
+    declared: dict[str, Any],
+    names: Iterable[Any],
+) -> MatchedLibraries:
+    """``libraries`` of the SBOM (:func:`split_matched`) with those it lost.
+
+    ``declared`` is the SBOM without the match and ``names`` what the engine
+    compared the match with (:func:`declared_names`). It keeps a library that has
+    one of those names out of the match's own list too, so only the answers have
+    it. When it is the declared package itself, it is one the SBOM has. The
+    others are marked with why they are absent.
+    """
+    listed = tuple(recognised_libraries(result, output_dir))
+    answers = service_answers(result, output_dir)
+    return MatchedLibraries(
+        complete_libraries(libraries, listed, answers, declared, names), listed, answers
+    )
+
+
+def complete_libraries(
+    libraries: Iterable[MatchedLibrary],
+    listed: Iterable[dict[str, Any]],
     answers: dict[str, Any] | None,
     declared: dict[str, Any],
-    declared_names: Iterable[Any],
+    names: Iterable[Any],
 ) -> tuple[MatchedLibrary, ...]:
-    """``libraries`` with those the engine kept out of the match's own list.
-
-    It does so for one that has the name of a declared package, and removes it
-    from the list itself, so only ``answers`` have it. When it is that package
-    and ``declared`` (the SBOM without the match) gives it no licence, it counts
-    as one the SBOM has. The others are marked with why they are absent.
-    """
-    known = _Declared.of(declared)
-    names = {name_key(_text(name, _NAME_MAX)) for name in declared_names}
-    listed = {name_key(_library(component).name) for component in recognised}
-    found = {library.purl_with_version: library for library in libraries}
+    """The work of :func:`read_matched`, on what it read."""
+    listed = tuple(listed)
+    packages = _Declared.of(declared)
+    found = _with_dropped(libraries, listed, packages)
+    compared = {name_key(_text(name, _NAME_MAX)) for name in names}
+    known = {name_key(_library(component).name) for component in listed}
     absent: list[MatchedLibrary] = []
     for library in _answered_libraries(answers):
         key = name_key(library.name)
-        if key in listed:
+        if key in known:
             continue
-        same = known.matching(library)
-        if key not in names:
+        library = packages.matching(library)
+        if key not in compared:
             absent.append(replace(library, absent=ABSENT_UNKNOWN))
-        elif same.declared_purl is None or same.declared_licenses:
+        elif library.declared_purl is None:
             absent.append(replace(library, absent=ABSENT_NAME_DECLARED))
-        elif (other := found.get(same.purl_with_version)) is not None:
-            also = (*other.also, _same_address(library))
-            found[same.purl_with_version] = replace(other, also=also)
         else:
-            found[same.purl_with_version] = same
+            _add(found, library.purl_with_version, library)
     return (*found.values(), *absent)
+
 
 def persist_matched_components(
     session: Session, *, scan_uuid: uuid.UUID, libraries: Iterable[MatchedLibrary]
@@ -604,7 +646,7 @@ def _is_answer(value: Any) -> bool:
     )
 
 
-def _unusable_answers(result: EngineResult, output_dir: Path) -> str | None:
+def _unusable_answers(answers: dict[str, Any] | None, output_dir: Path) -> str | None:
     """Why the answers themselves confirm nothing, or ``None`` when they do.
 
     They hold a list for every file the service was asked about, also for one it
@@ -616,7 +658,6 @@ def _unusable_answers(result: EngineResult, output_dir: Path) -> str | None:
     """
     if any(output_dir.glob(_IGNORED_ANSWERS)):
         return "service_unavailable"
-    answers = service_answers(result, output_dir)
     if answers is None:
         return "service_unavailable"
     if not all(map(_is_answer, answers.values())):
@@ -626,7 +667,9 @@ def _unusable_answers(result: EngineResult, output_dir: Path) -> str | None:
     return None if answers else "no_result"
 
 
-def _unverified_reason(result: EngineResult, output_dir: Path) -> str | None:
+def _unverified_reason(
+    result: EngineResult, output_dir: Path, answers: dict[str, Any] | None
+) -> str | None:
     """Why the match is not confirmed, or ``None`` when it is.
 
     The step alone does not say: when the service does not answer, the engine
@@ -648,7 +691,7 @@ def _unverified_reason(result: EngineResult, output_dir: Path) -> str | None:
         return "service_unavailable"
     if statuses not in (["matched"], ["no-match"]):
         return "no_result"
-    return _unusable_answers(result, output_dir)
+    return _unusable_answers(answers, output_dir)
 
 
 def _review_count(result: EngineResult, output_dir: Path) -> int | None:
@@ -667,14 +710,14 @@ def _review_count(result: EngineResult, output_dir: Path) -> int | None:
     return sum(1 for item in items if isinstance(item, dict) and item.get("tier") == "decide")
 
 
-def _lost(recognised: Iterable[dict[str, Any]], libraries: Iterable[MatchedLibrary]) -> bool:
+def _lost(listed: Iterable[dict[str, Any]], libraries: Iterable[MatchedLibrary]) -> bool:
     """Whether something the match listed did not get into the SBOM: a library of
     which there is not even another with its package URL, or a licence of one."""
     licenses: dict[str, tuple[str, ...]] = {}
     for library in libraries:
         licenses[name_key(library.name)] = library.licenses
         licenses.update((name_key(other.name), other.licenses) for other in library.also)
-    for item in map(_library, recognised):
+    for item in map(_library, listed):
         kept = licenses.get(name_key(item.name))
         # Fewer, and not only written in another way.
         if kept is None or (len(kept) < len(item.licenses) and set(item.licenses) - set(kept)):
@@ -685,25 +728,25 @@ def _lost(recognised: Iterable[dict[str, Any]], libraries: Iterable[MatchedLibra
 def judge_source_match(
     result: EngineResult,
     output_dir: Path,
-    libraries: tuple[MatchedLibrary, ...],
+    matched: MatchedLibraries,
     *,
     generation: int,
     host: str,
 ) -> SourceMatchOutcome:
     """What the source match of an ended run says.
 
-    ``libraries`` is what is stored of the match (:func:`split_matched`), so that
-    the evidence and the components agree. ``generation`` and ``host`` are those
+    ``matched`` is what is stored of the match, so that the evidence and the
+    components agree. ``generation`` and ``host`` are those
     of the registration it ran under. The caller binds them to get a
     ``tasks.bomlens_result.SourceMatchJudge``.
     """
-    reason = _unverified_reason(result, output_dir)
-    recognised = recognised_libraries(result, output_dir)
-    if reason is None:
-        if any(library.absent == ABSENT_UNKNOWN for library in libraries) or _lost(
-            recognised, libraries
-        ):
-            reason = REASON_MERGE_FAILED
+    libraries = matched.libraries
+    reason = _unverified_reason(result, output_dir, matched.answers)
+    if reason is None and (
+        any(library.absent == ABSENT_UNKNOWN for library in libraries)
+        or _lost(matched.listed, libraries)
+    ):
+        reason = REASON_MERGE_FAILED
     if reason is not None:
         return SourceMatchOutcome(
             status=MATCH_UNVERIFIED, reason=reason, generation=generation, host=host
@@ -730,10 +773,17 @@ def judge_source_match(
         left_out=tuple(
             LeftOut(library.name, library.licenses) for library in libraries if library.absent
         ),
-        differs=tuple(
-            Differs(library.purl_with_version, library.name, library.all_licenses)
+        also_declared=tuple(
+            AlsoDeclared(
+                library.purl_with_version,
+                library.name,
+                library.all_licenses,
+                library.declared_purl,
+            )
             for library in libraries
-            if library.differs_from_declared
+            if library.declared_purl is not None
+            and library.absent is None
+            and not library.licenses_count
         ),
         review_count=_review_count(result, output_dir),
     )
@@ -741,14 +791,13 @@ def judge_source_match(
 
 __all__ = [
     "MATCH_STEP",
+    "MatchedLibraries",
     "MatchedLibrary",
+    "complete_libraries",
     "declared_names",
     "is_matched",
     "judge_source_match",
     "persist_matched_components",
-    "recognised_libraries",
+    "read_matched",
     "split_matched",
-    "service_answers",
-    "with_dropped",
-    "with_left_out",
 ]

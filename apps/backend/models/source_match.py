@@ -116,6 +116,8 @@ class SourceMatchResult(Base):
     #: Either way with ``left_out``, the libraries the match recognised and the
     #: engine kept out for having the name of a declared package, and ``differs``,
     #: those declared with other licences than the match gives, if there are any.
+    #: A confirmed match also has ``carried``: the evidence it kept from before
+    #: for being one of either, in full.
     evidence: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True),  # type: ignore[no-untyped-call]
         nullable=True,

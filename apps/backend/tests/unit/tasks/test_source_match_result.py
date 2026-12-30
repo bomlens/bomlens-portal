@@ -8,24 +8,34 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import uuid
 from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from integrations.bomlens.contract import BomLensContractError, load_manifest, read_output
-from services.source_match import Differs, LeftOut, SameAddress, SourceMatchOutcome
+from models.source_match import SourceMatchEvidence
+from services.source_match import (
+    AlsoDeclared,
+    LeftOut,
+    SameAddress,
+    SourceMatchOutcome,
+    _carried,
+    licenses_cover,
+)
 from tasks.bomlens_result import _keep_verified, sbom_for_persistence
 from tasks.source_match_result import (
+    MatchedLibraries,
     MatchedLibrary,
+    complete_libraries,
     declared_names,
     judge_source_match,
-    recognised_libraries,
-    service_answers,
+    read_matched,
     split_matched,
-    with_dropped,
-    with_left_out,
 )
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
@@ -41,16 +51,9 @@ def judge(folder: Path) -> SourceMatchOutcome:
     assert output is not None
     document = read_output(folder, output).document
     rest, libraries = split_matched(document)
-    recognised = recognised_libraries(result, folder)
-    libraries = with_left_out(
-        with_dropped(libraries, recognised),
-        recognised,
-        service_answers(result, folder),
-        rest,
-        declared_names(document),
-    )
+    matched = read_matched(result, folder, libraries, rest, declared_names(document))
     return judge_source_match(
-        result, folder, libraries, generation=3, host="match.example.com"
+        result, folder, matched, generation=3, host="match.example.com"
     )
 
 
@@ -331,14 +334,26 @@ def test_a_library_the_sbom_lost_to_another_of_its_package_url_keeps_its_licence
     assert component.also == (SameAddress("othername", "1.0.0", ("GPL-3.0-only",)),)
 
 
-def test_the_sboms_version_stays_and_the_lost_one_is_noted(tmp_path: Path) -> None:
+def test_another_version_the_sbom_lost_is_a_component_of_its_own(tmp_path: Path) -> None:
     def other(document: dict[str, Any]) -> None:
         document["components"][1]["version"] = "2.0.0"
 
     folder = changed(tmp_path, "same-purl", rewritten("vendored.cyclonedx", other))
-    (component,) = judge(folder).components
-    assert (component.purl, component.version) == ("pkg:github/example/onename@1.0.0", "1.0.0")
-    assert component.also == (SameAddress("othername", "2.0.0", ("GPL-3.0-only",)),)
+    found = [(c.purl, c.name, c.licenses, c.also) for c in judge(folder).components]
+    assert found == [
+        ("pkg:github/example/onename@1.0.0", "onename", ("MIT",), ()),
+        ("pkg:github/example/onename@2.0.0", "othername", ("GPL-3.0-only",), ()),
+    ]
+
+
+def test_one_without_a_version_is_noted_on_the_one_the_sbom_has(tmp_path: Path) -> None:
+    def other(document: dict[str, Any]) -> None:
+        document["components"][1].pop("version")
+
+    (component,) = judge(
+        changed(tmp_path, "same-purl", rewritten("vendored.cyclonedx", other))
+    ).components
+    assert component.also == (SameAddress("othername", None, ("GPL-3.0-only",)),)
 
 
 def test_a_library_lost_with_its_package_url_leaves_the_match_unconfirmed(tmp_path: Path) -> None:
@@ -391,7 +406,7 @@ def test_the_answers_are_grouped_as_the_engine_does(
 ) -> None:
     answers = {f"f{n}.c": [match] for n, match in enumerate(matches)}
     names = [left.name for left in expected] + ["known"]
-    libraries = with_left_out((), [{"name": "known"}], answers, {}, names)
+    libraries = complete_libraries((), [{"name": "known"}], answers, {}, names)
     assert tuple(LeftOut(library.name, library.licenses) for library in libraries) == expected
     assert {library.absent for library in libraries} <= {"name_declared"}
 
@@ -413,13 +428,13 @@ def test_the_version_and_package_url_most_answers_give(
         str(n): [_file(component="b", version=version, purl=purls[n : n + 1])]
         for n, version in enumerate(versions)
     }
-    (library,) = with_left_out((), [], answers, {}, ["b"])
+    (library,) = complete_libraries((), [], answers, {}, ["b"])
     assert (library.version, library.purl) == expected
 
 
 @pytest.mark.parametrize("answers", [None, {}, {"a.c": None}, {"a.c": ["x", {"id": "file"}]}])
 def test_answers_of_another_shape_name_nothing(answers: Any) -> None:
-    assert with_left_out((), [], answers, {}, []) == ()
+    assert complete_libraries((), [], answers, {}, []) == ()
 
 
 def test_only_the_names_the_engine_compares_with_are_declared() -> None:
@@ -428,7 +443,11 @@ def test_only_the_names_the_engine_compares_with_are_declared() -> None:
     assert declared_names({"components": None}) == []
 
 
-def test_what_differs_from_the_declared_licences_names_all_of_the_match() -> None:
+def _found(*libraries: MatchedLibrary) -> MatchedLibraries:
+    return MatchedLibraries(libraries, answers={"a.c": [{"id": "none"}]})
+
+
+def test_what_is_compared_with_the_declared_licences_is_all_of_the_match() -> None:
     library = MatchedLibrary(
         "pkg:npm/b",
         "b.js",
@@ -440,10 +459,13 @@ def test_what_differs_from_the_declared_licences_names_all_of_the_match() -> Non
     )
     folder = MATCH / "no-match"
     outcome = judge_source_match(
-        load_manifest(folder), folder, (library,), generation=1, host="h.example"
+        load_manifest(folder), folder, _found(library), generation=1, host="h.example"
     )
     assert outcome.components == ()
-    assert outcome.differs == (Differs("pkg:npm/b@1", "b.js", ("MIT", "GPL-3.0-only")),)
+    assert outcome.also_declared == (
+        AlsoDeclared("pkg:npm/b@1", "b.js", ("MIT", "GPL-3.0-only"), "pkg:npm/b@1"),
+    )
+    assert library.differs_from_declared
 
 
 def _declared_b(licences: list[dict[str, Any]], version: str = "1") -> dict[str, Any]:
@@ -452,28 +474,114 @@ def _declared_b(licences: list[dict[str, Any]], version: str = "1") -> dict[str,
 
 
 @pytest.mark.parametrize(
-    ("declared", "counts"),
+    ("declared", "same"),
     [
         (_declared_b([]), True),
-        (_declared_b([{"license": {"id": "MIT"}}]), False),
+        (_declared_b([{"license": {"id": "MIT"}}]), True),
         (_declared_b([], "2"), False),
     ],
 )
-def test_the_declared_package_itself_gets_the_licences_it_lacks(
-    declared: dict[str, Any], counts: bool
+def test_a_library_left_out_for_its_own_declaration_is_that_component(
+    declared: dict[str, Any], same: bool
 ) -> None:
     match = _file("GPL-3.0-only", component="B", version="1", purl=["pkg:npm/b"])
     answers = {"a.c": [match], "b.c": [match]}
-    (library,) = with_left_out((), [], answers, declared, ["b"])
+    (library,) = complete_libraries((), [], answers, declared, ["b"])
     assert library.licenses == ("GPL-3.0-only",)
-    assert library.absent == (None if counts else "name_declared")
-    assert library.declared_purl == ("pkg:npm/b@1" if counts else None)
+    assert library.absent == (None if same else "name_declared")
+    assert library.declared_purl == ("pkg:npm/b@1" if same else None)
 
     # Beside another name for the same package it is one more of that.
     other = MatchedLibrary("pkg:npm/b", "b.js", "1", ("MIT",), declared_purl="pkg:npm/b@1")
-    found = with_left_out((other,), [{"name": "b.js"}], answers, declared, ["b"])
-    assert len(found) == (1 if counts else 2)
-    assert found[0].also == ((SameAddress("B", "1", ("GPL-3.0-only",)),) if counts else ())
+    found = complete_libraries((other,), [{"name": "b.js"}], answers, declared, ["b"])
+    assert len(found) == (1 if same else 2)
+    assert found[0].also == ((SameAddress("B", "1", ("GPL-3.0-only",)),) if same else ())
+
+
+def test_a_lost_library_of_another_version_is_compared_with_its_own_declaration() -> None:
+    kept = MatchedLibrary("pkg:npm/b", "b.js", "1", ("MIT",))
+    lost = {
+        "name": "bee",
+        "version": "2",
+        "purl": "pkg:npm/b",
+        "licenses": [{"license": {"id": "GPL-3.0-only"}}],
+    }
+    declared = _declared_b([{"license": {"id": "MIT"}}], "2")
+    _, found = complete_libraries((kept,), [{"name": "b.js"}, lost], {}, declared, [])
+    assert (found.name, found.declared_purl) == ("bee", "pkg:npm/b@2")
+    assert found.differs_from_declared
+
+    # The one kept has no version: they cannot be told apart.
+    (one,) = complete_libraries(
+        (replace(kept, version=None),), [{"name": "b.js"}, lost], {}, declared, []
+    )
+    assert one.also == (SameAddress("bee", "2", ("GPL-3.0-only",)),)
+
+
+def test_a_package_declared_twice_has_the_licences_of_both() -> None:
+    match = _file("GPL-3.0-only", component="b", version="1", purl=["pkg:npm/b"])
+    twice = {
+        "components": [
+            *_declared_b([{"license": {"id": "GPL-3.0-only"}}])["components"],
+            *_declared_b([{"license": {"id": "MIT"}}])["components"],
+        ]
+    }
+    (library,) = complete_libraries((), [], {"a.c": [match], "b.c": [match]}, twice, ["b"])
+    assert library.declared_licenses == ("GPL-3.0-only", "MIT")
+    assert not library.differs_from_declared
+
+
+def test_only_licences_that_do_not_count_are_compared() -> None:
+    library = MatchedLibrary("pkg:npm/b", "b", "1", ("MIT",), declared_purl="pkg:npm/b@1")
+    folder = MATCH / "no-match"
+    outcome = judge_source_match(
+        load_manifest(folder), folder, _found(library), generation=1, host="h.example"
+    )
+    assert (len(outcome.components), outcome.also_declared) == (1, ())
+
+
+@pytest.mark.parametrize(
+    ("stored", "matched", "covered"),
+    [
+        (["MIT", "GPL-2.0-only"], ["MIT AND GPL-2.0-only"], True),
+        (["MIT AND GPL-2.0-only"], ["GPL-2.0-only"], True),
+        (["MIT AND GPL-2.0-only"], ["MIT"], True),
+        (["mit"], ["MIT"], True),
+        (["MIT"], ["MIT OR GPL-2.0-only"], True),
+        (["MIT OR GPL-2.0-only"], ["MIT", "GPL-2.0-only"], False),
+        (["MIT OR GPL-2.0-only"], ["GPL-2.0-only OR MIT"], True),
+        (["GPL-2.0-only WITH Classpath-exception-2.0"], ["GPL-2.0-only"], False),
+        (["GPL-2.0-only"], ["GPL-2.0-only WITH Classpath-exception-2.0"], False),
+        (["GPL-2.0-only WITH X"], ["GPL-2.0-only WITH X"], True),
+        ([], ["MIT"], False),
+        ([], [], True),
+        # Not an expression: compared as it is written.
+        (["MIT"], ["Some licence (of ours"], False),
+        (["Some licence (of ours"], ["some licence (of ours"], True),
+    ],
+)
+def test_whether_stored_licences_cover_those_of_a_match(
+    stored: list[str], matched: list[str], covered: bool
+) -> None:
+    assert licenses_cover(stored, matched) is covered
+
+
+def test_a_library_that_also_counts_is_not_carried_on_twice() -> None:
+    held = {
+        "purl": "pkg:npm/b@1",
+        "name": "b",
+        "licenses": ["GPL-3.0-only"],
+        "also": [{"name": "bee"}],
+    }
+    evidence = SourceMatchEvidence(
+        components=[held], scan_id=uuid.uuid4(), scan_created_at=datetime.now(UTC)
+    )
+    hidden = [{"name": "bee", "licenses": ["GPL-3.0-only"]}]
+    counted = {"purl": "pkg:npm/b@1", "name": "b", "licenses": ["GPL-3.0-only"]}
+    assert _carried(evidence, [counted], hidden, []) == []
+    # With fewer licences it does not say what blocked.
+    (item,) = _carried(evidence, [{**counted, "licenses": ["MIT"]}], hidden, [])
+    assert item["carried"]["why"] == "name_declared"
 
 
 def test_a_library_that_is_nowhere_for_no_known_reason_is_not_confirmed(
@@ -536,7 +644,7 @@ def test_a_declared_licence_keeps_the_matchs_out(
     _, libraries = split_matched(_sbom(matched, declared=(declared,)))
     folder = MATCH / "no-match"
     found = judge_source_match(
-        load_manifest(folder), folder, libraries, generation=1, host="h.example"
+        load_manifest(folder), folder, _found(*libraries), generation=1, host="h.example"
     ).components
     assert [(c.purl, c.licenses, c.declared) for c in found] == (
         [(purl, ("GPL-3.0-only",), True)] if counted else []

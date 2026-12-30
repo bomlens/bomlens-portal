@@ -13,12 +13,13 @@ import shutil
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import Session
 
@@ -26,19 +27,27 @@ from core.config import database_url
 from core.db import sync_session_scope
 from integrations.bomlens.contract import BomLensContractError
 from models import (
+    Component,
     ComponentVersion,
     License,
     LicenseFinding,
     LicensePolicy,
+    Scan,
     ScanArtifact,
     ScanComponent,
     Vulnerability,
     VulnerabilityFinding,
 )
+from services import source_match, source_match_retention
 from services.eol import eol_catalog
 from services.malicious import malicious_catalog
 from services.policy_gate import compute_component_policy_categories, evaluate_gate
-from services.source_match import MatchedComponent, SameAddress, SourceMatchOutcome
+from services.source_match import (
+    MatchedComponent,
+    SameAddress,
+    SourceMatchOutcome,
+    refresh_critical_cves,
+)
 from services.vulnerability_matching import _load_matched_component_index
 from tasks._scan_pipeline import mark_succeeded
 from tasks.bomlens_result import apply_bomlens_result
@@ -339,6 +348,24 @@ def test_a_library_lost_to_its_package_url_blocks_and_is_evidence(world: MatchWo
     ]
 
 
+FORK = "pkg:github/example/lodash@4.0.0"
+
+
+def _origin(world: MatchWorld, ref: str = "main") -> dict[str, str]:
+    row = world.evidence()[ref]
+    return {
+        "scan_id": str(row.scan_id),
+        "scan_created_at": row.scan_created_at.isoformat(),
+    }
+
+
+def _carried(world: MatchWorld, scan_id: uuid.UUID) -> list[tuple[str, str]]:
+    result = world.result(scan_id)
+    assert result is not None and result.status == "verified"
+    items = (result.evidence or {}).get("carried", [])
+    return [(item["purl"], item["carried"]["why"]) for item in items]
+
+
 def _matched_before(name: str, licence: str = "GPL-3.0-only") -> SourceMatchOutcome:
     return SourceMatchOutcome(
         status="verified",
@@ -357,17 +384,18 @@ def test_declaring_a_package_of_its_name_does_not_clear_a_library(
     """Whichever evidence the scan is judged on: a feature branch's first scan
     has only that of the default branch."""
     world.scan(_matched_before("lodash"), hour=0)
-    before = {key: purls(row) for key, row in world.evidence().items()}
+    origin = _origin(world)
     scan_id = _scan(world, hour=1, case="same-name", ref=ref)
 
     result = world.result(scan_id)
-    assert result is not None and (result.status, result.reason) == ("unverified", "merge_failed")
-    assert (result.included_count, result.review_count) == (None, None)
-    assert world.judged_on(scan_id) == ["pkg:github/example/lodash@4.0.0"]
+    assert result is not None and (result.status, result.included_count) == ("verified", 0)
     assert result.evidence is not None and result.evidence["left_out"] == [
         {"name": "Lodash", "licenses": ["GPL-3.0-only"]}
     ]
-    assert {key: purls(row) for key, row in world.evidence().items()} == before
+    (carried,) = result.evidence["carried"]
+    assert (carried["purl"], carried["licenses"]) == (FORK, ["GPL-3.0-only"])
+    assert carried["carried"] == {**origin, "why": "name_declared"}
+    assert world.evidence()[ref].components == [carried]
 
 
 def _declare_onegpl(name: str, licence: str) -> Callable[[dict[str, Any]], None]:
@@ -399,12 +427,18 @@ def test_declaring_a_library_under_another_name_does_not_clear_it(
     scan_id = _scan(
         world, hour=1, ref=ref, edits={"sbom.cyclonedx": _declare_onegpl("one-gpl", "MIT")}
     )
+    assert _carried(world, scan_id) == [(ONEGPL, "declared_otherwise")]
     result = world.result(scan_id)
-    assert result is not None and (result.status, result.reason) == ("unverified", "merge_failed")
-    assert ONEGPL in (world.judged_on(scan_id) or [])
-    assert result.evidence is not None and result.evidence["differs"] == [
-        {"purl": ONEGPL, "name": "onegpl", "licenses": ["GPL-2.0-only"]}
+    assert result is not None and result.evidence is not None
+    assert result.evidence["differs"] == [
+        {
+            "purl": ONEGPL,
+            "declared_purl": ONEGPL,
+            "name": "onegpl",
+            "licenses": ["GPL-2.0-only"],
+        }
     ]
+    assert purls(world.evidence()[ref]).count(ONEGPL) == 1
     assert ONEGPL in purls(world.evidence()["main"])
 
 
@@ -436,8 +470,7 @@ def test_the_same_library_in_the_evidence_is_known_by_package_url_or_name(
     before = replace(outcome.components[0], purl=purl)
     world.scan(replace(outcome, components=(before,)), hour=0)
     edits = {"sbom.cyclonedx": _declare_onegpl("one-gpl", "MIT")}
-    result = world.result(_scan(world, hour=1, edits=edits))
-    assert result is not None and result.status == "unverified"
+    assert _carried(world, _scan(world, hour=1, edits=edits)) == [(purl, "declared_otherwise")]
 
 
 def test_a_declared_package_of_the_same_name_gets_the_licence_it_lacks(
@@ -460,6 +493,259 @@ def test_a_declared_package_of_the_same_name_gets_the_licence_it_lacks(
     assert (item["purl"], item["licenses"]) == (LODASH, ["GPL-3.0-only"])
 
 
+def _licensed(purl: str, *licences: str) -> Callable[[dict[str, Any]], None]:
+    def edit(document: dict[str, Any]) -> None:
+        for component in document["components"]:
+            if component.get("purl") == purl:
+                component["licenses"] = [{"license": {"id": name}} for name in licences]
+
+    return edit
+
+
+@pytest.mark.parametrize("stored", ["MIT OR GPL-2.0-only", "MIT"])
+def test_a_choice_between_the_matchs_licences_is_not_all_of_them(
+    world: MatchWorld, stored: str
+) -> None:
+    """The match says both apply; the declaration, that one is enough."""
+    mitgpl = "pkg:github/example/mitgpl@1.0.0"
+    assert "mitgpl" in _forbidden(_scan(world, hour=0))
+
+    def declare(document: dict[str, Any]) -> None:
+        document["components"].append(
+            {
+                "type": "library",
+                "name": "mit-gpl",
+                "version": "1.0.0",
+                "purl": mitgpl,
+                "licenses": [{"expression": stored}],
+            }
+        )
+
+    scan_id = _scan(world, hour=1, edits={"sbom.cyclonedx": declare})
+    assert _carried(world, scan_id) == [(mitgpl, "declared_otherwise")]
+    assert _stored(scan_id)[mitgpl][1]["fingerprint_match"]["differs_from_declared"] is True
+
+
+def test_a_list_of_declared_licences_is_judged_as_it_is_stored(world: MatchWorld) -> None:
+    """The same names on both sides. Whatever a list stands for, the library
+    blocks or stays evidence."""
+    mitgpl = "pkg:github/example/mitgpl@1.0.0"
+    _scan(world, hour=0)
+
+    def declare(document: dict[str, Any]) -> None:
+        document["components"].append(
+            {
+                "type": "library",
+                "name": "mit-gpl",
+                "version": "1.0.0",
+                "purl": mitgpl,
+                "licenses": [{"license": {"id": n}} for n in ("MIT", "GPL-2.0-only")],
+            }
+        )
+
+    scan_id = _scan(world, hour=1, edits={"sbom.cyclonedx": declare})
+    carried = _carried(world, scan_id) == [(mitgpl, "declared_otherwise")]
+    assert carried != ("mitgpl" in _forbidden(scan_id))
+
+
+def test_the_declared_licence_is_read_as_the_scan_ends(world: MatchWorld) -> None:
+    """A registry can have answered with another one since the SBOM was read."""
+    _scan(world, hour=0)
+    folder = world.folder / uuid.uuid4().hex
+    shutil.copytree(MATCHED, folder)
+    _rewrite(folder, "sbom.cyclonedx", _declare_onegpl("one-gpl", "GPL-2.0-only"))
+    scan_id = world.start_scan(hour=1)
+    apply_bomlens_result(scan_uuid=scan_id, output_dir=folder, judge_source_match=JUDGE)
+    with sync_session_scope() as session:
+        mit = session.scalars(select(License).where(License.spdx_id == "MIT")).one()
+        finding = session.scalars(
+            select(LicenseFinding)
+            .join(ComponentVersion, ComponentVersion.id == LicenseFinding.component_version_id)
+            .where(
+                LicenseFinding.scan_id == scan_id, ComponentVersion.purl_with_version == ONEGPL
+            )
+        ).one()
+        finding.license_id = mit.id
+        session.commit()
+    mark_succeeded(scan_id)
+    assert _carried(world, scan_id) == [(ONEGPL, "declared_otherwise")]
+
+
+def _named_lodash(licence: str, version: str = "4.17.21") -> Callable[[dict[str, Any]], None]:
+    def answer(document: dict[str, Any]) -> None:
+        for (match,) in document.values():
+            match.update(component="lodash", version=version, purl=["pkg:npm/lodash"])
+            match["licenses"] = [{"name": licence}]
+
+    return answer
+
+
+def test_a_licence_looked_up_later_does_not_keep_the_evidence_for_good(
+    world: MatchWorld,
+) -> None:
+    """Without one the match's counted. Then the package has the same one itself."""
+    answers = {"vendored.raw": _named_lodash("GPL-3.0-only")}
+    first = _scan(
+        world, hour=0, case="same-name", edits={**_lodash(licenses=[]), **answers}
+    )
+    assert _forbidden(first) == {"lodash"}
+    assert purls(world.evidence()["main"]) == [LODASH]
+    edits = {"sbom.cyclonedx": _licensed(LODASH, "GPL-3.0-only"), **answers}
+    scan_id = _scan(world, hour=1, case="same-name", edits=edits)
+    assert _carried(world, scan_id) == []
+    assert purls(world.evidence()["main"]) == []
+    assert _forbidden(scan_id) == {"lodash"}
+
+    # With another licence it is what it was.
+    _scan(world, hour=2, case="same-name", edits={**_lodash(licenses=[]), **answers})
+    scan_id = _scan(world, hour=3, case="same-name", edits=answers)
+    assert _carried(world, scan_id) == [(LODASH, "declared_otherwise")]
+
+
+def test_a_package_left_out_for_its_own_name_is_not_excluded(world: MatchWorld) -> None:
+    edits = {**_lodash(scope="excluded"), "vendored.raw": _named_lodash("MIT")}
+    scan_id = _scan(world, case="same-name", edits=edits)
+    with sync_session_scope() as session:
+        rows = session.scalars(
+            select(ScanComponent.dependency_scope).where(ScanComponent.scan_id == scan_id)
+        ).all()
+    assert rows == [None]
+    assert _stored(scan_id)[LODASH][1]["fingerprint_match"]["differs_from_declared"] is False
+
+
+def test_a_match_without_a_licence_differs_from_nothing(world: MatchWorld) -> None:
+    def bare(document: dict[str, Any]) -> None:
+        for (match,) in document.values():
+            match.update(component="lodash", version="4.17.21", purl=["pkg:npm/lodash"])
+            match["licenses"] = []
+
+    scan_id = _scan(world, case="same-name", edits={"vendored.raw": bare})
+    result = world.result(scan_id)
+    assert result is not None and (result.status, result.evidence) == ("verified", None)
+    assert _stored(scan_id)[LODASH][1]["fingerprint_match"]["differs_from_declared"] is False
+
+
+def test_what_is_found_beside_a_hidden_library_becomes_evidence(world: MatchWorld) -> None:
+    """Only the hidden one stays from before: a new one must count when the service
+    is away, and one that is gone must not."""
+    outcome = _matched_before("lodash")
+    gone = _matched_before("gplthing").components
+    world.scan(replace(outcome, components=(*outcome.components, *gone)), hour=0)
+    origin = _origin(world)
+
+    # "matched" finds openssl and others. Lodash is declared there.
+    def fork(document: dict[str, Any]) -> None:
+        for name in ("a", "b"):
+            document[f"src/fork/{name}.c"] = [
+                {"id": "file", "component": "lodash", "purl": ["pkg:github/x/lodash"]}
+            ]
+
+    scan_id = _scan(world, hour=1, edits={"vendored.raw": fork})
+    assert _carried(world, scan_id) == [(FORK, "name_declared")]
+    found = set(purls(world.evidence()["main"]))
+    assert {FORK, OPENSSL, ONEGPL} <= found and "gplthing" not in str(found)
+
+    # Away: judged on both. Then hidden again: it keeps where it came from.
+    away = world.scan(
+        SourceMatchOutcome(
+            status="unverified",
+            reason="service_unavailable",
+            generation=1,
+            host="match.example.com",
+        ),
+        hour=2,
+    )
+    assert set(world.judged_on(away) or []) == found
+    _scan(world, hour=3, edits={"vendored.raw": fork})
+    (item,) = (c for c in world.evidence()["main"].components if c["purl"] == FORK)
+    assert item["carried"] == {**origin, "why": "name_declared"}
+
+    # The copy is gone: so is the item, and nothing else.
+    _scan(world, hour=4)
+    assert set(purls(world.evidence()["main"])) == found - {FORK}
+
+
+def test_a_carried_item_keeps_its_cves_and_gets_those_found_later(world: MatchWorld) -> None:
+    first = world.start_scan(hour=0)
+    world.save(first, _matched_before("lodash"))
+    with sync_session_scope() as session:
+        component = session.scalars(
+            select(ComponentVersion).where(ComponentVersion.purl_with_version == FORK)
+        ).one_or_none()
+        if component is None:
+            parent = Component(purl="pkg:github/example/lodash", name="lodash")
+            parent.package_type = "github"
+            session.add(parent)
+            session.flush()
+            session.add(
+                ComponentVersion(component_id=parent.id, version="4.0.0", purl_with_version=FORK)
+            )
+        session.commit()
+    before = world.critical_cve(first, FORK)
+    mark_succeeded(first)
+    scan_id = _scan(world, hour=1, case="same-name")
+    (item,) = world.evidence()["main"].components
+    assert item["critical_cves"] == [before]
+
+    later = world.critical_cve(scan_id, FORK)
+    with sync_session_scope() as session:
+        refresh_critical_cves(session, scan_id)
+        session.commit()
+    (item,) = world.evidence()["main"].components
+    assert item["critical_cves"] == sorted([before, later])
+
+
+def test_carried_items_count_towards_the_limits(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.scan(_matched_before("lodash"), hour=0)
+
+    def fork(document: dict[str, Any]) -> None:
+        for name in ("a", "b"):
+            document[f"src/fork/{name}.c"] = [{"id": "file", "component": "lodash"}]
+
+    # The scan's own seven fit, and the one from before does not.
+    monkeypatch.setattr(source_match, "MAX_EVIDENCE_COMPONENTS", 7)
+    scan_id = _scan(world, hour=1, edits={"vendored.raw": fork})
+    result = world.result(scan_id)
+    assert result is not None
+    assert (result.status, result.reason) == ("unverified", "evidence_too_large")
+    assert world.judged_on(scan_id) == purls(world.evidence()["main"]) == [FORK]
+
+
+def test_a_carried_item_outlives_the_scan_it_came_from(world: MatchWorld) -> None:
+    first = world.scan(_matched_before("lodash"), "feature", hour=0)
+    second = _scan(world, ref="feature", hour=1, case="same-name")
+
+    def sweep_without(scan_id: uuid.UUID) -> None:
+        with sync_session_scope() as session:
+            session.execute(delete(Scan).where(Scan.id == scan_id))
+            session.commit()
+        source_match_retention.sweep(datetime.now(UTC))
+
+    sweep_without(first)
+    (item,) = world.evidence()["feature"].components
+    assert (item["purl"], item["carried"]["scan_id"]) == (FORK, str(first))
+    sweep_without(second)
+    assert "feature" not in world.evidence()
+
+
+def test_both_rows_of_a_scan_without_a_ref_get_the_carried_item(world: MatchWorld) -> None:
+    world.scan(_matched_before("lodash"), None, hour=0)
+    folder = world.folder / uuid.uuid4().hex
+    shutil.copytree(MATCH / "same-name", folder)
+    scan_id = world.start_scan(None, hour=1)
+    with sync_session_scope() as session:
+        session.get_one(Scan, scan_id).fetched_branch = "main"
+        session.commit()
+    apply_bomlens_result(scan_uuid=scan_id, output_dir=folder, judge_source_match=JUDGE)
+    mark_succeeded(scan_id)
+    assert {key: purls(row) for key, row in world.evidence().items()} == {
+        "main": [FORK],
+        None: [FORK],
+    }
+
+
 def test_a_library_taken_out_for_no_known_reason_keeps_the_evidence(world: MatchWorld) -> None:
     def gone(document: dict[str, Any]) -> None:
         document["components"] = [c for c in document["components"] if c["name"] != "openssl"]
@@ -479,8 +765,8 @@ def test_a_library_that_shared_its_package_url_is_not_cleared_either(world: Matc
     also = (SameAddress("LODASH", None, ("GPL-3.0-only",)),)
     component = replace(outcome.components[0], also=also)
     world.scan(replace(outcome, components=(component,)), hour=0)
-    result = world.result(_scan(world, hour=1, case="same-name"))
-    assert result is not None and result.status == "unverified"
+    scan_id = _scan(world, hour=1, case="same-name")
+    assert _carried(world, scan_id) == [(component.purl, "name_declared")]
 
 
 def _no_copy(document: dict[str, Any]) -> None:

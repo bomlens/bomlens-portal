@@ -870,7 +870,9 @@ def test_files_whose_folder_cannot_be_synced_are_not_kept(
         {
             "status": "unverified",
             "reason": "timed_out",
-            "differs": (source_match.Differs("pkg:npm/b@1", "b"),),
+            "also_declared": (
+                source_match.AlsoDeclared("pkg:npm/b@1", "b", (), "pkg:npm/b@1"),
+            ),
         },
         {"status": "other"},
     ],
