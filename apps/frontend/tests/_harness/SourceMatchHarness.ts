@@ -149,6 +149,7 @@ export class SourceMatchHarness extends PortalPage {
               version: LIBRARY.version,
               licenses: [LIBRARY.license],
               forbidden_licenses: [LIBRARY.license],
+              exception_licenses: [LIBRARY.license],
               critical_cves: [],
               malicious: false,
               scan_id: EVIDENCE_SCAN,

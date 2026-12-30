@@ -143,9 +143,13 @@ A scan that starts during a pause is not matched, so scanning again helps only a
 
 ## Turn it off and release the evidence {#off}
 
-Turning a project off, turning the registration off and deleting it all stop sending at
-once, also for scans that are waiting. A deletion also deletes the key. After a new
-registration every project starts turned off.
+Turning a project off, turning the registration off and deleting it all stop sending
+within seconds, also for scans that are waiting. A match that is being made ends, and its
+scan starts again without one. What was sent until then cannot be taken back. A deletion
+also deletes the key. After a new registration every project starts turned off.
+
+Another key or Secret name ends the matches that use the old one in the same way. Those
+scans are not confirmed; the next ones use the new key.
 
 What an earlier match found is not forgotten: if one of those libraries blocks a build,
 it keeps blocking until a group administrator chooses **Release the evidence** in the
