@@ -130,6 +130,11 @@ export interface ProjectPublic {
    */
   has_git_credential: boolean;
   /**
+   * A scan has a source match, or evidence of one is kept. Absent otherwise,
+   * and on every endpoint but `GET /v1/projects/{id}`.
+   */
+  has_source_match?: true;
+  /**
    * Total scan attempts for this project (any status). Populated only on the
    * list endpoint (`GET /v1/projects`); single-project responses default to 0.
    * Always a number — never null — so a never-scanned project comes back as 0.

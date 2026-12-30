@@ -56,6 +56,12 @@ vi.mock("@/features/projects/devsecops/DevSecOpsTab", async (importOriginal) => 
   ),
 }));
 
+vi.mock("@/features/projects/components/IdentificationTab", () => ({
+  IdentificationTab: ({ projectId }: { projectId: string }) => (
+    <span data-testid="identification-stub" data-project={projectId} />
+  ),
+}));
+
 vi.mock("@/features/projects/api/releasesApi", async () => {
   return {
     listProjectReleases: vi.fn(),
@@ -292,6 +298,31 @@ describe("ProjectDetailPage", () => {
       await waitFor(() =>
         expect(screen.getByTestId("devsecops-stub")).toHaveAttribute("data-archived", "true"),
       );
+    });
+  });
+
+  describe("the Identification tab", () => {
+    it("is there for a project with a source match", async () => {
+      mockedGetProject.mockResolvedValue(project({ has_source_match: true }));
+      mockedOverview.mockResolvedValue(overview());
+      renderPage("/projects/proj-1?tab=identification");
+      const tab = await screen.findByTestId("project-detail-tab-identification");
+      expect(tab).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByTestId("identification-stub")).toHaveAttribute("data-project", "proj-1");
+    });
+
+    it("is not there for any other, and a link to it opens the overview", async () => {
+      mockedGetProject.mockResolvedValue(project());
+      mockedOverview.mockResolvedValue(overview());
+      renderPage("/projects/proj-1?tab=identification");
+      await waitFor(() =>
+        expect(screen.getByTestId("project-detail-tab-overview")).toHaveAttribute(
+          "aria-selected",
+          "true",
+        ),
+      );
+      expect(screen.queryByTestId("project-detail-tab-identification")).toBeNull();
+      expect(screen.queryByTestId("identification-stub")).toBeNull();
     });
   });
 

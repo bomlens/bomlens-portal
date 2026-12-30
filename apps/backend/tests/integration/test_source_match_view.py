@@ -91,7 +91,7 @@ async def api(world: MatchWorld) -> AsyncIterator[Caller]:
 
 
 async def test_a_project_that_never_matched_has_nothing(world: MatchWorld, api: Caller) -> None:
-    empty = {
+    empty: dict[str, Any] = {
         "scan_id": None,
         "result": None,
         "release_pending": False,

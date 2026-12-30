@@ -661,7 +661,19 @@ export function OverviewTab({
       {/* Row 1 right — Build gate verdict for the resolved snapshot. Pairs
           with Project info on md+; collapses to a single column on narrower
           viewports. */}
-      <GateResultCard projectId={projectId} scanId={scanId} />
+      <GateResultCard
+        projectId={projectId}
+        scanId={scanId}
+        waive={
+          // An exception applies from now on, not to an older snapshot.
+          showGovernance && project
+            ? {
+                teamId: project.team_id,
+                projectRole: overview.data?.current_user_role ?? "developer",
+              }
+            : undefined
+        }
+      />
 
       {/* Row 2 left — Severity distribution. */}
       <Card data-testid="overview-severity-card">

@@ -37,7 +37,8 @@
     "settings": "Settings",
     "releases": "Releases",
     "reports": "Reports",
-    "devsecops": "DevSecOps"
+    "devsecops": "DevSecOps",
+    "identification": "Identification"
   },
   "compliance": {
     "summary": "{{loaded}} of {{total}} licenses shown",
@@ -323,7 +324,8 @@
         "more": "{{count}} more",
         "resolve_unconfirmed": "To resolve this, scan again once the match service answers, add an exception for the license or package, or record a verdict on the CVE. An exception needs no new scan.",
         "resolve_hidden_by_declaration": "To resolve this, remove the copy from the source and scan again, add an exception for the license or package, or record a verdict on the CVE. An exception needs no new scan.",
-        "resolve_release_pending": "To resolve this, ask a group administrator to release the evidence, add an exception for the license or package, or record a verdict on the CVE. None of them needs a new scan."
+        "resolve_release_pending": "To resolve this, ask a group administrator to release the evidence, add an exception for the license or package, or record a verdict on the CVE. None of them needs a new scan.",
+        "exceptions": "Add an exception for a license"
       },
       "subtitle": "Build-blocking verdict from the latest successful scan.",
       "title": "Build gate"
@@ -1766,6 +1768,89 @@
       "never": "Unknown: never ran successfully",
       "failed": "Unknown: the newest run failed",
       "not_judged": "Unknown: findings not judged yet"
+    }
+  },
+  "identification": {
+    "title": "Source match of this scan",
+    "load_failed": "Could not load the source match.",
+    "no_result": "This scan was not matched, and no earlier match counts for it.",
+    "release_pending": "Source matching is off for this project, and the evidence of an earlier match is waiting to be released.",
+    "default_branch": "default branch",
+    "status": {
+      "verified": "Confirmed",
+      "unverified": "Not confirmed",
+      "withdrawn": "Matching off"
+    },
+    "status_detail": {
+      "verified": "The source match finished, and the scan is judged on its own components.",
+      "unverified": "The source match did not finish, so its result does not count.",
+      "withdrawn": "Source matching was off for this scan, and an earlier match had found libraries."
+    },
+    "reason": {
+      "service_unavailable": "The match service did not answer.",
+      "merge_failed": "The matched libraries could not be added to the SBOM.",
+      "no_result": "The match wrote no result that can be read.",
+      "precheck_failed": "The match service could not be reached before the match.",
+      "paused_after_failures": "Matching is paused after repeated failures of the match service.",
+      "timed_out": "The match did not finish in time.",
+      "carry_failed": "The result could not be compared with the earlier match.",
+      "evidence_too_large": "The match found more libraries than can be kept.",
+      "no_time_left": "The scan had no time left for the match.",
+      "project_disabled": "Matching is off for this project.",
+      "registration_disabled": "Matching is off for the installation.",
+      "registration_deleted": "The match service was removed."
+    },
+    "judged_on": {
+      "evidence": "The build gate judges the libraries the last confirmed match found on {{branch}}.",
+      "nothing": "There is no library of an earlier match to judge.",
+      "released": "The libraries of the earlier match were released and do not count any more."
+    },
+    "included": "{{count}} library added to the SBOM",
+    "included_other": "{{count}} libraries added to the SBOM",
+    "review": "{{count}} match to review",
+    "review_other": "{{count}} matches to review",
+    "host": "match service {{host}}",
+    "shown": "The first {{shown}} of {{total}} are listed.",
+    "column": {
+      "library": "Library",
+      "licenses": "Licenses",
+      "found": "Found by scan",
+      "why": "Why it counts",
+      "declared": "Declared package",
+      "matched": "Matched library",
+      "branch": "Branch",
+      "from": "Source",
+      "libraries": "Libraries"
+    },
+    "why": {
+      "name_declared": "A package of the same name is declared",
+      "declared_otherwise": "Its package is declared with other licenses",
+      "not_confirmed": "This scan's match is not confirmed"
+    },
+    "origin": {
+      "branch": "Branch",
+      "other_ref": "Tag or other ref",
+      "upload": "Uploaded source",
+      "fallback": "Branch the server fell back to",
+      "unreadable": "Unknown branch"
+    },
+    "libraries": {
+      "title": "Libraries of earlier matches",
+      "description": "The build gate judges these until a match is confirmed.",
+      "carried": "The match found these again and did not add them. The build gate still judges them.",
+      "released": "These were released. The build gate does not judge them any more."
+    },
+    "differs": {
+      "title": "Declared packages with other licenses",
+      "description": "The match gives these packages licenses that their own do not cover."
+    },
+    "left_out": {
+      "title": "Recognized and not added",
+      "description": "The match recognized these. A declared package has the same name, so they are not in the SBOM."
+    },
+    "evidence": {
+      "title": "Evidence by branch",
+      "description": "What the last confirmed match of each branch found, as it is now."
     }
   }
 }

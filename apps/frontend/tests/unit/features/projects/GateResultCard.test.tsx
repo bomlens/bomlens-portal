@@ -7,7 +7,7 @@
  * gate is configured, and the "no scan yet" neutral state.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,7 +16,10 @@ import type {
   GateResultResponse,
   GateSourceMatch,
 } from "@/features/projects/api/projectDetailApi";
-import { GateResultCard } from "@/features/projects/components/GateResultCard";
+import {
+  GateResultCard,
+  type GateResultCardProps,
+} from "@/features/projects/components/GateResultCard";
 import { ProblemError } from "@/lib/problem";
 
 vi.mock("@/features/projects/api/projectDetailApi", async () => {
@@ -25,7 +28,13 @@ vi.mock("@/features/projects/api/projectDetailApi", async () => {
   };
 });
 
+vi.mock("@/lib/licensePoliciesApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/licensePoliciesApi")>()),
+  addTeamLicenseException: vi.fn(),
+}));
+
 import { getGateResult } from "@/features/projects/api/projectDetailApi";
+import { addTeamLicenseException } from "@/lib/licensePoliciesApi";
 
 const mockedGet = vi.mocked(getGateResult);
 
@@ -48,14 +57,14 @@ function gate(overrides: Partial<GateResultResponse> = {}): GateResultResponse {
   };
 }
 
-function renderCard(scanId?: string) {
+function renderCard(scanId?: string, waive?: GateResultCardProps["waive"]) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <GateResultCard projectId={PROJECT_ID} scanId={scanId} />
+        <GateResultCard projectId={PROJECT_ID} scanId={scanId} waive={waive} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -657,6 +666,65 @@ describe("GateResultCard, source match not confirmed", () => {
       "scan again once the match service answers",
     );
     expect(within(note).queryByTestId("gate-source-match-more")).toBeNull();
+  });
+
+  it("adds an exception for a library the Compliance tab does not list", async () => {
+    const blocking = [
+      library({ forbidden_licenses: ["AGPL-3.0-only", "GPL-3.0-only"] }),
+      library({ purl: "pkg:github/acme/two@2", name: "two", version: "2", forbidden_licenses: ["AGPL-3.0-only"] }),
+      library({ purl: "pkg:github/acme/bad", name: "bad", malicious: true }),
+    ];
+    mockedGet.mockResolvedValue(
+      gate({ gate: "fail", source_match: sourceMatch({ blocking, blocking_count: 3 }) }),
+    );
+    vi.mocked(addTeamLicenseException).mockRejectedValue(
+      new ProblemError("no", { status: 403, title: "no", detail: "no", problem: null }),
+    );
+    renderCard(undefined, { teamId: "team-1", projectRole: "group_admin" });
+    const list = await screen.findByTestId("gate-source-match-waivers");
+    // One control for each license, with every library it applies to.
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.firstChild?.textContent)).toEqual([
+      "AGPL-3.0-only",
+      "GPL-3.0-only",
+    ]);
+    fireEvent.click(within(rows[0]).getByTestId("license-waive-open"));
+    const targets = await screen.findAllByTestId("compliance-waive-component");
+    expect(targets.map((target) => target.dataset.componentPurl)).toEqual([
+      "pkg:github/acme/matched@1.2",
+      "pkg:github/acme/two@2",
+    ]);
+    fireEvent.change(screen.getByTestId("license-waive-reason"), { target: { value: "own copy" } });
+    // It relaxes the gate, so it ends.
+    expect(screen.getByTestId("license-waive-submit")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("license-waive-expires"), { target: { value: "2099-01-01" } });
+    fireEvent.click(screen.getByTestId("license-waive-submit"));
+    await waitFor(() =>
+      expect(addTeamLicenseException).toHaveBeenCalledWith("team-1", {
+        spdx_id: "AGPL-3.0-only",
+        reason: "own copy",
+        component_purl: "pkg:github/acme/matched@1.2",
+        expires_at: "2099-01-01T00:00:00Z",
+      }),
+    );
+  });
+
+  it.each([
+    ["a developer", { teamId: "team-1", projectRole: "developer" as const }, "AGPL-3.0-only", true],
+    ["an older snapshot", undefined, "AGPL-3.0-only", false],
+    ["no license", { teamId: "team-1", projectRole: "group_admin" as const }, null, false],
+  ])("does not let %s add one", async (_who, waive, license, shown) => {
+    const blocking = [
+      library({ forbidden_licenses: license ? [license] : [], malicious: true }),
+    ];
+    mockedGet.mockResolvedValueOnce(
+      gate({ gate: "fail", source_match: sourceMatch({ blocking, blocking_count: 1 }) }),
+    );
+    renderCard(undefined, waive);
+    await screen.findByTestId("gate-source-match");
+    const button = screen.queryByTestId("license-waive-open");
+    if (shown) expect(button).toBeDisabled();
+    else expect(button).toBeNull();
   });
 
   it("counts the ones it does not name", async () => {
