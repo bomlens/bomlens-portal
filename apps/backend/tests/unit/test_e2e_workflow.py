@@ -43,3 +43,17 @@ def test_ci_runs_the_same_suite_on_its_schedule_and_manual_runs() -> None:
     assert "e2e" in ci["jobs"]["nightly-alert"]["needs"]
     # No input narrows a manual CI run.
     assert not ci[True]["workflow_dispatch"]
+
+
+def test_the_legs_run_every_spec_once() -> None:
+    """A leg left out, or two with the same half, runs fewer tests and passes."""
+    job = _workflow("e2e.yml")["jobs"]["e2e"]
+    legs = [leg["grep_args"] for leg in job["strategy"]["matrix"]["include"]]
+    rest = [leg.removeprefix("--grep-invert @manual-aligned --shard=") for leg in legs[:-1]]
+    assert rest == [f"{part}/{len(rest)}" for part in range(1, len(rest) + 1)]
+    assert legs[-1] == "--grep @manual-aligned"
+    (run,) = [step["run"] for step in job["steps"] if "test:e2e" in step.get("run", "")]
+    assert run == "npm run test:e2e -- ${{ matrix.grep_args }}"
+    config = WORKFLOWS.parents[1] / "apps" / "frontend" / "playwright.config.ts"
+    # Otherwise a shard would split the tests of one file.
+    assert "fullyParallel: false" in config.read_text(encoding="utf-8")

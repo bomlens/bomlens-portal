@@ -40,13 +40,14 @@ jobs:
   #    fails fast.
   # -------------------------------------------------------------------------
   e2e:
-    # Matrix split (PR #46, Phase 6 of post-GA Manual Walkthrough):
-    #   - shard=scan-flow      → 9 spec / 39 scenario (existing core)
-    #   - shard=manual-aligned → 3 spec / 27 scenario (Phase 5 PR #45)
-    # Both shards run the same dev stack + Playwright config but `--grep`
-    # filter on the `@manual-aligned` tag. Running them as separate matrix
-    # legs parallelises wall-time (~6 min cap) and attributes failures
-    # cleanly without duplicating the 130-line setup block.
+    # Each leg runs its part of the suite against a dev stack of its own:
+    #   - manual-aligned: the specs with the `@manual-aligned` tag
+    #   - scan-flow-1, scan-flow-2: every other spec, halved by Playwright's
+    #     `--shard`
+    # `--shard` splits between files, never inside one, because the config has
+    # `fullyParallel: false`. A spec seeds its own data, so it must not count on
+    # what a spec in another file left behind. When the halves grow too long, add
+    # a third and change both `--shard` values.
     name: e2e (${{ matrix.shard }})
     # The dev images are pulled from ghcr rather than rebuilt - see
     # .github/actions/dev-images.
@@ -57,24 +58,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: scan-flow
-            grep_args: "--grep-invert @manual-aligned"
+          - shard: scan-flow-1
+            grep_args: "--grep-invert @manual-aligned --shard=1/2"
+          - shard: scan-flow-2
+            grep_args: "--grep-invert @manual-aligned --shard=2/2"
           - shard: manual-aligned
             grep_args: "--grep @manual-aligned"
     runs-on: ubuntu-22.04
-    # 30, not 20. "~8 minutes per shard" stopped being true some time ago. The scan-flow shard's last clean run
-    # took 17m48s wall-clock including stack bring-up, so a 20-minute cap left
-    # 11% headroom - and on 2026-08-01 a slower runner (the manual-aligned
-    # shard went from 10m55s to 13m55s for identical tests) pushed scan-flow
-    # past it and the job was killed mid-suite with nothing failing.
-    #
-    # 45, not 30: on 2026-12-26 the scan-flow shard was cancelled at 30 minutes
-    # with all 205 of its tests passed. The images took 7 minutes and the tests
-    # 21; runs that finished that day took 18 to 25 minutes.
-    #
-    # This still guards what a timeout is for. A hung stack or a Playwright
-    # deadlock blows through 45 minutes just as surely; what it no longer does
-    # is fail a suite for finishing at its normal speed on a bad day.
+    # A leg takes about 20 minutes: 5 to set up and up to 15 for the tests. The
+    # rest is for a slow runner. Before the suite was halved, installing the
+    # browsers once took 14 minutes instead of one and the job was cancelled at 45
+    # with no test failed. A hung stack or a Playwright deadlock still ends here.
     timeout-minutes: 45
     env:
       # The worker's mock backend short-circuits cdxgen/scancode/Trivy. Compose
@@ -288,7 +282,7 @@ jobs:
         run: docker compose -f docker-compose.dev.yml logs --tail=200
 
       - name: Upload Playwright report
-        # Per-shard artifact name - both shards upload concurrently and
+        # Per-shard artifact name - the shards upload concurrently and
         # actions/upload-artifact@v4 rejects duplicate names.
         if: always()
         uses: actions/upload-artifact@v4
