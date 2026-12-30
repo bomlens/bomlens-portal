@@ -170,6 +170,7 @@ from services.gate_verdict_service import (
 )
 from services.host_text import TEXT, TOP_VIOLATIONS, words
 from services.portal_urls import gate_verdict_url
+from services.source_match_gate import SOURCE_MATCH_UNVERIFIED
 from services.vcs_connection_service import PublisherTarget, PublisherUnavailable
 
 log = structlog.get_logger("services.gate_verdict_posting")
@@ -303,6 +304,13 @@ class StatusPlan:
         return HOST_STATES[self.target_state]
 
 
+def _blocker_words(check: CheckResult, code: str, t: dict[str, str]) -> str:
+    match = check.gate_result.source_match if check.gate_result is not None else None
+    if code == SOURCE_MATCH_UNVERIFIED and match is not None and match.release_pending:
+        return t["source_match_release_pending"]
+    return t.get(f"blocker_{code}", code)
+
+
 def _gate_detail(check: CheckResult, t: dict[str, str]) -> str:
     """Why one gate does not pass, in a few words: for a violation the
     findings still counted at or above the block severity, those below it
@@ -323,7 +331,7 @@ def _gate_detail(check: CheckResult, t: dict[str, str]) -> str:
                     count=check.priority_blocking_count, priority=check.policy.block_priority
                 )
             )
-        parts.extend(t.get(f"blocker_{code}", code) for code in check.blocked_by)
+        parts.extend(_blocker_words(check, code, t) for code in check.blocked_by)
         if check.excepted_count:
             parts.append(t["released"].format(count=check.excepted_count))
         return ", ".join(parts) if parts else t["violation"]

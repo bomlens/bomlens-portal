@@ -40,6 +40,26 @@ TEXT: dict[str, dict[str, str]] = {
         "blocker_eol": "end of life",
         "blocker_incomplete_scan": "incomplete scan",
         "blocker_malicious": "malicious package",
+        "blocker_source_match_unverified": "source match not confirmed",
+        "source_match_release_pending": "source match evidence waiting to be released",
+        "source_match_title": "Source match not confirmed",
+        "source_match_title_pending": "Source match evidence waiting to be released",
+        "source_match_blocking": "Libraries of an earlier match that still block this build:",
+        "source_match_nothing": "Nothing an earlier match found blocks this build.",
+        "source_match_forbidden": "forbidden license {names}",
+        "source_match_cves": "critical {names}",
+        "source_match_malicious": "known-malicious package",
+        "source_match_from": "scan of {date}",
+        "source_match_resolve": (
+            "To resolve: scan again once the match service answers, or add an exception for "
+            "the license or package, or record a verdict on the CVE. An exception needs no "
+            "new scan."
+        ),
+        "source_match_resolve_pending": (
+            "To resolve: ask a group administrator to release the evidence of the earlier "
+            "match, or add an exception for the license or package, or record a verdict on "
+            "the CVE. None of them needs a new scan."
+        ),
         "upload_refused": "Upload refused: HTTP {codes}",
         "scope_excluded": "Scope-excluded components left out: {count}",
         "no_evidence": (
@@ -107,6 +127,25 @@ TEXT: dict[str, dict[str, str]] = {
         "blocker_eol": "지원 종료",
         "blocker_incomplete_scan": "불완전한 스캔",
         "blocker_malicious": "악성 패키지",
+        "blocker_source_match_unverified": "소스 매칭을 확인하지 못함",
+        "source_match_release_pending": "소스 매칭 근거 해제 대기",
+        "source_match_title": "소스 매칭을 확인하지 못함",
+        "source_match_title_pending": "소스 매칭 근거 해제 대기",
+        "source_match_blocking": "이전 매칭에서 찾았고 지금도 이 빌드를 막는 라이브러리:",
+        "source_match_nothing": "이전 매칭에서 찾은 것 가운데 이 빌드를 막는 항목은 없습니다.",
+        "source_match_forbidden": "금지 라이선스 {names}",
+        "source_match_cves": "치명 {names}",
+        "source_match_malicious": "알려진 악성 패키지",
+        "source_match_from": "{date} 스캔",
+        "source_match_resolve": (
+            "해결 방법: 매칭 서비스가 복구된 뒤 다시 스캔하거나, 라이선스나 패키지에 예외를 "
+            "추가하거나, CVE의 판정을 기록하세요. 예외는 다시 스캔하지 않아도 적용됩니다."
+        ),
+        "source_match_resolve_pending": (
+            "해결 방법: 그룹 관리자에게 이전 매칭의 근거 해제를 요청하거나, 라이선스나 "
+            "패키지에 예외를 추가하거나, CVE의 판정을 기록하세요. 모두 다시 스캔하지 않아도 "
+            "적용됩니다."
+        ),
         "upload_refused": "업로드 거절: HTTP {codes}",
         "scope_excluded": "범위 제외로 뺀 컴포넌트: {count}개",
         "no_evidence": (

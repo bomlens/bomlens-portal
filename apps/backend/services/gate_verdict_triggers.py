@@ -109,6 +109,8 @@ WATCHED_TABLES: dict[str, Watch] = {
     ),
     "project_security_check_settings": Watch("project_id"),
     "project_security_check_baseline_keys": Watch("project_id"),
+    # Released with an administrator's agreement, or refreshed by a re-match.
+    "source_match_evidence": Watch("project_id"),
 }
 _EXCEPTION_IN_FORCE = "approved"
 _PENDING_KEY = "gate_verdict_reevaluation_pending"

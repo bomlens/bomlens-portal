@@ -787,6 +787,23 @@ runs:
 
         echo "TrustedOSS gate=${gate} critical=${critical} forbidden=${forbidden} malicious=${malicious} components=${outcome:-unknown}"
 
+        # A scan whose source match is not confirmed is judged on what an earlier
+        # one found. Those libraries are in no list of this scan, so name them.
+        resolve=$(echo "$json_body" | jq -r '.source_match.how_to_resolve // ""')
+        if [ -n "$resolve" ]; then
+          echo "Libraries of an earlier source match that block this build:"
+          echo "$json_body" | jq -r '
+            (.source_match.blocking // [])[:10][]
+            | .name + " " + (.version // "") + ": " + ((.forbidden_licenses + .critical_cves
+                + (if .malicious then ["known-malicious package"] else [] end)) | join(", "))
+            | gsub("[[:cntrl:]]"; " ")' |
+            while IFS= read -r library; do
+              echo "  - $(one_line "$library")"
+            done
+          one_line "$resolve"
+          echo ""
+        fi
+
         case "${epss_outcome}" in
           no_data)
             # Warning, not a failure: whether an undecided EPSS axis should

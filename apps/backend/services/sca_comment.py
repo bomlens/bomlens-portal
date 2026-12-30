@@ -51,8 +51,9 @@ from integrations.vcs.github import github_headers
 from integrations.vcs.gitlab import gitlab_headers
 from services.gate_checks import Violation
 from services.gate_verdict_service import repository_key
-from services.host_text import violation_lines, words
+from services.host_text import clean, violation_lines, words
 from services.policy_gate import GateResult
+from services.source_match_gate import UnconfirmedMatch
 
 _USER_AGENT = user_agent("sca-comment")
 
@@ -414,6 +415,41 @@ def _component_outcome_advisory(gate_result: GateResult, language: str = "en") -
     return table.get(gate_result.component_outcome or "")
 
 
+#: Libraries named in a comment; the rest are counted.
+_MAX_LIBRARIES = 10
+
+
+def _source_match_lines(match: UnconfirmedMatch, t: dict[str, str]) -> list[str]:
+    """What a build without a confirmed source match is judged on, and how to
+    resolve it. The names come from the match service, so each is cleaned and in
+    a code span."""
+    pending = "_pending" if match.release_pending else ""
+    lines = [f"### {t[f'source_match_title{pending}']}"]
+    if not match.blocking:
+        return [*lines, t["source_match_nothing"]]
+    lines.extend([t["source_match_blocking"], ""])
+    for library in match.blocking[:_MAX_LIBRARIES]:
+        shown = f"{library.name} {library.version}" if library.version else library.name
+        why: list[str] = []
+        if library.forbidden_licenses:
+            names = ", ".join(library.forbidden_licenses)
+            why.append(t["source_match_forbidden"].format(names=f"`{clean(names)}`"))
+        if library.critical_cves:
+            names = ", ".join(library.critical_cves)
+            why.append(t["source_match_cves"].format(names=f"`{clean(names)}`"))
+        if library.malicious:
+            why.append(t["source_match_malicious"])
+        when = library.scan_created_at
+        found = (
+            f" ({t['source_match_from'].format(date=when.date().isoformat())})" if when else ""
+        )
+        lines.append(f"- `{clean(shown)}` `{clean(library.purl)}`: {', '.join(why)}{found}")
+    left = len(match.blocking) - _MAX_LIBRARIES
+    if left > 0:
+        lines.append(f"- {t['remaining'].format(count=left)}")
+    return [*lines, "", t[f"source_match_resolve{pending}"]]
+
+
 def build_pr_comment_markdown(
     *,
     gate_result: GateResult,
@@ -446,6 +482,8 @@ def build_pr_comment_markdown(
     if empty_advisory:
         lines.append("")
         lines.append(empty_advisory)
+    if gate_result.source_match is not None:
+        lines.extend(["", *_source_match_lines(gate_result.source_match, t)])
     lines.append("")
 
     lines.append(f"**{t['components']}**: {summary.components_count}")

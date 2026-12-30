@@ -17,7 +17,14 @@ from pydantic import BaseModel, Field
 
 #: What fails the gate: its critical clause, then ``gate_checks.sca_blockers``.
 GateBlocker = Literal[
-    "critical", "forbidden_license", "epss", "kev", "eol", "incomplete_scan", "malicious"
+    "critical",
+    "forbidden_license",
+    "epss",
+    "kev",
+    "eol",
+    "incomplete_scan",
+    "malicious",
+    "source_match_unverified",
 ]
 
 
@@ -77,7 +84,8 @@ class GateBlockedProject(BaseModel):
     blocked_by: list[GateBlocker] = Field(
         default_factory=list,
         description=(
-            "What fails the gate. `epss`, `kev` or `eol` beside a count of 0 "
+            "What fails the gate. `source_match_unverified`: the source match of the "
+            "scan is not confirmed, and libraries of an earlier match still block. `epss`, `kev` or `eol` beside a count of 0 "
             "means the axis had no data to judge with and is set to block then."
         ),
     )
@@ -96,6 +104,7 @@ class GateBlockedBy(BaseModel):
     eol: int = Field(default=0, ge=0)
     incomplete_scan: int = Field(default=0, ge=0)
     malicious: int = Field(default=0, ge=0)
+    source_match_unverified: int = Field(default=0, ge=0)
 
 
 class KevSlaBucket(BaseModel):

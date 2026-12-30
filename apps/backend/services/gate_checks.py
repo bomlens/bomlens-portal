@@ -156,6 +156,7 @@ from services.security_finding_read_service import (
     gate_occurrence_released,
     gate_occurrence_releasing_ids,
 )
+from services.source_match_gate import SOURCE_MATCH_UNVERIFIED
 
 log = structlog.get_logger("services.gate_checks")
 
@@ -479,6 +480,8 @@ def sca_blockers(result: GateResult) -> tuple[str, ...]:
         blockers.append("incomplete_scan")
     if result.malicious_component_count > 0:
         blockers.append("malicious")
+    if result.source_match is not None and result.source_match.blocking:
+        blockers.append(SOURCE_MATCH_UNVERIFIED)
     return tuple(blockers)
 
 
