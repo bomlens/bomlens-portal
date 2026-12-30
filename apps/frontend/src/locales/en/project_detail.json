@@ -1836,7 +1836,7 @@
       "service_unavailable": "The match service did not answer.",
       "merge_failed": "The matched libraries could not be added to the SBOM.",
       "no_result": "The match wrote no result that can be read.",
-      "precheck_failed": "The match service could not be reached before the match.",
+      "precheck_failed": "The match was not made, or it was stopped: the match service could not be reached or is not set up for the engine, its key was changed, or BomLens Portal could not read whether matching is still on. The scan log says which.",
       "paused_after_failures": "Matching is paused, either because the match service kept failing or because the matches of this branch or change request, or of several others of the project, kept running out of time or memory. The pause ends within a day.",
       "timed_out": "The match did not finish in time.",
       "carry_failed": "The result could not be compared with the earlier match.",

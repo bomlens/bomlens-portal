@@ -28,6 +28,7 @@ from integrations.bomlens.source_match import (
     NO_RESULT,
     NO_TIME_LEFT,
     PRECHECK_FAILED,
+    SWITCH_UNREADABLE,
     TIMED_OUT,
     MatchAddressRefused,
     MatchServiceUnreachable,
@@ -46,14 +47,16 @@ from models.source_match import (
 )
 from services import source_match_pause
 from services.source_match import (
+    ENGINE_RUN,
     SourceMatchOutcome,
     default_branch_name,
     evidence_key,
     last_fetched_branch,
     on_default_branch,
 )
-from services.source_match_plan import KEY_CHANGED, MatchLeftOut, plan_match
+from services.source_match_plan import KEY_CHANGED, QUERY_SECONDS, MatchLeftOut, plan_match
 from tasks._progress import publish_log
+from tasks._scan_pipeline import is_cancelled
 from tasks.bomlens_result import SourceMatchJudge
 from tasks.source_match_result import MatchedLibraries, judge_source_match
 
@@ -74,7 +77,6 @@ _LOG_LINES: Final[dict[str, str]] = {
 
 _OUT_OF_MEMORY: Final = "the engine ran out of memory with it"
 _KEY_CHANGED: Final = "its key or Secret was changed after the scan started"
-_SWITCH_UNREADABLE: Final = "BomLens Portal could not read whether it is still turned on"
 _PLACE_PAUSED: Final = (
     "the last matches of this branch or change request, or of several others of the "
     "project, ran out of time or memory, and it is left out for up to a day"
@@ -162,7 +164,7 @@ def _last_times(
     ``ref``, the newest first. A scan that asked for no ref can be of any branch,
     and so can one whose ref could not be stored. Each kind is looked for by
     itself: many of one do not hide the others."""
-    record = Scan.scan_metadata["scan_engine_run"]
+    record = Scan.scan_metadata[ENGINE_RUN]
     asked = Scan.scan_metadata["ref"].astext
     query = (
         select(Scan)
@@ -187,7 +189,7 @@ def _last_times(
         kinds.append(Scan.ref == ref)
     scans = [scan for kind in kinds for scan in session.scalars(query.where(kind))]
     for scan in sorted(scans, key=lambda scan: (scan.created_at, scan.id), reverse=True):
-        seconds = scan.scan_metadata["scan_engine_run"]["stage2_seconds"]
+        seconds = scan.scan_metadata[ENGINE_RUN]["stage2_seconds"]
         if 0 <= seconds <= _MAX_STAGE2_SECONDS:
             yield evidence_key(scan), float(seconds)
 
@@ -258,7 +260,7 @@ def prepare(
             reason = withdrawn()
         except SQLAlchemyError:
             log.warning("source_match_switch_unreadable", exc_info=True)
-            run.problem = _SWITCH_UNREADABLE
+            run.problem = SWITCH_UNREADABLE
             return PRECHECK_FAILED
         if reason == KEY_CHANGED:
             run.problem = _KEY_CHANGED
@@ -291,6 +293,7 @@ def prepare(
         refusal=refusal,
         seconds_left=_seconds_left(scan_uuid),
         withdrawn=turned_off,
+        scan_ended=lambda: is_cancelled(scan_uuid, seconds=QUERY_SECONDS),
         expected_seconds=_expected_seconds(scan_uuid),
         place=place,
         other_ref_of=other_ref_of,

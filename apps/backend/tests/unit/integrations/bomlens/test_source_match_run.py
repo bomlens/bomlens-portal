@@ -716,6 +716,39 @@ def test_a_cancelled_scan_ends_its_container_without_asking_the_switch() -> None
     assert (match.stopped, match.reason) == (False, None)
 
 
+@pytest.mark.parametrize("asked", ["scan_ended", "withdrawn"])
+@pytest.mark.parametrize("how", ["raises", "never answers"])
+def test_a_match_nobody_can_ask_about_is_stopped_in_time(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, asked: str, how: str
+) -> None:
+    monkeypatch.setattr(source_match, "WATCH_SECONDS", 0.2)
+    release = threading.Event()
+    match = _match()
+    running = threading.Event()
+
+    def ask() -> None:
+        if not running.is_set():
+            return
+        if how == "raises":
+            raise RuntimeError("closed")
+        release.wait(30)
+
+    setattr(match, asked, ask)
+    backend = _backend(
+        Behaviour(hang=True, effect=lambda _run: running.set()),
+        Behaviour(effect=write_result("source-ok")),
+    )
+    started = time.monotonic()
+    try:
+        metadata = _scan(monkeypatch, tmp_path, backend, match)
+    finally:
+        release.set()
+    assert time.monotonic() - started < 15
+    assert [r.spec.network for r in backend.runs_of("stage2")] == ["egress", "none"]
+    assert metadata["source_match"] == {"attempted": True, "reason": "precheck_failed"}
+    assert match.problem == source_match.SWITCH_UNREADABLE
+
+
 def test_a_scan_cancelled_when_its_match_was_stopped_is_not_run_again(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

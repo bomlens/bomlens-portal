@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from core.config import demo_read_only, scan_engine
 from core.crypto import decrypt_secret
-from core.db import sync_session_scope
+from core.db import limit_statements, sync_session_scope
 from integrations.bomlens.source_match import MatchTarget
 from models import Scan
 from models.source_match import SourceMatchEvidence
@@ -28,6 +28,8 @@ from services.source_match_switch import live_registration, matching_on, why_off
 
 #: The registration is the same one, with another key or Secret than the scan has.
 KEY_CHANGED: Final = "key_changed"
+#: What one query may take that decides whether files are still sent.
+QUERY_SECONDS: Final = 3
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,7 @@ def withdrawn_reason(project_id: uuid.UUID, target: MatchTarget) -> str | None:
     if demo_read_only():
         return "registration_disabled"
     with sync_session_scope() as session:
+        limit_statements(session, QUERY_SECONDS)
         reason = why_off(session, project_id, target.generation)
         if reason is not None:
             return reason
@@ -114,4 +117,4 @@ def plan_match(session: Session, scan: Scan) -> MatchTarget | MatchLeftOut | Non
     )
 
 
-__all__ = ["KEY_CHANGED", "MatchLeftOut", "plan_match", "withdrawn_reason"]
+__all__ = ["KEY_CHANGED", "QUERY_SECONDS", "MatchLeftOut", "plan_match", "withdrawn_reason"]

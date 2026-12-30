@@ -5,23 +5,31 @@ verdict. The containers and the service are played; everything else is real."""
 
 from __future__ import annotations
 
+import threading
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import OperationalError
 
 from core.crypto import encrypt_secret
 from core.db import sync_session_scope
+from integrations.bomlens import source_match as match_run
+from integrations.bomlens.source_match import MatchTarget
 from models import Scan
 from models.source_match import SourceMatchEvidence, SourceMatchResult
 from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
-from services import source_match_pause, source_match_plan
+from services import source_match, source_match_pause, source_match_plan
 from services.source_match_switch import follow_switch
-from tasks import source_match_run
+from tasks import (
+    _scan_pipeline,
+    scan_container_bomlens,
+    scan_source_bomlens,
+    source_match_run,
+)
 from tests._bomlens_engine import Behaviour, FakeBackend, plan_as_published, write_result
 from tests._source_match_settings import one_registration  # noqa: F401 - a fixture
 from tests.integration.scan.test_bomlens_engine_pipeline import (
@@ -211,11 +219,14 @@ def _registration(**values: Any) -> None:
         ("deleted", "withdrawn", "registration_deleted"),
         ("key replaced", "unverified", "precheck_failed"),
         ("database gone", "unverified", "precheck_failed"),
+        ("cancel check gone", "unverified", "precheck_failed"),
+        ("cancel check silent", "unverified", "precheck_failed"),
     ],
 )
 def test_a_match_turned_off_while_it_is_made_is_stopped(
     monkeypatch: pytest.MonkeyPatch,
     generation: int,
+    request: pytest.FixtureRequest,
     what: str,
     status: str,
     reason: str,
@@ -225,7 +236,7 @@ def test_a_match_turned_off_while_it_is_made_is_stopped(
     project_id = _project_id(scan_id)
     _switch(project_id, generation, on=True)
 
-    def closed() -> Any:
+    def closed(*_args: Any) -> Any:
         raise OperationalError("select", {}, Exception("closed"))
 
     def during() -> None:
@@ -237,9 +248,16 @@ def test_a_match_turned_off_while_it_is_made_is_stopped(
             _registration(enabled=False, deleted_at=datetime.now(UTC), api_key_encrypted=None)
         elif what == "key replaced":
             _registration(api_key_encrypted=encrypt_secret("another"), revision=2)
-        else:
+        elif what == "database gone":
             monkeypatch.setattr(source_match_plan, "sync_session_scope", closed)
+        elif what == "cancel check gone":
+            monkeypatch.setattr(_scan_pipeline, "limit_statements", closed)
+        else:
+            monkeypatch.setattr(match_run, "WATCH_SECONDS", 0.5)
+            monkeypatch.setattr(_scan_pipeline, "limit_statements", lambda *_args: silent.wait(30))
 
+    silent = threading.Event()
+    request.addfinalizer(silent.set)
     # The scan after it would find something, were it still matched.
     backend = _run(monkeypatch, scan_id, "source-ok", during=during)
     result = _stored(scan_id)
@@ -293,3 +311,46 @@ def test_turning_it_off_and_scanning_again_does_not_clear_what_was_found(
         assert (result.status, result.reason, result.host) == ("withdrawn", reason, HOST)
         assert [item["purl"] for item in result.evidence["components"]] == purls
         assert _networks(backend) == ["none"]
+
+
+@pytest.mark.parametrize(("table", "asks"), [("scans", "cancel"), ("projects", "switch")])
+def test_the_queries_while_a_match_runs_end_by_themselves(
+    monkeypatch: pytest.MonkeyPatch, generation: int, table: str, asks: str
+) -> None:
+    _register(generation)
+    scan_id = _seed()
+    project_id = _project_id(scan_id)
+    monkeypatch.setattr(source_match_plan, "QUERY_SECONDS", 1)
+    target = MatchTarget(generation=generation, url=f"https://{HOST}")
+
+    def ask() -> Any:
+        if asks == "cancel":
+            return _scan_pipeline.is_cancelled(scan_id, seconds=1)
+        return source_match_plan.withdrawn_reason(project_id, target)
+
+    def limits() -> set[str]:
+        """Of every connection the pool has ready."""
+        scopes = [sync_session_scope() for _ in range(3)]
+        found = {str(scope.__enter__().scalar(text("SHOW statement_timeout"))) for scope in scopes}
+        for scope in scopes:
+            scope.__exit__(None, None, None)
+        return found
+
+    before = limits()
+    ask()
+    with sync_session_scope() as session:
+        # The lock goes by itself, for a query that would wait for it.
+        session.execute(text("SET LOCAL idle_in_transaction_session_timeout = '8s'"))
+        session.execute(text(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE"))
+        with pytest.raises(OperationalError, match="statement timeout"):
+            ask()
+    assert limits() == before
+
+
+def test_the_run_record_has_one_name() -> None:
+    names = {
+        source_match.ENGINE_RUN,
+        scan_source_bomlens.ENGINE_RUN_METADATA_KEY,
+        scan_container_bomlens.ENGINE_RUN_METADATA_KEY,
+    }
+    assert len(names) == 1

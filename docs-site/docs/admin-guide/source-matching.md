@@ -225,8 +225,8 @@ second person has to agree. `503` means that a scan was finishing: try again.
 
 ### The test passes, but scans are not confirmed
 
-Read the reason on the Identification tab. When the service could not be reached before
-the match, compare the network, proxy and certificates of the engine containers with
+Read the reason on the Identification tab. When it says that the match was not made or
+was stopped, the scan log names the cause. For a service that could not be reached, compare the network, proxy and certificates of the engine containers with
 those of the backend; see [Private certificate authorities](./private-ca.md).
 
 ### A restored backup brought a registration back {#restore}

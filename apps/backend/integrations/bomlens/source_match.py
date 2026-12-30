@@ -20,7 +20,9 @@ container runs, turning the match off stops it (:meth:`SourceMatchRun.watch`).
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import os
+import queue
 import re
 import threading
 import time
@@ -70,6 +72,9 @@ NO_UPDATE_CHECKS: Final = {
 
 #: Everything the check before the match may take, name lookup included.
 CHECK_SECONDS: Final = 10.0
+#: How long a container goes on sending without word that it may.
+WATCH_SECONDS: Final = 5.0
+SWITCH_UNREADABLE: Final = "BomLens Portal could not read whether it is still turned on"
 #: The path the engine's client posts to, whatever path it was given.
 SCAN_PATH: Final = "/scan/direct"
 
@@ -265,6 +270,9 @@ class SourceMatchRun:
     #: Asked while the container that sends runs, about once a second: a reason to
     #: stop it, or ``None``.
     withdrawn: Callable[[], str | None] = lambda: None
+    #: Whether the scan was cancelled, asked together with ``withdrawn``. ``None``
+    #: to ask as the other containers do.
+    scan_ended: Callable[[], bool] | None = None
     #: What stage 2 took without a match in an earlier scan. ``None`` without one.
     expected_seconds: float | None = None
     #: What running out of time or memory counts for (``services.source_match_pause``).
@@ -373,16 +381,25 @@ class SourceMatchRun:
 
     def watch(self, cancelled: Callable[[], bool]) -> Callable[[], bool]:
         """``cancelled`` for the container that sends, which also has to end when
-        the match is turned off. What it sent until then cannot be taken back."""
+        the match is turned off. What it sent until then cannot be taken back, so
+        it ends as well when there is no answer in time."""
+        ended = self.scan_ended or cancelled
+
+        def ask() -> tuple[bool, str | None]:
+            return (True, None) if ended() else (False, self.withdrawn())
 
         def end() -> bool:
-            if cancelled():
+            if self.stopped:
                 return True
-            if not self.stopped:
-                reason = self.withdrawn()
-                if reason is not None:
-                    self.reason, self.stopped = reason, True
-            return self.stopped
+            try:
+                over, reason = _in_time(ask, WATCH_SECONDS)
+            except Exception as exc:  # noqa: BLE001 - whatever it is, stop sending
+                log.warning("source_match_switch_unreadable", problem=type(exc).__name__)
+                over, reason = False, PRECHECK_FAILED
+                self.problem = SWITCH_UNREADABLE
+            if reason is not None:
+                self.reason, self.stopped = reason, True
+            return over or self.stopped
 
         return end
 
@@ -402,6 +419,31 @@ class SourceMatchRun:
     def record(self) -> dict[str, object]:
         """For the scan's run record. Not the host: the match result has it."""
         return {"attempted": self.attempted, "reason": self.reason}
+
+
+def _in_time[T](ask: Callable[[], T], seconds: float) -> T:
+    """What ``ask`` returns or raises, or ``TimeoutError``. A database that takes
+    the query and never answers would hold the caller for as long as it likes; the
+    thread that waits for it is left behind."""
+    answers: queue.SimpleQueue[tuple[T, None] | tuple[None, Exception]] = queue.SimpleQueue()
+
+    def run() -> None:
+        try:
+            answers.put((ask(), None))
+        except Exception as exc:  # noqa: BLE001 - raised again where it is waited for
+            answers.put((None, exc))
+
+    context = contextvars.copy_context()
+    threading.Thread(
+        target=context.run, args=(run,), name="source-match-watch", daemon=True
+    ).start()
+    try:
+        answer = answers.get(timeout=seconds)
+    except queue.Empty:
+        raise TimeoutError(f"no answer within {seconds:g} seconds") from None
+    if answer[1] is not None:
+        raise answer[1]
+    return answer[0]
 
 
 def _without_ca(spec: ContainerSpec) -> ContainerSpec:
@@ -448,9 +490,11 @@ __all__ = [
     "PERSIST_SECONDS",
     "PRECHECK_FAILED",
     "SECRET_STORE",
+    "SWITCH_UNREADABLE",
     "NO_TIME_LEFT",
     "TIMED_OUT",
     "URL_ENV",
+    "WATCH_SECONDS",
     "MatchAddressRefused",
     "MatchNotSetUp",
     "MatchServiceUnreachable",
