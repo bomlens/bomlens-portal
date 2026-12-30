@@ -318,17 +318,21 @@ async def test_the_project_settings_wait_for_a_scan_that_is_finishing(db_factory
     async with db_factory() as session, db_factory() as holder:
         people = await People.make(session)
         boss = await people.actor("group_admin")
-        for held in (
-            lock_registration(exclusive=True),
-            lock_project(people.project_id, exclusive=False),
+        for branch, held in (
+            ("main", lock_registration(exclusive=True)),
+            ("develop", lock_project(people.project_id, exclusive=False)),
         ):
             await holder.execute(held)
             await _save(session, boss, people, description="needs no lock")
-            waiting = asyncio.create_task(_save(session, boss, people, default_branch="main"))
+            waiting = asyncio.create_task(_save(session, boss, people, default_branch=branch))
             done, _ = await asyncio.wait({waiting}, timeout=1)
             assert not done
             await holder.rollback()
             await asyncio.wait_for(waiting, 20)
+            # The form sends the stored branch with every save: nothing to wait for.
+            await holder.execute(held)
+            await _save(session, boss, people, default_branch=branch, description=branch)
+            await holder.rollback()
 
 
 async def test_a_branch_without_a_find_keeps_its_evidence_while_matched(db_factory: Any) -> None:
