@@ -11,6 +11,7 @@ BomLens Portal's own runner and are kept as they were written, with their tests.
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 import socket
 from typing import Final
@@ -97,6 +98,34 @@ def is_loopback_proxy(value: str) -> bool:
         address = address.ipv4_mapped
     # 0.0.0.0 and :: reach the local machine as well.
     return address.is_loopback or address.is_unspecified
+
+
+#: What a worker-environment value may be to be handed on.
+_VALUE_MAX_CHARS: Final = 1024
+PROXY_ENV: Final = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+)
+PROXY_ADDRESS_ENV: Final = frozenset(n for n in PROXY_ENV if n.lower() != "no_proxy")
+
+
+def passable_value(name: str) -> str | None:
+    """The value of an environment variable of this process as an engine
+    container may have it; ``None`` for one that is not handed on."""
+    value = os.environ.get(name)
+    if not value:
+        return None
+    if len(value) > _VALUE_MAX_CHARS or any(c in value for c in "\x00\n\r"):
+        log.warning("bomlens_env_passthrough_dropped", name=name)
+        return None
+    if name in PROXY_ADDRESS_ENV and is_loopback_proxy(value):
+        log.info("bomlens_loopback_proxy_not_passed", name=name)
+        return None
+    return value
 
 
 #: ``SCAN_BOMLENS_STAGE1_IMAGE_PREFIX``: a registry host, then a repository
