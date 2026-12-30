@@ -15,8 +15,15 @@ import { releaseLabel } from "@/features/projects/lib/releaseLabel";
 export function useSnapshotLabel(
   projectId: string | undefined,
   scanId: string | undefined,
-  /** Set when the caller already knows, as the component detail does. */
-  known?: boolean,
+  /**
+   * What the caller already knows of the scan, as the component detail does. The
+   * releases list has no superseded scan, so it cannot name every one.
+   */
+  known?: {
+    isHistorical?: boolean;
+    release: string | null;
+    created_at: string;
+  },
 ): { latestScanId: string | null; isHistorical: boolean; label: string } {
   const { i18n } = useTranslation();
   // Resolve the latest succeeded scan (newest-first releases list, size 1).
@@ -24,17 +31,19 @@ export function useSnapshotLabel(
   // confirm it's an older scan.
   const latestScanId = useLatestRelease(projectId).data?.scan_id ?? null;
   const isHistorical =
-    known ??
+    known?.isHistorical ??
     (scanId != null && latestScanId != null && scanId !== latestScanId);
 
   // The label comes from the releases list (shares the ReleasesTab query key,
   // so it's deduped when that tab is open). Falls back to the scan id until the
   // list resolves.
-  const releases = useReleases(isHistorical ? projectId : undefined, {
+  const releases = useReleases(isHistorical && !known ? projectId : undefined, {
     page: 1,
     size: 50,
   });
-  const match = releases.data?.items.find((item) => item.scan_id === scanId);
+  const match =
+    known ??
+    releases.data?.items.find((item) => item.scan_id === scanId);
   return {
     latestScanId,
     isHistorical,

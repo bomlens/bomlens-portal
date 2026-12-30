@@ -2,7 +2,7 @@
 // Copyright 2026 BomLens Portal contributors
 import { LinkExternalIcon } from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
@@ -11,6 +11,8 @@ import { Skeleton } from "@/components/primer/Skeleton";
 import { useComponent } from "@/features/projects/api/useComponent";
 import { ComponentDetailBody } from "@/features/projects/components/ComponentDetailBody";
 import { InheritedVerdictNote } from "@/features/projects/components/InheritedVerdictNote";
+import { SnapshotBanner } from "@/features/projects/components/SnapshotBanner";
+import { releaseLabel } from "@/features/projects/lib/releaseLabel";
 import { problemMessage } from "@/lib/problemMessage";
 
 /**
@@ -52,8 +54,8 @@ export interface ComponentDrawerProps {
    * (`/projects/:projectId/components/:componentId`). The current drawer URL
    * is passed as `location.state.from` so the page's "Back to Components"
    * link returns the user to the exact list view (filters / pagination) they
-   * came from. Without it the newest scan among the reader's projects answers,
-   * the affordance is hidden and the drawer names the project it reads.
+   * came from. Without it the newest scan among the reader's projects answers
+   * and the affordance is hidden.
    */
   projectId?: string;
   /** Pinned snapshot the list shows. Omit for the project's current scan. */
@@ -67,7 +69,7 @@ export function ComponentDrawer({
   projectId,
   scanId,
 }: ComponentDrawerProps) {
-  const { t } = useTranslation("project_detail");
+  const { t, i18n } = useTranslation("project_detail");
   const navigate = useNavigate();
   const location = useLocation();
   const detail = useComponent(open ? componentId : null, {
@@ -154,19 +156,19 @@ export function ComponentDrawer({
           </Alert>
         ) : null}
 
-        {detail.data && !projectId ? (
-          <p
-            className="text-sm text-muted-foreground"
-            data-testid="component-drawer-source-project"
-          >
-            {t("drawer.source_project")}{" "}
-            <Link
-              to={`/projects/${detail.data.project_id}`}
-              className="text-brand underline-offset-4 hover:underline"
-            >
-              {detail.data.project_name}
-            </Link>
-          </p>
+        {/* The list under the drawer says so itself when a snapshot is pinned.
+            Unpinned, only an older scan of the project holds the component. */}
+        {detail.data && !scanId && !detail.data.is_current_scan ? (
+          <SnapshotBanner
+            className="rounded-md border px-3"
+            label={releaseLabel(
+              {
+                release: detail.data.scan_release,
+                created_at: detail.data.scan_created_at,
+              },
+              i18n.language,
+            )}
+          />
         ) : null}
 
         {/* Outside the body on purpose: the body renders without a query

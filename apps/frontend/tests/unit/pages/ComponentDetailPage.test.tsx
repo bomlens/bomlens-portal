@@ -101,6 +101,8 @@ function makeComponent(
     project_name: "Project One",
     scan_id: "scan-now",
     is_current_scan: true,
+    scan_created_at: "2026-05-01T00:00:00Z",
+    scan_release: null,
     name: "alpha",
     version: "1.0.0",
     purl: "pkg:npm/alpha@1.0.0",
@@ -152,6 +154,7 @@ function renderPage(options?: {
     options?.fromState !== undefined
       ? {
           pathname: `/projects/${PROJECT_ID}/components/${componentId}`,
+          search: options.search ?? "",
           state:
             options.fromState === null
               ? undefined
@@ -434,7 +437,52 @@ describe("ComponentDetailPage (W10-E)", () => {
     renderPage();
     expect(
       (await screen.findByTestId("snapshot-banner")).textContent,
-    ).toContain("scan-old");
+    ).toContain("May 1, 2026");
+    expect(screen.getByTestId("snapshot-banner")).not.toHaveTextContent(
+      "scan-old",
+    );
     expect(screen.queryByTestId("snapshot-exit")).not.toBeInTheDocument();
+  });
+
+  it("names a pinned snapshot by its release, never by the scan id", async () => {
+    let answer: (value: ComponentDetailResponse) => void = () => {};
+    mockedGetComponent.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderPage({ search: "?scan=scan-old" });
+    await screen.findByTestId("component-detail-page-loading");
+    expect(screen.queryByTestId("snapshot-banner")).not.toBeInTheDocument();
+    answer(
+      makeComponent({
+        scan_id: "scan-old",
+        is_current_scan: false,
+        scan_release: "v1.2.3",
+      }),
+    );
+    const banner = await screen.findByTestId("snapshot-banner");
+    expect(banner).toHaveTextContent("v1.2.3");
+    expect(banner).not.toHaveTextContent("scan-old");
+  });
+
+  it("leaves the snapshot in the way back too", async () => {
+    mockedGetComponent.mockResolvedValue(
+      makeComponent({ scan_id: "scan-old", is_current_scan: false }),
+    );
+    const back = () =>
+      screen.getByTestId("component-detail-page-back-link").getAttribute("href");
+    renderPage({
+      search: "?scan=scan-old",
+      fromState: `/projects/${PROJECT_ID}?tab=components&scan=scan-old&page=2`,
+    });
+    const exit = await screen.findByTestId("snapshot-exit");
+    expect(back()).toContain("scan=scan-old");
+
+    mockedGetComponent.mockResolvedValue(makeComponent());
+    await userEvent.click(exit);
+    await waitFor(() => {
+      expect(back()).toBe(`/projects/${PROJECT_ID}?tab=components&page=2`);
+    });
   });
 });

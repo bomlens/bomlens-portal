@@ -620,6 +620,10 @@ class ComponentDetailResponse(BaseModel):
     is_current_scan: bool = Field(
         description="True when that scan is the one the project's current state is read from."
     )
+    scan_created_at: datetime = Field(description="When that scan was created.")
+    scan_release: str | None = Field(
+        default=None, description="The release name that scan carries, if it has one."
+    )
     name: str
     version: str
     purl: str | None = None

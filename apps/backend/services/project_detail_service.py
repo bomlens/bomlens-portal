@@ -80,6 +80,7 @@ from services.project_service import (
     ProjectForbidden,
     ProjectNotFound,
 )
+from services.release_snapshot_service import release_label
 from services.scan_resolution import latest_succeeded_scan_id, resolve_snapshot_scan_id
 
 log = structlog.get_logger("project_detail.service")
@@ -1158,6 +1159,8 @@ async def get_component_detail(
             Project.id.label("project_id"),
             Project.name.label("project_name"),
             Scan.id.label("scan_id"),
+            Scan.created_at.label("scan_created_at"),
+            Scan.scan_metadata.label("scan_metadata"),
             ScanComponent.raw_data.label("raw_data"),
             ScanComponent.depth.label("depth"),
             ScanComponent.direct.label("direct"),
@@ -1407,6 +1410,8 @@ async def get_component_detail(
         "project_name": row.project_name,
         "scan_id": row.scan_id,
         "is_current_scan": row.scan_id == current,
+        "scan_created_at": row.scan_created_at,
+        "scan_release": release_label(row.scan_metadata),
         "name": row.component_name,
         "version": row.version,
         "purl": row.purl_with_version,

@@ -119,6 +119,8 @@ function detail(
     project_name: "Project One",
     scan_id: "scan-now",
     is_current_scan: true,
+    scan_created_at: "2026-05-01T00:00:00Z",
+    scan_release: null,
     name: "Alpha",
     version: "1.0.0",
     purl: "pkg:npm/alpha@1.0.0",

@@ -5713,11 +5713,29 @@
             "title": "Raw Data",
             "type": "object"
           },
+          "scan_created_at": {
+            "description": "When that scan was created.",
+            "format": "date-time",
+            "title": "Scan Created At",
+            "type": "string"
+          },
           "scan_id": {
             "description": "The scan the values were read from.",
             "format": "uuid",
             "title": "Scan Id",
             "type": "string"
+          },
+          "scan_release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The release name that scan carries, if it has one.",
+            "title": "Scan Release"
           },
           "severity_max": {
             "enum": [
@@ -5755,6 +5773,7 @@
           "project_name",
           "scan_id",
           "is_current_scan",
+          "scan_created_at",
           "name",
           "version",
           "license_category",

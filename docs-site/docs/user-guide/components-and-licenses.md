@@ -73,7 +73,7 @@ For an excluded Go module, the component drawer and the full component page also
 
 The components and their findings stay listed. Component counts, the risk score, the NOTICE file, SARIF output and PR comment totals do not change. Known-malicious packages and end-of-life components still count.
 
-The component drawer and the full component page show the values of the project and the scan the list shows. When you view an older snapshot, they show that snapshot's values, and the address of the full page keeps the scan (`?scan=`). A link that names no scan reads the project's current scan. If that scan no longer has the component, the page shows the project's newest scan that does, with a banner naming the snapshot.
+The component drawer and the full component page show the values of the project and the scan the list shows. When you view an older snapshot, they show that snapshot's values, and the address of the full page keeps the scan (`?scan=`). A link that names no scan reads the project's current scan. If that scan no longer has the component, the drawer and the page show the project's newest scan that does, with a banner naming the snapshot.
 
 ### Runtime-scope filtering {#runtime-scope-filtering}
 

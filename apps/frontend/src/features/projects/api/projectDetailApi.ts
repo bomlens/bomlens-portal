@@ -327,6 +327,9 @@ export interface ComponentDetailResponse {
   scan_id: string;
   /** Whether that scan is the one the project's current state is read from. */
   is_current_scan: boolean;
+  scan_created_at: string;
+  /** The release name that scan carries, if it has one. */
+  scan_release: string | null;
   name: string;
   version: string;
   purl: string | null;

@@ -313,7 +313,48 @@ async def test_an_archived_projects_component_still_opens(
     own = await world.seen(mine, day=1, archived=True)
     other = await world.seen(theirs, day=2)
 
-    _assert_from(await _get(client, world, user), own, other)
+    contexts: list[dict[str, uuid.UUID]] = [
+        {},
+        {"project_id": own.project_id},
+        {"scan_id": own.scan_id},
+        {"project_id": own.project_id, "scan_id": own.scan_id},
+    ]
+    for context in contexts:
+        _assert_from(await _get(client, world, user, **context), own, other)
+
+
+@pytest.mark.parametrize("name", ["project_id", "scan_id"])
+async def test_an_id_that_is_not_one_is_a_422(
+    client: AsyncClient, world: _World, name: str
+) -> None:
+    mine = await world.group()
+    user = await world.user(mine)
+    await world.seen(mine, day=1)
+    token = create_access_token(subject=str(user.id), role=None)
+    response = await client.get(
+        f"/v1/components/{world.component_id}",
+        params={name: "not-an-id"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    assert name in response.text
+
+
+async def test_the_answer_names_its_scan(client: AsyncClient, world: _World) -> None:
+    mine = await world.group()
+    user = await world.user(mine)
+    own = await world.seen(mine, day=1)
+
+    body = (await _get(client, world, user)).json()
+    assert datetime.fromisoformat(body["scan_created_at"]) == _BASE + timedelta(days=1)
+    assert body["scan_release"] is None
+
+    scan = await world.session.get(Scan, own.scan_id)
+    assert scan is not None
+    scan.scan_metadata = {"release": " v1.2.3 "}
+    await world.session.commit()
+    assert (await _get(client, world, user)).json()["scan_release"] == "v1.2.3"
 
 
 async def test_a_component_only_an_older_snapshot_holds_still_opens(
@@ -444,6 +485,7 @@ async def test_every_miss_is_the_same_404(client: AsyncClient, world: _World) ->
     sibling = await world.seen(mine, day=2)
     other = await world.seen(theirs, day=3)
     failed = await world.seen(mine, day=4, status="failed")
+    running = await world.seen(mine, day=5, status="running")
     empty_project = await make_project(world.session, team=mine)
     empty = await make_scan(world.session, project=empty_project, status="succeeded")
     their_attempt = [(str(user.id), str(theirs.id))]
@@ -457,6 +499,8 @@ async def test_every_miss_is_the_same_404(client: AsyncClient, world: _World) ->
         ({"project_id": empty_project.id, "scan_id": empty.id}, []),
         ({"scan_id": empty.id}, []),
         ({"scan_id": failed.scan_id}, []),
+        ({"scan_id": running.scan_id}, []),
+        ({"project_id": running.project_id}, []),
         ({"project_id": other.project_id}, their_attempt),
         ({"scan_id": other.scan_id}, their_attempt),
         ({"project_id": own.project_id, "scan_id": other.scan_id}, their_attempt),

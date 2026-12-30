@@ -40,6 +40,8 @@ function detail(
     project_name: "Project One",
     scan_id: "scan-now",
     is_current_scan: true,
+    scan_created_at: "2026-05-01T00:00:00Z",
+    scan_release: null,
     name: "Alpha",
     version: "1.0.0",
     purl: "pkg:npm/alpha@1.0.0",
@@ -479,20 +481,35 @@ describe("ComponentDrawer", () => {
       scanId: "scan-old",
     });
     await screen.findByTestId("component-drawer-meta");
-    expect(
-      screen.queryByTestId("component-drawer-source-project"),
-    ).not.toBeInTheDocument();
 
     await userEvent.click(button);
     expect(locationRef.current?.search).toBe("?scan=scan-old");
   });
 
-  it("names the project of the values when the caller has none", async () => {
+  it("says so when only an older scan of the project holds the component", async () => {
     mockedGet.mockResolvedValueOnce(
-      detail({ project_id: "proj-7", project_name: "Payments" }),
+      detail({ is_current_scan: false, scan_release: "v1.2.3" }),
     );
-    renderDrawer("alpha-id");
-    const link = await screen.findByRole("link", { name: "Payments" });
-    expect(link).toHaveAttribute("href", "/projects/proj-7");
+    renderDrawer("alpha-id", true, () => {}, { projectId: "proj-1" });
+    expect(await screen.findByTestId("snapshot-banner")).toHaveTextContent(
+      "v1.2.3",
+    );
+  });
+
+  it("leaves the notice to the list when a snapshot is pinned", async () => {
+    mockedGet.mockResolvedValueOnce(detail({ is_current_scan: false }));
+    renderDrawer("alpha-id", true, () => {}, {
+      projectId: "proj-1",
+      scanId: "scan-old",
+    });
+    await screen.findByTestId("component-drawer-meta");
+    expect(screen.queryByTestId("snapshot-banner")).not.toBeInTheDocument();
+  });
+
+  it("shows no notice for the current scan", async () => {
+    mockedGet.mockResolvedValueOnce(detail());
+    renderDrawer("alpha-id", true, () => {}, { projectId: "proj-1" });
+    await screen.findByTestId("component-drawer-meta");
+    expect(screen.queryByTestId("snapshot-banner")).not.toBeInTheDocument();
   });
 });

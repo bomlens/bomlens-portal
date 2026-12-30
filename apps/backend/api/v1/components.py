@@ -92,6 +92,8 @@ async def get_component_detail_endpoint(
         project_name=payload["project_name"],
         scan_id=payload["scan_id"],
         is_current_scan=payload["is_current_scan"],
+        scan_created_at=payload["scan_created_at"],
+        scan_release=payload["scan_release"],
         name=payload["name"],
         version=payload["version"],
         purl=payload["purl"],

@@ -58,6 +58,15 @@ import { ProblemError } from "@/lib/problem";
  * so there is no separate read-only mode.
  */
 
+/** An in-app address without its `?scan=`. */
+function withoutScan(href: string): string {
+  const [path, search = ""] = href.split("?", 2);
+  const params = new URLSearchParams(search);
+  params.delete("scan");
+  const rest = params.toString();
+  return rest ? `${path}?${rest}` : path;
+}
+
 export function ComponentDetailPage() {
   const { t } = useTranslation("project_detail");
   const { projectId, componentId } = useParams<{
@@ -84,8 +93,18 @@ export function ComponentDetailPage() {
   const snapshot = useSnapshotLabel(
     projectId,
     pinnedScanId ?? detail.data?.scan_id,
-    pinnedScanId ? undefined : detail.data?.is_current_scan === false,
+    detail.data && {
+      isHistorical: pinnedScanId ? undefined : !detail.data.is_current_scan,
+      release: detail.data.scan_release,
+      created_at: detail.data.scan_created_at,
+    },
   );
+
+  const fromState =
+    location.state &&
+    typeof (location.state as { from?: unknown }).from === "string"
+      ? (location.state as { from: string }).from
+      : null;
 
   function clearScan() {
     setSearchParams(
@@ -94,7 +113,8 @@ export function ComponentDetailPage() {
         next.delete("scan");
         return next;
       },
-      { state: location.state },
+      // The way back must not lead into the snapshot that was just left.
+      { state: fromState ? { from: withoutScan(fromState) } : location.state },
     );
   }
 
@@ -122,11 +142,6 @@ export function ComponentDetailPage() {
   const defaultBackHref = `/projects/${projectId}?tab=components${
     pinnedScanId ? `&scan=${encodeURIComponent(pinnedScanId)}` : ""
   }`;
-  const fromState =
-    location.state &&
-    typeof (location.state as { from?: unknown }).from === "string"
-      ? (location.state as { from: string }).from
-      : null;
   const backToListHref =
     fromState &&
     fromState.startsWith(`/projects/${projectId}`) &&
@@ -163,7 +178,7 @@ export function ComponentDetailPage() {
         backToListHref={backToListHref}
       />
 
-      {snapshot.isHistorical ? (
+      {snapshot.isHistorical && !detail.isLoading ? (
         <SnapshotBanner
           label={snapshot.label}
           onBackToLatest={pinnedScanId ? clearScan : undefined}

@@ -477,7 +477,6 @@
     "loading_subtitle": "컴포넌트 상세 정보를 가져오고 있습니다.",
     "subtitle": "버전 {{version}}",
     "purl_label": "purl",
-    "source_project": "프로젝트:",
     "dependency_type_label": "유형",
     "build_platforms": "빌드 대상 플랫폼: {{platforms}}",
     "usage_label": "용도",
