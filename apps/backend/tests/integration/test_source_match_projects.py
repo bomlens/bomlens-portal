@@ -20,6 +20,7 @@ from models.auth import AuditLog
 from models.change_request import ChangeRequest
 from models.source_match import SourceMatchEvidence
 from services import change_request_service as crs
+from services import source_match_registration
 from services.source_match_access import (
     SourceMatchBusy,
     SourceMatchConflict,
@@ -30,8 +31,9 @@ from services.source_match_access import (
     SourceMatchStale,
 )
 from services.source_match_projects import project_view, release_evidence, set_project
+from services.source_match_registration import projects_without_branch
 from tests._db_required import migrate_to_head
-from tests._helpers import make_membership, make_scan, make_team, principal_for
+from tests._helpers import make_membership, make_project, make_scan, make_team, principal_for
 from tests._source_match_settings import (
     People,
     add_evidence,
@@ -277,6 +279,45 @@ async def test_every_project_but_those_turned_off_and_those_without_a_branch(
         assert (await project_view(session, boss, people.project_id)).active
         assert not (await _turn(session, boss, people, False)).active
         assert (await _turn(session, boss, people, True)).active
+
+
+async def test_projects_left_out_for_want_of_a_branch_are_named(
+    db_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with db_factory() as session:
+        people = await People.make(session)
+        admin = await people.actor("super_admin")
+        boss = await people.actor("group_admin")
+
+        async def named() -> tuple[int, set[Any]]:
+            found = await projects_without_branch(session, admin)
+            return found.count, {name for _, name in found.named}
+
+        assert await named() == (0, set())
+        await register(session, admin)
+        assert await named() == (0, set())
+        await register(session, admin, apply_to="all")
+        # Other tests' projects are here too, so it is what changes that counts.
+        monkeypatch.setattr(source_match_registration, "MAX_NAMED_PROJECTS", 1_000_000)
+        extra = [await make_project(session, team=people.team, name=f"p{n}") for n in range(3)]
+        archived = await make_project(session, team=people.team, name="gone", archived=True)
+        ids = [project.id for project in extra]
+        count, names = await named()
+        assert {"p0", "p1", "p2"} <= names and archived.name not in names
+        assert count == len((await projects_without_branch(session, admin)).named)
+        await session.execute(
+            update(Project).where(Project.id == ids[0]).values(default_branch="main")
+        )
+        await session.commit()
+        await set_project(session, boss, ids[1], enabled=False, expected="1.0")
+        after = await projects_without_branch(session, admin)
+        left = {project_id for project_id, _ in after.named}
+        assert (after.count, left & set(ids)) == (count - 2, {ids[2]})
+        monkeypatch.setattr(source_match_registration, "MAX_NAMED_PROJECTS", 1)
+        few = await projects_without_branch(session, admin)
+        assert (few.count, len(few.named)) == (count - 2, 1)
+        with pytest.raises(SourceMatchError):
+            await projects_without_branch(session, boss)
 
 
 # ---------------------------------------------------------------------------

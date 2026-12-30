@@ -14,6 +14,7 @@ import sqlalchemy as sa
 
 from models import Base
 from models.change_request import CHANGE_REQUEST_TARGET_KINDS
+from models.operator_alert import ALERT_GROUPS
 from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
 from tests._db_required import migrate_to_head
 from tests.integration.test_source_match_migration import _SEED, ORG, PROJECT, database_after
@@ -26,6 +27,12 @@ INSERT INTO change_requests
      justification, state, expires_at)
 VALUES ('{ORG}', :kind, gen_random_uuid(), '{{}}', 0, 'loosening', 'x', 'pending',
         now() + interval '1 day')
+"""
+
+_NOTICE = """
+INSERT INTO operator_alert_notices
+    (alert_group, event, subjects, message_key, params, opens_ticket, created_at)
+VALUES (:group, 'recovered', '[]', 'k', '{}', false, now())
 """
 
 
@@ -74,6 +81,8 @@ def test_what_the_tables_and_the_request_kind_take(upgraded: sa.Engine) -> None:
             assert conn.scalar(sa.select(sa.func.count()).select_from(table)) == 0
         for kind in CHANGE_REQUEST_TARGET_KINDS:
             conn.execute(sa.text(_REQUEST), {"kind": kind})
+        for group in ALERT_GROUPS:
+            conn.execute(sa.text(_NOTICE), {"group": group})
         conn.execute(_registration(1, deleted_at=closed, enabled=False))
         conn.execute(_registration(2, deleted_at=closed, enabled=False))
         conn.execute(_registration(3, api_key_encrypted="x"))
@@ -100,6 +109,7 @@ def test_what_the_tables_and_the_request_kind_take(upgraded: sa.Engine) -> None:
         "ck_source_match_projects_branch": _choice(generation=2, confirmed_branch=None),
         "ck_source_match_projects_revision": _choice(generation=2, revision=0),
         "source_match_projects_generation_fkey": _choice(generation=9),
+        "ck_operator_alert_notices_group": sa.text(_NOTICE.replace(":group", "'other'")),
         "ck_change_requests_target_kind": sa.text(_REQUEST.replace(":kind", "'other'")),
     }
     for name, statement in refused.items():

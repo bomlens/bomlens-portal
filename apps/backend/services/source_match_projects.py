@@ -404,7 +404,7 @@ async def _release(
     described = _describe(rows)
     for row in rows:
         await session.delete(row)
-    await session.execute(
+    copies = await session.execute(
         update(SourceMatchResult)
         .where(
             SourceMatchResult.scan_id.in_(select(Scan.id).where(Scan.project_id == project.id)),
@@ -435,6 +435,8 @@ async def _release(
             user_agent=context.get("user_agent"),
             diff={
                 **described,
+                # Finished scans that are not judged on their copy any more.
+                "scans_with_a_copy": int(getattr(copies, "rowcount", 0) or 0),
                 "justification": justification,
                 "change_request_id": str(change_request_id) if change_request_id else None,
             },

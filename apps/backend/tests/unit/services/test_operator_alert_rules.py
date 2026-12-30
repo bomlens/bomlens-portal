@@ -91,11 +91,13 @@ def alternating(*readings: Reading) -> Callable[[int], dict[str, Reading]]:
 def test_the_names_are_the_ones_the_database_allows() -> None:
     assert get_args(Group) == ALERT_GROUPS
     assert get_args(Severity) == ALERT_SEVERITIES
-    assert [group_of(s) for s in (A, "backup", "audit_export", task_subject("x"))] == [
+    subjects = (A, "backup", "audit_export", task_subject("x"), "source_match")
+    assert [group_of(s) for s in subjects] == [
         "disk",
         "backup",
         "audit_export",
         "tasks",
+        "source_match",
     ]
     assert name_of(task_subject("daily")) == "daily"
 

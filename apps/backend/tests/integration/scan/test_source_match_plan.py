@@ -20,6 +20,7 @@ from core.crypto import encrypt_secret
 from core.db import sync_session_scope
 from integrations.bomlens.source_match import MatchTarget
 from models import Organization, Project, Scan, Team
+from models.auth import AuditLog
 from models.source_match import WITHDRAWN_REASONS
 from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
 from services import source_match, source_match_plan
@@ -259,6 +260,14 @@ async def test_a_release_also_ends_the_judgment_of_finished_scans(
     async with db_factory() as session:
         done = await release_evidence(session, boss, world.project_id, justification="removed")
     assert done.released == 2
+    with sync_session_scope() as session:
+        diff = session.scalars(
+            select(AuditLog.diff).where(
+                AuditLog.action == "source_match.evidence_released",
+                AuditLog.target_id == str(world.project_id),
+            )
+        ).one()
+    assert diff["scans_with_a_copy"] == 2
     for scan_id in (other, last):
         result = world.result(scan_id)
         assert result is not None and result.evidence is not None

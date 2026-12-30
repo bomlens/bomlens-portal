@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""source_match_registrations, source_match_projects and two CHECK values
+"""source_match_registrations, source_match_projects and three CHECK values
 
 Revision ID: 0157
 Revises: 0156
 Create Date: 2026-12-30
 
-Kind: schema (two tables and two CHECK constraints replaced)
+Kind: schema (two tables and three CHECK constraints replaced)
 Forward-only: yes
 
 What:
@@ -17,6 +17,8 @@ What:
     kinds of 0129: releasing the evidence a match left.
   - ``ck_source_match_results_reason`` allows ``no_time_left`` for ``unverified``
     besides the reasons of 0156.
+  - ``ck_operator_alert_notices_group`` allows ``source_match`` besides the groups
+    of 0151, for a match service that is paused.
   - GRANT SELECT, INSERT, UPDATE on the tables to ``trustedoss_app``, and DELETE
     on the second. 0014's default privileges give SELECT and INSERT only.
 
@@ -173,6 +175,11 @@ def upgrade() -> None:
     for table, name, condition in (
         ("change_requests", "ck_change_requests_target_kind", f"target_kind IN ({kinds})"),
         ("source_match_results", "ck_source_match_results_reason", _REASONS),
+        (
+            "operator_alert_notices",
+            "ck_operator_alert_notices_group",
+            "alert_group IN ('disk', 'backup', 'audit_export', 'tasks', 'source_match')",
+        ),
     ):
         # Built from the frozen constants above, with no outside input.
         # nosemgrep: sqlalchemy-execute-raw-query

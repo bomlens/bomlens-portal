@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import re
 import socket
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
@@ -24,7 +25,7 @@ from urllib.parse import urlsplit
 
 import structlog
 from bomlens_runner.masking import MAX_VALUE_LENGTH
-from sqlalchemy import distinct, func, select
+from sqlalchemy import distinct, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.authz import is_super_admin
@@ -34,10 +35,12 @@ from core.security import CurrentUser
 from core.url_guard import CodeHostValidationError, screen_code_host, screen_code_host_name
 from integrations.bomlens.source_match import MatchAddressRefused, match_origin
 from integrations.vcs.pinning import environment_proxy_for
+from models import Project
 from models.source_match import SourceMatchEvidence
 from models.source_match_registration import (
     APPLY_TO_ALL,
     SOURCE_MATCH_SCOPES,
+    SourceMatchProject,
     SourceMatchRegistration,
 )
 from services.change_request_service import principal_of
@@ -60,6 +63,7 @@ _API_KEY = re.compile(r"[\x21-\x7e]+")
 
 #: The tag of a deployment without a registration.
 NO_REGISTRATION: Final = "none"
+MAX_NAMED_PROJECTS: Final = 100
 
 
 class KeepKey(Enum):
@@ -111,6 +115,44 @@ async def live_registration(session: AsyncSession) -> SourceMatchRegistration | 
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
+
+
+@dataclass(frozen=True)
+class ProjectsWithoutBranch:
+    """Projects ``all`` would match if they had a default branch."""
+
+    count: int
+    #: The first ones by name: id and name.
+    named: tuple[tuple[uuid.UUID, str], ...]
+
+
+async def projects_without_branch(
+    session: AsyncSession, actor: CurrentUser
+) -> ProjectsWithoutBranch:
+    """Those left out under ``all`` because nobody named their default branch,
+    neither on the project nor here. None under ``selected``."""
+    _assert_super_admin(actor)
+    row = await live_registration(session)
+    if row is None or row.apply_to != APPLY_TO_ALL:
+        return ProjectsWithoutBranch(0, ())
+    rows = (
+        await session.execute(
+            select(Project.id, Project.name, func.count().over())
+            .where(
+                Project.archived_at.is_(None),
+                func.btrim(func.coalesce(Project.default_branch, "")) == "",
+                ~exists().where(
+                    SourceMatchProject.project_id == Project.id,
+                    SourceMatchProject.generation == row.generation,
+                ),
+            )
+            .order_by(Project.name, Project.id)
+            .limit(MAX_NAMED_PROJECTS)
+        )
+    ).all()
+    return ProjectsWithoutBranch(
+        count=rows[0][2] if rows else 0, named=tuple((r[0], r[1]) for r in rows)
+    )
 
 
 def _assert_super_admin(actor: CurrentUser | None) -> None:
@@ -335,12 +377,14 @@ __all__ = [
     "KEEP",
     "KeepKey",
     "NO_REGISTRATION",
+    "ProjectsWithoutBranch",
     "RegistrationInput",
     "SourceMatchAdminNotFound",
     "delete_registration",
     "engine_matches",
     "get_registration",
     "live_registration",
+    "projects_without_branch",
     "registration_etag",
     "save_registration",
 ]
