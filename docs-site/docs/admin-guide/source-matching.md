@@ -131,7 +131,13 @@ Matching pauses after repeated failures, and scans go on without it meanwhile:
   has lasted.
 - **For one branch or change request, for a day**, when its match used up the time or the
   memory of the scan three times in a row. The project's other branches go on being
-  matched. The reason is on the project's Identification tab.
+  matched.
+- **For everything in a project but its default branch, for a day**, when more than ten
+  matches there used up the time or the memory within 24 hours of the first. Other
+  branches, change requests, tags, uploaded archives and scans whose branch could not be
+  read count together. The default branch is neither counted nor paused by this rule.
+
+The reason is on the project's Identification tab.
 
 A scan that starts during a pause is not matched, so scanning again helps only after it.
 
