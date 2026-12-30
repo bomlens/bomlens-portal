@@ -26,6 +26,12 @@ Compound expressions (``X OR Y`` / ``X AND Y``) are deliberately NOT collapsed
 to one id — the check sits *after* the "or later" copyleft rules so that a real
 "or later" grant is not mistaken for a disjunction, exactly as the jq orders it.
 
+Lists
+-----
+A name can hold several licenses ("GPL-2.0-only, Apache-2.0", "LGPL/MIT").
+:func:`normalize_license_names` returns each of them. Whether all apply or one can
+be chosen is not said, so the caller stores them as licenses that all apply.
+
 Safety
 ------
 The input is untrusted scanner output. Normalization lowercases, collapses the
@@ -38,6 +44,7 @@ the first ``_MAX_LEN`` characters.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from functools import lru_cache
 
 # Bound the untrusted input before any regex work; real license names are short.
@@ -209,4 +216,143 @@ def _osori_alias(canonical: str) -> str | None:
     return _osori_canonical_aliases().get(canonical)
 
 
-__all__ = ["normalize_license_name"]
+# --- names that hold several licenses ---------------------------------------
+
+# A list is longer than a name; this bounds it, and the number of its parts.
+_MAX_LIST_LEN = 1000
+_MAX_PARTS = 40
+
+# One license that is written with a slash.
+_JOINED_NAMES = (
+    (re.compile(r"\b(?:mit|x11|expat) ?/ ?(?:mit|x11|expat)\b", re.I), "MIT"),
+    (re.compile(r"\bzlib ?/ ?libpng\b|\blibpng ?/ ?zlib\b", re.I), "Zlib"),
+)
+
+# What follows a separator and still belongs to the name before it: a version
+# ("License, Version 2.0"), "or later", an exception, a clause of a CC license.
+_SAME_NAME = (
+    r"(?!\s*(?:(?:v|ver|version|rev|revision)?[ .]*\d+(?:\.\d+)*(?![\w-])"
+    r"|or\b|with\b|per\b|non-?commercial|no-?deriv|share-?alike))"
+)
+_LIST_SEP_RE = re.compile(rf"(?:[,;\r\n]| [+&] ){_SAME_NAME}", re.I)
+_SLASH_RE = re.compile(rf"/{_SAME_NAME}", re.I)
+
+# The name says that one can be chosen, or it is not a name but a license text.
+_CHOICE_RE = re.compile(
+    r"\bor\b(?![\s-]+(?:\(at your option\) )?(?:any )?(?:later|newer|greater|above))"
+    r"|\b(?:dual|either|choice)\b",
+    re.I,
+)
+_TEXT_RE = re.compile(r"copyright|permission|redistribut|warrant|\bas[ -]is\b", re.I)
+
+# A part nobody could read that is a license all the same.
+_LICENSE_WORD_RE = re.compile(
+    r"licen[sc]e|gpl|bsd|cddl|mpl|epl|apache|artistic|public|eula|proprietary|commercial"
+    r"|commons",
+    re.I,
+)
+_POINTER_RE = re.compile(r"^(?:see|refer)\b|://|^www\.", re.I)
+
+# The short GNU names. One without a version leaves the choice of any version, so
+# "or later" from the oldest one the catalog classifies is within what it grants.
+_GNU_RE = re.compile(
+    r"^(?:the )?(?:gnu )?(agpl|lgpl|gpl)(?: licen[sc]e)?"
+    r"(?: ?(?:v|version)? ?([123])(?: (\d))?)?( only| or later| or any later version| ?\+)?"
+    r"(?: licen[sc]e)?$"
+)
+_GNU_VERSIONS = {
+    "gpl": {"2.0", "3.0"},
+    "lgpl": {"2.0", "2.1", "3.0"},
+    "agpl": {"3.0"},
+}
+_GNU_WITHOUT_VERSION = {
+    "gpl": "GPL-2.0-or-later",
+    "lgpl": "LGPL-2.1-or-later",
+    "agpl": "AGPL-3.0-or-later",
+}
+_BSD_RE = re.compile(r"^(?:the )?([23]) clause bsd(?: licen[sc]e)?$")
+
+_MPL_RE = re.compile(r"^(?:the )?mozilla public licen[sc]e (?:v|version )?(1 1|2 0)$")
+
+
+def _read_part(part: str, categories: Mapping[str, str]) -> str | None:
+    """The id of one license of a list. Short names count here, because a part
+    nobody reads would leave only the others."""
+    name = _canon(part)
+    gnu = _GNU_RE.match(name)
+    if gnu:
+        family, major, minor, later = gnu.groups()
+        if major is None:
+            return _GNU_WITHOUT_VERSION[family]
+        version = f"{major}.{minor or 0}"
+        if version in _GNU_VERSIONS[family]:
+            suffix = "or-later" if later and later != " only" else "only"
+            return f"{family.upper()}-{version}-{suffix}"
+    bsd = _BSD_RE.match(name)
+    if bsd:
+        return f"BSD-{bsd[1]}-Clause"
+    mpl = _MPL_RE.match(name)
+    if mpl:
+        return f"MPL-{mpl[1].replace(' ', '.')}"
+    bare = re.sub(r" licen[sc]e$", "", name)
+    for spdx_id in categories:
+        if _canon(spdx_id) in (name, bare):
+            return spdx_id
+    return normalize_license_name(part)
+
+
+def _list_parts(raw: str, categories: Mapping[str, str], *, slash: bool) -> list[str]:
+    if _CHOICE_RE.search(raw) or _TEXT_RE.search(raw):
+        return []
+    text = raw[:_MAX_LIST_LEN]
+    for pattern, name in _JOINED_NAMES:
+        text = pattern.sub(name, text)
+    parts: list[str] = []
+    for part in _LIST_SEP_RE.split(text):
+        pieces = _SLASH_RE.split(part) if slash and "://" not in part else [part]
+        # A slash is also part of names and paths.
+        if len(pieces) > 1 and not any(_read_part(piece, categories) for piece in pieces):
+            pieces = [part]
+        parts.extend(re.sub(r"^\s*and\s+", "", piece, flags=re.I).strip() for piece in pieces)
+    return [part for part in parts if part]
+
+
+def normalize_license_names(
+    raw: str | None, categories: Mapping[str, str], *, slash_is_choice: bool = False
+) -> list[str]:
+    """Every license a free-text name holds, as SPDX ids.
+
+    One id, or none, for a name of one license: what :func:`normalize_license_name`
+    returns. For a list, the id of each part. When a part that names a license
+    cannot be read, the others are returned only if one of them is restricted by
+    ``categories`` (SPDX id to policy category): an allowed one alone would hide it.
+
+    ``slash_is_choice`` is for the ecosystem whose manifests define ``A/B`` as
+    ``A OR B`` (Cargo): there a slash does not make a list.
+    """
+    single = normalize_license_name(raw)
+    alone = [single] if single else []
+    if not isinstance(raw, str):
+        return alone
+    # Blank runs must not push a license out of what is read.
+    raw = "\n".join(filter(None, (" ".join(line.split()) for line in raw.splitlines())))
+    parts = _list_parts(raw, categories, slash=not slash_is_choice)
+    if len(parts) < 2:
+        return alone
+    ids: list[str] = []
+    # What lies beyond the bounds was not read either.
+    unread = len(raw) > _MAX_LIST_LEN or len(parts) > _MAX_PARTS
+    for part in parts[:_MAX_PARTS]:
+        spdx_id = _read_part(part, categories)
+        if spdx_id is None:
+            unread |= bool(_LICENSE_WORD_RE.search(part)) and not _POINTER_RE.search(part)
+        elif spdx_id not in ids:
+            ids.append(spdx_id)
+    restricted = any(categories.get(i) in ("conditional", "forbidden") for i in ids)
+    unread |= any(spdx_id not in categories for spdx_id in ids)
+    if not ids or (len(ids) == 1 and not unread):
+        return alone or (ids if restricted else [])
+    return ids if restricted or not unread else []
+
+
+__all__ = ["normalize_license_name", "normalize_license_names"]

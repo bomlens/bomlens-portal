@@ -167,7 +167,7 @@ from services.dependency_scope import (
 from services.engine_login import FETCHED_REF_KEY
 from services.eol import eol_catalog
 from services.license_expression import evaluate_expression
-from services.license_normalize import normalize_license_name
+from services.license_normalize import normalize_license_names
 from services.malicious import malicious_catalog
 from services.sbom_conformance import sanitize_jsonb_text
 from services.sbom_signature import (
@@ -4856,7 +4856,7 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
     MPL-1.1]`` set classifies as conditional, not forbidden — whenever cdxgen
     emits the full multi-license set for a component. A single id/expression
     passes through unchanged. Free-text ``name``-only entries are run through
-    :func:`services.license_normalize.normalize_license_name` (Phase E): a
+    :func:`services.license_normalize.normalize_license_names` (Phase E): a
     recognized alias ("Apache License, Version 2.0" → ``Apache-2.0``) is
     recovered as its SPDX id, and an unrecognized name is skipped (persisting a
     raw free-text name would pollute the license surfaces).
@@ -4864,6 +4864,10 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
     Returns ``[]`` or a single ``(combined, url)`` tuple. The combined string is
     bounded to the ``License.spdx_id`` column width (64); a longer one is
     skipped (rare).
+
+    One name can hold several licenses ("GPL-2.0-only, Apache-2.0"). It does not
+    say whether one can be chosen, so all of them apply and each comes back as
+    its own tuple. Beside other entries they are one ``AND`` group of the ``OR``.
 
     OS packages (``pkg:deb``, ``pkg:rpm``, ``pkg:apk``) are the exception: the
     list is every license found in the package's copyright data, all of which
@@ -4880,6 +4884,7 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
     separate: list[tuple[str, str | None]] = []
     ids: list[str] = []
     ref_url: str | None = None
+    has_list = False
     for entry in licenses:
         if not isinstance(entry, dict):
             continue
@@ -4903,17 +4908,22 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
                     continue
             # Phase E: no usable SPDX ``id`` — try to recover a canonical id
             # from a free-text ``name`` (e.g. "Apache License, Version 2.0").
-            # ``normalize_license_name`` returns a value only for confidently
+            # ``normalize_license_names`` returns values only for confidently
             # recognized aliases, drawn from a fixed SPDX-id set, so the result
-            # needs no further sanitizing; an unrecognized name yields None and
-            # the entry is skipped exactly as before.
+            # needs no further sanitizing; an unrecognized name yields none and
+            # the entry is skipped.
             name = lic.get("name")
             if isinstance(name, str) and name:
-                normalized = normalize_license_name(name)
-                if normalized:
-                    ids.append(normalized)
+                names = normalize_license_names(
+                    name,
+                    _LICENSE_CATEGORY_DEFAULTS,
+                    slash_is_choice=isinstance(purl, str) and _purl_package_type(purl) == "cargo",
+                )
+                if names:
+                    has_list |= len(names) > 1
+                    ids.append(names[0] if len(names) == 1 else f"({' AND '.join(names)})")
                     url = sanitize_jsonb_text(lic["url"]) if isinstance(lic.get("url"), str) else ""
-                    separate.append((normalized, url or None))
+                    separate.extend((spdx_id, url or None) for spdx_id in names)
                     if ref_url is None:
                         ref_url = url or None
                     continue
@@ -4923,7 +4933,8 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
             if expression:
                 ids.append(expression)
                 separate.append((expression, None))
-    if all_apply:
+    combined = ids[0] if len(ids) == 1 else " OR ".join(ids)
+    if all_apply or (has_list and (len(ids) == 1 or len(combined) > 64)):
         kept: list[tuple[str, str | None]] = []
         seen: set[str] = set()
         for spdx_id, entry_url in separate:
@@ -4933,7 +4944,6 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
         return kept
     if not ids:
         return []
-    combined = ids[0] if len(ids) == 1 else " OR ".join(ids)
     out: list[tuple[str, str | None]] = []
     if len(combined) <= 64:
         out.append((combined, ref_url))

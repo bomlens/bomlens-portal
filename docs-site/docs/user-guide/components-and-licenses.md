@@ -342,6 +342,8 @@ The legal-tier classification (`forbidden` / `conditional` / `allowed` / `unknow
 
 :::info
 A free-form license name (for example `The MIT License`) is normalized to an SPDX id first. An SPDX id must then match the catalog exactly: suffix-less variants (`LGPL-3.0` instead of `LGPL-3.0-or-later`, or `GPL-3.0+`) fall through to `unknown`. If a component shows `unknown` despite a well-known license, the source probably emitted a deprecated alias. You can set its tier in the [license policies](../reference/license-policies.md).
+
+A free-form name can hold several licenses, separated by a comma, a semicolon, a slash, a line break, ` + ` or ` & ` (for example `GPL-2.0-only, Apache-2.0`). Each of them is recorded and all of them count, because the name does not say whether you can choose one: the strictest decides the tier. If one of them cannot be recognized and none of the others is conditional or forbidden, the component stays `unknown`. A slash in a Cargo package means a choice, and so do `or` and `dual` in any name.
 :::
 
 A separate, common cause is a manifest that names dependencies without their
