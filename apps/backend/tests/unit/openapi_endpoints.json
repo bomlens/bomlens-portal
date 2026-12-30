@@ -769,6 +769,11 @@
     "release",
     "scan_id"
   ],
+  "GET /v1/projects/{project_id}/source-match": [
+    "project_id",
+    "release",
+    "scan_id"
+  ],
   "GET /v1/projects/{project_id}/source-tree": [
     "page",
     "path",

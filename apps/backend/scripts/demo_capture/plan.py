@@ -709,6 +709,9 @@ EXCLUDED: Mapping[str, str] = {
     "/v1/external-packages": "Package lookup by a typed name; asks outside registries.",
     "/v1/external-advisories/{advisory_id}": "Advisory lookup by a typed id; asks outside feeds.",
     "/v1/projects/{project_id}/diff": "Compares two chosen scans; each project has one.",
+    "/v1/projects/{project_id}/source-match": (
+        "Asked only for a project with a source match; the capture has none."
+    ),
     "/v1/projects/{project_id}/source-file": "No scan in the capture kept a source tree to open.",
     "/v1/projects/{project_id}/vulnerability-report.pdf": (
         "The PDF draws its text as font glyph ids, so the leak check cannot read it."
