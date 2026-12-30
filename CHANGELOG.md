@@ -54,8 +54,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
     is turned off is released in the project's settings, with a second person when
     the organization asks for one.
   - Licenses that only the match gives are marked as not reviewed on the Compliance
-    tab and in the NOTICE file. The vulnerabilities of these libraries are not
-    checked, and the Vulnerabilities tab says so.
+    tab and in the NOTICE file. Most libraries found by source matching are not
+    checked for vulnerabilities, and the Vulnerabilities tab says so.
   - Super admins get an alert when matching is paused because the service kept
     failing.
 - `GET /v1/components/{id}` takes an optional `project_id` and `scan_id` and reads the
