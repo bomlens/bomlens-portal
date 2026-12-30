@@ -338,6 +338,10 @@ async def test_without_a_policy_an_exception_never_makes_a_license_stricter(
         ("GPL-2.0-only WITH AGPL-3.0+", "forbidden", "GPL-2.0-only", True),
         ("GPL-2.0-only WITH LicenseRef-Proprietary", "forbidden", "GPL-2.0-only", True),
         ("GPL-2.0-only AND (MIT WITH Commons-Clause)", "forbidden", "GPL-2.0-only", True),
+        ("GPL-2.0-only WITH licenseref-Own-exception", "forbidden", "GPL-2.0-only", True),
+        ("GPL-2.0-only WITH AGPL-3.0-With-Some-exception", "forbidden", "GPL-2.0-only", True),
+        ("GPL-2.0-only WITH CAL-1.0-Combined-Work-Exception", "forbidden", "GPL-2.0-only", True),
+        ("GPL-2.0-only WITH mpl-2.0-no-copyleft-exception", "forbidden", "GPL-2.0-only", True),
         ("GPL-2.0-only WITH (A-exception WITH B-exception)", "forbidden", "GPL-2.0-only", True),
         # Unless it is one, or can be what the whole is forbidden for.
         ("GPL-2.0-only WITH AGPL-3.0-only", "forbidden", "GPL-2.0-only", True),
@@ -911,9 +915,9 @@ async def test_a_disabled_policy_shows_the_malicious_exceptions_it_would_bring_b
 
     world = await _world(session)
     (group,) = world.groups
-    row = await world.policy(
-        group, enabled=False, malicious_exceptions=[entry("ended", -1), entry("live", 2)]
-    )
+    # One entry is not of the form the API writes; it is left out.
+    kept = [entry("ended", -1), "broken", entry("live", 2)]
+    row = await world.policy(group, enabled=False, malicious_exceptions=kept)
 
     async def shown() -> TeamLicensePolicyOut:
         return await get_policy(session, world.actor(group), team_id=group.id)
@@ -930,7 +934,7 @@ async def test_a_disabled_policy_shows_the_malicious_exceptions_it_would_bring_b
     found = await shown()
     assert names(found.malicious_exceptions) == ["pkg:npm/above"]
     assert names(found.own_malicious_exceptions) == ["pkg:npm/live"]
-    row.enabled = True
+    row.enabled, row.malicious_exceptions = True, [entry("live", 2)]
     await session.commit()
     assert names((await shown()).own_malicious_exceptions) == ["pkg:npm/live"]
     # Without any that still apply, no policy is no answer, as before.

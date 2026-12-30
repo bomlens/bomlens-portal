@@ -800,7 +800,9 @@ async def describe_team_policy(
         **fields,
         applied_exceptions=_listed(scope),
         own_malicious_exceptions=[
-            entry for entry in kept if not _is_expired(entry.get("expires_at"), _now())
+            entry
+            for entry in kept
+            if isinstance(entry, dict) and not _is_expired(entry.get("expires_at"), _now())
         ],
         policy_in_effect=policy is not None,
     )
