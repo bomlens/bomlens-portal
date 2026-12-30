@@ -272,7 +272,8 @@ class _Declared:
     purls: dict[tuple[str, str], str]
     #: The licences the scan stores for each package URL that has any.
     licenses: dict[str, tuple[str, ...]]
-    #: The names of licences it cannot store, read as those of a match are.
+    #: The names of licences it cannot store, read as those of a match are. Not one
+    #: a policy restricts: it does not apply when it is not stored.
     unread: dict[str, tuple[str, ...]]
 
     @classmethod
@@ -291,8 +292,13 @@ class _Declared:
                 purls.setdefault(key, purl)
                 stored = tuple(spdx_id for spdx_id, _ in _extract_spdx_ids(component))
                 licenses[purl] = (*licenses.get(purl, ()), *stored)
-                names = (names for _, names in _license_entries(component))
-                unread[purl] = _unique([unread.get(purl, ()), *names])
+                names = [
+                    name
+                    for _, open_names in _license_entries(component)
+                    for name in open_names
+                    if _classify_license_category(name) not in ("conditional", "forbidden")
+                ]
+                unread[purl] = _unique([unread.get(purl, ()), names])
         return cls(purls, licenses, unread)
 
     def matching(self, library: MatchedLibrary) -> MatchedLibrary:
