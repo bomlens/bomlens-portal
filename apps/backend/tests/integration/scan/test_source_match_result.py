@@ -13,12 +13,13 @@ import shutil
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import Session
 
@@ -26,6 +27,8 @@ from core.config import database_url
 from core.db import sync_session_scope
 from integrations.bomlens.contract import BomLensContractError
 from models import (
+    Component,
+    ComponentApproval,
     ComponentVersion,
     License,
     LicenseFinding,
@@ -41,6 +44,7 @@ from services.policy_gate import compute_component_policy_categories, evaluate_g
 from services.vulnerability_matching import _load_matched_component_index
 from tasks._scan_pipeline import mark_succeeded
 from tasks.bomlens_result import apply_bomlens_result
+from tasks.scan_source import _auto_create_conditional_approvals
 from tasks.source_match_result import judge_source_match
 from tests._db_required import migrate_to_head
 from tests._source_match_world import MatchWorld, remove_worlds
@@ -212,6 +216,42 @@ def test_every_licence_a_match_lists_is_stored_on_its_own(world: MatchWorld) -> 
         "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "GPL-2.0-only", "ISC", "LGPL-2.1-or-later"
     )
     assert _licenses(scan_id, f"{base}/named") == expect("Apache-2.0", "Example Source Licence")
+
+
+def test_a_changed_licence_of_a_match_is_asked_about_again(world: MatchWorld) -> None:
+    """In the order of the pipeline: the components first, then the approvals."""
+
+    def scan(hour: int, licence: str) -> list[tuple[str, list[str] | None]]:
+        def edit(document: dict[str, Any]) -> None:
+            for component in document["components"]:
+                if component["name"] == "openssl":
+                    component["licenses"] = [{"license": {"id": licence}}]
+
+        edits = {"sbom.cyclonedx": edit, "vendored.cyclonedx": edit}
+        scan_id = _scan(world, hour=hour, edits=edits)
+        _auto_create_conditional_approvals(scan_uuid=scan_id, project_id=world.project_id)
+        mine = ComponentApproval.project_id == world.project_id
+        with sync_session_scope() as session:
+            rows = session.scalars(
+                select(ComponentApproval)
+                .join(Component, Component.id == ComponentApproval.component_id)
+                .where(mine, Component.name == "openssl")
+                .order_by(ComponentApproval.created_at)
+            )
+            found = [(str(row.status), row.decided_license_ids) for row in rows]
+            session.execute(
+                update(ComponentApproval)
+                .where(mine, ComponentApproval.status == "pending")
+                .values(
+                    status="approved", decided_license_ids=[licence], decided_at=datetime.now(UTC)
+                )
+            )
+            session.commit()
+        return found
+
+    assert scan(0, "MPL-2.0") == [("pending", None)]
+    assert scan(1, "MPL-2.0") == [("approved", ["MPL-2.0"])]
+    assert scan(2, "EPL-2.0") == [("approved", ["MPL-2.0"]), ("pending", None)]
 
 
 def test_the_gate_blocks_on_any_licence_of_a_match(world: MatchWorld) -> None:

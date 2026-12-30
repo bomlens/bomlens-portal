@@ -24,6 +24,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
+from core.db import sync_session_scope
 from core.security import create_access_token
 from models import (
     Component,
@@ -37,6 +38,8 @@ from models import (
     User,
 )
 from models.component_approval import ApprovalStatus
+from models.source_match import SourceMatchResult
+from services.component_approval_service import license_sets_for_scan
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -134,6 +137,7 @@ async def _scan(
     kind: str = "source",
     ref: str | None = None,
     late_findings: list[tuple[str, License]] | None = None,
+    matched: bool = False,
 ) -> uuid.UUID:
     """One succeeded scan in which *component* carries the given findings.
 
@@ -142,6 +146,7 @@ async def _scan(
     Each version also gets its ``scan_components`` row, which is what "the
     scan contains the component" means. ``late_findings`` are written the way
     the opt-in SCANOSS stage writes them (``raw_data.source='scanoss'``).
+    ``matched`` is a scan whose source match wrote them, before the approvals.
     """
     factory = await _factory(client)
     async with factory() as session:
@@ -156,6 +161,12 @@ async def _scan(
         )
         session.add(scan)
         await session.flush()
+        if matched:
+            session.add(
+                SourceMatchResult(
+                    scan_id=scan.id, status="verified", generation=1, host="m.example"
+                )
+            )
         seen: set[uuid.UUID] = set()
         tagged = [(v, lic, "test") for v, lic in findings] + [
             (v, lic, "scanoss") for v, lic in (late_findings or [])
@@ -601,6 +612,53 @@ async def test_licenses_found_after_the_approvals_stage_are_not_recorded(client)
     _run_stage(scan_id=scan2, project_id=project.id)
     rows = await _approvals(client, project_id=project.id, component_id=comp.id)
     assert len(rows) == 1, [r.status for r in rows]
+
+
+async def test_a_license_a_source_match_found_is_part_of_the_decision(client) -> None:
+    admin, project = await _seed(client)
+    comp = await _component(client)
+    first = await _license(client, spdx_id=_conditional_id(), name="first")
+    second = await _license(client, spdx_id=_conditional_id(), name="second")
+
+    async def scan(found: License, *, matched: bool = True) -> list[ComponentApproval]:
+        scan_id = await _scan(
+            client,
+            project=project,
+            component=comp,
+            findings=[],
+            late_findings=[("1.0.0", found)],
+            matched=matched,
+        )
+        _run_stage(scan_id=scan_id, project_id=project.id)
+        return await _approvals(client, project_id=project.id, component_id=comp.id)
+
+    (asked,) = await scan(first)
+    await _decide(client, admin=admin, approval=asked, verdict="approved")
+    (decided,) = await _approvals(client, project_id=project.id, component_id=comp.id)
+    assert decided.decided_license_ids == [first.spdx_id]
+
+    # The same license is not asked for again, another one is.
+    assert [r.status for r in await scan(first)] == ["approved"]
+    assert [r.status for r in await scan(second)] == ["approved", "pending"]
+
+
+async def test_a_match_of_another_scan_does_not_count(client) -> None:
+    """Which findings are left out is decided for each scan on its own."""
+    _admin, project = await _seed(client)
+    comp = await _component(client)
+    lic = await _license(client, spdx_id=_conditional_id(), name="late")
+    late = [("1.0.0", lic)]
+    matched = await _scan(
+        client, project=project, component=comp, findings=[], late_findings=late, matched=True
+    )
+    other = await _scan(client, project=project, component=comp, findings=[], late_findings=late)
+    with sync_session_scope() as session:
+        assert license_sets_for_scan(session, scan_id=matched, component_ids=[comp.id]) == {
+            comp.id: [lic.spdx_id]
+        }
+        assert license_sets_for_scan(session, scan_id=other, component_ids=[comp.id]) == {
+            comp.id: []
+        }
 
 
 def test_late_license_sources_track_the_scanoss_stage() -> None:

@@ -47,7 +47,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import structlog
-from sqlalchemy import String, and_, cast, func, select, update
+from sqlalchemy import String, and_, cast, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -67,6 +67,7 @@ from models.scan import (  # explicit import avoids implicit lazy load
     Scan,
     ScanComponent,
 )
+from models.source_match import SourceMatchResult
 from services.group_role import assert_may_write_project
 
 if TYPE_CHECKING:
@@ -611,10 +612,13 @@ async def create_approval(
 
 # ``raw_data.source`` of the license findings the opt-in SCANOSS stage writes.
 # That stage (5.5) runs after the approvals stage (4.5), so the set a scan
-# compares never contains them; the set a decision records must not either, or
-# a component with a SCANOSS license would differ on every scan and re-open
-# each time. Mirrors ``tasks.scan_source._SCANOSS_SOURCE`` (a contract test
-# pins the two together; importing the task module here would invert layers).
+# compares never contains them; the set a decision records must not either, or a
+# component with a SCANOSS license would differ on every scan and re-open each
+# time. A scan by the BomLens engine is not like that: what its source match
+# found is stored with the components, before the approvals stage, and the scan
+# has a ``source_match_results`` row from the same transaction. Mirrors
+# ``tasks.scan_source._SCANOSS_SOURCE`` (a contract test pins the two together;
+# importing the task module here would invert layers).
 _LATE_LICENSE_SOURCES: tuple[str, ...] = ("scanoss",)
 
 
@@ -628,7 +632,7 @@ def _license_set_select(
     trimmed so stray whitespace from a tool's output cannot make the same
     license look like a change. Findings written after the approvals stage
     (``_LATE_LICENSE_SOURCES``) are left out, so both sides see the same
-    license sources.
+    license sources. Those of a source match are written before it and count.
 
     Returned as a statement rather than executed because the decision route
     runs on an async session and the scan pipeline on a sync one. Both build
@@ -647,8 +651,11 @@ def _license_set_select(
         .where(
             LicenseFinding.scan_id == scan_id,
             ComponentVersion.component_id.in_(list(component_ids)),
-            func.coalesce(LicenseFinding.raw_data["source"].astext, "").not_in(
-                _LATE_LICENSE_SOURCES
+            or_(
+                func.coalesce(LicenseFinding.raw_data["source"].astext, "").not_in(
+                    _LATE_LICENSE_SOURCES
+                ),
+                exists().where(SourceMatchResult.scan_id == LicenseFinding.scan_id),
             ),
         )
         .distinct()
