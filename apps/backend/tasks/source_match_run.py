@@ -2,7 +2,9 @@
 # Copyright 2026 BomLens Portal contributors
 """Run one scan's source match and say what came of it.
 
-Nothing registers a match service yet, so nothing calls this with a target.
+:func:`plan` when the scan starts. A target goes through :func:`prepare`,
+:func:`judge` and :func:`tell`; a scan of a project whose match was turned off
+only stores that (:func:`left_out`).
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from models import Scan
 from models.source_match import MATCH_UNVERIFIED, MATCH_WITHDRAWN, WITHDRAWN_REASONS
 from services import source_match_pause
 from services.source_match import SourceMatchOutcome
+from services.source_match_plan import MatchLeftOut, plan_match
 from tasks._progress import publish_log
 from tasks.bomlens_result import SourceMatchJudge
 from tasks.source_match_result import MatchedLibraries, judge_source_match
@@ -83,6 +86,22 @@ def _expected_seconds(project_id: uuid.UUID) -> float | None:
             .limit(1)
         )
     return None if seconds is None else float(seconds)
+
+
+def plan(scan_uuid: uuid.UUID) -> MatchTarget | MatchLeftOut | None:
+    """:func:`services.source_match_plan.plan_match` in a session of its own."""
+    with sync_session_scope() as session:
+        scan = session.get(Scan, scan_uuid)
+        return None if scan is None else plan_match(session, scan)
+
+
+def left_out(left: MatchLeftOut) -> SourceMatchJudge:
+    """What to store for a scan that was never to be matched, and whose project
+    has evidence left."""
+    outcome = SourceMatchOutcome(
+        status=MATCH_WITHDRAWN, reason=left.reason, generation=left.generation, host=left.host
+    )
+    return lambda _result, _output_dir, _libraries: outcome
 
 
 def prepare(
@@ -160,4 +179,4 @@ def judge(run: SourceMatchRun, project_id: uuid.UUID) -> SourceMatchJudge:
     return decide
 
 
-__all__ = ["judge", "prepare", "tell"]
+__all__ = ["judge", "left_out", "plan", "prepare", "tell"]

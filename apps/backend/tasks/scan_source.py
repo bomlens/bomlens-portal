@@ -556,8 +556,13 @@ def _run_pipeline(
     # runs code from the scanned tree. Imported here because that module
     # imports this one.
     if engine == "bomlens":
+        from integrations.bomlens.source_match import MatchTarget
+        from services.source_match_plan import MatchLeftOut, withdrawn_reason
+        from tasks import source_match_run
         from tasks.scan_source_bomlens import run_bomlens_pipeline
 
+        planned = source_match_run.plan(scan_uuid)
+        target = planned if isinstance(planned, MatchTarget) else None
         run_bomlens_pipeline(
             scan_uuid=scan_uuid,
             project_id=project_id,
@@ -565,6 +570,12 @@ def _run_pipeline(
             source_dir=source_dir,
             project_root=project_root,
             manifest_inventory=manifest_inventory,
+            match_target=target,
+            # Asked again right before the container that would send.
+            match_withdrawn=lambda: (
+                None if target is None else withdrawn_reason(project_id, target.generation)
+            ),
+            match_left_out=planned if isinstance(planned, MatchLeftOut) else None,
         )
         return
 
