@@ -20,12 +20,14 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from core.security import create_access_token
-from models import User
+from models import LicensePolicy, User
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -338,3 +340,49 @@ async def test_list_returns_visible_policies(client: AsyncClient) -> None:
     body = r.json()
     assert body["total"] >= 1
     assert any(item["team_id"] == str(team.id) for item in body["items"])
+
+
+@pytest.mark.parametrize("scope", ["teams", "org"])
+async def test_a_save_without_malicious_exceptions_keeps_them(
+    client: AsyncClient, scope: str
+) -> None:
+    factory = await _factory(client)
+    async with factory() as session:
+        org = await make_organization(session)
+        team = await make_team(session, organization=org)
+        admin = await make_user(session, is_superuser=True)
+    url = f"/v1/license-policies/{scope}/{team.id if scope == 'teams' else org.id}"
+    now = datetime.now(UTC)
+
+    async def save(**body: Any) -> dict[str, Any]:
+        answer = await client.put(url, headers=_bearer_for(admin), json=body)
+        assert answer.status_code == 200, answer.text
+        return dict(answer.json())
+
+    # Nothing to keep yet.
+    assert (await save(name="first"))["malicious_exceptions"] == []
+    entries = [
+        {"component_purl": f"pkg:npm/{name}", "reason": "r", "expires_at": when.isoformat()}
+        for name, when in (("a", now + timedelta(days=7)), ("b", now + timedelta(days=3)))
+    ]
+    assert len((await save(malicious_exceptions=entries))["malicious_exceptions"]) == 2
+
+    # What the policy editor sends.
+    kept = await save(name="edited", category_overrides={"MIT": "forbidden"})
+    assert kept["category_overrides"] == {"MIT": "forbidden"}
+    assert [e["component_purl"] for e in kept["malicious_exceptions"]] == ["pkg:npm/a", "pkg:npm/b"]
+
+    one = await save(malicious_exceptions=entries[:1])
+    assert [e["component_purl"] for e in one["malicious_exceptions"]] == ["pkg:npm/a"]
+
+    # One that has expired goes with the next save, also without the field.
+    past = (now - timedelta(days=1)).isoformat()
+    async with factory() as session:
+        row = await session.get(LicensePolicy, uuid.UUID(one["id"]))
+        assert row is not None
+        row.malicious_exceptions = [entries[0], {**entries[1], "expires_at": past}]
+        await session.commit()
+    left = await save(name="again")
+    assert [e["component_purl"] for e in left["malicious_exceptions"]] == ["pkg:npm/a"]
+
+    assert (await save(malicious_exceptions=[]))["malicious_exceptions"] == []

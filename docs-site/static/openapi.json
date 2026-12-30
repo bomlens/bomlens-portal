@@ -16128,6 +16128,7 @@
             "type": "array"
           },
           "malicious_exceptions": {
+            "description": "Without this field the policy keeps the ones it has. An empty list removes them.",
             "items": {
               "$ref": "#/components/schemas/MaliciousException"
             },

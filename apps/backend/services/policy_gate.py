@@ -1118,37 +1118,60 @@ async def _load_stored_rows(
 def _categorize_stored_rows[K: Hashable](
     rows: Iterable[_StoredRow[K]], policy: JudgingPolicy
 ) -> dict[K, ComponentPolicyVerdict]:
-    """The worst verdict per component where only exceptions apply.
-
-    A license keeps its stored category unless one of its parts has an exception.
-    Then the expression is read again with that part allowed, and the result
-    counts only when it is less strict: an exception never adds a finding.
-    """
+    """The worst verdict per component where only exceptions apply."""
     verdicts: dict[K, ComponentPolicyVerdict] = {}
     for key, expression, purl, stored in rows:
-        category = stored
-        excepted = False
-
-        def resolve(spdx_id: str, purl: str | None = purl) -> str:
-            nonlocal excepted
-            if has_exception(spdx_id, policy, purl):
-                excepted = True
-                return "allowed"
-            return _static_default_for(spdx_id)
-
-        if expression is not None:
-            read = evaluate_expression(
-                expression,
-                resolve_id=resolve,
-                strategy=dict(policy.compound_operator_strategy),
-                unknown_category="unknown",
-            ).category
-            if excepted and CATEGORY_RANK.get(read, 0) < CATEGORY_RANK.get(stored, 0):
-                category = read
+        category = stored if expression is None else _with_exceptions(
+            expression, purl, stored, policy
+        )
         prior = verdicts.get(key)
         if prior is None or CATEGORY_RANK.get(category, 0) > CATEGORY_RANK.get(prior.category, 0):
             verdicts[key] = ComponentPolicyVerdict(category=category, spdx_id=expression)
     return verdicts
+
+
+def _with_exceptions(expression: str, purl: str | None, stored: str, policy: JudgingPolicy) -> str:
+    """The category of a license that is stored as *stored*, under exceptions only.
+
+    It is the stored one unless a part of the expression has an exception. Then the
+    expression is read again with that part allowed, and the result counts only when
+    it is less strict: an exception never adds a finding. A part the catalog does not
+    know has the stored category. So has every other part when the catalog reads the
+    whole as less strict than it is stored: it does not say which part made it so. An
+    expression that cannot be read keeps its category.
+    """
+    excepted: set[str] = set()
+
+    def rank(category: str) -> int:
+        return CATEGORY_RANK.get(category, 0)
+
+    def read(resolve: Callable[[str], str]) -> str | None:
+        found = evaluate_expression(
+            expression,
+            resolve_id=resolve,
+            strategy=dict(policy.compound_operator_strategy),
+            unknown_category="unknown",
+        )
+        return None if found.warning else found.category
+
+    def by_catalog(spdx_id: str) -> str:
+        if has_exception(spdx_id, policy, purl):
+            excepted.add(spdx_id)
+        found = _static_default_for(spdx_id)
+        return stored if found == "unknown" else found
+
+    whole = read(by_catalog)
+    if whole is None or not excepted:
+        return stored
+    explained = rank(whole) >= rank(stored)
+
+    def without_excepted(spdx_id: str) -> str:
+        if spdx_id in excepted:
+            return "allowed"
+        return by_catalog(spdx_id) if explained else stored
+
+    rest = read(without_excepted)
+    return rest if rest is not None and rank(rest) < rank(stored) else stored
 
 
 async def compute_component_policy_categories(

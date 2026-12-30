@@ -16,6 +16,7 @@
  *   A — expiry-required guard : reason alone → submit disabled; +expiry → enabled
  *   B - waive succeeds        : reason + expiry → submit → row count + "Exception" badge
  *   C - un-waive restores      : waived → un-waive → that component back to data-waived="false"
+ *   E - too long an expiry     : past the cap -> the error shows, the dialog stays, nothing is waived
  *   D — role gate             : a developer sees the trigger disabled + role-gated
  *
  * All selectors live in `apps/frontend/tests/_harness/PortalPage.ts`. The
@@ -25,7 +26,7 @@
  * Auth / RBAC
  * -----------
  * The waive affordance is gated to `group_admin` / `super_admin`. The seed's
- * primary user is a plain `developer`, so scenarios A–C seed one extra
+ * primary user is a plain `developer`, so scenarios A-C and E seed one extra
  * `group_admin` member (`extraMembers: 1, extraTeamAdmin: true`) and log in as
  * them; the project's `current_user_role` then resolves to `group_admin`.
  * Scenario D logs in as the primary developer to assert the disabled gate.
@@ -51,10 +52,16 @@ const PROJECT_NAME = "ci-license-waive";
 // Round-robin across 4 categories × 4 = 16 components → 4 forbidden rows, each
 // waivable. Cheap seed, guaranteed ≥ 1 forbidden row with a waive control.
 const DEFAULT_COMPONENT_COUNT = 16;
-// A bare yyyy-mm-dd the native <input type="date"> accepts. Well within the
-// backend's LICENSE_WAIVE_MAX_DAYS (90d) cap and never in the past for the
-// life of this fixture's CI run.
-const EXPIRES_AT = "2099-01-01";
+
+/** The day this many days from now, as `<input type="date">` takes it. */
+function inDays(days: number): string {
+  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+// The seeded license is stored as forbidden and no policy applies, so the
+// backend takes an expiry of at most LICENSE_WAIVE_MAX_DAYS (90) days.
+const EXPIRES_AT = inDays(30);
+const EXPIRES_TOO_LATE = inDays(120);
 
 interface SeedOpts {
   /** Add one extra `group_admin` member so the waive gate is satisfied. */
@@ -178,6 +185,33 @@ test.describe("@critical license waive (Compliance tab)", () => {
     // unscoped check would pass without the un-waive doing anything.
     await portal.unwaiveLicense({ purl });
     await portal.expectNotWaived({ purl });
+  });
+
+  test("E) an expiry past the longest period is refused", async ({
+    page,
+  }, testInfo) => {
+    await bootstrap(testInfo, page, { asTeamAdmin: true });
+
+    const portal = new PortalPage(page);
+    await portal.gotoProjects();
+    await portal.openProjectDetail(PROJECT_NAME);
+    await portal.openComplianceWaive();
+
+    const purl = await portal.openLicenseWaive();
+    await portal.fillWaive({
+      reason: "Approved for longer than the portal allows",
+      expires: EXPIRES_TOO_LATE,
+    });
+    await portal.submitWaive();
+    await portal.expectWaiveRefused({ purl });
+
+    // The dialog stays usable: a date within the period is taken.
+    await portal.fillWaive({
+      reason: "Approved waiver pending upstream relicense",
+      expires: EXPIRES_AT,
+    });
+    await portal.submitWaive();
+    await portal.expectWaivedBadge({ purl });
   });
 
   test("D) a developer sees the waive trigger disabled + role-gated", async ({
