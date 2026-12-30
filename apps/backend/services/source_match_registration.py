@@ -33,8 +33,7 @@ from core.config import demo_read_only, scan_engine, scan_engine_backend
 from core.crypto import SecretEncryptionError, encrypt_secret
 from core.security import CurrentUser
 from core.url_guard import CodeHostValidationError, screen_code_host, screen_code_host_name
-from integrations.bomlens.source_match import MatchAddressRefused, match_origin
-from integrations.vcs.pinning import environment_proxy_for
+from integrations.bomlens.source_match import MatchAddressRefused, match_origin, match_proxy
 from models import Project
 from models.source_match import SourceMatchEvidence
 from models.source_match_registration import (
@@ -197,7 +196,7 @@ def _origin(url: str) -> str:
 def _screen(origin: str) -> None:
     host = urlsplit(origin).hostname or ""
     screen_code_host_name(host, what="match service")
-    if environment_proxy_for(origin) is not None:
+    if match_proxy(origin) is not None:
         return
     try:
         socket.getaddrinfo(host, None)

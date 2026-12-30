@@ -60,22 +60,28 @@ _SEP_RE = re.compile(r"[ ,._/-]+")
 # guess a single SPDX id" — the caller treats it exactly like no match (skip).
 _COMPOUND = object()
 
+
 def _only(words: str) -> str:
     """Matches at the start of a name with no other words than these and numbers, on
     any of its lines."""
     return rf"(?s)^(?!.*\b(?!(?:v?\d+|{words})\b)\w)"
 
 
+_LATER = "(?:later|newer|greater|above|higher)"
 _GNU_WORDS = (
-    r"gnu|the|general|public|licen[sc]es?|v|ver|version|or|any|later|only|at|your|option"
+    rf"gnu|the|general|public|licen[sc]es?|v|ver|version|or|any|{_LATER}|only|at|your|option"
     r"|osi|approved|with|exceptions?|as|published|by|of|free|software|foundation|june|february"
 )
 # The Lesser or Library GPL, alone or beside licenses that are not forbidden. Beside
-# any other word the name goes on to the GPL rules: it can hold a forbidden license.
+# any other word the name goes on to the GPL rules: it can hold a forbidden license. So
+# it does with a second GNU license, which can be called "GNU License v2" or "GNU v2".
 _LGPL = _only(
     rf"{_GNU_WORDS}|lesser|library|lgpl(?:v?\d)?|static|linking|and|mit|expat|x11|apache|bsd"
     r"|clause|isc|zlib|libpng|mozilla|mpl|eclipse|epl|artistic|domain"
-) + r"(?!.*(?:(?<!lesser )(?<!library )general public|gnu public))"
+) + (
+    r"(?!.*(?:(?<!lesser )(?<!library )general\W+public"
+    r"|gnu\W+(?:public|licen|v(?:er|ersion)?\b|v?\d)))"
+)
 _V2 = r"(?<!\d)2\b"
 _V3 = r"(?<!\d)3\b"
 
@@ -83,15 +89,15 @@ _V3 = r"(?<!\d)3\b"
 # list, which often offers a choice ("CDDL + GPLv2 with classpath exception").
 _CLASSPATH = (
     _only(rf"{_GNU_WORDS}|gpl(?:v?\d)?|classpath")
-    + r"(?!.* or (?!(?:any )?later|\(?at your option))(?=.*classpath exception)"
+    + r"(?!.* or (?!(?:any )?" + _LATER + r"|\(?at your option))(?=.*classpath exception)"
     + r".*(?:general public|\bgpl).*"
 )
 _CLASSPATH_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
     (re.compile(_CLASSPATH + pat), f"GPL-{version} WITH Classpath-exception-2.0")
     for pat, version in (
-        (_V3 + r"(?=.*classpath).*later", "3.0-or-later"),
+        (_V3 + r"(?=.*classpath).*" + _LATER, "3.0-or-later"),
         (_V3 + r".*classpath", "3.0-only"),
-        (_V2 + r"(?=.*classpath).*later", "2.0-or-later"),
+        (_V2 + r"(?=.*classpath).*" + _LATER, "2.0-or-later"),
         (_V2 + r".*classpath", "2.0-only"),
     )
 )
@@ -115,9 +121,9 @@ _RULES: tuple[tuple[re.Pattern[str], object], ...] = tuple(
         # A bare "v2" is another license under each title: the Library GPL was
         # version 2.0, the Lesser GPL began at 2.1. The PyPI classifier "GNU
         # Lesser General Public License v2 or later (LGPLv2+)" says Lesser.
-        (_LGPL + r".*library general public.*" + _V2 + ".*later", "LGPL-2.0-or-later"),
+        (_LGPL + r".*library general public.*" + _V2 + ".*" + _LATER, "LGPL-2.0-or-later"),
         (_LGPL + r".*library general public.*" + _V2, "LGPL-2.0-only"),
-        (_LGPL + r".*lesser general public.*" + _V2 + ".*later", "LGPL-2.1-or-later"),
+        (_LGPL + r".*lesser general public.*" + _V2 + ".*" + _LATER, "LGPL-2.1-or-later"),
         (_LGPL + r".*lesser general public.*" + _V2, "LGPL-2.1-only"),
         # --- GPL ---
         (r"general public.*2.*later", "GPL-2.0-or-later"),
@@ -193,6 +199,7 @@ _RULES: tuple[tuple[re.Pattern[str], object], ...] = tuple(
 
 
 _LGPL_RE = re.compile(_LGPL)
+_LGPL_TITLE_RE = re.compile(r"(?:lesser|library)\W+general\W+public")
 _RULES_WITHOUT_LGPL_V2 = tuple(r for r in _RULES if not r[0].pattern.startswith(_LGPL))
 
 
@@ -239,6 +246,20 @@ def _by_rules(n: str, lgpl_v2: bool) -> str | None:
     # reclassifies a component's obligations — worse than the `None` this
     # function has always returned for the unknown case.
     return _osori_alias(n)
+
+
+def license_ids_in_name(raw: str) -> frozenset[str]:
+    """Every id that a rule or a known alias reads in the whole of *raw*.
+
+    Another tool with the same kind of rules in another order can have settled on
+    any of them.
+    """
+    n = _canon(raw)
+    ids = {target for pattern, target in _RULES if pattern.search(n)}
+    if _LGPL_TITLE_RE.search(n):
+        # The rules here do not read a version 2 beside every other license.
+        ids |= {f"LGPL-{v}-{suffix}" for v in ("2.0", "2.1") for suffix in ("only", "or-later")}
+    return frozenset(i for i in (*ids, _osori_alias(n)) if isinstance(i, str))
 
 
 @lru_cache(maxsize=1)

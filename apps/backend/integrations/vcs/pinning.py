@@ -107,8 +107,11 @@ def pinned_client(*, host: str, address: str, timeout: float) -> httpx.AsyncClie
     )
 
 
-def environment_proxy_for(url: str) -> str | None:
+def environment_proxy_for(url: str, proxies: dict[str, str] | None = None) -> str | None:
     """The environment proxy that applies to ``url``, or ``None``.
+
+    ``proxies`` stands in for this process's environment, in the form of
+    :func:`urllib.request.getproxies_environment`.
 
     The scheme's variable wins over ``ALL_PROXY``; ``NO_PROXY`` is matched
     with :func:`urllib.request.proxy_bypass_environment` (exact host, a domain
@@ -118,7 +121,8 @@ def environment_proxy_for(url: str) -> str | None:
     host = parts.hostname or ""
     if not host:
         return None
-    proxies = urllib.request.getproxies_environment()
+    if proxies is None:
+        proxies = urllib.request.getproxies_environment()
     proxy = proxies.get(parts.scheme) or proxies.get("all")
     if not proxy:
         return None

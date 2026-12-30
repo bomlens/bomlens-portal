@@ -1,0 +1,101 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.75.0"
+  },
+  "ReportID": "01a2c5ff-f393-7081-8da7-609dd35ffaa0",
+  "CreatedAt": "2026-12-30T08:10:15.315034251Z",
+  "ArtifactName": "demo_1.0.0_bom.json",
+  "ArtifactType": "cyclonedx",
+  "Results": [
+    {
+      "Target": "Node.js",
+      "Class": "lang-pkgs",
+      "Type": "node-pkg",
+      "Packages": [
+        {
+          "ID": "eng1192-agpl-apache@1.0.0",
+          "Name": "eng1192-agpl-apache",
+          "Identifier": {
+            "PURL": "pkg:npm/eng1192-agpl-apache@1.0.0",
+            "UID": "940f683407c0aa00",
+            "BOMRef": "pkg:npm/eng1192-agpl-apache@1.0.0"
+          },
+          "Version": "1.0.0",
+          "Licenses": [
+            "Apache-2.0"
+          ]
+        },
+        {
+          "ID": "eng1192-gpl-apache@1.0.0",
+          "Name": "eng1192-gpl-apache",
+          "Identifier": {
+            "PURL": "pkg:npm/eng1192-gpl-apache@1.0.0",
+            "UID": "8cf61727cf9ca32b",
+            "BOMRef": "pkg:npm/eng1192-gpl-apache@1.0.0"
+          },
+          "Version": "1.0.0",
+          "Licenses": [
+            "Apache-2.0"
+          ]
+        },
+        {
+          "ID": "eng1192-gpl-bsd@1.0.0",
+          "Name": "eng1192-gpl-bsd",
+          "Identifier": {
+            "PURL": "pkg:npm/eng1192-gpl-bsd@1.0.0",
+            "UID": "55883a73147264d0",
+            "BOMRef": "pkg:npm/eng1192-gpl-bsd@1.0.0"
+          },
+          "Version": "1.0.0",
+          "Licenses": [
+            "BSD-3-Clause"
+          ]
+        },
+        {
+          "ID": "eng1192-gpl-mit@1.0.0",
+          "Name": "eng1192-gpl-mit",
+          "Identifier": {
+            "PURL": "pkg:npm/eng1192-gpl-mit@1.0.0",
+            "UID": "624c8886c734fbf3",
+            "BOMRef": "pkg:npm/eng1192-gpl-mit@1.0.0"
+          },
+          "Version": "1.0.0",
+          "Licenses": [
+            "GPL-2.0-only, MIT"
+          ]
+        },
+        {
+          "ID": "eng1192-gpl3-mit@1.0.0",
+          "Name": "eng1192-gpl3-mit",
+          "Identifier": {
+            "PURL": "pkg:npm/eng1192-gpl3-mit@1.0.0",
+            "UID": "dab72c21ece60447",
+            "BOMRef": "pkg:npm/eng1192-gpl3-mit@1.0.0"
+          },
+          "Version": "1.0.0",
+          "Licenses": [
+            "MIT"
+          ]
+        },
+        {
+          "ID": "eng1192-slash@1.0.0",
+          "Name": "eng1192-slash",
+          "Identifier": {
+            "PURL": "pkg:npm/eng1192-slash@1.0.0",
+            "UID": "e28a8c828fb8e6b6",
+            "BOMRef": "pkg:npm/eng1192-slash@1.0.0"
+          },
+          "Version": "1.0.0",
+          "Licenses": [
+            "LGPL/MIT"
+          ]
+        }
+      ]
+    }
+  ],
+  "UncheckedComponents": {
+    "Count": 0,
+    "Components": []
+  }
+}

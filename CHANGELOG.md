@@ -74,7 +74,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   conditional or forbidden, the component is `unknown`, and the package registry's
   answer is used only when it is conditional or forbidden. `MPL 1.1/GPL 2.0/LGPL 2.1`
   is read as a choice. Names of one license, such as `Apache License, Version 2.0`,
-  are read as before, except for the two below.
+  are read as before, except for the two below. A source scan with the BomLens engine
+  takes these names from the SBOM of the engine's first stage. The SBOM file of the
+  engine is kept as the engine wrote it.
 - The names `GNU Library General Public License v2` and `GNU Lesser General Public
   License v2` are recorded as `LGPL-2.0` and `LGPL-2.1`, as the BomLens engine does. They
   were recorded as `GPL-2.0`, so a component with one of them moves from the forbidden to
