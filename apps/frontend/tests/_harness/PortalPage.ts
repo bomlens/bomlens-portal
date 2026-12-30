@@ -3048,6 +3048,18 @@ export class PortalPage {
   }
 
   /**
+   * Assert the backend refused the waiver: the dialog is still open with its
+   * error, and the component is not waived.
+   */
+  async expectWaiveRefused({ purl }: { purl: string }): Promise<void> {
+    const dialog = this.page.getByTestId("license-waive-dialog");
+    await expect(dialog.getByTestId("license-waive-error")).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(this.waiveState(purl)).toHaveAttribute("data-waived", "false");
+  }
+
+  /**
    * Assert a component is waived. A successful submit closes the dialog, and
    * the row then shows its "{n} waived" count (`license-waived-count`); that
    * count appearing is the success signal. With `purl` the harness also
