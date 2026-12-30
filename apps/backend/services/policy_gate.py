@@ -144,6 +144,7 @@ from services.license_expression import (
     evaluate_expression,
     fold_expression,
     is_spdx_exception,
+    license_ids,
 )
 from services.license_policy_service import (
     AppliedPolicy,
@@ -1729,7 +1730,15 @@ def _license_pairs(
 ) -> tuple[dict[uuid.UUID, set[tuple[str, str]]], set[str]]:
     """The ``(license, purl)`` pairs of each scan, and the licenses whose stored
     category is needed: no policy judges them, or only exceptions do."""
-    pairs = {scan_id: record.license_pairs for scan_id, record in records.items()}
+    pairs = {
+        scan_id: {
+            (name, purl)
+            for given, purl in record.license_pairs
+            # Each license of an expression too: an exception is for one of them.
+            for name in (given, *license_ids(given))
+        }
+        for scan_id, record in records.items()
+    }
     return pairs, {
         name
         for scan_id, own in pairs.items()

@@ -157,6 +157,8 @@ class FakeBackend:
             on_line(line)
         if behaviour.stuck:
             raise ContainerStillRunning("an engine container was still running after it was killed")
+        if behaviour.hang and cancelled():
+            return ContainerOutcome(started=True, exit_code=137, cancelled=True)
         if behaviour.hang:
             return ContainerOutcome(started=True, exit_code=137, timed_out=True)
         if behaviour.oom:

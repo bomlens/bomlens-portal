@@ -43,6 +43,7 @@ from integrations.bomlens import engine as bomlens_engine
 from integrations.bomlens.source_match import MatchTarget
 from models import Project, Scan
 from services import engine_login, scan_outcome
+from services.source_match_plan import MatchLeftOut
 from tasks import scan_source as pipeline
 from tasks import source_match_run
 from tasks._progress import make_line_callback, publish_log
@@ -50,6 +51,7 @@ from tasks._scan_pipeline import is_cancelled, set_stage
 from tasks.bomlens_engine_reaper import remove_env_files
 from tasks.bomlens_result import (
     ENGINE_METADATA_KEY,
+    SourceMatchJudge,
     apply_bomlens_result,
     bomlens_component_outcome,
     engine_record_without_result,
@@ -196,12 +198,14 @@ def run_bomlens_pipeline(
     manifest_inventory: dict[str, Any] | None,
     match_target: MatchTarget | None = None,
     match_withdrawn: Callable[[], str | None] = lambda: None,
+    match_left_out: MatchLeftOut | None = None,
 ) -> None:
     """Run the BomLens engine on ``project_root`` and finish the scan.
 
     ``match_target`` is the match service the scan was started with, and
     ``match_withdrawn`` whether it may still be asked (``tasks.source_match_run``).
-    Without a target no source match happens and nothing about one is stored.
+    Without a target no source match happens, and nothing about one is stored but
+    ``match_left_out``: the match is off and evidence of an earlier one is left.
 
     Raises a :class:`~integrations.bomlens.contract.BomLensError` when the
     engine cannot be run or its result cannot become a succeeded scan; the
@@ -220,6 +224,11 @@ def run_bomlens_pipeline(
         if match_target is None
         else source_match_run.prepare(scan_uuid, project_id, match_target, match_withdrawn)
     )
+    judge_match: SourceMatchJudge | None = None
+    if match is not None:
+        judge_match = source_match_run.judge(match, project_id)
+    elif match_left_out is not None:
+        judge_match = source_match_run.left_out(match_left_out)
     reached: set[str] = set()
 
     def on_stage(stage: str) -> None:
@@ -267,9 +276,7 @@ def run_bomlens_pipeline(
         artifact_dir=run.verified_dir,
         stage1_window=run.stage1_window,
         stage1_names=run.stage1_names,
-        judge_source_match=(
-            source_match_run.judge(match, project_id) if match is not None else None
-        ),
+        judge_source_match=judge_match,
     )
     if match is not None:
         source_match_run.tell(scan_uuid, match)

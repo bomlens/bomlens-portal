@@ -36,6 +36,7 @@ class _FakeScan:
     def __init__(self, *, progress_percent: int = 0) -> None:
         self.id = uuid.uuid4()
         self.project_id = uuid.uuid4()
+        self.kind: str = "source"
         self.status: str = "queued"
         self.error_message: str | None = None
         self.completed_at: Any = None

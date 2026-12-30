@@ -9,16 +9,19 @@ given to the save step, so no service is asked.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, select, update
+from sqlalchemy import Text, cast, delete, select, update
+from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from core.security import create_access_token
@@ -36,7 +39,13 @@ from models.auth import AuditLog
 from models.source_match import SourceMatchEvidence, SourceMatchResult
 from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
 from services.sca_identity_link import link_scan_findings
-from services.source_match import AlsoDeclared, LeftOut, MatchedComponent, SourceMatchOutcome
+from services.source_match import (
+    AlsoDeclared,
+    LeftOut,
+    MatchedComponent,
+    SourceMatchOutcome,
+    _note_copy,
+)
 from services.source_match_access import SourceMatchConflict
 from services.source_match_projects import project_view, release_evidence
 from services.source_match_switch import follow_switch
@@ -63,19 +72,23 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[MatchWorl
     monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
     with sync_session_scope() as session:
         world = MatchWorld(session, tmp_path, "main")
-        session.add(
-            SourceMatchRegistration(
-                generation=1,
-                url="https://match.example.com",
-                host="match.example.com",
-                agreed_at=datetime.now(UTC),
-            )
-        )
-        session.commit()
+        register_service(session)
         switch(world, on=True)
         yield world
         session.rollback()
     remove_worlds()
+
+
+def register_service(session: Session) -> None:
+    session.add(
+        SourceMatchRegistration(
+            generation=1,
+            url="https://match.example.com",
+            host="match.example.com",
+            agreed_at=datetime.now(UTC),
+        )
+    )
+    session.commit()
 
 
 def switch(world: MatchWorld, *, on: bool) -> None:
@@ -399,6 +412,151 @@ async def test_a_second_administrator_sees_what_only_a_scan_still_has(
         assert done.state == "applied"
     for scan in (old, later):
         assert (await api.gate(scan))["gate"] == "pass"
+
+
+def _copy_of(scan_id: uuid.UUID) -> tuple[str | None, int | None, bool]:
+    with sync_session_scope() as session:
+        row = session.get_one(SourceMatchResult, scan_id)
+        return row.copy_sha256, row.copy_count, row.copy_released
+
+
+async def test_a_finished_scan_has_the_digest_of_what_it_is_judged_on(
+    world: MatchWorld, api: Api
+) -> None:
+    """Of its copy, by the same text as the evidence row it was taken from."""
+    other = "pkg:github/acme/other@1.0"
+    first = world.scan(verified(LODASH, other))
+    unconfirmed = world.scan(unverified(), hour=1)
+    with sync_session_scope() as session:
+        texts = session.scalars(
+            select(cast(SourceMatchEvidence.components, Text)).where(
+                SourceMatchEvidence.project_id == world.project_id
+            )
+        ).all()
+    (digest,) = {hashlib.sha256(text.encode()).hexdigest() for text in texts}
+    assert _copy_of(first) == (None, None, False)
+    assert _copy_of(unconfirmed) == (digest, 2, False)
+    # A confirmed match is judged on what it found again and did not count.
+    confirmed = world.scan(hidden(), hour=2)
+    found_again, count, _ = _copy_of(confirmed)
+    assert count == 1 and found_again not in (None, digest)
+
+
+async def test_a_release_leaves_the_copies_as_they_are(world: MatchWorld, api: Api) -> None:
+    def stored(scan_id: uuid.UUID) -> Any:
+        with sync_session_scope() as session:
+            return session.get_one(SourceMatchResult, scan_id).evidence
+
+    world.scan(clean())
+    judged_clean = world.scan(unverified(), hour=1)
+    world.scan(verified(LODASH), hour=2)
+    judged = world.scan(unverified(), hour=3)
+    before = stored(judged), stored(judged_clean)
+    assert before[1]["components"] == []
+    switch(world, on=False)
+    said = await _release(world, api)
+    # A copy without a library is no copy to release.
+    assert said["scans_with_a_copy"] == 1
+    assert (_copy_of(judged)[2], _copy_of(judged_clean)) == (True, (None, None, False))
+    assert (stored(judged), stored(judged_clean)) == before
+
+
+async def test_copies_are_read_before_the_lock_and_again_only_when_they_changed(
+    world: MatchWorld, api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import source_match_projects as projects
+
+    await _only_the_pull_request_has_it(world)
+    switch(world, on=False)
+    events: list[str] = []
+    read, lock = projects._read, projects._lock_for_release
+
+    async def reading(session: Any, copies: Any) -> Any:
+        events.append(f"read {len(copies)}")
+        return await read(session, copies)
+
+    async def locking(session: Any, project_id: uuid.UUID) -> bool:
+        events.append("lock")
+        if late:
+            # As when a scan finishes while the release waits.
+            _change_evidence(late.pop(), critical_cves=["CVE-2099-7"])
+        return await lock(session, project_id)
+
+    monkeypatch.setattr(projects, "_read", reading)
+    monkeypatch.setattr(projects, "_lock_for_release", locking)
+    (copy,) = [scan for scan in _scans(world) if _copy_of(scan)[0]]
+    late = [copy]
+    said = await _release(world, api)
+    assert events == ["read 1", "lock", "read 1"]
+    assert said["components"][0]["critical_cves"] == ["CVE-2099-7"]
+
+    events.clear()
+    with sync_session_scope() as session:
+        session.execute(
+            update(SourceMatchResult)
+            .where(SourceMatchResult.scan_id == copy)
+            .values(copy_released=False)
+        )
+        session.commit()
+    await _release(world, api)
+    assert events == ["read 1", "lock"]
+
+
+@pytest.mark.parametrize("named", [True, False])
+async def test_a_request_that_does_not_name_every_copy_needs_the_same_ones(
+    world: MatchWorld, api: Api, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    """One that names them all still applies when a scan is gone."""
+    from core.db import _ensure_state
+    from main import app
+    from services import source_match_projects as projects
+    from services.project_check_changes import unappliable
+
+    monkeypatch.setattr(projects, "MAX_NAMED_COPIES", 2 if named else 1)
+    await _only_the_pull_request_has_it(world)
+    (one,) = [scan for scan in _scans(world) if _copy_of(scan)[0]]
+    world.scan(verified("pkg:github/acme/other@1.0"), hour=5)
+    two = world.scan(unverified(), hour=6)
+    switch(world, on=False)
+    async with _ensure_state(app)() as session:
+        project = await session.get_one(Project, world.project_id)
+        held = await projects._to_release(session, project.id)
+        assert len(held.copies) == 2
+        said = await projects._describe(
+            session, project, held, await projects._read_ahead(session, project.id)
+        )
+        await session.rollback()
+    assert (len(said["copies"]), said["copy_count"]) == (2 if named else 1, 2)
+
+    async def applies() -> bool:
+        request = SimpleNamespace(
+            id=uuid.uuid4(),
+            target_id=world.project_id,
+            organization_id=None,
+            group_id=api.team_id,
+            justification="x",
+            payload={"project_id": str(world.project_id), **said},
+        )
+        async with _ensure_state(app)() as session:
+
+            async def project_of(*_: Any) -> Project:
+                return await session.get_one(Project, world.project_id)
+
+            monkeypatch.setattr(projects, "locked_project", project_of)
+            try:
+                await projects.apply_release_request(session, None, request)  # type: ignore[arg-type]
+            except type(unappliable("")):
+                return False
+            finally:
+                await session.rollback()
+            return True
+
+    assert await applies()
+    assert two != one
+    with sync_session_scope() as sync:
+        sync.execute(delete(SourceMatchResult).where(SourceMatchResult.scan_id == one))
+        sync.commit()
+    assert await applies() is named
 
 
 async def test_the_release_names_a_malicious_package_first(
@@ -750,16 +908,17 @@ def _end_exceptions(api: Api) -> None:
 
 
 @pytest.mark.parametrize("under_a_policy", [True, False])
-@pytest.mark.parametrize("excepted", [0, 1])
+@pytest.mark.parametrize("excepted", ["first", "second", "above the first"])
 async def test_an_exception_of_one_group_is_not_its_siblings(
     world: MatchWorld,
     api: Api,
     tmp_path: Path,
     under_a_policy: bool,
-    excepted: int,
+    excepted: str,
 ) -> None:
     """Judged together, two groups that share the organization's policy, or have
-    none, are judged like each alone."""
+    none, are judged like each alone. One inherits an exception of the group above
+    it like its own."""
     from core.db import _ensure_state
     from main import app
     from services.policy_gate import evaluate_gates
@@ -775,6 +934,12 @@ async def test_an_exception_of_one_group_is_not_its_siblings(
         session.add(sibling)
         session.flush()
         session.get_one(Project, other.project_id).group_id = sibling.id
+        above = Team(
+            organization_id=group.organization_id, name="above", slug=f"a-{uuid.uuid4().hex}"
+        )
+        session.add(above)
+        session.flush()
+        group.parent_group_id = above.id
         if under_a_policy:
             session.add(
                 LicensePolicy(
@@ -783,7 +948,7 @@ async def test_an_exception_of_one_group_is_not_its_siblings(
             )
         session.add(
             GroupLicenseException(
-                group_id=(group.id, sibling.id)[excepted],
+                group_id={"first": group, "second": sibling}.get(excepted, above).id,
                 spdx_id=name,
                 reason="agreed",
                 component_purl=LODASH,
@@ -800,7 +965,7 @@ async def test_an_exception_of_one_group_is_not_its_siblings(
     async with _ensure_state(app)() as session:
         alone = {p: (await evaluate_gates(session, {p: s}))[p] for p, s in scans.items()}
         together = await evaluate_gates(session, scans)
-    expected = ["pass" if n == excepted else "fail" for n in range(2)]
+    expected = ["fail", "pass"] if excepted == "second" else ["pass", "fail"]
     assert [alone[p].gate for p in scans] == expected
     assert [together[p].gate for p in scans] == expected
 
@@ -813,6 +978,24 @@ async def test_an_exception_for_another_component_does_not(
     world.scan(unverified(), hour=1)
     await api.policy(license_exceptions=[_exception(purl)])
     assert (await api.gate())["gate"] == "fail"
+
+
+@pytest.mark.parametrize("policy", [True, False])
+async def test_an_exception_for_the_named_license_of_an_expression_clears_it(
+    world: MatchWorld, api: Api, policy: bool
+) -> None:
+    world.scan(found("GPL-2.0-only AND MIT"))
+    world.scan(unverified(), hour=1)
+    if policy:
+        await api.policy(category_overrides={"Zlib": "allowed"})
+    body = await api.gate()
+    assert body["gate"] == "fail"
+    (library,) = body["source_match"]["blocking"]
+    assert library["forbidden_licenses"] == ["GPL-2.0-only AND MIT"]
+    assert library["exception_licenses"] == ["GPL-2.0-only"]
+    (name,) = library["exception_licenses"]
+    await api.policy(license_exceptions=[{**_exception(library["purl"]), "spdx_id": name}])
+    assert (await api.gate())["gate"] == "pass"
 
 
 async def test_a_policy_made_stricter_during_the_outage_blocks(world: MatchWorld, api: Api) -> None:
@@ -963,6 +1146,8 @@ def _change_evidence(scan_id: uuid.UUID, **values: Any) -> None:
         assert result.evidence is not None
         items = [{**item, **values} for item in result.evidence["components"]]
         result.evidence = {**result.evidence, "components": items}
+        session.flush()
+        _note_copy(session, scan_id)
         session.commit()
 
 

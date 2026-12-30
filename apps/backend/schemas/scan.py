@@ -902,6 +902,15 @@ class ProjectPublic(BaseModel):
             "Populated only on GET /v1/projects/{id}; null elsewhere."
         ),
     )
+    has_source_match: bool | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "True when a scan of the project has a source match, or evidence of one is "
+            "kept: `GET /v1/projects/{id}/source-match` has it. Only on "
+            "GET /v1/projects/{id}, and absent otherwise."
+        ),
+    )
     created_at: datetime
     updated_at: datetime
 

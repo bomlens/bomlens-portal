@@ -683,8 +683,9 @@ class _RecordingBackend:
             return self._run(spec, on_line, cancelled)
         given = spec
         spec = self.match.admit(given)
-        outcome = self._run(spec, on_line, cancelled)
-        if outcome.start_error and source_match.URL_ENV in spec.env:
+        sends = source_match.URL_ENV in spec.env
+        outcome = self._run(spec, on_line, self.match.watch(cancelled) if sends else cancelled)
+        if outcome.start_error and sends:
             # Nothing has run, so it can start again as it is. On Kubernetes a
             # Secret that is gone, or has no such key, looks like this.
             self.match.reason = source_match.NO_RESULT
@@ -825,7 +826,8 @@ def run_source(
     ``on_stage`` is told ``prep``, ``cdxgen`` and ``scancode`` before each step.
     ``on_finish`` is called once, also when the run raised.
     ``match`` is the scan's source match. A stage 2 that uses up its time or its
-    memory with it is followed by one run of the whole scan without it.
+    memory with it, or that is stopped for the match being turned off, is followed
+    by one run of the whole scan without it.
     """
     usable = match
     if match is not None:
@@ -888,6 +890,14 @@ def run_source(
                 if withheld is None:
                     mounts = registry_files.copy_for_scan(scan_dir, _engine_gid(options))
             try:
+                result = scan()
+            except ScanCancelled:
+                if usable is None or not usable.stopped:
+                    raise
+                # Not the scan, only its match. What the container wrote is
+                # incomplete, so everything starts over. A scan cancelled
+                # meanwhile stops there.
+                log.warning("source_match_stopped", reason=usable.reason)
                 result = scan()
             except PackageWroteNoResult:
                 stage2 = backend.stages.get("stage2")

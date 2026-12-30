@@ -126,7 +126,7 @@ def test_a_project_that_is_on_gets_the_target_and_its_key_when_asked(world: Matc
     assert (target.generation, target.host) == (1, "match1.example.com")
     assert target.read_key is not None and target.read_key() == KEY
     assert target.secret_name is None and KEY not in repr(target)
-    assert withdrawn_reason(world.project_id, 1) is None
+    assert withdrawn_reason(world.project_id, target) is None
 
 
 def test_a_scan_that_was_waiting_sends_nothing_in_a_demo(
@@ -134,8 +134,9 @@ def test_a_scan_that_was_waiting_sends_nothing_in_a_demo(
 ) -> None:
     _register(key=KEY)
     _switch(world, "enabled")
+    target = _plan(world, world.start_scan())
     monkeypatch.setenv("DEMO_READ_ONLY", "true")
-    assert withdrawn_reason(world.project_id, 1) == "registration_disabled"
+    assert withdrawn_reason(world.project_id, target) == "registration_disabled"
 
 
 def test_the_key_is_not_read_after_it_was_removed(world: MatchWorld) -> None:
@@ -145,7 +146,29 @@ def test_the_key_is_not_read_after_it_was_removed(world: MatchWorld) -> None:
     # Another address: the old row is closed and the new one has a key of its own.
     _register(2, key="another")
     assert target.read_key() == ""
-    assert withdrawn_reason(world.project_id, 1) == "registration_deleted"
+    assert withdrawn_reason(world.project_id, target) == "registration_deleted"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reason"),
+    [
+        ({"key": KEY}, {"revision": 2, "apply_to": "all"}, None),
+        ({"key": KEY}, {"revision": 2, "api_key_encrypted": "new"}, "key_changed"),
+        ({"key": KEY}, {"revision": 2, "api_key_encrypted": None}, "key_changed"),
+        ({}, {"revision": 2, "api_key_encrypted": "new"}, "key_changed"),
+        ({"secret_name": "one"}, {"revision": 2, "secret_name": "two"}, "key_changed"),
+        ({"secret_name": "one"}, {"revision": 2, "secret_has_key": True}, "key_changed"),
+    ],
+)
+def test_a_scan_does_not_go_on_with_a_key_that_was_replaced(
+    world: MatchWorld, before: dict[str, Any], after: dict[str, Any], reason: str | None
+) -> None:
+    _register(**before)
+    _switch(world, "enabled")
+    target = _plan(world, world.start_scan())
+    assert withdrawn_reason(world.project_id, target) is None
+    _change(**after)
+    assert withdrawn_reason(world.project_id, target) == reason
 
 
 @pytest.mark.parametrize(
@@ -202,6 +225,7 @@ def test_turned_off_with_evidence_left(world: MatchWorld, event: str, reason: st
     world.scan(verified(LODASH))
     assert evidence_states(world.project_id) == {"main": "active", None: "active"}
     waiting = world.start_scan(hour=1)
+    target = _plan(world, waiting)
     if event == "project off":
         _switch(world, "excluded")
     elif event == "paused":
@@ -214,7 +238,7 @@ def test_turned_off_with_evidence_left(world: MatchWorld, event: str, reason: st
         if reason is None:
             _switch(world, "enabled", 2)
     # A scan that was waiting, with the target it was given, does not send.
-    assert withdrawn_reason(world.project_id, 1) == (reason or "registration_deleted")
+    assert withdrawn_reason(world.project_id, target) == (reason or "registration_deleted")
     plan = _plan(world, waiting)
     if reason is None:
         assert isinstance(plan, MatchTarget) and plan.generation == 2
@@ -280,7 +304,7 @@ async def test_a_release_also_ends_the_judgment_of_finished_scans(
     for scan_id in (other, last):
         result = world.result(scan_id)
         assert result is not None and result.evidence is not None
-        assert result.evidence["state"] == "released"
+        assert result.copy_released
         # What it had been judged on is still there to read.
         assert [c["purl"] for c in result.evidence["components"]] == [LODASH]
     assert _plan(world, running) is None
@@ -325,7 +349,7 @@ async def test_a_scan_that_is_finishing_and_a_release_wait_for_each_other(
     await asyncio.to_thread(thread.join)
     result = world.result(last)
     assert result is not None and result.evidence is not None
-    assert result.evidence["state"] == "released"
+    assert result.copy_released
 
 
 def test_a_scan_waits_for_a_change_of_the_registration(world: MatchWorld) -> None:
@@ -350,3 +374,57 @@ def test_two_scans_of_a_project_finish_side_by_side(world: MatchWorld) -> None:
         for session in (one, other):
             session.execute(lock_registration(exclusive=False))
             session.execute(lock_project(world.project_id, exclusive=False))
+
+
+ENGINE: dict[str, Any] = {"scan_engine_run": {"stage2_seconds": 1}}
+
+
+def test_a_scan_that_was_not_matched_is_judged_on_what_was_found_meanwhile(
+    world: MatchWorld,
+) -> None:
+    """One was matched while matching was on, the other started after it was turned
+    off, when nothing had been found yet."""
+    _register()
+    _switch(world, "enabled")
+    matched = world.start_scan()
+    world.save(matched, verified(LODASH))
+    _switch(world, "excluded")
+    other = world.start_scan("feature", hour=1, **ENGINE)
+    assert _plan(world, other) is None
+    world.save(other, None)
+    with sync_session_scope() as session:
+        scan = session.get_one(Scan, matched)
+        source_match.settle_on_success(session, scan, current=lambda: True)
+        thread = Thread(target=mark_succeeded, args=(other,))
+        thread.start()
+        thread.join(0.5)
+        assert thread.is_alive(), "the scan did not wait for the evidence"
+        session.commit()
+    thread.join(20)
+    result = world.result(other)
+    assert result is not None
+    assert (result.status, result.reason) == ("withdrawn", "project_disabled")
+    assert (result.generation, result.host) == (1, "match1.example.com")
+    assert result.copy_count == 1 and result.copy_sha256
+    assert world.judged_on(other) == [LODASH]
+
+
+def test_a_scan_that_ends_before_anything_was_found_has_no_result(world: MatchWorld) -> None:
+    _register()
+    _switch(world, "enabled")
+    matched = world.start_scan()
+    world.save(matched, verified(LODASH))
+    _switch(world, "excluded")
+    first = world.scan(None, "feature", hour=1, **ENGINE)
+    mark_succeeded(matched)
+    assert world.result(first) is None
+    # What was found late counts for the next one.
+    left = _plan(world, world.start_scan("feature", hour=2, **ENGINE))
+    assert isinstance(left, MatchLeftOut) and left.reason == "project_disabled"
+
+
+def test_only_a_scan_of_the_engine_is_looked_at_again(world: MatchWorld) -> None:
+    _register()
+    _switch(world, "enabled")
+    world.scan(verified(LODASH))
+    assert world.result(world.scan(None, "feature", hour=1)) is None

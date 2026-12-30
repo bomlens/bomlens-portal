@@ -1039,6 +1039,11 @@
     },
     {
       "method": "GET",
+      "path": "/v1/projects/{project_id}/source-match",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
       "path": "/v1/projects/{project_id}/source-tree",
       "gate": "role>=developer"
     },

@@ -29,6 +29,7 @@ import { useProjectOverview } from "@/features/projects/api/useProjectOverview";
 import { useSnapshotLabel } from "@/features/projects/api/useSnapshotLabel";
 import { ComplianceTab } from "@/features/projects/components/ComplianceTab";
 import { ComponentsTab } from "@/features/projects/components/ComponentsTab";
+import { IdentificationTab } from "@/features/projects/components/IdentificationTab";
 import { OverviewTab } from "@/features/projects/components/OverviewTab";
 import { ReleaseSwitcher } from "@/features/projects/components/ReleaseSwitcher";
 import { ReleasesTab } from "@/features/projects/components/ReleasesTab";
@@ -94,6 +95,7 @@ const ALLOWED_TABS = new Set([
   "components",
   "vulnerabilities",
   "source",
+  "identification",
   "compliance",
   "devsecops",
   "reports",
@@ -132,7 +134,7 @@ export function ProjectDetailPage() {
   // by routing the active surface to its successor. A useEffect below also
   // rewrites the URL so reload/share matches the new IA.
   const legacyRedirect = tabParam ? redirectLegacyTab(tabParam) : null;
-  const activeTab =
+  const requestedTab =
     tabParam && ALLOWED_TABS.has(tabParam)
       ? tabParam
       : legacyRedirect != null
@@ -174,6 +176,13 @@ export function ProjectDetailPage() {
     queryFn: () => getProject(projectId as string),
     enabled: typeof projectId === "string" && projectId.length > 0,
   });
+  // The tab exists only for a project with a source match, which is known once
+  // the project has loaded. A link to it opens the overview of any other one.
+  const hasSourceMatch = projectQuery.data?.has_source_match === true;
+  const activeTab =
+    requestedTab === "identification" && projectQuery.isSuccess && !hasSourceMatch
+      ? "overview"
+      : requestedTab;
 
   // The tab is part of the address, so it belongs in the tab title too: one
   // project open on Overview and Vulnerabilities is two tabs the user needs to
@@ -593,6 +602,14 @@ export function ProjectDetailPage() {
               >
                 {t("tabs.source")}
               </TabsTrigger>
+              {hasSourceMatch ? (
+                <TabsTrigger
+                  value="identification"
+                  data-testid="project-detail-tab-identification"
+                >
+                  {t("tabs.identification")}
+                </TabsTrigger>
+              ) : null}
               <TabsTrigger
                 value="compliance"
                 data-testid="project-detail-tab-compliance"
@@ -684,6 +701,11 @@ export function ProjectDetailPage() {
                 scanId={pinnedScanId}
               />
             </TabsContent>
+            {hasSourceMatch ? (
+              <TabsContent value="identification">
+                <IdentificationTab projectId={projectId} scanId={pinnedScanId} />
+              </TabsContent>
+            ) : null}
             <TabsContent value="compliance">
               <ComplianceTab
                 projectId={projectId}

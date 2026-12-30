@@ -34,7 +34,7 @@ from sqlalchemy import (
     select,
     update,
 )
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.dml import Delete
 
 from models import Project
@@ -95,6 +95,26 @@ def matching_on(project_id: Any) -> ColumnElement[bool]:
     )
 
 
+def live_registration(session: Session) -> SourceMatchRegistration | None:
+    return session.scalars(
+        select(SourceMatchRegistration)
+        .where(SourceMatchRegistration.deleted_at.is_(None))
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+
+
+def why_off(session: Session, project_id: uuid.UUID, generation: int) -> str | None:
+    """Why ``project_id`` is not matched under ``generation``, if it is not."""
+    live = live_registration(session)
+    if live is None or live.generation != generation:
+        return "registration_deleted"
+    if not live.enabled:
+        return "registration_disabled"
+    if not session.scalar(select(matching_on(project_id))):
+        return "project_disabled"
+    return None
+
+
 def evidence_state(project_id: Any) -> ColumnElement[str]:
     return case((matching_on(project_id), EVIDENCE_ACTIVE), else_=EVIDENCE_RELEASE_PENDING)
 
@@ -132,7 +152,9 @@ def follow_switch(project_id: uuid.UUID | None = None) -> tuple[Delete, Update]:
 __all__ = [
     "evidence_state",
     "follow_switch",
+    "live_registration",
     "lock_project",
     "lock_registration",
     "matching_on",
+    "why_off",
 ]
