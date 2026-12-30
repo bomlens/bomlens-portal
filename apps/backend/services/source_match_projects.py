@@ -18,7 +18,10 @@ Importing this module registers how a release request is applied.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
@@ -50,11 +53,13 @@ from services import approval_core
 from services import change_request_service as crs
 from services.baseline_scan import main_line_ref
 from services.check_policy_service import CheckPolicyRequestsDisabled
+from services.license_policy_service import get_effective_policy
 from services.policy_change_gate import (
     lock_organization,
     needs_request,
     refuse_unless_requests_enabled,
 )
+from services.policy_gate import forbidden_pairs, stored_license_categories
 from services.project_check_changes import (
     locked_project,
     project_authority,
@@ -92,6 +97,8 @@ MANAGE_MIN_ROLE: Final = "group_admin"
 SOURCE_MATCH: Final = "source_match"
 #: Components a release request and its audit row name. The count is of all.
 MAX_NAMED_COMPONENTS: Final = 50
+#: Critical CVEs named for one of them, again with the count of all.
+MAX_NAMED_CVES: Final = 20
 MAX_JUSTIFICATION: Final = 2000
 
 
@@ -293,6 +300,10 @@ async def set_project(
         bind_audit_team(project.team_id)
         registration = await live_registration(session)
         choice = await _choice(session, project_id, registration)
+        if enabled and project.archived_at is not None:
+            raise SourceMatchConflict(
+                "project_archived", "the project is archived; restore it before turning this on"
+            )
         if enabled and not engine_matches():
             raise SourceMatchConflict(
                 "engine_unsupported",
@@ -338,7 +349,9 @@ async def set_project(
 
 
 def _identity(row: SourceMatchEvidence) -> dict[str, Any]:
-    """What a request was made about. A later scan of the ref changes it."""
+    """What a request was made about. A later scan of the ref changes it, and so
+    does a CVE added to what an earlier one found."""
+    content = json.dumps(row.components, sort_keys=True, ensure_ascii=False)
     return {
         "id": str(row.id),
         "ref": row.ref,
@@ -346,23 +359,48 @@ def _identity(row: SourceMatchEvidence) -> dict[str, Any]:
         "scan_id": str(row.scan_id),
         "scan_created_at": row.scan_created_at.astimezone(UTC).isoformat(),
         "generation": row.generation,
+        "components_sha256": hashlib.sha256(content.encode()).hexdigest(),
     }
 
 
-def _describe(rows: list[SourceMatchEvidence]) -> dict[str, Any]:
-    components = {
-        str(item["purl"]): {
-            "name": item["name"],
-            "version": item["version"],
-            "licenses": item["licenses"],
-        }
-        for row in rows
-        for item in row.components
-    }
+async def _describe(
+    session: AsyncSession, project: Project, rows: list[SourceMatchEvidence]
+) -> dict[str, Any]:
+    """What is released, what blocks a build first: past the limit the rest is
+    only counted, and nobody may agree to a blocking one without a sign of it."""
+    licenses: dict[str, set[str]] = defaultdict(set)
+    cves: dict[str, set[str]] = defaultdict(set)
+    named: dict[str, tuple[str, str | None]] = {}
+    for row in rows:
+        for item in row.components:
+            purl = str(item["purl"])
+            named[purl] = (item["name"], item["version"])
+            licenses[purl].update(item["licenses"])
+            cves[purl].update(item["critical_cves"])
+    pairs = {(name, purl) for purl, names in licenses.items() for name in names}
+    policy = await get_effective_policy(session, team_id=project.team_id)
+    stored = await stored_license_categories(session, {name for name, _ in pairs})
+    forbidden: dict[str, list[str]] = defaultdict(list)
+    for name, purl in sorted(forbidden_pairs(pairs, policy, stored)):
+        forbidden[purl].append(name)
+    blocking = {purl for purl in named if forbidden[purl] or cves[purl]}
+    first = sorted(named, key=lambda purl: (purl not in blocking, purl))
     return {
         "evidence": [_identity(row) for row in rows],
-        "component_count": len(components),
-        "components": [components[purl] for purl in sorted(components)[:MAX_NAMED_COMPONENTS]],
+        "component_count": len(named),
+        "blocking_count": len(blocking),
+        "components": [
+            {
+                "purl": purl,
+                "name": named[purl][0],
+                "version": named[purl][1],
+                "licenses": sorted(licenses[purl]),
+                "forbidden_licenses": forbidden[purl],
+                "critical_cves": sorted(cves[purl])[:MAX_NAMED_CVES],
+                "critical_cve_count": len(cves[purl]),
+            }
+            for purl in first[:MAX_NAMED_COMPONENTS]
+        ],
     }
 
 
@@ -401,7 +439,7 @@ async def _release(
     change_request_id: uuid.UUID | None,
 ) -> None:
     """Drop the evidence, and stop judging finished scans on their copies of it."""
-    described = _describe(rows)
+    described = await _describe(session, project, rows)
     for row in rows:
         await session.delete(row)
     copies = await session.execute(
@@ -485,7 +523,7 @@ async def release_evidence(
                 group_id=project.team_id,
                 target_kind=SOURCE_MATCH,
                 target_id=project_id,
-                payload={"project_id": str(project_id), **_describe(rows)},
+                payload={"project_id": str(project_id), **await _describe(session, project, rows)},
                 classification="loosening",
                 base_revision=organization.policy_revision,
                 justification=reason,

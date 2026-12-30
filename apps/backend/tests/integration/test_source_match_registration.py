@@ -16,8 +16,12 @@ from core.crypto import SecretEncryptionError, decrypt_secret
 from core.db import sync_session_scope
 from models.auth import AuditLog
 from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
+from schemas.admin_ops import AuditSearchQuery
+from services import source_match_access
 from services import source_match_registration as service
+from services.admin_audit_service import search_audit
 from services.source_match_access import (
+    SourceMatchBusy,
     SourceMatchConflict,
     SourceMatchError,
     SourceMatchForbidden,
@@ -33,6 +37,7 @@ from services.source_match_registration import (
     registration_etag,
     save_registration,
 )
+from services.source_match_switch import lock_registration
 from tests._db_required import migrate_to_head
 from tests._helpers import make_project
 from tests._source_match_settings import (
@@ -142,6 +147,10 @@ async def test_the_refusals_come_in_order(db_factory: Any, monkeypatch: pytest.M
         ({"api_key": "two words"}, "api_key"),
         ({"api_key": "line\nbreak"}, "api_key"),
         ({"api_key": "k" * 100_000}, "api_key"),
+        ({"api_key": "k" * 7}, "api_key"),
+        ({"url": "https://a..example.com"}, "url"),
+        ({"url": f"https://{'a' * 64}.example.com"}, "url"),
+        ({"url": f"https://{'a.' * 122}example.com"}, "url"),
         ({"secret_name": "match"}, "secret_name"),
     ],
 )
@@ -156,6 +165,96 @@ async def test_input_that_is_refused(
         refused = await _refused(session, admin, data, None)
     assert isinstance(refused, SourceMatchInvalid) and refused.field == field
     assert "k" * 100 not in str(refused)
+
+
+async def test_the_longest_name_and_the_shortest_key_are_taken(db_factory: Any) -> None:
+    name = f"{'a' * 63}.{'b' * 63}.{'c' * 63}.{'d' * 49}.example.com"
+    assert len(name) == 253
+    async with db_factory() as session:
+        people = await People.make(session)
+        admin = await people.actor("super_admin")
+        row = await register(session, admin, f"https://{name}.", api_key="k" * 8)
+        assert row.host == name
+
+
+async def test_a_name_that_cannot_be_encoded_is_refused(
+    db_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def lookup(*_args: Any, **_kwargs: Any) -> Any:
+        raise UnicodeError("label empty or too long")
+
+    async with db_factory() as session:
+        people = await People.make(session)
+        admin = await people.actor("super_admin")
+        data = RegistrationInput(url=URL, agreed=True)
+        # Only the address check looks a name up in a thread of its own.
+        monkeypatch.setattr(service, "screen_code_host", lookup)
+        refused = await _refused(session, admin, data, None)
+    assert isinstance(refused, SourceMatchInvalid) and refused.field == "url"
+
+
+async def test_a_forbidden_address_is_refused_behind_a_proxy_too(
+    db_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The proxy looks the name up, so only what the name says can be checked."""
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.com:3128")
+    async with db_factory() as session:
+        people = await People.make(session)
+        admin = await people.actor("super_admin")
+        data = RegistrationInput(url="https://169.254.169.254", agreed=True)
+        refused = await _refused(session, admin, data, None)
+        assert isinstance(refused, SourceMatchInvalid) and refused.field == "url"
+        assert (await register(session, admin, "https://bad.example.com")).generation == 1
+
+
+async def test_it_waits_for_a_scan_that_is_finishing(
+    db_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(source_match_access, "LOCK_TIMEOUT_SECONDS", 1)
+    async with db_factory() as session, db_factory() as holder:
+        people = await People.make(session)
+        admin = await people.actor("super_admin")
+        await holder.execute(lock_registration(exclusive=False))
+        refused = await _refused(session, admin, RegistrationInput(url=URL, agreed=True), None)
+        assert type(refused) is SourceMatchBusy
+        await holder.rollback()
+        assert (await register(session, admin)).generation == 1
+
+
+def test_the_key_is_not_in_the_text_of_the_request() -> None:
+    data = RegistrationInput(url=URL, api_key=KEY)
+    assert URL in repr(data) and KEY not in repr(data)
+
+
+async def test_only_a_super_admin_finds_the_address_in_the_audit_log(db_factory: Any) -> None:
+    install_audit_listeners(db_factory)
+    async with db_factory() as session:
+        people = await People.make(session)
+        admin = await people.actor("super_admin")
+        boss = await people.actor("group_admin")
+        address = "https://audited.example.com"
+        row = await register(session, admin, address)
+        await set_project(
+            session,
+            boss,
+            people.project_id,
+            enabled=True,
+            expected="1.0",
+            default_branch="main",
+            agreed=True,
+        )
+        await delete_registration(session, admin, expected=registration_etag(row))
+        query = AuditSearchQuery(q="audited.example.com")
+        everything = await search_audit(session, actor=admin, query=query)
+        assert {item.target_table for item in everything.items} == {"source_match_registrations"}
+        # What GET /v1/audit asks for a group administrator.
+        own = {people.team_id}
+        seen = await search_audit(session, actor=boss, query=query, allowed_team_ids=own)
+        assert seen.items == []
+        mine = await search_audit(
+            session, actor=boss, query=AuditSearchQuery(), allowed_team_ids=own
+        )
+        assert "source_match_projects" in {item.target_table for item in mine.items}
 
 
 async def test_a_name_this_process_cannot_look_up_is_stored(db_factory: Any) -> None:
@@ -254,10 +353,12 @@ async def test_the_stored_key_never_goes_to_another_address(db_factory: Any) -> 
         await register(session, admin, api_key=KEY)
         refused = await _refused(session, admin, RegistrationInput(url=other, agreed=True), "1.1")
         assert isinstance(refused, SourceMatchInvalid) and refused.field == "api_key"
-        refused = await _refused(session, admin, RegistrationInput(url=other, api_key="new"), "1.1")
+        refused = await _refused(
+            session, admin, RegistrationInput(url=other, api_key="another-key"), "1.1"
+        )
         assert isinstance(refused, SourceMatchInvalid) and refused.field == "agreed"
-        row = await register(session, admin, other, api_key="new")
-        assert (row.generation, decrypt_secret(row.api_key_encrypted or "")) == (2, "new")
+        row = await register(session, admin, other, api_key="another-key")
+        assert (row.generation, decrypt_secret(row.api_key_encrypted or "")) == (2, "another-key")
     closed, live = _rows()
     assert (closed.url, closed.api_key_encrypted, closed.enabled) == (URL, None, False)
     assert closed.deleted_at is not None and live.deleted_at is None

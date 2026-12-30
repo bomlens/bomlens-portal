@@ -15,12 +15,14 @@ from sqlalchemy import select, update
 
 from core.audit import install_audit_listeners
 from core.db import sync_session_scope
-from models import Organization, Project
+from models import LicensePolicy, Organization, Project
 from models.auth import AuditLog
 from models.change_request import ChangeRequest
 from models.source_match import SourceMatchEvidence
+from schemas.scan import ProjectUpdate
 from services import change_request_service as crs
 from services import source_match_registration
+from services.project_service import update_project
 from services.source_match_access import (
     SourceMatchBusy,
     SourceMatchConflict,
@@ -32,6 +34,7 @@ from services.source_match_access import (
 )
 from services.source_match_projects import project_view, release_evidence, set_project
 from services.source_match_registration import projects_without_branch
+from services.source_match_switch import lock_project, lock_registration
 from tests._db_required import migrate_to_head
 from tests._helpers import make_membership, make_project, make_scan, make_team, principal_for
 from tests._source_match_settings import (
@@ -252,6 +255,77 @@ async def test_an_engine_that_cannot_match_or_a_demo_turns_nothing_on(
         assert (await _turn(session, boss, people, False)).choice == "excluded"
 
 
+async def test_an_archived_project_is_turned_off_and_released_but_not_on(db_factory: Any) -> None:
+    async with db_factory() as session:
+        people = await People.make(session)
+        await register(session, await people.actor("super_admin"))
+        boss = await people.actor("group_admin")
+        await _turn(session, boss, people, True)
+        add_evidence(people.project_id, "lib")
+        await session.execute(
+            update(Project)
+            .where(Project.id == people.project_id)
+            .values(archived_at=datetime.now(UTC))
+        )
+        await session.commit()
+        refused = await _refusal(_turn(session, boss, people, True))
+        assert isinstance(refused, SourceMatchConflict) and refused.reason == "project_archived"
+        assert (await _turn(session, boss, people, False)).choice == "excluded"
+        released = await release_evidence(session, boss, people.project_id, justification="x")
+        assert released.released == 1
+
+
+async def test_the_project_settings_move_the_evidence_along(db_factory: Any) -> None:
+    """Under ``all`` a project without a default branch is not matched, and the
+    branch can be changed outside source matching as well."""
+    async with db_factory() as session:
+        people = await People.make(session)
+        await register(session, await people.actor("super_admin"), apply_to="all")
+        boss = await people.actor("group_admin")
+        await _save(session, boss, people, default_branch="main")
+        add_evidence(people.project_id, "lib")
+        await _save(session, boss, people, description="as it was")
+        assert evidence_states(people.project_id) == {"main": "active"}
+        await _save(session, boss, people, default_branch=None)
+        assert evidence_states(people.project_id) == {"main": "release_pending"}
+        await _save(session, boss, people, default_branch="main")
+        assert evidence_states(people.project_id) == {"main": "active"}
+
+
+async def test_the_project_settings_wait_for_a_scan_that_is_finishing(db_factory: Any) -> None:
+    async with db_factory() as session, db_factory() as holder:
+        people = await People.make(session)
+        boss = await people.actor("group_admin")
+        for held in (
+            lock_registration(exclusive=True),
+            lock_project(people.project_id, exclusive=False),
+        ):
+            await holder.execute(held)
+            await _save(session, boss, people, description="needs no lock")
+            waiting = asyncio.create_task(_save(session, boss, people, default_branch="main"))
+            done, _ = await asyncio.wait({waiting}, timeout=1)
+            assert not done
+            await holder.rollback()
+            await asyncio.wait_for(waiting, 20)
+
+
+async def test_a_branch_without_a_find_keeps_its_evidence_while_matched(db_factory: Any) -> None:
+    """The empty row says that the branch was clean."""
+    async with db_factory() as session:
+        people = await People.make(session)
+        admin = await people.actor("super_admin")
+        row = await register(session, admin)
+        boss = await people.actor("group_admin")
+        await _turn(session, boss, people, True)
+        add_evidence(people.project_id)
+        await _turn(session, boss, people, True)
+        await register(session, admin, apply_to="all")
+        assert evidence_states(people.project_id) == {"main": "active"}
+        await _turn(session, boss, people, False)
+        assert evidence_states(people.project_id) == {}
+        assert row.generation == 1
+
+
 async def test_off_works_without_a_registration(db_factory: Any) -> None:
     async with db_factory() as session:
         people = await People.make(session)
@@ -323,6 +397,67 @@ async def test_projects_left_out_for_want_of_a_branch_are_named(
 # ---------------------------------------------------------------------------
 # Release
 # ---------------------------------------------------------------------------
+
+
+def _set_components(project_id: Any, change: Any) -> None:
+    with sync_session_scope() as fresh:
+        row = fresh.scalars(
+            select(SourceMatchEvidence).where(SourceMatchEvidence.project_id == project_id)
+        ).one()
+        row.components = change([dict(item) for item in row.components])
+        fresh.commit()
+
+
+async def test_what_blocks_is_named_first(db_factory: Any) -> None:
+    def crowd(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        fine = [
+            {**items[0], "purl": f"pkg:github/a/{n:03}@1", "name": f"a{n:03}", "licenses": ["MIT"]}
+            for n in range(60)
+        ]
+        vulnerable = {
+            **fine[0],
+            "purl": "pkg:github/z/cve@1",
+            "name": "cve",
+            "critical_cves": [f"CVE-2026-{n}" for n in range(1000, 1030)],
+        }
+        return [*fine, vulnerable, *items]
+
+    async with db_factory() as session:
+        people, boss, _ = await _with_evidence(session, "all")
+        _set_components(people.project_id, crowd)
+        asked = await release_evidence(session, boss, people.project_id, justification="x")
+        assert asked.change_request is not None
+        said = asked.change_request.payload
+        assert (said["component_count"], said["blocking_count"]) == (63, 3)
+        assert len(said["components"]) == 50
+        assert [item["name"] for item in said["components"][:4]] == ["lib", "other", "cve", "a000"]
+        assert said["components"][0]["forbidden_licenses"] == ["GPL-3.0-only"]
+        assert said["components"][2]["forbidden_licenses"] == []
+        assert len(said["components"][2]["critical_cves"]) == 20
+        assert said["components"][2]["critical_cve_count"] == 30
+
+
+async def test_what_blocks_follows_the_policy_in_force(db_factory: Any) -> None:
+    async with db_factory() as session:
+        people, boss, _ = await _with_evidence(session, "all")
+        session.add(
+            LicensePolicy(
+                organization_id=people.organization_id,
+                group_id=people.team_id,
+                category_overrides={"GPL-3.0-only": "allowed"},
+                enabled=True,
+            )
+        )
+        await session.commit()
+        asked = await release_evidence(session, boss, people.project_id, justification="x")
+        assert asked.change_request is not None
+        assert asked.change_request.payload["blocking_count"] == 0
+
+
+async def _save(session: Any, actor: Any, people: People, **changes: Any) -> None:
+    await update_project(
+        session, project_id=people.project_id, payload=ProjectUpdate(**changes), actor=actor
+    )
 
 
 async def _with_evidence(session: Any, approval: str) -> tuple[People, Any, Any]:
@@ -433,6 +568,7 @@ async def test_a_rejected_request_leaves_the_evidence(db_factory: Any) -> None:
     ("event", "refusal"),
     [
         ("newer evidence", crs.ChangeRequestApplyUnavailable),
+        ("another critical CVE", crs.ChangeRequestApplyUnavailable),
         ("another branch's evidence", crs.ChangeRequestApplyUnavailable),
         ("matching on again", crs.ChangeRequestApplyUnavailable),
         ("all of it gone", crs.ChangeRequestApplyUnavailable),
@@ -456,6 +592,18 @@ async def test_what_happened_since_it_was_asked(
         )
         if event == "newer evidence":
             await session.execute(evidence.values(scan_created_at=datetime.now(UTC)))
+        elif event == "another critical CVE":
+            with sync_session_scope() as fresh:
+                main = fresh.scalars(
+                    select(SourceMatchEvidence).where(
+                        SourceMatchEvidence.project_id == people.project_id,
+                        SourceMatchEvidence.ref == "main",
+                    )
+                ).one()
+                main.components = [
+                    {**item, "critical_cves": ["CVE-2026-1"]} for item in main.components
+                ]
+                fresh.commit()
         elif event == "another branch's evidence":
             add_evidence(people.project_id, "new", ref="feature")
         elif event == "matching on again":

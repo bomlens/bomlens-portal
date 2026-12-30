@@ -75,7 +75,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -954,10 +954,10 @@ CATEGORY_RANK: dict[str, int] = {
 }
 
 
-def _categorize_license_rows(
-    rows: list[tuple[uuid.UUID, str | None, str | None]],
+def _categorize_license_rows[K: Hashable](
+    rows: list[tuple[K, str | None, str | None]],
     policy: LicensePolicy,
-) -> dict[uuid.UUID, ComponentPolicyVerdict]:
+) -> dict[K, ComponentPolicyVerdict]:
     """Resolve already-loaded ``(component_version_id, spdx_id, purl)`` rows.
 
     Pure CPU over rows the caller already fetched, split out of
@@ -974,7 +974,7 @@ def _categorize_license_rows(
     # across many components, and the purl only changes the verdict for the rare
     # component-scoped exception, so the cache still collapses the common case.
     cache: dict[tuple[str | None, str | None], str] = {}
-    verdicts: dict[uuid.UUID, ComponentPolicyVerdict] = {}
+    verdicts: dict[K, ComponentPolicyVerdict] = {}
 
     for cv_id, expression, purl in rows:
         key = (expression, purl)
@@ -994,6 +994,38 @@ def _categorize_license_rows(
             verdicts[cv_id] = ComponentPolicyVerdict(category=category, spdx_id=expression)
 
     return verdicts
+
+
+async def stored_license_categories(
+    session: AsyncSession, licenses: Collection[str]
+) -> dict[str, str]:
+    """The category each license is judged by where no policy is in force: the
+    one stored with it, else the catalog's."""
+    from tasks.scan_source import _classify_license_category
+
+    if not licenses:
+        return {}
+    rows = await session.execute(
+        select(LicenseModel.spdx_id, cast(LicenseModel.category, String)).where(
+            LicenseModel.spdx_id == func.any(cast(list(licenses), ARRAY(String)))
+        )
+    )
+    stored = {str(spdx_id): str(category) for spdx_id, category in rows}
+    return {name: stored.get(name) or _classify_license_category(name) for name in licenses}
+
+
+def forbidden_pairs(
+    pairs: Collection[tuple[str, str]],
+    policy: LicensePolicy | None,
+    stored: Mapping[str, str],
+) -> frozenset[tuple[str, str]]:
+    """Those of the ``(license, purl)`` pairs that are forbidden now, by the rule
+    a scan's own components are judged by. ``stored`` is
+    :func:`stored_license_categories`."""
+    if policy is None:
+        return frozenset(pair for pair in pairs if stored[pair[0]] == "forbidden")
+    verdicts = _categorize_license_rows([(pair, *pair) for pair in pairs], policy)
+    return frozenset(pair for pair, v in verdicts.items() if v.category == "forbidden")
 
 
 async def compute_component_policy_categories(
@@ -1895,9 +1927,11 @@ __all__ = [
     "critical_clause",
     "evaluate_gate",
     "evaluate_gates",
+    "forbidden_pairs",
     "gate_open_condition",
     "gate_verdict_view",
     "judged_scans",
     "load_flagged_purls_batch",
     "load_scan_license_rows_batch",
+    "stored_license_categories",
 ]

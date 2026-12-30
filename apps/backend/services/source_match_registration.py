@@ -17,7 +17,7 @@ import asyncio
 import re
 import socket
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Final
@@ -60,6 +60,8 @@ _LOOKUP_SECONDS: Final = 10.0
 _SECRET_NAME = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
 #: What an HTTP header takes as it is.
 _API_KEY = re.compile(r"[\x21-\x7e]+")
+#: A shorter one would be hidden from the engine's output in unrelated words.
+MIN_KEY_LENGTH: Final = 8
 
 #: The tag of a deployment without a registration.
 NO_REGISTRATION: Final = "none"
@@ -90,7 +92,7 @@ class RegistrationInput:
     enabled: bool = True
     apply_to: str = "selected"
     #: Docker: a new key, ``None`` for a service without one.
-    api_key: str | None | KeepKey = KEEP
+    api_key: str | None | KeepKey = field(default=KEEP, repr=False)
     #: Kubernetes: the Secret with the address, and whether it has a key too.
     secret_name: str | None = None
     secret_has_key: bool = False
@@ -213,6 +215,8 @@ async def _refuse_forbidden_address(origin: str) -> None:
         log.warning("source_match_address_not_looked_up")
     except CodeHostValidationError as exc:
         raise SourceMatchInvalid("url", str(exc)) from None
+    except UnicodeError:
+        raise SourceMatchInvalid("url", "the address does not name a valid host") from None
 
 
 def _clean_key(key: str | None) -> str | None:
@@ -220,6 +224,10 @@ def _clean_key(key: str | None) -> str | None:
         return None
     if len(key) > MAX_VALUE_LENGTH or not _API_KEY.fullmatch(key):
         raise SourceMatchInvalid("api_key", "the key must be plain text without spaces")
+    if len(key) < MIN_KEY_LENGTH:
+        raise SourceMatchInvalid(
+            "api_key", f"the key must be {MIN_KEY_LENGTH} characters or longer"
+        )
     return key
 
 
