@@ -264,6 +264,7 @@ def run_bomlens_pipeline(
         source_dir=project_root,
         artifact_dir=run.verified_dir,
         stage1_window=run.stage1_window,
+        stage1_names=run.stage1_names,
         judge_source_match=source_match_run.judge(match) if match is not None else None,
     )
     if match is not None and match.reason is not None:
