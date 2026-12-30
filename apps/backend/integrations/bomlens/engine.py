@@ -107,6 +107,7 @@ from integrations.bomlens.engine_util import (
     stage1_image_prefix,
     trivy_db_max_age_days,
 )
+from integrations.bomlens.stage1_names import LicenseEntryNames, read_names
 
 log = structlog.get_logger("integrations.bomlens.engine")
 
@@ -476,6 +477,8 @@ class EngineRun:
     metadata: dict[str, Any]
     run_status: str | None
     stage1_window: tuple[datetime, datetime] | None = None
+    #: The free-text license names stage 1 wrote (source scans only).
+    stage1_names: LicenseEntryNames = field(default_factory=dict)
 
 
 @dataclass
@@ -615,6 +618,10 @@ class _Stage:
     start_error: str | None = None
 
 
+#: The runner's name for the container of stage 2.
+_STAGE2: Final = "engine-stage2"
+
+
 class _RecordingBackend:
     """The package's backend, with a record of every container it ran.
 
@@ -631,6 +638,8 @@ class _RecordingBackend:
         #: The scan's source match, which decides how stage 2 runs.
         self.match: source_match.SourceMatchRun | None = None
         self.stages: dict[str, _Stage] = {}
+        #: Called right before stage 2 starts, with everything before it gone.
+        self.before_stage2: Callable[[], None] | None = None
 
     @property
     def reset_ownership(self) -> bool:
@@ -668,6 +677,8 @@ class _RecordingBackend:
         return bool(self._inner.remove_engine_container(name))
 
     def run(self, spec: Any, on_line: Callable[[str], None], cancelled: Callable[[], bool]) -> Any:
+        if spec.component == _STAGE2 and self.before_stage2 is not None:
+            self.before_stage2()
         if self.match is None:
             return self._run(spec, on_line, cancelled)
         given = spec
@@ -842,10 +853,17 @@ def run_source(
     result: Any = None
     mounts: dict[str, Path] = {}
     withheld: str | None = None
+    names: LicenseEntryNames = {}
     still_running = False
     try:
         backend = _recording_backend(options)
         backend.match = usable
+
+        def keep_names() -> None:
+            nonlocal names
+            names = read_names(scan_dir / "bomlens" / "out")
+
+        backend.before_stage2 = keep_names
 
         def scan() -> Any:
             return run_source_scan(
@@ -914,6 +932,7 @@ def run_source(
             metadata=record.metadata,
             run_status=result.manifest.run_status if result.manifest else None,
             stage1_window=_stage1_window(backend.stages),
+            stage1_names=names,
         )
     finally:
         _finish(on_finish, record)
