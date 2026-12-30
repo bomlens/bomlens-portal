@@ -541,7 +541,7 @@ docker-compose rm -f worker-engine docker-socket-proxy
 ## 이번 미리 보기에 없는 것 {#engine-not-yet}
 
 - 의존성이 바뀌지 않은 경우 이전 스캔의 SBOM을 재사용하는 기능. BomLens 스캔은 항상 엔진을 실행합니다.
-- 1단계에서 npm, pip, Go, Cargo 같은 다른 패키지 저장소에 로그인하는 기능([Maven과 Gradle](#engine-registry-files)은 지원합니다)과 SCANOSS 단계.
+- 1단계에서 npm, pip, Go, Cargo 같은 다른 패키지 저장소에 로그인하는 기능([Maven과 Gradle](#engine-registry-files)은 지원합니다)과 SCANOSS 단계. 이 엔진에서 복사된 오픈소스를 찾으려면 [소스 매칭](./source-matching.md)을 사용합니다.
 - 이미지 스캔의 사설 컨테이너 레지스트리. 인증 정보가 저장된 레지스트리의 이미지는 거부합니다([엔진으로 실행하는 컨테이너 이미지 스캔](#engine-container-scans) 참고).
 - 컨테이너 생성 요청을 검사하는 프록시, 엔진 컨테이너를 별도 런타임으로 격리하는 기능.
 

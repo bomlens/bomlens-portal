@@ -544,7 +544,7 @@ Scans already queued for the engine stay queued until the engine worker runs aga
 ## Not in this preview {#engine-not-yet}
 
 - Reusing the SBOM of an earlier scan with an unchanged dependency set: a BomLens scan always runs the engine.
-- Logins for npm, pip, Go, Cargo and other package registries in stage 1 ([Maven and Gradle](#engine-registry-files) are supported), and the SCANOSS step.
+- Logins for npm, pip, Go, Cargo and other package registries in stage 1 ([Maven and Gradle](#engine-registry-files) are supported), and the SCANOSS step. To find copied open source on this engine, use [source matching](./source-matching.md).
 - Private container registries for image scans: an image whose registry has a stored credential is refused (see [Container image scans on the engine](#engine-container-scans)).
 - A proxy that inspects container-create requests, and running the engine's containers under a separate runtime.
 
