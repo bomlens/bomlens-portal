@@ -47,11 +47,12 @@ MATCH_UNVERIFIED: Final = "unverified"
 MATCH_WITHDRAWN: Final = "withdrawn"
 SOURCE_MATCH_STATUSES: tuple[str, ...] = (MATCH_VERIFIED, MATCH_UNVERIFIED, MATCH_WITHDRAWN)
 
+REASON_MERGE_FAILED: Final = "merge_failed"
 REASON_EVIDENCE_TOO_LARGE: Final = "evidence_too_large"
 #: Why a match could not be confirmed.
 UNVERIFIED_REASONS: tuple[str, ...] = (
     "service_unavailable",
-    "merge_failed",
+    REASON_MERGE_FAILED,
     "no_result",
     "precheck_failed",
     "paused_after_failures",
@@ -112,6 +113,8 @@ class SourceMatchResult(Base):
     #: ``{"components": [...]}`` of a confirmed match until the scan succeeds,
     #: when it moves to ``source_match_evidence``. For any other status, the
     #: copy the scan is judged on, taken when it succeeded; NULL without one.
+    #: Either way with ``left_out``, the libraries the match recognised and the
+    #: engine kept out for having the name of a declared package, if there are any.
     evidence: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True),  # type: ignore[no-untyped-call]
         nullable=True,

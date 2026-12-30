@@ -30,6 +30,8 @@ engine makes of it, unedited.
 | `error-list` | as `matched` | port 8089, status 200 and `{"errors": [{...}]}` |
 | `merge-failed` | as `matched` | port 8080. Stage 2 also got `MERGE_ROOT_TYPE=none`, which the merge script refuses |
 | `no-source` | as `no-match` | port 8080, not asked. Stage 2 also got `SOURCE_ROOT=/no-such-folder` |
+| `same-purl` | two files each of `onename` and `othername` | port 8080, `answers.json`, two names with one package URL |
+| `same-name` | two files the service calls `Lodash`, and the lock file of `matched` | port 8080, `answers.json` |
 
 The runner does not pass the two settings of the last cases; they were added to
 its `docker create` command.
@@ -42,6 +44,10 @@ In `error-object` and `status-object` the client fails and the engine reports
 and the only trace is that `vendored.raw` holds `{}`: in `no-match` it has a list
 for each file. In `error-list` it reports `no-match` too, and `vendored.raw` holds
 that answer.
+
+In `same-purl` the SBOM has `onename` only; `othername` and its licence are in the
+match's own SBOM. In `same-name` neither SBOM has the match: the engine drops a
+library that has the name of a declared package. Only `vendored.raw` names it.
 
 Only the files the adapter reads are kept, so a manifest also lists outputs that
 are not here. In some cases stage 1 could not look licences up without a network,

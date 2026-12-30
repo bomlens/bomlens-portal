@@ -380,5 +380,125 @@
         "pkg:github/example/single"
       ]
     }
+  ],
+  "src/onename/a.c": [
+    {
+      "id": "file",
+      "component": "onename",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "MIT"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/onename"
+      ]
+    }
+  ],
+  "src/onename/b.c": [
+    {
+      "id": "file",
+      "component": "onename",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "MIT"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/onename"
+      ]
+    }
+  ],
+  "src/othername/a.c": [
+    {
+      "id": "file",
+      "component": "othername",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/onename"
+      ]
+    }
+  ],
+  "src/othername/b.c": [
+    {
+      "id": "file",
+      "component": "othername",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/onename"
+      ]
+    }
+  ],
+  "src/copied/a.c": [
+    {
+      "id": "file",
+      "component": "Lodash",
+      "vendor": "example",
+      "version": "4.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/lodash"
+      ]
+    }
+  ],
+  "src/copied/b.c": [
+    {
+      "id": "file",
+      "component": "Lodash",
+      "vendor": "example",
+      "version": "4.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/lodash"
+      ]
+    }
   ]
 }

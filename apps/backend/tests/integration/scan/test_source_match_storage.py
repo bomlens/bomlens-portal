@@ -862,6 +862,11 @@ def test_files_whose_folder_cannot_be_synced_are_not_kept(
         {"status": "unverified", "reason": "project_disabled"},
         {"status": "withdrawn", "reason": "timed_out"},
         {"status": "unverified", "reason": "timed_out", "review_count": 1},
+        {
+            "status": "unverified",
+            "reason": "timed_out",
+            "left_out": (source_match.LeftOut("lodash"),),
+        },
         {"status": "other"},
     ],
 )

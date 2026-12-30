@@ -22,10 +22,11 @@ no longer re-matched the last list stands, and so does the copy a scan was given
 from __future__ import annotations
 
 import json
+import string
 import unicodedata
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
@@ -49,6 +50,7 @@ from models.source_match import (
     ORIGIN_UNREADABLE,
     ORIGIN_UPLOAD,
     REASON_EVIDENCE_TOO_LARGE,
+    REASON_MERGE_FAILED,
     UNVERIFIED_REASONS,
     WITHDRAWN_REASONS,
     SourceMatchEvidence,
@@ -80,6 +82,9 @@ _REASONS: Final[Mapping[str, tuple[str | None, ...]]] = {
 }
 
 
+_ASCII_LOWER: Final = {ord(c): c.lower() for c in string.ascii_uppercase}
+
+
 class EvidenceTooLarge(Exception):
     """The components do not fit the limits above."""
 
@@ -95,6 +100,30 @@ class MatchedComponent:
     name: str
     version: str | None = None
     licenses: tuple[str, ...] = ()
+    #: Other libraries recognised under the same package URL. The SBOM has one of
+    #: them; ``licenses`` has those of all.
+    also: tuple[SameAddress, ...] = ()
+    #: A package manager declared it, without a licence. The match gave it one,
+    #: and nothing else is known by the match alone.
+    declared: bool = False
+
+
+@dataclass(frozen=True)
+class SameAddress:
+    """A library that shares its package URL with the one the SBOM has."""
+
+    name: str
+    version: str | None = None
+    licenses: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class LeftOut:
+    """A library the engine recognised and kept out of the SBOM, because a
+    declared package has its name."""
+
+    name: str
+    licenses: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -109,11 +138,15 @@ class SourceMatchOutcome:
     components: tuple[MatchedComponent, ...] = ()
     #: Items in the review queue, or ``None`` when the engine wrote none.
     review_count: int | None = None
+    #: Of a confirmed match only.
+    left_out: tuple[LeftOut, ...] = ()
 
     def __post_init__(self) -> None:
         if self.reason not in _REASONS.get(self.status, ()):
             raise ValueError(f"not a source match status and reason: {self.status}, {self.reason}")
-        if self.status != MATCH_VERIFIED and (self.components or self.review_count is not None):
+        if self.status != MATCH_VERIFIED and (
+            self.components or self.left_out or self.review_count is not None
+        ):
             raise ValueError("only a confirmed source match has components or a review")
 
 
@@ -204,16 +237,37 @@ def on_default_branch(origin: str, ref: str | None, name: str) -> bool:
     return origin == ORIGIN_BRANCH and ref in (None, name)
 
 
-def _component(
-    purl: str, name: str, version: str | None, licenses: Iterable[str]
-) -> dict[str, Any]:
+def _library(library: MatchedComponent | SameAddress | LeftOut) -> dict[str, Any]:
     return {
-        "purl": storable_text(purl),
-        "name": storable_text(name),
+        "name": storable_text(library.name),
+        "licenses": [storable_text(item) for item in library.licenses],
+    }
+
+
+def _versioned(library: MatchedComponent | SameAddress) -> dict[str, Any]:
+    version = library.version
+    return {
+        **_library(library),
         "version": None if version is None else storable_text(version),
-        "licenses": [storable_text(item) for item in licenses],
+    }
+
+
+def _component(component: MatchedComponent) -> dict[str, Any]:
+    stored = {
+        "purl": storable_text(component.purl),
+        **_versioned(component),
         "critical_cves": [],
     }
+    if component.also:
+        stored["also"] = [_versioned(library) for library in component.also]
+    if component.declared:
+        stored["declared"] = True
+    return stored
+
+
+def name_key(name: str) -> str:
+    """A name as the engine compares it: only ASCII letters lose their case."""
+    return name.translate(_ASCII_LOWER)
 
 
 def _within_limits(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -245,9 +299,8 @@ def record_result(
     if status == MATCH_VERIFIED:
         try:
             evidence = {
-                "components": _within_limits(
-                    [_component(c.purl, c.name, c.version, c.licenses) for c in outcome.components]
-                )
+                "components": _within_limits([_component(c) for c in outcome.components]),
+                **_with_left_out(_within_limits([_library(item) for item in outcome.left_out])),
             }
         except EvidenceTooLarge:
             status, reason = MATCH_UNVERIFIED, REASON_EVIDENCE_TOO_LARGE
@@ -265,7 +318,11 @@ def record_result(
             reason=reason,
             generation=outcome.generation,
             host=outcome.host,
-            included_count=len(outcome.components) if status == MATCH_VERIFIED else None,
+            included_count=(
+                sum(not c.declared for c in outcome.components)
+                if status == MATCH_VERIFIED
+                else None
+            ),
             review_count=outcome.review_count if reviewable else None,
             evidence=evidence,
         )
@@ -290,6 +347,10 @@ def record_result(
     session.flush()
 
 
+def _with_left_out(left_out: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"left_out": left_out} if left_out else {}
+
+
 def clear_result(session: Session, scan_id: uuid.UUID) -> None:
     """Forget what an earlier run of the same scan stored. Its files go with
     the next clean-up, which finds no row for them."""
@@ -308,6 +369,13 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
     result = session.get(SourceMatchResult, scan.id)
     if result is None:
         return
+    left_out = list((result.evidence or {}).get("left_out") or [])
+    if result.status == MATCH_VERIFIED and _hides_evidence(evidence_for(session, scan), left_out):
+        # What blocked is still in the source. Declaring a package of that name
+        # is no reason to forget it.
+        log.info("source_match_evidence_left_out_of_sbom", scan_id=str(scan.id))
+        result.status, result.reason = MATCH_UNVERIFIED, REASON_MERGE_FAILED
+        result.included_count = result.review_count = None
     if result.status == MATCH_VERIFIED:
         components = list((result.evidence or {}).get("components") or [])
         try:
@@ -321,12 +389,27 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
             result.status, result.reason = MATCH_UNVERIFIED, REASON_EVIDENCE_TOO_LARGE
             result.included_count = result.review_count = None
         else:
-            result.evidence = None
+            result.evidence = _with_left_out(left_out) or None
             if current() and _replace_evidence(session, scan, result.generation, components):
                 _make_latest_review(session, scan)
     if result.status != MATCH_VERIFIED:
-        result.evidence = _evidence_copy(evidence_for(session, scan))
+        copy = _evidence_copy(evidence_for(session, scan)) or {}
+        result.evidence = {**copy, **_with_left_out(left_out)} or None
     session.flush()
+
+
+def _hides_evidence(
+    evidence: SourceMatchEvidence | None, left_out: list[dict[str, Any]]
+) -> bool:
+    """Whether a library that is evidence now is one the engine left out."""
+    if evidence is None or not left_out:
+        return False
+    names = {name_key(item["name"]) for item in left_out}
+    return any(
+        name_key(library["name"]) in names
+        for component in evidence.components
+        for library in (component, *component.get("also", ()))
+    )
 
 
 def _with_critical_cves(
@@ -351,7 +434,11 @@ def _with_critical_cves(
         for purl, external_id in rows:
             found[purl].add(external_id)
     return _within_limits(
-        [{**item, "critical_cves": sorted(found.get(item["purl"], ()))} for item in components]
+        [
+            # Those of a declared component are its own, with or without a match.
+            {**item, "critical_cves": sorted(() if item.get("declared") else found[item["purl"]])}
+            for item in components
+        ]
     )
 
 
@@ -543,13 +630,16 @@ __all__ = [
     "MAX_EVIDENCE_COMPONENTS",
     "REPLACED_REVIEW_DAYS",
     "EvidenceTooLarge",
+    "LeftOut",
     "MatchedComponent",
+    "SameAddress",
     "SourceMatchOutcome",
     "clear_result",
     "default_branch_name",
     "evidence_for",
     "evidence_key",
     "last_fetched_branch",
+    "name_key",
     "on_default_branch",
     "record_result",
     "refresh_critical_cves",

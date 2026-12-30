@@ -84,7 +84,9 @@ from tasks.source_match_result import (
     MatchedLibrary,
     is_matched,
     persist_matched_components,
+    recognised_libraries,
     split_matched,
+    with_dropped,
 )
 
 log = structlog.get_logger("tasks.bomlens_result")
@@ -622,6 +624,8 @@ def apply_bomlens_result(
 
     persisted, left_out = sbom_for_persistence(sbom.document, container_image=container_image)
     declared, matched = split_matched(persisted)
+    if judge_source_match is not None:
+        matched = with_dropped(matched, recognised_libraries(result, output_dir))
     match = None if judge_source_match is None else judge_source_match(result, output_dir, matched)
     kept_review = None if match is None else _keep_review(scan_uuid, match, result, output_dir)
     detected_failed = False

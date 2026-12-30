@@ -15,9 +15,15 @@ from typing import Any
 import pytest
 
 from integrations.bomlens.contract import BomLensContractError, load_manifest, read_output
-from services.source_match import SourceMatchOutcome
+from services.source_match import LeftOut, SameAddress, SourceMatchOutcome
 from tasks.bomlens_result import _keep_verified, sbom_for_persistence
-from tasks.source_match_result import judge_source_match, split_matched
+from tasks.source_match_result import (
+    judge_source_match,
+    left_out_libraries,
+    recognised_libraries,
+    split_matched,
+    with_dropped,
+)
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 MATCH = FIXTURES / "bomlens-match"
@@ -31,6 +37,7 @@ def judge(folder: Path) -> SourceMatchOutcome:
     output = result.output("sbom.cyclonedx")
     assert output is not None
     _, libraries = split_matched(read_output(folder, output).document)
+    libraries = with_dropped(libraries, recognised_libraries(result, folder))
     return judge_source_match(
         result, folder, libraries, generation=3, host="match.example.com"
     )
@@ -85,6 +92,8 @@ def with_status(*values: Any) -> Change:
     [
         ("matched", "verified", None, 7, 6),
         ("no-match", "verified", None, 0, 1),
+        ("same-purl", "verified", None, 1, 1),
+        ("same-name", "verified", None, 0, 1),
         ("refused", "unverified", "service_unavailable", 0, None),
         ("gone", "unverified", "service_unavailable", 0, None),
         ("unreadable", "unverified", "service_unavailable", 0, None),
@@ -298,7 +307,109 @@ def test_one_entry_per_package_url_with_the_licences_of_all() -> None:
             {**entry, "name": "b2", "licenses": [{"license": {"name": "GPL-2.0-only"}}]},
         )
     )
-    assert library.licenses == ("MIT", "GPL-2.0-only")
+    assert library.licenses == ("MIT",)
+    assert library.also == (SameAddress("b2", "1", ("GPL-2.0-only",)),)
+    assert library.all_licenses == ("MIT", "GPL-2.0-only")
+
+
+def test_a_library_the_sbom_lost_to_another_of_its_package_url_keeps_its_licences() -> None:
+    (component,) = judge(MATCH / "same-purl").components
+
+    assert (component.name, component.version) == ("onename", "1.0.0")
+    assert component.licenses == ("MIT", "GPL-3.0-only")
+    assert component.also == (SameAddress("othername", "1.0.0", ("GPL-3.0-only",)),)
+
+
+def test_the_sboms_version_stays_and_the_lost_one_is_noted(tmp_path: Path) -> None:
+    def other(document: dict[str, Any]) -> None:
+        document["components"][1]["version"] = "2.0.0"
+
+    folder = changed(tmp_path, "same-purl", rewritten("vendored.cyclonedx", other))
+    (component,) = judge(folder).components
+    assert (component.purl, component.version) == ("pkg:github/example/onename@1.0.0", "1.0.0")
+    assert component.also == (SameAddress("othername", "2.0.0", ("GPL-3.0-only",)),)
+
+
+def test_a_library_lost_with_its_package_url_leaves_the_match_unconfirmed(tmp_path: Path) -> None:
+    def other(document: dict[str, Any]) -> None:
+        document["components"][1]["purl"] = "pkg:github/example/elsewhere"
+
+    outcome = judge(changed(tmp_path, "same-purl", rewritten("vendored.cyclonedx", other)))
+    assert (outcome.status, outcome.reason) == ("unverified", "merge_failed")
+    assert outcome.components == ()
+
+
+def test_a_library_with_the_name_of_a_declared_package_is_named() -> None:
+    outcome = judge(MATCH / "same-name")
+
+    assert outcome.components == ()
+    assert outcome.left_out == (LeftOut("Lodash", ("GPL-3.0-only",)),)
+
+
+@pytest.mark.parametrize("case", ["matched", "no-match", "same-purl"])
+def test_nothing_else_reads_as_left_out(case: str) -> None:
+    assert judge(MATCH / case).left_out == ()
+
+
+def _file(licence: str = "MIT", **match: Any) -> dict[str, Any]:
+    return {"id": "file", "purl": ["pkg:github/a/b"], "licenses": [{"name": licence}], **match}
+
+
+@pytest.mark.parametrize(
+    ("matches", "expected"),
+    [
+        # As the engine groups them: one name in any case, two files, all licences.
+        (
+            [_file(component="Zlib"), _file("ISC", component="zLIB")],
+            (LeftOut("Zlib", ("MIT", "ISC")),),
+        ),
+        ([_file(component="zlib")], ()),
+        ([_file(component="zlib"), _file(component="zlib", id="snippet")], ()),
+        # Only ASCII letters lose their case.
+        ([_file(component="\u00c4"), _file(component="\u00e4")], ()),
+        # Without a name, that of the package URL.
+        ([_file(), _file()], (LeftOut("a/b", ("MIT",)),)),
+        ([_file(component=""), _file(component="")], ()),
+        ([_file(purl=None), _file(purl=[])], ()),
+        ([_file(component="z", licenses=None)] * 2, (LeftOut("z"),)),
+        ([_file(component="KNOWN")] * 2, ()),
+    ],
+)
+def test_the_answers_are_grouped_as_the_engine_does(
+    matches: list[dict[str, Any]], expected: tuple[LeftOut, ...]
+) -> None:
+    answers = {f"f{n}.c": [match] for n, match in enumerate(matches)}
+    assert left_out_libraries(answers, [{"name": "known"}]) == expected
+
+
+MIT = [{"license": {"id": "MIT"}}]
+GPL = [{"license": {"name": "GPL-3.0-only"}}]
+
+
+@pytest.mark.parametrize(
+    ("licences", "found_licences", "counted"),
+    [([], GPL, True), (MIT, GPL, False), ([], [], False)],
+)
+def test_a_declared_licence_keeps_the_matchs_out(
+    licences: list[dict[str, Any]], found_licences: list[dict[str, Any]], counted: bool
+) -> None:
+    # As the package manager writes it, which is how the component is stored.
+    purl = "pkg:github/Owner/B@1"
+    declared = {"name": "b", "version": "1", "purl": purl, "licenses": licences}
+    matched = {
+        "name": "b.js",
+        "version": "1",
+        "purl": "pkg:github/owner/b",
+        "licenses": found_licences,
+    }
+    _, libraries = split_matched(_sbom(matched, declared=(declared,)))
+    folder = MATCH / "no-match"
+    found = judge_source_match(
+        load_manifest(folder), folder, libraries, generation=1, host="h.example"
+    ).components
+    assert [(c.purl, c.licenses, c.declared) for c in found] == (
+        [(purl, ("GPL-3.0-only",), True)] if counted else []
+    )
 
 
 def test_hostile_values_are_cleaned_and_cut() -> None:
