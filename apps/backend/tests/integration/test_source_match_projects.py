@@ -21,7 +21,7 @@ from models.change_request import ChangeRequest
 from models.source_match import SourceMatchEvidence
 from schemas.scan import ProjectUpdate
 from services import change_request_service as crs
-from services import source_match_registration
+from services import project_service, source_match_projects, source_match_registration
 from services.project_service import update_project
 from services.source_match_access import (
     SourceMatchBusy,
@@ -253,6 +253,28 @@ async def test_an_engine_that_cannot_match_or_a_demo_turns_nothing_on(
         assert isinstance(refused, SourceMatchConflict) and refused.reason == "engine_unsupported"
         # Off is always possible.
         assert (await _turn(session, boss, people, False)).choice == "excluded"
+
+
+async def test_another_default_branch_brings_the_stored_priorities_up_to_date(
+    db_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    changed: list[Any] = []
+    real = project_service.main_line_changed
+
+    async def noted(session: Any, project_id: Any) -> None:
+        changed.append(project_id)
+        await real(session, project_id)
+
+    monkeypatch.setattr(source_match_projects, "main_line_changed", noted)
+    async with db_factory() as session:
+        people = await People.make(session)
+        await register(session, await people.actor("super_admin"))
+        boss = await people.actor("group_admin")
+        # A project without a branch is on ``main`` already.
+        await _turn(session, boss, people, True, default_branch="main")
+        assert changed == []
+        await _turn(session, boss, people, True, default_branch="develop")
+        assert changed == [people.project_id]
 
 
 async def test_an_archived_project_is_turned_off_and_released_but_not_on(db_factory: Any) -> None:

@@ -129,6 +129,15 @@ def test_a_project_that_is_on_gets_the_target_and_its_key_when_asked(world: Matc
     assert withdrawn_reason(world.project_id, 1) is None
 
 
+def test_a_scan_that_was_waiting_sends_nothing_in_a_demo(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _register(key=KEY)
+    _switch(world, "enabled")
+    monkeypatch.setenv("DEMO_READ_ONLY", "true")
+    assert withdrawn_reason(world.project_id, 1) == "registration_disabled"
+
+
 def test_the_key_is_not_read_after_it_was_removed(world: MatchWorld) -> None:
     _register(key=KEY)
     _switch(world, "enabled")

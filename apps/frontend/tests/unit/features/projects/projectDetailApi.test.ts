@@ -129,7 +129,16 @@ describe("projectDetailApi", () => {
 
   it("getComponent hits /v1/components/{id}", async () => {
     await getComponent("alpha-id");
-    expect(mockedGet).toHaveBeenCalledWith("/v1/components/alpha-id");
+    expect(mockedGet).toHaveBeenCalledWith("/v1/components/alpha-id", {
+      params: { project_id: undefined, scan_id: undefined },
+    });
+  });
+
+  it("getComponent names the project and the snapshot", async () => {
+    await getComponent("alpha-id", { projectId: "proj-1", scanId: "scan-1" });
+    expect(mockedGet).toHaveBeenCalledWith("/v1/components/alpha-id", {
+      params: { project_id: "proj-1", scan_id: "scan-1" },
+    });
   });
 
   it("getGateResult hits /v1/projects/{id}/gate-result and returns the body", async () => {

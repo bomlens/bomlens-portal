@@ -11,6 +11,8 @@ import { Skeleton } from "@/components/primer/Skeleton";
 import { useComponent } from "@/features/projects/api/useComponent";
 import { ComponentDetailBody } from "@/features/projects/components/ComponentDetailBody";
 import { InheritedVerdictNote } from "@/features/projects/components/InheritedVerdictNote";
+import { SnapshotBanner } from "@/features/projects/components/SnapshotBanner";
+import { releaseLabel } from "@/features/projects/lib/releaseLabel";
 import { problemMessage } from "@/lib/problemMessage";
 
 /**
@@ -46,16 +48,18 @@ export interface ComponentDrawerProps {
   componentId: string | null;
   onOpenChange: (open: boolean) => void;
   /**
-   * Project id powering the "Open in full view" affordance (W10-E). When
-   * supplied, the drawer header shows a button that closes the drawer and
+   * The project the values are read for. It also powers the "Open in full view"
+   * affordance (W10-E): when supplied, the drawer header shows a button that closes the drawer and
    * navigates to the dedicated detail page
    * (`/projects/:projectId/components/:componentId`). The current drawer URL
    * is passed as `location.state.from` so the page's "Back to Components"
    * link returns the user to the exact list view (filters / pagination) they
-   * came from. Omit to hide the affordance — historic call sites that don't
-   * have a project context still work.
+   * came from. Without it the newest scan among the reader's projects answers
+   * and the affordance is hidden.
    */
   projectId?: string;
+  /** Pinned snapshot the list shows. Omit for the project's current scan. */
+  scanId?: string;
 }
 
 export function ComponentDrawer({
@@ -63,11 +67,15 @@ export function ComponentDrawer({
   componentId,
   onOpenChange,
   projectId,
+  scanId,
 }: ComponentDrawerProps) {
-  const { t } = useTranslation("project_detail");
+  const { t, i18n } = useTranslation("project_detail");
   const navigate = useNavigate();
   const location = useLocation();
-  const detail = useComponent(open ? componentId : null);
+  const detail = useComponent(open ? componentId : null, {
+    projectId,
+    scanId,
+  });
 
   // W10-E: drawer → page affordance. Only enabled when the caller supplied a
   // `projectId` AND the component id is known — otherwise the destination URL
@@ -87,7 +95,8 @@ export function ComponentDrawer({
     if (!canOpenFullView) return;
     const from = `${location.pathname}${location.search}`;
     onOpenChange(false);
-    navigate(`/projects/${projectId}/components/${componentId}`, {
+    const snapshot = scanId ? `?scan=${encodeURIComponent(scanId)}` : "";
+    navigate(`/projects/${projectId}/components/${componentId}${snapshot}`, {
       state: { from },
     });
   }
@@ -145,6 +154,21 @@ export function ComponentDrawer({
               {problemMessage(detail.error, t, { action: "drawer.error" })}
             </AlertDescription>
           </Alert>
+        ) : null}
+
+        {/* The list under the drawer says so itself when a snapshot is pinned.
+            Unpinned, only an older scan of the project holds the component. */}
+        {detail.data && !scanId && !detail.data.is_current_scan ? (
+          <SnapshotBanner
+            className="rounded-md border px-3"
+            label={releaseLabel(
+              {
+                release: detail.data.scan_release,
+                created_at: detail.data.scan_created_at,
+              },
+              i18n.language,
+            )}
+          />
         ) : null}
 
         {/* Outside the body on purpose: the body renders without a query

@@ -10,19 +10,29 @@ import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 
 import {
   getComponent,
+  type ComponentContext,
   type ComponentDetailResponse,
 } from "@/features/projects/api/projectDetailApi";
 
-export function componentKey(componentId: string) {
-  return ["components", componentId] as const;
+export function componentKey(
+  componentId: string,
+  { projectId, scanId }: ComponentContext = {},
+) {
+  return [
+    "components",
+    componentId,
+    projectId ?? null,
+    scanId ?? null,
+  ] as const;
 }
 
 export function useComponent(
   componentId: string | null | undefined,
+  context: ComponentContext = {},
 ): UseQueryResult<ComponentDetailResponse> {
   return useQuery({
-    queryKey: componentKey(componentId ?? ""),
-    queryFn: () => getComponent(componentId as string),
+    queryKey: componentKey(componentId ?? "", context),
+    queryFn: () => getComponent(componentId as string, context),
     enabled: typeof componentId === "string" && componentId.length > 0,
   });
 }

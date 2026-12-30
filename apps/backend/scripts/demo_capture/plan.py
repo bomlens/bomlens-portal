@@ -488,7 +488,13 @@ CAPTURES: tuple[Capture, ...] = (
         ),
     ),
     # Drawers and detail pages opened from the lists above.
-    Capture("/v1/components/{component_id}", both(), source="project_component"),
+    # The screens always name the project the component was opened from.
+    Capture(
+        "/v1/components/{component_id}",
+        both(),
+        source="project_component",
+        queries=("project_id={project_id}",),
+    ),
     Capture(
         "/v1/organization-verdicts/effective/{project_id}/{package_id}",
         both(),
