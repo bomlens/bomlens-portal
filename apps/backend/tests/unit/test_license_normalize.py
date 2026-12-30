@@ -43,9 +43,28 @@ _RECOGNIZED: list[tuple[str, str]] = [
         "GPL-2.0-only WITH Classpath-exception-2.0",
     ),
     (
-        "GPLv2 with Classpath exception, Copyright 2003",
+        "GNU General Public License (GPL), version 2, with the Classpath exception",
         "GPL-2.0-only WITH Classpath-exception-2.0",
     ),
+    ("GNU Lesser General Public License 2 or later", "LGPL-2.1-or-later"),
+    ("GNU Lesser General Public License (LGPL2) or later", "LGPL-2.1-or-later"),
+    ("GNU Library General Public License 2", "LGPL-2.0-only"),
+    # Beside licenses that are not forbidden.
+    ("GNU Lesser General Public License v2 and MIT License", "LGPL-2.1-only"),
+    # A forbidden license beside it stays, or a word nobody knows.
+    (
+        "GNU General Public License v2 and GNU Lesser General Public License v2",
+        "GPL-2.0-only",
+    ),
+    ("GNU General Public License v2 and GNU Lesser General Public License", "GPL-2.0-only"),
+    (
+        "GNU Affero General Public License and GNU Lesser General Public License v2",
+        "GPL-2.0-only",
+    ),
+    ("GNU Lesser General Public License v2 and GNU Public License v2", "GPL-2.0-only"),
+    ("GNU Lesser General Public License v2 and GPL", "GPL-2.0-only"),
+    ("GNU Lesser General Public License v2 and CC-BY-NC-4.0", "GPL-2.0-only"),
+    ("GNU Lesser General Public License v2\nCommercial", "GPL-2.0-only"),
     ("GNU Affero General Public License v3.0", "AGPL-3.0-only"),
     # Apache / MIT / Eclipse (ported from spdx-normalize.jq).
     ("Apache License, Version 2.0", "Apache-2.0"),
@@ -120,11 +139,14 @@ _UNRECOGNIZED: list[str | None] = [
     "GPL-2.0-only AND Classpath",  # compound
     "Artistic License 1.0",        # only Artistic-2.0 is carried
     "GNU Lesser General Public License",
-    "GNU Lesser General Public License (LGPL2) or later",
     # Another license beside the one with the exception.
     "CDDL + GPLv2 with classpath exception",
     "BSD or GPLv2 with classpath exception",
     "GPLv2 with classpath exception and BSD",
+    "GPLv2 with classpath exception\nMIT",
+    "GPLv2 or GPLv3 with classpath exception",
+    # The version is that of the exception.
+    "GPL with Classpath exception 2.0",
 ]
 
 

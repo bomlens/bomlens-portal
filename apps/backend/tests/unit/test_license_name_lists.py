@@ -392,14 +392,40 @@ def test_a_slash_in_a_cargo_manifest_is_a_choice() -> None:
             "GNU Lesser General Public License v2 or later (LGPLv2+), MIT",
             ["LGPL-2.1-or-later", "MIT"],
         ),
+        ("GNU Library General Public License v2 or, MIT", ["LGPL-2.0-only", "MIT"]),
         ("MIT; GNU Library General Public License v2", ["MIT", "LGPL-2.0-only"]),
         ("LGPLv2, MIT", ["LGPL-2.0-only", "MIT"]),
-        # The exception does not change the tier.
+    ],
+)
+def test_the_lesser_gpl_version_2_in_a_list(name: str, ids: list[str]) -> None:
+    assert read_license_names(name, CATALOG) == (ids, False)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "GNU Lesser General Public License v2.1/AGPL, GNU Library General Public License v2 or",
+        # Only the start of a long name is matched, which ends here after a whole word.
+        "The GNU Lesser General Public License v2, " + "MIT, " * 50 + "Commercial",
+    ],
+)
+def test_a_list_with_more_than_the_lesser_gpl_stays_forbidden(name: str) -> None:
+    assert "GPL-2.0-only" in read_license_names(name, CATALOG).ids
+
+
+@pytest.mark.parametrize(
+    ("name", "ids"),
+    [
         (
-            "MIT, GPLv2 with classpath exception",
-            ["MIT", "GPL-2.0-only WITH Classpath-exception-2.0"],
+            "CDDL-1.0 + GNU General Public License v2 with the Classpath exception",
+            ["CDDL-1.0", "GPL-2.0-only"],
+        ),
+        (
+            "EPL 2.0 / GNU General Public License, version 2 with the GNU Classpath Exception",
+            ["EPL-2.0"],
         ),
     ],
 )
-def test_the_lesser_gpl_and_the_classpath_exception_in_a_list(name: str, ids: list[str]) -> None:
-    assert read_license_names(name, CATALOG) == (ids, False)
+def test_the_classpath_exception_is_not_read_in_a_list(name: str, ids: list[str]) -> None:
+    """A list with it is often a choice, so it blocks nothing it did not before."""
+    assert read_license_names(name, CATALOG).ids == ids
