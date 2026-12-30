@@ -38,7 +38,7 @@ from bomlens_runner.orchestrator import EXTRA_CA_TARGET
 
 from core.config import app_env
 from core.url_guard import UrlValidationError, screen_code_host, screen_code_host_name
-from integrations.bomlens.engine_util import BomLensEngineError
+from integrations.bomlens.engine_util import PROXY_ENV, BomLensEngineError, passable_value
 from integrations.vcs.pinning import environment_proxy_for, pinned_client, proxied_client
 
 log = structlog.get_logger("integrations.bomlens.source_match")
@@ -88,6 +88,9 @@ _CA_MAX_BYTES: Final = 8 * 1024 * 1024
 # Reasons of ``models.source_match.UNVERIFIED_REASONS``.
 PRECHECK_FAILED: Final = "precheck_failed"
 TIMED_OUT: Final = "timed_out"
+#: Not started, or given less time than a match may need. It says nothing of
+#: the service.
+NO_TIME_LEFT: Final = "no_time_left"
 NO_RESULT: Final = "no_result"
 
 
@@ -174,10 +177,22 @@ def _by_scheme(proxies: Mapping[str, str]) -> dict[str, str]:
     return found
 
 
+def match_proxy(origin: str, proxies: Mapping[str, str] | None = None) -> str | None:
+    """The proxy the engine's container reaches ``origin`` through, or ``None``.
+
+    ``proxies`` are the variables the container has; without them, the ones a
+    container started by this process would get.
+    """
+    if proxies is None:
+        given = {name: passable_value(name) for name in PROXY_ENV}
+        proxies = {name: value for name, value in given.items() if value is not None}
+    return environment_proxy_for(origin, _by_scheme(proxies))
+
+
 def _check(origin: str, proxies: Mapping[str, str]) -> None:
     parts = urlsplit(origin)
     host = parts.hostname or ""
-    proxy = environment_proxy_for(origin, _by_scheme(proxies))
+    proxy = match_proxy(origin, proxies)
     if proxy is not None:
         screen_code_host_name(host, what="match service")
         client = proxied_client(proxy=proxy, timeout=CHECK_SECONDS)
@@ -250,7 +265,9 @@ class SourceMatchRun:
     attempted: bool = False
     #: Whether that container had time enough to blame the service for using it up.
     fair_time: bool = False
-    #: Why the match could not be set up, for the scan log.
+    #: What stage 2 ran out of with the match: ``time``, ``memory`` or nothing.
+    ran_out_of: str | None = None
+    #: Why the match is left out, for the scan log, when the reason says too little.
     problem: str | None = None
     _values: dict[str, str] = field(default_factory=dict, repr=False)
     _proxies: dict[str, str] = field(default_factory=dict, repr=False)
@@ -329,7 +346,7 @@ class SourceMatchRun:
             limit = min(limit, int(self.seconds_left() - again))
             if limit < (self.expected_seconds or 0) + MIN_MATCH_SECONDS:
                 log.warning("source_match_no_time_left", stage="stage2")
-                reason = TIMED_OUT
+                reason = NO_TIME_LEFT
         if reason is not None:
             self.reason = reason
             return self.without(spec)
@@ -401,6 +418,7 @@ __all__ = [
     "PERSIST_SECONDS",
     "PRECHECK_FAILED",
     "SECRET_STORE",
+    "NO_TIME_LEFT",
     "TIMED_OUT",
     "URL_ENV",
     "MatchAddressRefused",
@@ -409,6 +427,7 @@ __all__ = [
     "MatchTarget",
     "SourceMatchRun",
     "check_service",
+    "match_proxy",
     "copy_ca",
     "match_origin",
 ]

@@ -39,6 +39,7 @@ from integrations.bomlens.source_match import (
     SourceMatchRun,
     check_service,
     match_origin,
+    match_proxy,
 )
 from tests._bomlens_engine import (
     Behaviour,
@@ -284,6 +285,7 @@ LOGIN_PROXY = "http://someone:hunter2@proxy.example:3128"
 def test_the_check_goes_the_way_the_engine_will(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, worker: dict[str, str], way: str
 ) -> None:
+    """The one before a match, and the one when the address is entered."""
     used: list[str] = []
 
     def screen(name: str) -> Any:
@@ -309,6 +311,7 @@ def test_the_check_goes_the_way_the_engine_will(
     match.refusal = refusal
     _scan(monkeypatch, tmp_path, _backend(), match)
     assert (used, refused) == ([way], ["yes"])
+    assert (match_proxy("https://match.example") is not None) is (way == "by name")
     assert "hunter2" not in repr(match)
 
 
@@ -327,10 +330,12 @@ def test_the_check_logs_no_address(
 
 
 def test_an_address_too_long_to_store_is_refused() -> None:
-    host = ".".join(["a" * 60] * 4)
-    assert MatchTarget(1, f"https://{host}:8443").host == f"{host}:8443"
+    # The longest name there is fits, and does not with its port.
+    host = ".".join(["a" * 63] * 3 + ["b" * 61])
+    assert len(host) == 253
+    assert MatchTarget(1, f"https://{host}").host == host
     with pytest.raises(MatchAddressRefused):
-        match_origin(f"https://{host}{'b' * 10}.example:8443")
+        match_origin(f"https://{host}:8443")
 
 
 # -- a scan without a match ------------------------------------------------------
@@ -517,7 +522,7 @@ def test_a_match_gets_the_time_a_second_run_leaves(
     (stage2,) = backend.runs_of("stage2")
     if limit is None:
         assert (stage2.spec.network, stage2.spec.timeout) == ("none", 1800)
-        assert metadata["source_match"] == {"attempted": False, "reason": "timed_out"}
+        assert metadata["source_match"] == {"attempted": False, "reason": "no_time_left"}
     else:
         assert stage2.spec.network == "egress"
         assert limit - 5 <= stage2.spec.timeout <= limit
@@ -574,7 +579,7 @@ def test_a_match_needs_more_time_than_stage_2_takes_without_one(
     match = _time_left(_match(), 3600)  # leaves 1500
     match.expected_seconds = expected
     _scan(monkeypatch, tmp_path, _backend(), match)
-    assert (match.attempted, match.reason) == ((True, None) if started else (False, "timed_out"))
+    assert (match.attempted, match.reason) == ((True, None) if started else (False, "no_time_left"))
 
 
 @pytest.mark.parametrize(
