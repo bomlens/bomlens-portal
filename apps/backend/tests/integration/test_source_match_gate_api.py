@@ -552,9 +552,9 @@ async def test_a_request_that_does_not_name_every_copy_needs_the_same_ones(
 
     assert await applies()
     assert two != one
-    with sync_session_scope() as session:
-        session.execute(delete(SourceMatchResult).where(SourceMatchResult.scan_id == one))
-        session.commit()
+    with sync_session_scope() as sync:
+        sync.execute(delete(SourceMatchResult).where(SourceMatchResult.scan_id == one))
+        sync.commit()
     assert await applies() is named
 
 
