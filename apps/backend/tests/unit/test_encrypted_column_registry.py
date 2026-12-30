@@ -53,6 +53,7 @@ EXPECTED_PURPOSES: dict[str, str | None] = {
     "users.mfa_secret_encrypted": "totp",
     "ticket_credentials.api_token_encrypted": None,
     "vcs_connections.token_encrypted": None,
+    "source_match_registrations.api_key_encrypted": None,
 }
 
 
