@@ -948,6 +948,7 @@
       "eol": "지원이 끝난 컴포넌트",
       "incomplete_scan": "불완전한 스캔",
       "malicious": "악성 패키지",
+      "source_match_unverified": "소스 매칭을 확인하지 못했습니다",
       "commit_unknown": "커밋을 알 수 없습니다",
       "runs_failed": "실행이 실패했습니다",
       "evidence_truncated": "결과가 일부만 저장됐습니다",

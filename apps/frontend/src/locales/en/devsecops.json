@@ -948,6 +948,7 @@
       "eol": "End of life component",
       "incomplete_scan": "Incomplete scan",
       "malicious": "Malicious package",
+      "source_match_unverified": "Source match not confirmed",
       "commit_unknown": "The commit is not known",
       "runs_failed": "The runs failed",
       "evidence_truncated": "Results were cut short",

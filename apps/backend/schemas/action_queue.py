@@ -81,6 +81,12 @@ class GateBlockedProject(BaseModel):
         ge=0,
         description="Components past end of life. Zero while the axis is off.",
     )
+    source_match_blocking_count: int = Field(
+        default=0,
+        ge=0,
+        description="Libraries of an earlier source match that block, while the match of the "
+        "current scan is not confirmed.",
+    )
     blocked_by: list[GateBlocker] = Field(
         default_factory=list,
         description=(

@@ -194,6 +194,9 @@ async def _blocked_projects(
                 malicious_component_count=result.malicious_component_count,
                 kev_gate_count=result.kev_gate_count,
                 eol_gate_count=result.eol_gate_count,
+                source_match_blocking_count=(
+                    0 if result.source_match is None else len(result.source_match.blocking)
+                ),
                 blocked_by=_blockers(result),
                 reason=result.reason,
             )
@@ -210,6 +213,7 @@ async def _blocked_projects(
                 + b.malicious_component_count
                 + b.kev_gate_count
                 + b.eol_gate_count
+                + b.source_match_blocking_count
             ),
             b.project_name,
             str(b.project_id),

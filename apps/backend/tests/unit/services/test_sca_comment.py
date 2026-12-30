@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 import pytest
 
+from services.host_text import TEXT
 from services.policy_gate import GateResult
 from services.sca_comment import (
     COMMENT_MARKER,
@@ -28,6 +30,7 @@ from services.sca_comment import (
     build_pr_comment_markdown,
     post_pr_comment,
 )
+from services.source_match_gate import BlockingLibrary, UnconfirmedMatch
 
 
 def _make_gate_result(
@@ -493,3 +496,89 @@ async def test_post_pr_comment_5xx_translates_to_bad_gateway() -> None:
             )
     finally:
         await client.aclose()
+
+
+# ---------------------------------------------------------------------------
+# A scan whose source match is not confirmed
+# ---------------------------------------------------------------------------
+
+
+def _library(name: str = "matched", **values: Any) -> BlockingLibrary:
+    return BlockingLibrary(
+        **{
+            "purl": f"pkg:github/acme/{name}@1.2",
+            "name": name,
+            "version": "1.2",
+            "licenses": ("GPL-3.0-only",),
+            "forbidden_licenses": (),
+            "critical_cves": (),
+            "malicious": False,
+            "scan_id": None,
+            "scan_created_at": None,
+            **values,
+        }
+    )
+
+
+def _match_section(match: UnconfirmedMatch, language: str = "en") -> list[str]:
+    body = build_pr_comment_markdown(
+        gate_result=replace(_make_gate_result(), source_match=match),
+        summary=_make_summary(),
+        language=language,
+    )
+    start = body.index("### ")
+    return body[start : body.index("\n**", start)].strip().splitlines()
+
+
+def test_markdown_names_the_libraries_an_unconfirmed_match_is_blocked_by() -> None:
+    match = UnconfirmedMatch(
+        "service_unavailable",
+        release_pending=False,
+        evidence_scan_id=uuid.uuid4(),
+        blocking=(
+            _library(
+                forbidden_licenses=("GPL-3.0-only",),
+                critical_cves=("CVE-2099-1", "CVE-2099-2"),
+                scan_created_at=datetime(2026, 5, 1, tzinfo=UTC),
+            ),
+            _library("bad`<img>\n# x", version=None, malicious=True),
+        ),
+    )
+    lines = _match_section(match)
+    assert lines[0] == "### Source match not confirmed"
+    assert lines[3] == (
+        "- `matched 1.2` `pkg:github/acme/matched@1.2`: forbidden license `GPL-3.0-only`, "
+        "critical `CVE-2099-1, CVE-2099-2` (scan of 2026-05-01)"
+    )
+    assert lines[4].startswith("- `bad'<img> # x` `pkg:github/acme/bad'<img> # x@1.2`: known-mal")
+    assert lines[5:] == ["", TEXT["en"]["source_match_resolve"]]
+    assert _match_section(match, "ko")[-1] == TEXT["ko"]["source_match_resolve"]
+
+
+def test_markdown_counts_the_libraries_it_does_not_name() -> None:
+    libraries = tuple(_library(f"l{i}", malicious=True) for i in range(13))
+    lines = _match_section(UnconfirmedMatch("no_result", True, blocking=libraries))
+    assert lines[0] == "### Source match evidence waiting to be released"
+    assert len([line for line in lines if line.startswith("- `")]) == 10
+    assert "- 3 more" in lines
+    assert lines[-1] == TEXT["en"]["source_match_resolve_pending"]
+
+
+@pytest.mark.parametrize(
+    ("match", "said"),
+    [
+        (UnconfirmedMatch("no_result", False), "source_match_no_evidence"),
+        (UnconfirmedMatch("no_result", True), "source_match_nothing"),
+        (
+            UnconfirmedMatch("no_result", False, evidence_scan_id=uuid.uuid4()),
+            "source_match_nothing",
+        ),
+    ],
+)
+def test_markdown_says_that_a_match_is_not_confirmed(match: UnconfirmedMatch, said: str) -> None:
+    assert _match_section(match)[1:] == [TEXT["en"][said]]
+
+
+def test_markdown_has_no_match_section_for_another_scan() -> None:
+    body = build_pr_comment_markdown(gate_result=_make_gate_result(), summary=_make_summary())
+    assert "ource match" not in body

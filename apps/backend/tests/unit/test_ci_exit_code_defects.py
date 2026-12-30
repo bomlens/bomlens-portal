@@ -523,6 +523,66 @@ def test_the_gate_reason_is_filtered(ci: str, tmp_path: Path, portal: Portal) ->
     _assert_filtered(run)
 
 
+MATCH_HEADING = "Libraries of an earlier source match that block this build:"
+
+
+def _gate_run(ci: str, tmp_path: Path, portal: Portal) -> tuple[Any, str]:
+    """The run, and the output the library list goes to."""
+    if ci == "jenkins":
+        run = run_jenkins("gate", tmp_path, portal)
+        return run, run.stderr
+    run = _trigger(ci, tmp_path, portal)
+    return run, run.stdout
+
+
+@pytest.mark.parametrize("ci", ["action", "gitlab", "jenkins"])
+def test_the_libraries_of_an_earlier_match_are_named(
+    ci: str, tmp_path: Path, portal: Portal
+) -> None:
+    def library(name: str, **values: Any) -> dict[str, Any]:
+        nothing = {"forbidden_licenses": [], "critical_cves": [], "malicious": False}
+        return {"name": name, "version": None, **nothing, **values}
+
+    blocking = [
+        library(
+            "matched",
+            version="1.2",
+            forbidden_licenses=["GPL-3.0-only"],
+            critical_cves=["CVE-2099-1"],
+            malicious=True,
+        ),
+        library(FIELD, critical_cves=["CVE-2099-2"]),
+        *(library(f"l{i}", malicious=True) for i in range(20)),
+    ]
+    match = {"blocking": blocking, "how_to_resolve": "Scan again."}
+    answer = {"gate": "fail", "reason": "why", "source_match": match}
+    portal.answers = {"gate": [(200, json.dumps(answer))]}
+
+    run, shown = _gate_run(ci, tmp_path, portal)
+
+    assert run.code == (0 if ci == "jenkins" else 1), _output(run)
+    lines = shown[shown.index(MATCH_HEADING) :].splitlines()
+    assert lines[1] == "  - matched 1.2: GPL-3.0-only, CVE-2099-1, known-malicious package"
+    assert lines[2].startswith("  - ") and lines[2].endswith("CVE-2099-2")
+    assert [line[:5] for line in lines[1:11]] == ["  - " + line[4] for line in lines[1:11]]
+    assert lines[11] == "Scan again."
+    _assert_filtered(run)
+
+
+@pytest.mark.parametrize("match", [None, {"blocking": [], "how_to_resolve": None}, "text", []])
+@pytest.mark.parametrize("ci", ["action", "gitlab", "jenkins"])
+def test_an_answer_without_blocking_libraries_lists_none(
+    ci: str, match: Any, tmp_path: Path, portal: Portal
+) -> None:
+    answer = {"gate": "pass"} | ({} if match is None else {"source_match": match})
+    portal.answers = {"gate": [(200, json.dumps(answer))]}
+
+    run, shown = _gate_run(ci, tmp_path, portal)
+
+    assert run.code == 0, _output(run)
+    assert MATCH_HEADING not in shown
+
+
 @pytest.mark.parametrize("ci", ["action", "gitlab"])
 def test_the_verdict_description_is_filtered(ci: str, tmp_path: Path, portal: Portal) -> None:
     pending = verdict(overall="pending", target_state="pending", description=FIELD)

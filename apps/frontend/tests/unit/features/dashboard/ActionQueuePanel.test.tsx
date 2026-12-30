@@ -185,6 +185,7 @@ describe("ActionQueuePanel", () => {
         eol: 101,
         incomplete_scan: 0,
         malicious: 0,
+        source_match_unverified: 0,
       },
     });
 

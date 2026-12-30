@@ -23,6 +23,7 @@ export const GATE_BLOCKERS = [
   "epss",
   "eol",
   "incomplete_scan",
+  "source_match_unverified",
 ] as const;
 
 export type GateBlocker = (typeof GATE_BLOCKERS)[number];
@@ -37,6 +38,8 @@ export interface GateBlockedProject {
   malicious_component_count: number;
   kev_gate_count: number;
   eol_gate_count: number;
+  /** Libraries of an earlier source match that still block. */
+  source_match_blocking_count?: number;
   blocked_by: GateBlocker[];
   /** The gate's English sentence. For other clients: screens build their own. */
   reason: string | null;

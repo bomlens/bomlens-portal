@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""The verdict on the evidence of a scan whose source match is not confirmed
+(``services.source_match_gate.judge``), and the words for it."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any, get_args
+
+import pytest
+
+from models.source_match import UNVERIFIED_REASONS, WITHDRAWN_REASONS
+from schemas.policy_gate import SourceMatchReason
+from services.source_match_gate import (
+    LibraryFacts,
+    MatchRecord,
+    UnconfirmedMatch,
+    blocking_clause,
+    judge,
+    note,
+)
+
+PROJECT = uuid.uuid4()
+SCAN, OLDER = str(uuid.uuid4()), str(uuid.uuid4())
+PURL = "pkg:github/acme/matched@1.2"
+CVE = "CVE-2099-1"
+
+
+def _item(purl: str = PURL, **values: Any) -> dict[str, Any]:
+    return {
+        "purl": purl,
+        "name": "matched",
+        "version": "1.2",
+        "licenses": ["GPL-3.0-only", "MIT"],
+        "critical_cves": [CVE],
+        **values,
+    }
+
+
+def _record(*items: dict[str, Any], **values: Any) -> MatchRecord:
+    evidence = {
+        "ref": "main",
+        "scan_id": SCAN,
+        "scan_created_at": "2026-05-01T00:00:00+00:00",
+        "components": list(items),
+    }
+    return MatchRecord(
+        **{
+            "project_id": PROJECT,
+            "reason": "service_unavailable",
+            "matching_on": True,
+            "on_default_branch": True,
+            "evidence": evidence,
+            **values,
+        }
+    )
+
+
+def _judge(record: MatchRecord, facts: LibraryFacts | None = None, **rules: Any) -> Any:
+    defaults: dict[str, Any] = {"forbidden": (), "malicious_blocks": True, "waived": ()}
+    return judge(record, facts or LibraryFacts(), **{**defaults, **rules})
+
+
+def test_every_reason_of_the_model_is_in_the_answer() -> None:
+    assert set(get_args(SourceMatchReason)) == {*UNVERIFIED_REASONS, *WITHDRAWN_REASONS}
+
+
+def test_a_library_blocks_for_each_reason_of_its_own() -> None:
+    match = _judge(
+        _record(_item(), _item("pkg:github/acme/clean@1", critical_cves=[])),
+        LibraryFacts(malicious=frozenset({PURL})),
+        forbidden={("GPL-3.0-only", PURL)},
+    )
+    (library,) = match.blocking
+    assert (library.purl, library.name, library.version) == (PURL, "matched", "1.2")
+    assert library.licenses == ("GPL-3.0-only", "MIT")
+    assert library.forbidden_licenses == ("GPL-3.0-only",)
+    assert library.critical_cves == (CVE,)
+    assert library.malicious
+    assert str(library.scan_id) == str(match.evidence_scan_id) == SCAN
+    assert library.scan_created_at == match.evidence_scan_created_at
+    assert (match.reason, match.evidence_ref) == ("service_unavailable", "main")
+
+
+def test_a_library_carried_over_names_the_scan_that_found_it() -> None:
+    carried = {"scan_id": OLDER, "scan_created_at": "2026-04-01T00:00:00+00:00"}
+    match = _judge(_record(_item(carried=carried)))
+    assert str(match.blocking[0].scan_id) == OLDER
+    assert match.blocking[0].scan_created_at.month == 4
+
+
+@pytest.mark.parametrize(
+    ("facts", "on_default_branch", "blocks"),
+    [
+        (LibraryFacts(), True, True),
+        (LibraryFacts(closed=frozenset({(PROJECT, PURL, CVE)})), True, False),
+        (LibraryFacts(closed=frozenset({(PROJECT, PURL, CVE)})), False, False),
+        (LibraryFacts(fixed=frozenset({(PROJECT, PURL, CVE)})), True, False),
+        # Somebody fixed it on the default branch, which says nothing here.
+        (LibraryFacts(fixed=frozenset({(PROJECT, PURL, CVE)})), False, True),
+        (LibraryFacts(closed=frozenset({(uuid.uuid4(), PURL, CVE)})), True, True),
+        (LibraryFacts(closed=frozenset({(PROJECT, "pkg:github/acme/x@1", CVE)})), True, True),
+    ],
+)
+def test_a_verdict_closes_the_cve_it_was_given_for(
+    facts: LibraryFacts, on_default_branch: bool, blocks: bool
+) -> None:
+    match = _judge(_record(_item(), on_default_branch=on_default_branch), facts)
+    assert bool(match.blocking) is blocks
+
+
+@pytest.mark.parametrize(
+    ("rules", "blocks"),
+    [
+        ({}, True),
+        ({"malicious_blocks": False}, False),
+        ({"waived": {"pkg:github/acme/matched"}}, False),
+        ({"waived": {"pkg:github/acme/other"}}, True),
+    ],
+)
+def test_a_malicious_package_blocks_unless_the_policy_lets_it(
+    rules: dict[str, Any], blocks: bool
+) -> None:
+    facts = LibraryFacts(malicious=frozenset({PURL}))
+    match = _judge(_record(_item(critical_cves=[])), facts, **rules)
+    assert bool(match.blocking) is blocks
+
+
+def test_end_of_life_does_not_block() -> None:
+    facts = LibraryFacts(end_of_life=frozenset({PURL}))
+    assert _judge(_record(_item(critical_cves=[])), facts).blocking == ()
+
+
+@pytest.mark.parametrize("matching_on", [True, False])
+def test_the_evidence_blocks_whether_or_not_matching_is_on(matching_on: bool) -> None:
+    match = _judge(_record(_item(), matching_on=matching_on))
+    assert match.release_pending is not matching_on
+    assert len(match.blocking) == 1
+    assert ("release the evidence" in match.how_to_resolve) is not matching_on
+
+
+def test_what_is_said_of_a_scan_without_evidence() -> None:
+    assert _judge(_record(reason=None)) is None
+    without = _judge(_record(evidence=None))
+    assert without == UnconfirmedMatch("service_unavailable", release_pending=False)
+    # Off, and nothing left to release: the scan is as any other.
+    assert _judge(_record(evidence=None, matching_on=False)) is None
+
+
+def test_damaged_evidence_does_not_fail_the_gate_call() -> None:
+    record = _record(_item(carried={"scan_id": "x", "scan_created_at": 3}))
+    assert (_judge(record).blocking[0].scan_id, _judge(record).blocking[0].scan_created_at) == (
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_the_reason_counts_and_does_not_name(pending: bool) -> None:
+    items = [_item(f"pkg:github/acme/l{i}@1", name=f"secret-{i}") for i in range(2)]
+    one = _judge(_record(items[0], matching_on=not pending))
+    two = _judge(_record(*items, matching_on=not pending))
+    assert "1 library" in blocking_clause(one) and "still blocks" in blocking_clause(one)
+    assert "2 libraries" in blocking_clause(two) and "still block " in blocking_clause(two)
+    for text in (blocking_clause(one), blocking_clause(two), note(one)):
+        assert "secret" not in text
+        assert ("source matching is off" in text) is pending

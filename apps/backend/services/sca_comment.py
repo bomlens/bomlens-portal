@@ -426,7 +426,8 @@ def _source_match_lines(match: UnconfirmedMatch, t: dict[str, str]) -> list[str]
     pending = "_pending" if match.release_pending else ""
     lines = [f"### {t[f'source_match_title{pending}']}"]
     if not match.blocking:
-        return [*lines, t["source_match_nothing"]]
+        none = match.evidence_scan_id is None and not match.release_pending
+        return [*lines, t["source_match_no_evidence" if none else "source_match_nothing"]]
     lines.extend([t["source_match_blocking"], ""])
     for library in match.blocking[:_MAX_LIBRARIES]:
         shown = f"{library.name} {library.version}" if library.version else library.name
