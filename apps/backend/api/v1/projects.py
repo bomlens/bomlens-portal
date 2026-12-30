@@ -609,9 +609,10 @@ async def get_project_endpoint(
     responses={
         503: {
             "description": (
-                "A restore could not get its locks in time: an upload is being "
-                "judged or the group is being changed. Nothing was changed; "
-                "retry after ``Retry-After``."
+                "A restore or a change of the default branch could not get its "
+                "locks in time: an upload is being judged, the group is being "
+                "changed or a scan is finishing. Nothing was changed; retry "
+                "after ``Retry-After``."
             )
         }
     },

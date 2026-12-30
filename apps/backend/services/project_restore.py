@@ -42,16 +42,23 @@ async def update_project(
     )
 
 
-async def _lock(session: AsyncSession, project: Project) -> None:
-    """The gates' judgment locks first, as the ingest and a verdict write take
-    them, then the group and then the project, as a group delete does. A group
-    delete removes archived projects, so it must finish before the restore
-    (which then finds no project) or start after it (and is refused, because
-    the group has an active project).
+async def _lock_judgments(session: AsyncSession, project_id: uuid.UUID) -> None:
+    """The gates' judgment locks, as the ingest, a finishing scan and a verdict
+    write take them: before any other lock."""
+    try:
+        await lock_project_pairs(session, project_id)
+    except (LockBudgetSpent, DBAPIError) as exc:
+        raise await _busy_or_reraise(session, exc) from exc
+
+
+async def _lock_rows(session: AsyncSession, project: Project) -> None:
+    """The group and then the project, as a group delete does. A group delete
+    removes archived projects, so it must finish before the restore (which then
+    finds no project) or start after it (and is refused, because the group has
+    an active project).
     """
     project_id, group_id = project.id, project.team_id
     try:
-        await lock_project_pairs(session, project_id)
         wait = f"{security_finding_api_lock_timeout_seconds() * 1000}ms"
         await session.execute(select(func.set_config("lock_timeout", wait, True)))
         await session.execute(
@@ -93,7 +100,7 @@ async def _busy_or_reraise(session: AsyncSession, exc: Exception) -> ProjectBusy
     return ProjectBusy("an upload or a group change is in progress; try again shortly")
 
 
-_STEPS = RestoreSteps(lock=_lock, after=_after)
+_STEPS = RestoreSteps(lock_judgments=_lock_judgments, lock_rows=_lock_rows, after=_after)
 
 
 __all__ = ["update_project"]

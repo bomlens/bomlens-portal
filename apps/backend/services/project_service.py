@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 
 import structlog
 from sqlalchemy import func, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -135,6 +135,7 @@ from core.authz import (  # noqa: E402
     super_admin_reaches,
     team_scope_filter,
 )
+from services.approval_core import is_lock_busy  # noqa: E402
 from services.baseline_scan import main_line_ref  # noqa: E402
 from services.finding_priority_store import request_recompute_after_commit  # noqa: E402
 from services.group_role import assert_may_write_project  # noqa: E402
@@ -454,8 +455,10 @@ class RestoreSteps:
     :mod:`services.project_restore`, not imported here: the build gate imports
     this module, and nothing on its path may reach the exceptions."""
 
-    #: Locks what the restore changes and reads the project again.
-    lock: Callable[[AsyncSession, Project], Awaitable[None]]
+    #: Takes the project's judgment locks, before every other lock.
+    lock_judgments: Callable[[AsyncSession, uuid.UUID], Awaitable[None]]
+    #: Locks the rows the restore changes and reads the project again.
+    lock_rows: Callable[[AsyncSession, Project], Awaitable[None]]
     #: After ``archived_at`` is cleared, before the commit.
     after: Callable[[AsyncSession, uuid.UUID, CurrentUser], Awaitable[None]]
 
@@ -468,6 +471,67 @@ async def main_line_changed(session: AsyncSession, project_id: uuid.UUID) -> Non
     request_recompute_after_commit(
         session.sync_session, project_ids=[project_id], cause="default_branch"
     )
+
+
+#: How long a change of the default branch waits for each lock.
+LOCK_TIMEOUT_SECONDS = 10
+
+
+async def _busy_or_reraise(session: AsyncSession, exc: DBAPIError) -> ProjectBusy:
+    """Roll back, and answer a lock that did not come in time as busy."""
+    await session.rollback()
+    if not is_lock_busy(exc):
+        raise exc
+    return ProjectBusy("another change of the project is in progress; try again shortly")
+
+
+async def _lock_for_update(
+    session: AsyncSession,
+    project: Project,
+    actor: CurrentUser,
+    *,
+    restore: bool,
+    restore_steps: RestoreSteps | None,
+    moves_branch: bool,
+) -> Project:
+    """Take every lock of a restore, a change of the default branch or both, and
+    return the project as it is under them.
+
+    The order is the one of a scan that is finishing: the judgment locks, source
+    matching's, then rows. The wait can be long, so the actor's right to write
+    and the group the change is recorded under are read again after it.
+    """
+    # Imported here: the build gate imports this module, and that one leads to
+    # the finding exceptions.
+    from services.change_request_service import principal_of
+
+    project_id = project.id
+    if restore:
+        if restore_steps is None:
+            raise RuntimeError("a restore goes through services.project_restore")
+        await restore_steps.lock_judgments(session, project_id)
+    try:
+        if moves_branch:
+            # Whether the project is matched can depend on the branch.
+            wait = f"{LOCK_TIMEOUT_SECONDS * 1000}ms"
+            await session.execute(select(func.set_config("lock_timeout", wait, True)))
+            await session.execute(lock_registration(exclusive=False))
+            await session.execute(lock_project(project_id, exclusive=True))
+        if restore_steps is not None:
+            # Under the group it is in now: it may have moved during the wait.
+            session.expire(project)
+            project = await _load_project(session, project_id)
+            await restore_steps.lock_rows(session, project)
+        else:
+            project = await _lock_project(session, project_id)
+    except DBAPIError as exc:
+        raise await _busy_or_reraise(session, exc) from exc
+    now = await principal_of(session, actor.id)
+    if now is None or not await _can_write_project(session, now, project):
+        await session.rollback()
+        raise ProjectForbidden("requires role >= team_admin within the project's team")
+    _bind_audit_team(project.team_id)
+    return project
 
 
 async def update_project(
@@ -502,18 +566,20 @@ async def update_project(
             "archived accepts only false, which restores the project;"
             " archive it with DELETE /v1/projects/{project_id}"
         )
-    if "default_branch" in updates:
-        # Whether the project is matched can depend on the branch. Before any
-        # row is locked, as source matching's own changes do.
-        await session.execute(lock_registration(exclusive=False))
-        await session.execute(lock_project(project_id, exclusive=True))
-        session.expire(project)
-        project = await _load_project(session, project_id)
-    restore = archived is False
-    if restore and project.archived_at is not None:
-        if restore_steps is None:
-            raise RuntimeError("a restore goes through services.project_restore")
-        await restore_steps.lock(session, project)
+    # The settings form sends the branch with every save. One that is stored
+    # already is not written, so nothing below has to wait for it.
+    if "default_branch" in updates and updates["default_branch"] == project.default_branch:
+        del updates["default_branch"]
+    restore = archived is False and project.archived_at is not None
+    if restore or "default_branch" in updates:
+        project = await _lock_for_update(
+            session,
+            project,
+            actor,
+            restore_steps=restore_steps if restore else None,
+            restore=restore,
+            moves_branch="default_branch" in updates,
+        )
     restore = restore and project.archived_at is not None
     if not restore and not updates and "archived" in payload.model_fields_set:
         return project
@@ -622,6 +688,8 @@ async def update_project(
         # to 409 so callers get a stable error envelope.
         await session.rollback()
         raise ProjectSlugConflict("project update violated a uniqueness constraint") from exc
+    except DBAPIError as exc:
+        raise await _busy_or_reraise(session, exc) from exc
 
     await session.refresh(project)
     # NEVER log the plaintext or the ciphertext — only that a credential changed.

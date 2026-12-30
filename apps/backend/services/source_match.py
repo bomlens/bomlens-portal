@@ -743,6 +743,8 @@ def evidence_for(session: Session, scan: Scan) -> SourceMatchEvidence | None:
         .order_by(
             SourceMatchEvidence.scan_created_at.desc(),
             SourceMatchEvidence.scan_id.desc(),
+            # Two rows of one scan hold the same: the one with a name is shown.
+            SourceMatchEvidence.ref.asc().nulls_last(),
             SourceMatchEvidence.id,
         )
     ).all()

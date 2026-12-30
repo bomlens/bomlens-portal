@@ -23,7 +23,10 @@ import { Skeleton } from "@/components/primer/Skeleton";
 import { useGateResult } from "@/features/projects/api/useGateResult";
 import { GateReleasedCount } from "@/features/projects/components/GateReleasedCount";
 import { projectErrorMessageKey } from "@/features/projects/lib/projectErrorMessage";
-import type { GateResultResponse } from "@/features/projects/api/projectDetailApi";
+import type {
+  GateResultResponse,
+  GateSourceMatch,
+} from "@/features/projects/api/projectDetailApi";
 
 /**
  * GateResultCard — v2.1 UI gap #1.
@@ -192,6 +195,9 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
           <>
             {!passed ? (
               <GateFailReason data={data} />
+            ) : null}
+            {data.source_match ? (
+              <GateSourceMatchNote match={data.source_match} />
             ) : null}
             {data.released_by_exception != null &&
             (scanId || data.released_by_exception > 0) ? (
@@ -510,6 +516,10 @@ function GateFailReason({ data }: { data: GateResultResponse }) {
     });
   }
 
+  if (data.source_match && data.source_match.blocking_count > 0) {
+    countClause("source_match", data.source_match.blocking_count);
+  }
+
   return (
     <div
       className="text-sm text-foreground"
@@ -533,6 +543,63 @@ function GateFailReason({ data }: { data: GateResultResponse }) {
       ) : (
         <p>{t("overview.gate_card.reason.fallback")}</p>
       )}
+    </div>
+  );
+}
+
+/** Libraries named on the card; the rest are counted. */
+const MAX_NAMED_LIBRARIES = 10;
+
+/**
+ * The libraries come from an earlier scan, so no list of this one shows them:
+ * the card names those that block, why, and what resolves it.
+ */
+function GateSourceMatchNote({ match }: { match: GateSourceMatch }) {
+  const { t } = useTranslation("project_detail");
+  const named = match.blocking.slice(0, MAX_NAMED_LIBRARIES);
+  const more = match.blocking_count - named.length;
+  const said =
+    match.state === "unconfirmed" && match.evidence_scan_id === null
+      ? "unconfirmed_without_evidence"
+      : match.state;
+  return (
+    <div
+      className="space-y-1 text-sm text-foreground"
+      data-testid="gate-source-match"
+      data-state={match.state}
+    >
+      <p>{t(`overview.gate_card.source_match.${said}`)}</p>
+      {named.length > 0 ? (
+        <>
+          <ul className="ml-4 list-disc space-y-0.5">
+            {named.map((library) => (
+              <li key={library.purl} className="break-words" title={library.purl}>
+                <span className="font-mono text-xs">
+                  {[library.name, library.version].filter(Boolean).join(" ")}
+                </span>
+                {": "}
+                {[
+                  ...library.forbidden_licenses.map((name) =>
+                    t("overview.gate_card.source_match.forbidden", { name }),
+                  ),
+                  ...library.critical_cves,
+                  ...(library.malicious
+                    ? [t("overview.gate_card.source_match.malicious")]
+                    : []),
+                ].join(", ")}
+              </li>
+            ))}
+          </ul>
+          {more > 0 ? (
+            <p data-testid="gate-source-match-more">
+              {t("overview.gate_card.source_match.more", { count: more })}
+            </p>
+          ) : null}
+          <p className="text-muted-foreground" data-testid="gate-source-match-resolve">
+            {t(`overview.gate_card.source_match.resolve_${match.state}`)}
+          </p>
+        </>
+      ) : null}
     </div>
   );
 }

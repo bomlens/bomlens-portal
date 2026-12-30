@@ -686,9 +686,12 @@ _GATE_DEFAULTS: dict[str, Any] = {
     "malicious_component_count": 0,
     "malicious_gate_enforced": True,
     "malicious_scan_assessed": False,
+    "matched_eol_count": 0,
     "reachable_critical_cve_count": 0,
     "reachable_gate_enforced": False,
     "reachable_relaxation_applied": False,
+    # Only of a scan that is judged on an earlier source match.
+    "source_match": None,
 }
 EXPECTED_WITH_CRITICAL = {
     **_GATE_DEFAULTS,
