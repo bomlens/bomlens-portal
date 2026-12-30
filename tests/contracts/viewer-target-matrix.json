@@ -16,6 +16,7 @@
     ["GET", "/v1/groups/{group_id}/finding-exceptions"],
     ["GET", "/v1/groups/{group_id}/finding-exceptions/{exception_id}"],
     ["GET", "/v1/projects/{project_id}/evidence/iso-18974"],
+    ["GET", "/v1/projects/{project_id}/source-match"],
     ["GET", "/v1/security-check-runs/{run_id}"],
     [
       "GET",
