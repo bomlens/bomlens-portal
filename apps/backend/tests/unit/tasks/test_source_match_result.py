@@ -32,6 +32,7 @@ from tasks.scan_source import _classify_license_category
 from tasks.source_match_result import (
     MatchedLibraries,
     MatchedLibrary,
+    _lost,
     complete_libraries,
     declared_names,
     judge_source_match,
@@ -670,6 +671,75 @@ def test_the_licences_of_the_list_go_to_the_library_they_are_of() -> None:
         SameAddress("b3", "1", ("ISC",)),
     )
     assert two.licenses == ("Apache-2.0", "GPL-2.0-only")
+
+
+LONG = "MIT AND Apache-2.0 AND BSD-3-Clause AND ISC AND Zlib AND Unlicense AND GPL-2.0-only"
+
+
+@pytest.mark.parametrize(
+    ("in_sbom", "in_list"),
+    [
+        (["MIT AND GPL-2.0-only"], ["MIT", "GPL-2.0-only"]),
+        (["MIT", "GPL-2.0-only"], ["MIT AND GPL-2.0-only"]),
+        ([LONG], ["MIT"]),
+        (["MIT"], [LONG]),
+    ],
+)
+def test_licences_written_another_way_in_the_list_keep_their_weight(
+    in_sbom: list[str], in_list: list[str]
+) -> None:
+    def item(licences: list[str]) -> dict[str, Any]:
+        entries = [{"expression": text} for text in licences]
+        return {"name": "b", "version": "1", "purl": "pkg:github/a/b", "licenses": entries}
+
+    _, libraries = split_matched(_sbom(item(in_sbom)))
+    (library,) = complete_libraries(libraries, [item(in_list)], {}, {}, [])
+    assert all(len(text) <= 64 for text in library.licenses)
+    assert "forbidden" in {_classify_license_category(text) for text in library.licenses}
+    assert licenses_cover(library.licenses, [*in_sbom, *in_list])
+
+
+def test_a_licence_only_one_of_two_libraries_of_a_package_url_lost_is_missed() -> None:
+    def item(name: str, *licences: str) -> dict[str, Any]:
+        entries = [{"license": {"id": text}} for text in licences]
+        return {"name": name, "version": "1", "purl": "pkg:github/a/b", "licenses": entries}
+
+    listed = [item("b", "MIT"), item("b2", "ISC", "GPL-2.0-only")]
+
+    def lost(*in_sbom: dict[str, Any]) -> bool:
+        _, libraries = split_matched(_sbom(*in_sbom))
+        return _lost(listed, complete_libraries(libraries, listed, {}, {}, []))
+
+    assert not lost(*listed)
+    assert lost(listed[0], item("b2", "ISC"))
+    assert lost(item("b"), listed[1])
+    # The SBOM has only one of them: the other comes from the list, whole.
+    assert not lost(listed[0])
+
+
+@pytest.mark.parametrize(
+    ("name", "noted"),
+    [
+        ("Some licence of ours", True),
+        ("MIT AND Custom", True),
+        # A policy would read these, but the scan does not store them.
+        ("GPL-3.0-only", False),
+        ("Custom AND GPL-3.0-only", False),
+        ("Custom AND MPL-2.0", False),
+    ],
+)
+def test_a_restricted_name_that_is_not_stored_does_not_count_as_declared(
+    name: str, noted: bool
+) -> None:
+    def item(*names: str) -> dict[str, Any]:
+        entries = [{"license": {"name": text}} for text in names]
+        return {"name": "b", "version": "1", "purl": "pkg:npm/b", "licenses": entries}
+
+    matched = {**item(name), "name": "bee"}
+    _, (library,) = split_matched(_sbom(matched, declared=(item("MIT", name),)))
+    assert library.declared_licenses == ("MIT",)
+    assert library.declared_unread == ((name,) if noted else ())
+    assert library.differs_from_declared is not noted
 
 
 UNREAD = "Some licence of ours"

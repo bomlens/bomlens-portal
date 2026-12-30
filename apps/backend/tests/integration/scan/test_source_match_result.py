@@ -585,6 +585,31 @@ def test_a_list_of_declared_licences_is_judged_as_it_is_stored(world: MatchWorld
     assert carried != ("mitgpl" in _forbidden(scan_id))
 
 
+@pytest.mark.parametrize("name", ["GPL-2.0-only", "Custom AND GPL-2.0-only"])
+def test_a_restricted_licence_declared_by_name_only_keeps_the_evidence(
+    world: MatchWorld, name: str
+) -> None:
+    """The scan stores the MIT license and not the name, so nothing else blocks."""
+    mitgpl = "pkg:github/example/mitgpl@1.0.0"
+    _scan(world, hour=0)
+
+    def declare(document: dict[str, Any]) -> None:
+        document["components"].append(
+            {
+                "type": "library",
+                "name": "mit-gpl",
+                "version": "1.0.0",
+                "purl": mitgpl,
+                "licenses": [{"license": {"id": "MIT"}}, {"license": {"name": name}}],
+            }
+        )
+
+    scan_id = _scan(world, hour=1, edits={"sbom.cyclonedx": declare})
+    assert {spdx_id for spdx_id, _, _ in _licenses(scan_id, mitgpl)} == {"MIT"}
+    assert "mitgpl" not in _forbidden(scan_id)
+    assert _carried(world, scan_id) == [(mitgpl, "declared_otherwise")]
+
+
 def test_the_declared_licence_is_read_as_the_scan_ends(world: MatchWorld) -> None:
     """A registry can have answered with another one since the SBOM was read."""
     _scan(world, hour=0)

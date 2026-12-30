@@ -128,6 +128,9 @@ async def _component(client: AsyncClient) -> Component:
         return comp
 
 
+_MATCH_REASONS = {"verified": None, "unverified": "no_time_left", "withdrawn": "project_disabled"}
+
+
 async def _scan(
     client: AsyncClient,
     *,
@@ -138,6 +141,7 @@ async def _scan(
     ref: str | None = None,
     late_findings: list[tuple[str, License]] | None = None,
     matched: bool = False,
+    match: str = "verified",
 ) -> uuid.UUID:
     """One succeeded scan in which *component* carries the given findings.
 
@@ -164,7 +168,11 @@ async def _scan(
         if matched:
             session.add(
                 SourceMatchResult(
-                    scan_id=scan.id, status="verified", generation=1, host="m.example"
+                    scan_id=scan.id,
+                    status=match,
+                    reason=_MATCH_REASONS[match],
+                    generation=1,
+                    host="m.example",
                 )
             )
         seen: set[uuid.UUID] = set()
@@ -640,6 +648,85 @@ async def test_a_license_a_source_match_found_is_part_of_the_decision(client) ->
     # The same license is not asked for again, another one is.
     assert [r.status for r in await scan(first)] == ["approved"]
     assert [r.status for r in await scan(second)] == ["approved", "pending"]
+
+
+@pytest.mark.parametrize("verdict", ["approved", "rejected"])
+@pytest.mark.parametrize("status", ["unverified", "withdrawn"])
+async def test_a_match_that_does_not_count_asks_about_new_licenses_only(
+    client, status: str, verdict: str
+) -> None:
+    admin, project = await _seed(client)
+    comp = await _component(client)
+    declared, found, new = [
+        await _license(client, spdx_id=_conditional_id(), name=name)
+        for name in ("declared", "found", "new")
+    ]
+
+    async def scan(
+        findings: list[tuple[str, License]], *late: tuple[str, License], match: str = "verified"
+    ) -> list[str]:
+        scan_id = await _scan(
+            client,
+            project=project,
+            component=comp,
+            findings=findings,
+            late_findings=list(late),
+            matched=True,
+            match=match,
+        )
+        _run_stage(scan_id=scan_id, project_id=project.id)
+        rows = await _approvals(client, project_id=project.id, component_id=comp.id)
+        return [row.status for row in rows]
+
+    # Two versions of the component, one of them only from the match.
+    own, late = ("1.0.0", declared), ("2.0.0", found)
+    assert await scan([own], late) == ["pending"]
+    (asked,) = await _approvals(client, project_id=project.id, component_id=comp.id)
+    await _decide(client, admin=admin, approval=asked, verdict=verdict)
+
+    assert await scan([own], match=status) == [verdict]
+    assert await scan([own], late) == [verdict]
+    # The license of the match is gone, and there is one nobody decided on.
+    assert await scan([own, ("1.0.0", new)], match=status) == [verdict, "pending"]
+
+
+async def test_a_component_nobody_decided_on_is_asked_about_without_a_match(client) -> None:
+    _admin, project = await _seed(client)
+    comp = await _component(client)
+    lic = await _license(client, spdx_id=_conditional_id(), name="first")
+    scan_id = await _scan(
+        client,
+        project=project,
+        component=comp,
+        findings=[("1.0.0", lic)],
+        matched=True,
+        match="unverified",
+    )
+    _run_stage(scan_id=scan_id, project_id=project.id)
+    rows = await _approvals(client, project_id=project.id, component_id=comp.id)
+    assert [r.status for r in rows] == ["pending"]
+
+
+async def test_fewer_licenses_are_asked_about_when_the_match_counts(client) -> None:
+    admin, project = await _seed(client)
+    comp = await _component(client)
+    first = await _license(client, spdx_id=_conditional_id(), name="first")
+    second = await _license(client, spdx_id=_conditional_id(), name="second")
+
+    for number, (findings, matched) in enumerate(
+        [([first, second], True), ([first], True), ([first, second], False), ([first], False)]
+    ):
+        scan_id = await _scan(
+            client,
+            project=project,
+            component=comp,
+            findings=[("1.0.0", lic) for lic in findings],
+            matched=matched,
+        )
+        _run_stage(scan_id=scan_id, project_id=project.id)
+        rows = await _approvals(client, project_id=project.id, component_id=comp.id)
+        assert [r.status for r in rows] == ["approved"] * number + ["pending"]
+        await _decide(client, admin=admin, approval=rows[-1], verdict="approved")
 
 
 async def test_a_match_of_another_scan_does_not_count(client) -> None:

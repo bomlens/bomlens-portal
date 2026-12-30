@@ -67,7 +67,7 @@ from models.scan import (  # explicit import avoids implicit lazy load
     Scan,
     ScanComponent,
 )
-from models.source_match import SourceMatchResult
+from models.source_match import MATCH_VERIFIED, SourceMatchResult
 from services.group_role import assert_may_write_project
 
 if TYPE_CHECKING:
@@ -655,7 +655,7 @@ def _license_set_select(
                 func.coalesce(LicenseFinding.raw_data["source"].astext, "").not_in(
                     _LATE_LICENSE_SOURCES
                 ),
-                exists().where(SourceMatchResult.scan_id == LicenseFinding.scan_id),
+                exists().where(SourceMatchResult.scan_id == scan_id),
             ),
         )
         .distinct()
@@ -736,6 +736,22 @@ async def current_license_set(
         return []
     rows = (await session.execute(_license_set_select(scan_id, [component_id]))).tuples().all()
     return _group_license_sets([component_id], rows)[component_id]
+
+
+def _match_not_confirmed(session: Session, scan_id: uuid.UUID) -> bool:
+    """Whether the scan was to be matched and its match does not count, so that
+    licenses only a match finds are missing from its sets."""
+    status = session.scalar(
+        select(SourceMatchResult.status).where(SourceMatchResult.scan_id == scan_id)
+    )
+    return status is not None and status != MATCH_VERIFIED
+
+
+def _answered(decided: list[str] | None, current: list[str], *, may_lack: bool) -> bool:
+    """Whether a decision on the *decided* licenses covers the *current* ones."""
+    if decided is None:
+        return False
+    return decided == current or (may_lack and set(current) < set(decided))
 
 
 def _latest_decided_license_sets(
@@ -899,8 +915,10 @@ def auto_create_pending_approvals(
         An approval covers the component, not a version, so a set that
         differs (a later version under another license) re-opens it, and so
         does a decision with no recorded set (NULL, decided before migration
-        0093). Without *scan_id* there is no current set to compare, and every
-        component without an open approval is enrolled as before.
+        0093). In a scan whose source match is not confirmed, a set that only
+        lacks some of the recorded licenses does not. Without *scan_id* there is
+        no current set to compare, and every component without an open approval
+        is enrolled as before.
 
     Implementation (QA follow-up Low — was per-row SAVEPOINT, now set-based):
       The previous implementation looped one component at a time with a
@@ -956,10 +974,11 @@ def auto_create_pending_approvals(
         decided_sets = _latest_decided_license_sets(
             session, project_id=project_id, component_ids=requested_ids
         )
+        may_lack = _match_not_confirmed(session, scan_id)
         unique_ids = [
             cid
             for cid in requested_ids
-            if decided_sets.get(cid) is None or decided_sets[cid] != current_sets[cid]
+            if not _answered(decided_sets.get(cid), current_sets[cid], may_lack=may_lack)
         ]
     skipped_decided = len(requested_ids) - len(unique_ids)
 
