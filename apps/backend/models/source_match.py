@@ -81,8 +81,8 @@ ORIGIN_OTHER_REF: Final = "other_ref"
 ORIGIN_UPLOAD: Final = "upload"
 #: The ref could not be fetched and another one was scanned.
 ORIGIN_FALLBACK: Final = "fallback"
-#: A ref was asked for that ``scans.ref`` cannot hold. Two such scans may be of
-#: two branches.
+#: A ref was asked for that ``scans.ref`` cannot hold (``한국어``, ``fix#1``). The
+#: rows here have it as it was asked for, or no ref when git has no such name.
 ORIGIN_UNREADABLE: Final = "unreadable"
 SCAN_ORIGINS: tuple[str, ...] = (
     ORIGIN_BRANCH,
@@ -146,7 +146,8 @@ class SourceMatchEvidence(Base):
     project_id: Mapped[uuid.UUID] = mapped_column(
         UUID_PK, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
-    #: ``scans.ref``. The scans of one origin without a ref share a row.
+    #: ``services.source_match.evidence_key``. Without a ref: the default branch's,
+    #: whatever its name, and for another origin scans that asked for none.
     ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     origin: Mapped[str] = mapped_column(String(16), nullable=False)
     #: ``[{"purl", "name", "version", "licenses", "critical_cves"}]``: every

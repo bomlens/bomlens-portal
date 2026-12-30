@@ -7,7 +7,7 @@ Two steps, both on the worker's session and committed by its caller:
 1. :func:`record_result`, in the transaction that saves the scan's components.
 2. :func:`settle_on_success`, in the transaction that marks the scan succeeded.
    A confirmed match then replaces the evidence of its ref and origin
-   (:func:`scan_origin`); any other result
+   (:func:`evidence_key`); any other result
    gets a copy of the evidence it is judged on. A scan that fails or is
    cancelled reaches neither, so it changes no evidence.
 
@@ -22,6 +22,7 @@ no longer re-matched the last list stands, and so does the copy a scan was given
 from __future__ import annotations
 
 import json
+import unicodedata
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
@@ -33,6 +34,7 @@ import structlog
 from sqlalchemy import String, cast, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.selectable import ScalarSelect
 
 from integrations.bomlens.contract import EngineResult, storable_text
 from models import ComponentVersion, Project, Scan, Vulnerability, VulnerabilityFinding
@@ -53,7 +55,12 @@ from models.source_match import (
     SourceMatchResult,
     SourceMatchReview,
 )
-from services.baseline_scan import is_baseline_scan, is_uploaded_archive, main_line_ref
+from services.baseline_scan import (
+    REF_WHITESPACE,
+    is_baseline_scan,
+    is_uploaded_archive,
+    main_line_ref,
+)
 from services.source_match_files import KeptReview
 
 log = structlog.get_logger("source_match")
@@ -110,20 +117,57 @@ class SourceMatchOutcome:
             raise ValueError("only a confirmed source match has components or a review")
 
 
-def scan_origin(scan: Scan) -> str:
-    """What ``scan.ref`` stands for, one of ``models.source_match.SCAN_ORIGINS``.
+def _raw_ref_key(raw: Any) -> str | None:
+    """The key of a ref ``scans.ref`` has no room for (``한국어``, ``fix#1``), or
+    ``None`` for one git has no name for.
+
+    The name as git compares it, byte for byte: a composed and a decomposed form
+    of one Hangul name are two branches to git, and only the form a host has can
+    be fetched. ``refs/heads/x`` and ``x`` are one branch; a tag keeps its prefix.
+    What the worker refuses to fetch (white space, ``..``, a leading dash, over
+    255 characters) gets the default branch's code, so it has no key of its own.
+    """
+    if not isinstance(raw, str):
+        return None
+    value = raw.strip(REF_WHITESPACE)
+    if not value or len(value) > 255 or value.startswith("-") or ".." in value:
+        return None
+    if any(ch.isspace() or unicodedata.category(ch) in ("Cc", "Cs") for ch in value):
+        return None
+    return value.removeprefix("refs/heads/") or None
+
+
+def evidence_key(scan: Scan) -> tuple[str | None, str]:
+    """The ref and origin (``models.source_match.SCAN_ORIGINS``) that a scan's
+    evidence and review are kept under.
 
     A ``branch`` scan is one :mod:`services.baseline_scan` would count if its ref
     were the default branch. Its rule for a pinned commit is left out: that is
-    about the scan's age, and only a ref's current result leaves evidence.
+    about the scan's age, and only a ref's current result leaves evidence. One
+    that asked for no ref is of the branch git gave it, when that is known.
     """
-    metadata = scan.scan_metadata or {}
-    if metadata.get("ref") is not None and scan.ref is None:
-        return ORIGIN_UNREADABLE
+    metadata = dict(scan.scan_metadata or {})
+    if scan.sha_source is not None:
+        # What the last run recorded with the commit. The note can be an earlier run's.
+        metadata.pop("ref_fallback", None)
+    asked = metadata.get("ref")
+    ref = scan.ref
+    if asked is not None and ref is None:
+        ref = _raw_ref_key(asked)
+        if ref is None:
+            return None, ORIGIN_UNREADABLE
     if is_uploaded_archive(kind=scan.kind, metadata=metadata):
-        return ORIGIN_UPLOAD
-    if metadata.get("ref_fallback") is not None:
-        return ORIGIN_FALLBACK
+        return ref, ORIGIN_UPLOAD
+    # The commit's record says so too when the note in the metadata was lost, and
+    # a ref the worker would not fetch got the default branch without one.
+    if (
+        metadata.get("ref_fallback") is not None
+        or scan.sha_source == "ref_fallback"
+        or (asked is not None and scan.sha_source == "default_branch")
+    ):
+        return ref, ORIGIN_FALLBACK
+    if ref is not None and scan.ref is None:
+        return ref, ORIGIN_UNREADABLE
     names_its_branch = is_baseline_scan(
         kind=scan.kind,
         metadata=metadata,
@@ -133,13 +177,40 @@ def scan_origin(scan: Scan) -> str:
         scanned_sha=None,
         ref_tip_sha=None,
     )
-    return ORIGIN_BRANCH if names_its_branch else ORIGIN_OTHER_REF
+    if not names_its_branch:
+        return ref, ORIGIN_OTHER_REF
+    return ref or scan.fetched_branch, ORIGIN_BRANCH
 
 
-def on_default_branch(origin: str, ref: str | None, default_branch: str | None) -> bool:
-    """Whether scans of this origin and ref are the project's baseline scans, with
-    the default branch it has now."""
-    return origin == ORIGIN_BRANCH and (ref is None or ref == main_line_ref(default_branch))
+def _branch_scanned(ref: str | None, fetched: str | None, asked: Any) -> str | None:
+    """The branch the scan behind a nameless row was of, or ``None`` when git could
+    not say: the one it got, or the one it asked for by name."""
+    return fetched or ref or _raw_ref_key(asked)
+
+
+def last_fetched_branch(project_id: Any) -> ScalarSelect[str | None]:
+    """The default branch as git last gave it to a scan that asked for none."""
+    return (
+        select(Scan.fetched_branch)
+        .where(Scan.project_id == project_id, Scan.fetched_branch.is_not(None))
+        .order_by(Scan.created_at.desc(), Scan.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
+def default_branch_name(configured: str | None, fetched: str | None) -> str:
+    """The project's default branch: the one set on it, else the one git last
+    gave (:func:`last_fetched_branch`), else ``main``."""
+    return main_line_ref((configured or "").strip(REF_WHITESPACE) or fetched)
+
+
+def on_default_branch(origin: str, ref: str | None, name: str) -> bool:
+    """Whether a key is the default branch's, ``name`` being
+    :func:`default_branch_name`. The key without a ref always is."""
+    if origin == ORIGIN_UNREADABLE:
+        return ref is not None and ref == name
+    return origin == ORIGIN_BRANCH and ref in (None, name)
 
 
 def _component(
@@ -195,6 +266,7 @@ def record_result(
                 components=len(outcome.components),
             )
     reviewable = status == MATCH_VERIFIED and kept is not None
+    ref, origin = evidence_key(scan)
     session.add(
         SourceMatchResult(
             scan_id=scan_id,
@@ -214,8 +286,8 @@ def record_result(
                 id=kept.review_id,
                 project_id=scan.project_id,
                 scan_id=scan_id,
-                ref=scan.ref,
-                origin=scan_origin(scan),
+                ref=ref,
+                origin=origin,
                 commit_sha=scan.scanned_sha,
                 engine_version=storable_text(result.engine_version or "")[:200] or None,
                 files=kept.files,
@@ -295,7 +367,43 @@ def _with_critical_cves(
 def _replace_evidence(
     session: Session, scan: Scan, generation: int, components: list[dict[str, Any]]
 ) -> bool:
-    """Whether the evidence of the scan's ref is now this scan's."""
+    """Whether the evidence of the scan's key is now this scan's.
+
+    A scan of the default branch also leaves it under the key without a ref: that
+    row says what the default branch held, whatever it is called, and outlives
+    the scans that know the name. A scan that names the branch counts when the
+    project or an earlier scan says it is the default one; ``main`` as a guess is
+    not enough, as the row may be of another branch.
+    """
+    ref, origin = evidence_key(scan)
+    replaced = _write_evidence(session, scan, ref, origin, generation, components)
+    if ref is not None and _is_the_default_branch(session, scan, ref, origin):
+        _write_evidence(session, scan, None, ORIGIN_BRANCH, generation, components)
+    if not replaced:
+        log.info("source_match_evidence_kept_newer", scan_id=str(scan.id))
+    return replaced
+
+
+def _is_the_default_branch(session: Session, scan: Scan, ref: str, origin: str) -> bool:
+    if origin == ORIGIN_BRANCH and scan.ref is None:
+        return True
+    configured, fetched = session.execute(
+        select(Project.default_branch, last_fetched_branch(scan.project_id)).where(
+            Project.id == scan.project_id
+        )
+    ).one()
+    known = bool((configured or "").strip(REF_WHITESPACE) or fetched)
+    return known and on_default_branch(origin, ref, default_branch_name(configured, fetched))
+
+
+def _write_evidence(
+    session: Session,
+    scan: Scan,
+    ref: str | None,
+    origin: str,
+    generation: int,
+    components: list[dict[str, Any]],
+) -> bool:
     values = {
         "components": components,
         "scan_id": scan.id,
@@ -305,18 +413,16 @@ def _replace_evidence(
         "updated_at": func.now(),
     }
     statement = insert(SourceMatchEvidence).values(
-        project_id=scan.project_id, ref=scan.ref, origin=scan_origin(scan), **values
+        project_id=scan.project_id, ref=ref, origin=origin, **values
     )
-    replaced = session.execute(
+    written = session.execute(
         statement.on_conflict_do_update(
             index_elements=["project_id", "ref", "origin"],
             set_=values,
             where=SourceMatchEvidence.scan_created_at <= scan.created_at,
         ).returning(SourceMatchEvidence.id)
     ).first()
-    if replaced is None:
-        log.info("source_match_evidence_kept_newer", scan_id=str(scan.id))
-    return replaced is not None
+    return written is not None
 
 
 def _make_latest_review(session: Session, scan: Scan) -> None:
@@ -327,6 +433,7 @@ def _make_latest_review(session: Session, scan: Scan) -> None:
     )
     if review_id is None:
         return
+    ref, origin = evidence_key(scan)
     session.execute(
         update(SourceMatchReview)
         .where(SourceMatchReview.id == review_id)
@@ -337,8 +444,8 @@ def _make_latest_review(session: Session, scan: Scan) -> None:
         update(SourceMatchReview)
         .where(
             SourceMatchReview.project_id == scan.project_id,
-            SourceMatchReview.ref.is_not_distinct_from(scan.ref),
-            SourceMatchReview.origin == scan_origin(scan),
+            SourceMatchReview.ref.is_not_distinct_from(ref),
+            SourceMatchReview.origin == origin,
             SourceMatchReview.id != review_id,
             SourceMatchReview.expires_at.is_(None),
         )
@@ -350,10 +457,16 @@ def _make_latest_review(session: Session, scan: Scan) -> None:
 def evidence_for(session: Session, scan: Scan) -> SourceMatchEvidence | None:
     """The evidence ``scan`` is judged on when its own match is not confirmed.
 
-    * A scan of the default branch: the newest any scan of it left, whether that
-      one named the branch or not.
-    * Another scan: that of its own ref and origin, else the default branch's. The
-      ref of an ``unreadable`` scan is not known, so it has none of its own.
+    * A scan of the default branch: the newest that branch left.
+    * A scan whose ref could not be fetched holds the default branch's code too:
+      the newer of its own and the default branch's.
+    * Another scan: that of its own key, else the default branch's. A ref that is
+      not known (``unreadable`` without a ref) has none of its own.
+
+    The default branch's evidence is that of its name. The row without a name
+    counts beside it only while its scan is there and was of that branch, or of one
+    git could not name. It counts alone when the name has no evidence: the default
+    branch was renamed, or set to one never matched.
 
     An upload falls back on the default branch too. ``services.baseline_scan`` only
     says that an upload cannot speak for that branch, and so what it leaves is
@@ -362,25 +475,53 @@ def evidence_for(session: Session, scan: Scan) -> SourceMatchEvidence | None:
 
     The components can be 2 MiB a row, so only those of the row chosen are read.
     """
-    default_branch = session.scalar(
-        select(Project.default_branch).where(Project.id == scan.project_id)
+    name = default_branch_name(
+        *session.execute(
+            select(Project.default_branch, last_fetched_branch(scan.project_id)).where(
+                Project.id == scan.project_id
+            )
+        ).one()
     )
     rows = session.execute(
-        select(SourceMatchEvidence.id, SourceMatchEvidence.ref, SourceMatchEvidence.origin)
+        select(
+            SourceMatchEvidence.id,
+            SourceMatchEvidence.ref,
+            SourceMatchEvidence.origin,
+            Scan.id.label("left_scan_id"),
+            Scan.ref.label("scan_ref"),
+            Scan.fetched_branch,
+            Scan.scan_metadata["ref"].astext.label("asked"),
+        )
+        .outerjoin(Scan, Scan.id == SourceMatchEvidence.scan_id)
         .where(SourceMatchEvidence.project_id == scan.project_id)
-        .order_by(SourceMatchEvidence.scan_created_at.desc(), SourceMatchEvidence.scan_id.desc())
+        .order_by(
+            SourceMatchEvidence.scan_created_at.desc(),
+            SourceMatchEvidence.scan_id.desc(),
+            SourceMatchEvidence.id,
+        )
     ).all()
-    baseline = [row.id for row in rows if on_default_branch(row.origin, row.ref, default_branch)]
-    origin = scan_origin(scan)
-    own = [
-        row.id
-        for row in rows
-        if (row.ref, row.origin) == (scan.ref, origin) and origin != ORIGIN_UNREADABLE
-    ]
-    chosen = baseline if on_default_branch(origin, scan.ref, default_branch) else own or baseline
+    of_default = [row for row in rows if on_default_branch(row.origin, row.ref, name)]
+    if any(row.ref is not None for row in of_default):
+        of_default = [
+            row
+            for row in of_default
+            if row.ref is not None
+            or (
+                row.left_scan_id is not None
+                and _branch_scanned(row.scan_ref, row.fetched_branch, row.asked) in (None, name)
+            )
+        ]
+    ref, origin = evidence_key(scan)
+    known = ref is not None or origin != ORIGIN_UNREADABLE
+    own = [row for row in rows if known and (row.ref, row.origin) == (ref, origin)]
+    if origin == ORIGIN_FALLBACK or on_default_branch(origin, ref, name):
+        usable = {row.id for row in own + of_default}
+        chosen = [row for row in rows if row.id in usable]
+    else:
+        chosen = own or of_default
     if not chosen:
         return None
-    return session.get(SourceMatchEvidence, chosen[0], populate_existing=True)
+    return session.get(SourceMatchEvidence, chosen[0].id, populate_existing=True)
 
 
 def _evidence_copy(evidence: SourceMatchEvidence | None) -> dict[str, Any] | None:
@@ -405,21 +546,24 @@ def refresh_critical_cves(session: Session, scan_id: uuid.UUID) -> None:
     replacing it, and waiting would deadlock: that scan goes on to supersede the
     one whose row the re-match holds.
     """
-    evidence = session.scalars(
+    rows = session.scalars(
         select(SourceMatchEvidence)
         .where(SourceMatchEvidence.scan_id == scan_id)
+        .order_by(SourceMatchEvidence.id)
         .with_for_update(skip_locked=True)
-    ).first()
-    if evidence is None:
+    ).all()
+    if not rows:
         return
+    # Two rows of one scan hold the same components (_replace_evidence).
     try:
-        components = _with_critical_cves(session, scan_id, evidence.components)
+        components = _with_critical_cves(session, scan_id, rows[0].components)
     except EvidenceTooLarge:
         log.warning("source_match_evidence_not_refreshed", scan_id=str(scan_id))
         return
-    if components != evidence.components:
-        evidence.components = components
-        evidence.updated_at = datetime.now(UTC)
+    for evidence in rows:
+        if components != evidence.components:
+            evidence.components = components
+            evidence.updated_at = datetime.now(UTC)
 
 
 __all__ = [
@@ -430,10 +574,12 @@ __all__ = [
     "MatchedComponent",
     "SourceMatchOutcome",
     "clear_result",
+    "default_branch_name",
     "evidence_for",
+    "evidence_key",
+    "last_fetched_branch",
     "on_default_branch",
     "record_result",
     "refresh_critical_cves",
-    "scan_origin",
     "settle_on_success",
 ]

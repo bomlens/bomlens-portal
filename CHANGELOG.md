@@ -30,6 +30,16 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   fails the build gate. Where the recorded licenses of a component change, an approval
   that was already decided is asked for once more. Stored scans keep their licenses
   and verdicts until the project is scanned again; no background job changes them.
+- The package registry's answer no longer replaces an expression that names several
+  licenses, such as `GPL-3.0-only AND MIT`, so such a component can move to a stricter
+  tier at its next scan (see Changed).
+
+### Added
+
+- `GET /v1/components/{id}` takes an optional `project_id` and `scan_id` and reads the
+  component as that project or that scan has it. The project must be one you can open.
+  Without them it answers as before. The answer gains `project_name`, `scan_id`,
+  `is_current_scan`, `scan_created_at` and `scan_release`.
 
 ### Changed
 
@@ -67,9 +77,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - An `AND` expression longer than 64 characters, from a scan or an uploaded SBOM, is
   recorded license by license. It was left out before, so a component can move to a
   stricter tier at its next scan.
+- The package registry is no longer asked about a component whose expression names
+  several licenses, whatever its length. Before, a permissive answer could replace the
+  expression.
 
 ### Fixed
 
+- The component drawer and the full component page show the values of the project and the
+  snapshot you opened them from. They could show the vulnerabilities, license and
+  dependency depth of a newer scan of another project you can open that uses the same version.
 - The component detail (`GET /v1/components/{id}`) shows the newest scan among the
   projects you can open. A component in your project no longer answers 404 when another
   group scanned the same version later.

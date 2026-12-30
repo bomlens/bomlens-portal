@@ -27,8 +27,11 @@ export interface SnapshotBannerProps {
    * formatted by the caller.
    */
   label: string;
-  /** Clears `?scan=` and returns the page to the latest snapshot. */
-  onBackToLatest: () => void;
+  /**
+   * Clears `?scan=` and returns the page to the latest snapshot. Omit when no
+   * scan is pinned, so there is nothing to clear.
+   */
+  onBackToLatest?: () => void;
   className?: string;
 }
 
@@ -54,15 +57,17 @@ export function SnapshotBanner({
           {t("snapshot.banner", { label })}
         </span>
       </div>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        onClick={onBackToLatest}
-        data-testid="snapshot-exit"
-      >
-        {t("snapshot.back_to_latest")}
-      </Button>
+      {onBackToLatest ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={onBackToLatest}
+          data-testid="snapshot-exit"
+        >
+          {t("snapshot.back_to_latest")}
+        </Button>
+      ) : null}
     </div>
   );
 }

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
 """Licenses that all apply leave as one ``AND`` expression, and come back so."""
 
 from __future__ import annotations
@@ -116,6 +118,19 @@ def test_a_part_that_does_not_fit_does_not_leave_an_allowed_answer() -> None:
     assert kept == [("LGPL-2.1-only", None)]
     # A choice as a whole is not taken apart.
     assert _extract_spdx_ids({"licenses": [{"expression": long}]}) == []
+
+
+@pytest.mark.parametrize("purl", ["pkg:deb/debian/a@1", "pkg:rpm/a@1", "pkg:apk/alpine/a@1"])
+def test_an_os_package_does_not_lose_a_part_of_a_long_expression(purl: str) -> None:
+    long = "GPL-2.0-only OR GPL-3.0-only OR AGPL-3.0-only OR GPL-2.0-or-later OR SSPL-1.0"
+
+    def read(*entries: dict[str, Any]) -> list[str]:
+        return [i for i, _url in _extract_spdx_ids({"purl": purl, "licenses": list(entries)})]
+
+    split = {"expression": f"MIT AND ({long})"}
+    assert read(split) == []
+    assert read({"license": {"id": "ISC"}}, split) == []
+    assert read({"license": {"id": "LGPL-2.1-only"}}, split) == ["LGPL-2.1-only", "MIT"]
 
 
 def test_a_short_expression_and_an_os_package_are_read_as_before() -> None:

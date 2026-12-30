@@ -427,7 +427,7 @@ GET    /v1/scans/{id}
 POST   /v1/scans/{id}/post-pr-comment
 POST   /v1/scans/{id}/cancel                 developer+ of the scan's own team
 
-GET    /v1/components/{component_id}
+GET    /v1/components/{component_id}         optional ?project_id=, ?scan_id=
 
 GET    /v1/license_findings/{finding_id}
 

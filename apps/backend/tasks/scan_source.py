@@ -167,7 +167,11 @@ from services.dependency_scope import (
 from services.engine_login import FETCHED_REF_KEY
 from services.eol import eol_catalog
 from services.license_expression import and_operands, evaluate_expression
-from services.license_normalize import LicenseNames, read_license_names
+from services.license_normalize import (
+    LicenseNames,
+    normalize_license_name,
+    read_license_names,
+)
 from services.malicious import malicious_catalog
 from services.purl_build import purl_without_version
 from services.sbom_conformance import sanitize_jsonb_text
@@ -4863,6 +4867,13 @@ def _lists_an_unread_license(cdxgen_component: dict[str, Any]) -> bool:
     return False
 
 
+def _stored_rank(choice: list[str]) -> int:
+    """How strict a component is with *choice* stored as one ``OR`` expression."""
+    combined = " OR ".join(choice)
+    # Too long for the column is not stored, and so unknown.
+    return _CATEGORY_RANK[_classify_license_category(combined)] if len(combined) <= 64 else 0
+
+
 def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str | None]]:
     """Pull (spdx_id, reference_url) tuples out of a cdxgen component entry.
 
@@ -4891,7 +4902,8 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
 
     One name can hold several licenses ("GPL-2.0-only, Apache-2.0"). It does not
     say whether one can be chosen, so all of them apply and each comes back as
-    its own tuple. Beside other entries they are one ``AND`` group of the ``OR``.
+    its own tuple. Beside other entries they are one ``AND`` group of the ``OR``,
+    unless the component would be less strict than with one license per name.
 
     OS packages (``pkg:deb``, ``pkg:rpm``, ``pkg:apk``) are the exception: the
     list is every license found in the package's copyright data, all of which
@@ -4907,8 +4919,12 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
     all_apply = isinstance(purl, str) and _purl_package_type(purl) in _OS_PACKAGE_TYPES
     separate: list[tuple[str, str | None]] = []
     ids: list[str] = []
+    # The same with one license per name, as names were read before lists.
+    single: list[str] = []
     ref_url: str | None = None
     has_list = False
+    # A license that applies was split off and does not fit the column.
+    split_off = False
     for entry in licenses:
         if not isinstance(entry, dict):
             continue
@@ -4925,6 +4941,7 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
                 spdx = sanitize_jsonb_text(spdx)
                 if spdx:
                     ids.append(spdx)
+                    single.append(spdx)
                     url = sanitize_jsonb_text(lic["url"]) if isinstance(lic.get("url"), str) else ""
                     separate.append((spdx, url or None))
                     if ref_url is None:
@@ -4938,6 +4955,9 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
             # the entry is skipped.
             name = lic.get("name")
             if isinstance(name, str) and name:
+                one = normalize_license_name(name)
+                if one:
+                    single.append(one)
                 names = _read_license_name(name, purl).ids
                 if names:
                     has_list |= len(names) > 1
@@ -4952,19 +4972,24 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
             expression = sanitize_jsonb_text(expression)
             if expression:
                 ids.append(expression)
+                single.append(expression)
                 # Too long for the column as a whole: each license that applies.
                 parts = and_operands(expression) if len(expression) > 64 else (expression,)
                 has_list |= len(parts) > 1
+                split_off |= len(parts) > 1 and any(len(part) > 64 for part in parts)
                 separate.extend((part, None) for part in parts)
     combined = ids[0] if len(ids) == 1 else " OR ".join(ids)
-    if all_apply or (has_list and (len(ids) == 1 or len(combined) > 64)):
+    # Reading a name can add a side to the choice. It must not lift what the other
+    # entries say, so the licenses are then kept one by one, and the strictest counts.
+    less_strict = _stored_rank(ids) < _stored_rank(single)
+    if all_apply or less_strict or (has_list and (len(ids) == 1 or len(combined) > 64)):
         kept: list[tuple[str, str | None]] = []
         seen: set[str] = set()
         for spdx_id, entry_url in separate:
             if spdx_id not in seen and len(spdx_id) <= 64:
                 seen.add(spdx_id)
                 kept.append((spdx_id, entry_url))
-        if any(len(spdx_id) > 64 for spdx_id, _url in separate) and not all_apply:
+        if split_off or (not all_apply and any(len(i) > 64 for i, _url in separate)):
             # What is left out can be the stricter license.
             restricted = ("conditional", "forbidden")
             if not any(_classify_license_category(i) in restricted for i, _url in kept):

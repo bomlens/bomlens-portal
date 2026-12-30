@@ -73,7 +73,7 @@ For an excluded Go module, the component drawer and the full component page also
 
 The components and their findings stay listed. Component counts, the risk score, the NOTICE file, SARIF output and PR comment totals do not change. Known-malicious packages and end-of-life components still count.
 
-The component drawer and the full component page read the most recent successful scan that contains the component version, among the projects you can open. When the list is pinned to an older scan, the **Usage** they show can differ from the list's; the list is the one that matches the gate's scan.
+The component drawer and the full component page show the values of the project and the scan the list shows. When you view an older snapshot, they show that snapshot's values, and the address of the full page keeps the scan (`?scan=`). A link that names no scan reads the project's current scan. If that scan no longer has the component, the drawer and the page show the project's newest scan that does, with a banner naming the snapshot.
 
 ### Runtime-scope filtering {#runtime-scope-filtering}
 
@@ -343,7 +343,7 @@ The legal-tier classification (`forbidden` / `conditional` / `allowed` / `unknow
 :::info
 A free-form license name (for example `The MIT License`) is normalized to an SPDX id first. An SPDX id must then match the catalog exactly: suffix-less variants (`LGPL-3.0` instead of `LGPL-3.0-or-later`, or `GPL-3.0+`) fall through to `unknown`. If a component shows `unknown` despite a well-known license, the source probably emitted a deprecated alias. You can set its tier in the [license policies](../reference/license-policies.md).
 
-A free-form name can hold several licenses, separated by a comma, a semicolon, a slash, a line break, ` + ` or ` & ` (for example `GPL-2.0-only, Apache-2.0` or `MIT/GPL`). Each of them is recorded and all of them count, because the name does not say whether you can choose one: the strictest decides the tier. Three spellings mean a choice: `or` or `dual` in the name, a slash in a Cargo package, and Mozilla's `MPL 1.1/GPL 2.0/LGPL 2.1`. A GNU license without a version in a list counts as "or later".
+A free-form name can hold several licenses, separated by a comma, a semicolon, a slash, a line break, ` + ` or ` & ` (for example `GPL-2.0-only, Apache-2.0` or `MIT/GPL`). Each of them is recorded and all of them count, because the name does not say whether you can choose one: the strictest decides the tier. Three spellings mean a choice: `or` in the name or a name that starts with `Dual`, a slash in a Cargo package, and Mozilla's `MPL 1.1/GPL 2.0/LGPL 2.1`. A GNU license without a version in a list counts as "or later". If a component has other license entries too, reading a list never makes it less strict than before: when it would, every license is recorded on its own.
 
 If a license in the list cannot be recognized, the conditional and forbidden ones are still recorded. When there are none, the component stays `unknown`.
 
