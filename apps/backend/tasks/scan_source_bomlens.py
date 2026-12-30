@@ -218,7 +218,7 @@ def run_bomlens_pipeline(
     match = (
         None
         if match_target is None
-        else source_match_run.prepare(scan_uuid, match_target, match_withdrawn)
+        else source_match_run.prepare(scan_uuid, project_id, match_target, match_withdrawn)
     )
     reached: set[str] = set()
 
@@ -267,10 +267,12 @@ def run_bomlens_pipeline(
         artifact_dir=run.verified_dir,
         stage1_window=run.stage1_window,
         stage1_names=run.stage1_names,
-        judge_source_match=source_match_run.judge(match) if match is not None else None,
+        judge_source_match=(
+            source_match_run.judge(match, project_id) if match is not None else None
+        ),
     )
-    if match is not None and match.reason is not None:
-        source_match_run.tell(scan_uuid, match.reason)
+    if match is not None:
+        source_match_run.tell(scan_uuid, match)
 
     # Signing follows generation, as in the in-process pipeline; its percent
     # (30) is below stage 2's, so the row keeps the percent it has.

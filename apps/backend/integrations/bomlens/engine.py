@@ -98,10 +98,12 @@ from integrations.bomlens import contract, registry_env, registry_files, source_
 from integrations.bomlens.engine_util import (
     ERROR_TAIL_LINE_CHARS,
     ERROR_TAIL_LINES,
+    PROXY_ADDRESS_ENV,
+    PROXY_ENV,
     BomLensEngineError,
     image_target,
-    is_loopback_proxy,
     output_tail,
+    passable_value,
     stage1_image_prefix,
     trivy_db_max_age_days,
 )
@@ -151,18 +153,6 @@ STAGE1_WORKER_ENV: Final = frozenset(
         "GOSUMDB",
     }
 )
-_PROXY_ENV: Final = (
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-)
-_PROXY_ADDRESS_ENV: Final = frozenset(n for n in _PROXY_ENV if n.lower() != "no_proxy")
-
-#: What a worker-environment value may be to be handed on.
-_VALUE_MAX_CHARS: Final = 1024
 
 #: The secret store name the worker's own environment answers to.
 _WORKER_SECRETS: Final = "worker-env"
@@ -210,16 +200,10 @@ def _worker_env(
     """
     env: dict[str, object] = {}
     for name in sorted(names):
-        value = os.environ.get(name)
-        if value is None or value == "":
+        value = passable_value(name)
+        if value is None:
             continue
-        if len(value) > _VALUE_MAX_CHARS or any(c in value for c in "\x00\n\r"):
-            log.warning("bomlens_env_passthrough_dropped", name=name)
-            continue
-        if name in _PROXY_ADDRESS_ENV and is_loopback_proxy(value):
-            log.info("bomlens_loopback_proxy_not_passed", name=name)
-            continue
-        if name in _PROXY_ADDRESS_ENV and "@" in value:
+        if name in PROXY_ADDRESS_ENV and "@" in value:
             if not secret_store:
                 raise BomLensEngineError(
                     f"{name} holds a login and SCAN_ENGINE_K8S_SECRET_NAME names no Secret to "
@@ -380,18 +364,18 @@ def build_policy(
     workspace, trivy_db, options = _volumes()
     on_kubernetes = isinstance(options, KubernetesOptions)
     secret_store = engine_k8s_secret_name() if on_kubernetes else _WORKER_SECRETS
-    stage1_env = _worker_env(STAGE1_WORKER_ENV | frozenset(_PROXY_ENV), secret_store)
+    stage1_env = _worker_env(STAGE1_WORKER_ENV | frozenset(PROXY_ENV), secret_store)
     if registry_settings:
         stage1_env.update(registry_env.registry_env(stage1_env))
     stage2_env: dict[str, object] = {"BOMLENS_TRIVY_DB_MAX_AGE_DAYS": str(trivy_db_max_age_days())}
     if include_non_shipped:
         stage1_env["BOMLENS_INCLUDE_NON_SHIPPED"] = "true"
         stage2_env["BOMLENS_INCLUDE_NON_SHIPPED"] = "true"
-    image_env = _worker_env(frozenset(_PROXY_ENV), secret_store)
+    image_env = _worker_env(frozenset(PROXY_ENV), secret_store)
     image_env["BOMLENS_TRIVY_DB_MAX_AGE_DAYS"] = str(trivy_db_max_age_days())
     if match is not None:
         stage2_env.update(
-            match.env(_worker_env(_PROXY_ENV, secret_store), on_kubernetes=on_kubernetes)
+            match.env(_worker_env(PROXY_ENV, secret_store))
         )
         if isinstance(options, DockerOptions):
             options = replace(options, secrets=match.resolver(_resolve_secret))
@@ -798,6 +782,9 @@ def _run_metadata(stages: dict[str, _Stage], result: Any | None, *, image: bool)
         "source_restored": result.source_restored if result is not None else None,
         "stage2_image": stage2.image if stage2 is not None else None,
         "stage2_exit_code": stage2.exit_code if stage2 is not None else None,
+        "stage2_seconds": (
+            round((stage2.ended - stage2.started).total_seconds()) if stage2 is not None else None
+        ),
     }
 
 
@@ -837,16 +824,21 @@ def run_source(
     only when there are any. It has no default: a caller has to decide.
     ``on_stage`` is told ``prep``, ``cdxgen`` and ``scancode`` before each step.
     ``on_finish`` is called once, also when the run raised.
-    ``match`` is the scan's source match. A stage 2 that uses up its time with it
-    is followed by one run of the whole scan without it.
+    ``match`` is the scan's source match. A stage 2 that uses up its time or its
+    memory with it is followed by one run of the whole scan without it.
     """
     usable = match
     if match is not None:
         match.begin()
         try:
-            match.read_secrets()
+            match.set_up(
+                on_kubernetes=scan_engine_backend() == "kubernetes",
+                has_network=bool(bomlens_network()),
+            )
         except Exception as exc:  # noqa: BLE001 - a scan goes on without its match
-            log.warning("source_match_secrets_unreadable", problem=type(exc).__name__)
+            if isinstance(exc, source_match.MatchAddressRefused | source_match.MatchNotSetUp):
+                match.problem = str(exc)
+            log.warning("source_match_not_set_up", problem=match.problem or type(exc).__name__)
             match.reason, usable = source_match.PRECHECK_FAILED, None
     policy, options = build_policy(
         deep_license=deep_license,
@@ -899,11 +891,19 @@ def run_source(
                 result = scan()
             except PackageWroteNoResult:
                 stage2 = backend.stages.get("stage2")
-                if usable is None or usable.reason or stage2 is None or not stage2.timed_out:
+                if usable is None or usable.reason or stage2 is None:
                     raise
+                if not (stage2.timed_out or stage2.oom_killed):
+                    raise
+                usable.ran_out_of = "time" if stage2.timed_out else "memory"
                 # With a reason set, the backend leaves the match out.
-                usable.reason = source_match.TIMED_OUT
-                log.warning("source_match_timed_out_scanning_again")
+                if not stage2.timed_out:
+                    usable.reason = source_match.NO_RESULT
+                elif usable.fair_time:
+                    usable.reason = source_match.TIMED_OUT
+                else:
+                    usable.reason = source_match.NO_TIME_LEFT
+                log.warning("source_match_scanning_again", reason=usable.reason)
                 result = scan()
         except PackageError as exc:
             still_running = isinstance(exc, ContainerStillRunning)
