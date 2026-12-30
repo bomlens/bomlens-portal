@@ -408,6 +408,24 @@
       "SELECT",
       "UPDATE"
     ],
+    "source_match_evidence": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "source_match_results": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "source_match_reviews": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "task_runs": [
       "DELETE",
       "INSERT",

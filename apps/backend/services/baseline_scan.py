@@ -78,6 +78,12 @@ def _requested_branch(raw: str) -> str | None:
     return value.strip("/") or None
 
 
+def is_uploaded_archive(*, kind: str, metadata: Mapping[str, Any] | None) -> bool:
+    """:func:`uploaded_archive_condition` in Python."""
+    source_type = str((metadata or {}).get("source_type", "git")).strip(_WHITESPACE).lower()
+    return kind in _GIT_SOURCE_KINDS and source_type != "git"
+
+
 def is_baseline_scan(
     *,
     kind: str,
@@ -92,10 +98,8 @@ def is_baseline_scan(
     if requested_sha is not None and (scanned_sha is None or scanned_sha != ref_tip_sha):
         return False
     meta = metadata or {}
-    if kind in _GIT_SOURCE_KINDS:
-        source_type = str(meta.get("source_type", "git")).strip(_WHITESPACE).lower()
-        if source_type != "git":
-            return False
+    if is_uploaded_archive(kind=kind, metadata=meta):
+        return False
     if meta.get("ref_fallback") is not None:
         return False
     raw = meta.get("ref")

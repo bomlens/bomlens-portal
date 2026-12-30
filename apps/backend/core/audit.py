@@ -283,6 +283,10 @@ _EMAIL_ADDRESS = re.compile(
 # ``sign_in_failure_counts`` are hourly counts of attempts by people who are
 # not signed in, so an audit row for one would name no actor and change with
 # every save.
+#
+# The three ``source_match_*`` tables hold what the engine found, written by the
+# worker, with component lists of up to 2 MiB. A person's change to one of them
+# has to write its own audit row.
 _NON_AUDITED_TABLES = frozenset(
     {
         "audit_logs",
@@ -299,6 +303,9 @@ _NON_AUDITED_TABLES = frozenset(
         "operator_alert_states",
         "operator_alert_notices",
         "sign_in_failure_counts",
+        "source_match_results",
+        "source_match_evidence",
+        "source_match_reviews",
     }
 )
 

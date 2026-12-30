@@ -40,6 +40,7 @@ import copy
 import errno
 import os
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -68,8 +69,9 @@ from integrations.bomlens.contract import (
     storable_text,
 )
 from models import Scan
-from services import sbom_component_walk, scan_outcome
+from services import sbom_component_walk, scan_outcome, source_match
 from services.purl_build import purl_without_qualifiers
+from services.source_match_files import KeptReview, keep_review_inputs
 from services.vulnerability_matching import persist_trivy_findings
 from tasks._scan_pipeline import record_stage_outcome, run_save_step
 from tasks.scan_container import extract_os_metadata
@@ -510,6 +512,29 @@ def _first_failed_step(result: EngineResult) -> str | None:
     return next((s.id for s in result.steps if s.status == "failed"), None)
 
 
+#: Decides what a run's source match says, from the run's manifest and output
+#: folder.
+SourceMatchJudge = Callable[[EngineResult, Path], source_match.SourceMatchOutcome]
+
+
+def _keep_review(
+    scan_uuid: uuid.UUID,
+    outcome: source_match.SourceMatchOutcome,
+    result: EngineResult,
+    folder: Path,
+) -> KeptReview | None:
+    """The files of a confirmed match's review, copied before the transaction
+    that records them."""
+    if outcome.review_count is None:
+        return None
+    with sync_session_scope() as session:
+        scan = session.get(Scan, scan_uuid)
+        project_id = scan.project_id if scan is not None else None
+    if project_id is None:
+        return None
+    return keep_review_inputs(project_id=project_id, output_dir=folder, result=result)
+
+
 def apply_bomlens_result(
     *,
     scan_uuid: uuid.UUID,
@@ -518,6 +543,7 @@ def apply_bomlens_result(
     artifact_dir: Path | None = None,
     container_image: bool = False,
     stage1_window: tuple[datetime, datetime] | None = None,
+    judge_source_match: SourceMatchJudge | None = None,
 ) -> AppliedBomLensResult:
     """Persist the BomLens run in ``output_dir`` as scan ``scan_uuid``.
 
@@ -535,6 +561,9 @@ def apply_bomlens_result(
     are stored without PURL qualifiers, the identity the in-process container
     path gives them (see :func:`sbom_for_persistence`). Findings still attach,
     because they are matched on the same qualifier-free form.
+    ``judge_source_match`` is given for a scan that was to be matched. What it
+    returns is stored in the transaction that saves the components; without it
+    nothing about a source match is stored.
 
     Raises a :class:`~integrations.bomlens.contract.BomLensError` subclass when
     the result cannot become a succeeded scan (see the module docstring for
@@ -576,6 +605,8 @@ def apply_bomlens_result(
     license_scan = _read_license_scan(result, output_dir)
 
     persisted, left_out = sbom_for_persistence(sbom.document, container_image=container_image)
+    match = None if judge_source_match is None else judge_source_match(result, output_dir)
+    kept_review = None if match is None else _keep_review(scan_uuid, match, result, output_dir)
     detected_failed = False
     with sync_session_scope() as session:
         persist_sbom_components(
@@ -599,6 +630,10 @@ def apply_bomlens_result(
             sbom=persisted,
             license_scan=license_scan,
         )
+        if match is not None:
+            source_match.record_result(
+                session, scan_id=scan_uuid, outcome=match, result=result, kept=kept_review
+            )
         session.commit()
     if detected_failed:
         record_stage_outcome(scan_uuid, "detected_licenses")
