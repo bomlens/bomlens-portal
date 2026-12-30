@@ -431,7 +431,8 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
     differs = [
         {key: item[key] for key in ("purl", "declared_purl", "name", "licenses")}
         for item in also_declared
-        if not licenses_cover(item["stored"], item["licenses"])
+        # A name nobody could read is only shown to be the same one.
+        if not licenses_cover([*item["stored"], *(item.get("unread") or ())], item["licenses"])
     ]
     noted = {"left_out": left_out, "differs": differs}
     if result.status == MATCH_VERIFIED:
@@ -494,8 +495,8 @@ def licenses_cover(stored: Iterable[str], matched: Iterable[str]) -> bool:
 def _with_stored_licenses(
     session: Session, scan_id: uuid.UUID, also_declared: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Each with the licences (``stored``) its declared component has, and the
-    names it was declared with that could not be stored.
+    """Each with the licences (``stored``) its declared component has. A name that
+    could not be stored is not one of them: nothing judges the scan by it.
 
     Read from what the scan stored: a registry can have answered since with
     other licences than the SBOM had.
@@ -514,10 +515,7 @@ def _with_stored_licenses(
     )
     for purl, spdx_id in rows:
         stored[purl].add(spdx_id or "")
-    return [
-        {**item, "stored": stored[item["declared_purl"]] | set(item.get("unread") or ())}
-        for item in also_declared
-    ]
+    return [{**item, "stored": stored[item["declared_purl"]]} for item in also_declared]
 
 
 def _carried(
