@@ -332,6 +332,11 @@ class TeamLicensePolicyOut(LicensePolicyOut):
     applied_exceptions: list[AppliedLicenseException] = Field(
         description="Every exception on the team, its own first, and where each comes from."
     )
+    own_malicious_exceptions: list[dict[str, object]] = Field(
+        description="The exceptions for malicious packages in the team's own policy that "
+        "have not expired, also while that policy is disabled. A save without "
+        "`malicious_exceptions` keeps them."
+    )
     policy_in_effect: bool = Field(
         description="False when no policy applies to the team. `id` is then the team's "
         "id, the times are those of its exceptions, and the rest has the built-in "

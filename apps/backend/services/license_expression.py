@@ -539,6 +539,7 @@ __all__ = [
     "combine_categories",
     "evaluate_expression",
     "fold_expression",
+    "is_spdx_exception",
     "join_all_apply",
     "validate_expression_syntax",
 ]
@@ -566,6 +567,27 @@ def and_operands(expression: str) -> tuple[str, ...]:
         )
     except ExpressionParseError:
         return (expression,)
+
+
+#: Names on the SPDX exception list (3.28) that do not contain ``-exception``, as
+#: every other one there does. Lower case.
+_SPDX_EXCEPTIONS_BY_ANOTHER_NAME = frozenset(
+    {
+        "google-patent-webm",
+        "gpl-cc-1.0",
+        "linux-syscall-note",
+        "llgpl",
+        "shl-2.0",
+        "shl-2.1",
+    }
+)
+
+
+def is_spdx_exception(name: str) -> bool:
+    """Whether *name* is that of an SPDX license exception, which stands after
+    ``WITH`` and is no license. Case does not matter."""
+    lowered = name.lower()
+    return "-exception" in lowered or lowered in _SPDX_EXCEPTIONS_BY_ANOTHER_NAME
 
 
 def join_all_apply(expressions: Iterable[str]) -> str:

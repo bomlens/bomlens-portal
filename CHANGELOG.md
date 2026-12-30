@@ -63,8 +63,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   The `DELETE` for a team without a policy answers `200` with them; it was `404`.
   Adding an exception while the team's own policy is disabled answers `409`.
 - Saving a license policy without `malicious_exceptions`, as the policy editor does, keeps
-  the entries the policy has. An empty list removes them. The editor shows how many are in
-  effect and when the last one expires.
+  the entries the policy has. An empty list removes them. The editor shows how many have
+  not expired and when the last one does, also for a disabled policy.
 - The BomLens scan engine is updated from 1.19.0 to 1.19.2, and its cdxgen
   images from 13.8.0 to 13.9.0. Results can differ from earlier scans of the
   same target:

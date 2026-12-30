@@ -143,6 +143,7 @@ from services.license_expression import (
     combine_categories,
     evaluate_expression,
     fold_expression,
+    is_spdx_exception,
 )
 from services.license_policy_service import (
     AppliedPolicy,
@@ -1145,9 +1146,12 @@ def _with_exceptions(expression: str, purl: str | None, stored: str, policy: Jud
     whole as less strict than it is stored: it does not say which part made it so. An
     expression that cannot be read keeps its category.
 
-    A name after ``WITH`` that the catalog does not know is that of an SPDX exception
-    such as ``Classpath-exception-2.0``. It is no license and has no category of its
-    own, unless the license before it does not explain the stored one.
+    An SPDX exception after ``WITH``, such as ``Classpath-exception-2.0``, is no
+    license and has no category of its own, unless the license before it does not
+    explain the stored one. Any other name there counts as a license.
+
+    Where parts that all apply are stored as unknown, an unknown one among them
+    keeps the whole unknown.
     """
     excepted: set[str] = set()
 
@@ -1159,14 +1163,22 @@ def _with_exceptions(expression: str, purl: str | None, stored: str, policy: Jud
     def known(category: str) -> str:
         return stored if category == "unknown" else category
 
-    def combine(left: str, right: str, operator: str) -> str:
-        if operator == "WITH" and right == "unknown":
-            return left
-        return combine_categories(known(left), known(right), operator, strategy)
+    type Part = tuple[str, bool]  # its category, and whether it is an SPDX exception
+
+    def combine(left: Part, right: Part, operator: str) -> Part:
+        if operator == "WITH" and right[1] and right[0] == "unknown":
+            return left[0], False
+        sides = known(left[0]), known(right[0])
+        if operator != "OR" and "unknown" in sides and "forbidden" not in sides:
+            return "unknown", False
+        return combine_categories(*sides, operator, strategy), False
 
     def read(resolve: Callable[[str], str]) -> str | None:
+        def part(name: str) -> Part:
+            return resolve(name), is_spdx_exception(name)
+
         try:
-            return known(fold_expression(expression, resolve_id=resolve, combine=combine))
+            return known(fold_expression(expression, resolve_id=part, combine=combine)[0])
         except ExpressionParseError:
             return None
 

@@ -98,6 +98,8 @@ export interface TeamLicensePolicyOut extends LicensePolicyOut {
    * team's own only, which are the ones a save writes back.
    */
   applied_exceptions: AppliedLicenseException[];
+  /** Those of the team's own policy still in effect, also while it is disabled. */
+  own_malicious_exceptions: MaliciousException[];
   /** False when no policy applies: the other fields have built-in values. */
   policy_in_effect: boolean;
 }

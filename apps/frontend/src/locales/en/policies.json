@@ -93,8 +93,8 @@
     },
     "malicious_exceptions": {
       "title": "Exceptions for malicious packages",
-      "summary": "In effect: {{count}}. Latest expiry: {{date}}.",
-      "help": "They are kept when you save this policy. They are added and removed through the API."
+      "summary": "Not expired: {{count}}. Latest expiry: {{date}}.",
+      "help": "They are kept when you save, and apply while this policy is enabled. They are added and removed through the API."
     },
     "group_exceptions": {
       "title": "Exceptions from parent groups",

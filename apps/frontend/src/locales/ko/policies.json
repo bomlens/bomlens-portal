@@ -93,8 +93,8 @@
     },
     "malicious_exceptions": {
       "title": "악성 패키지 예외",
-      "summary": "적용 중 {{count}}건, 가장 늦은 만료일 {{date}}",
-      "help": "이 정책을 저장해도 그대로 유지됩니다. 추가하거나 지우려면 API를 사용하세요."
+      "summary": "만료되지 않은 예외 {{count}}건, 가장 늦은 만료일 {{date}}",
+      "help": "저장해도 그대로 유지되며, 이 정책이 켜져 있는 동안 적용됩니다. 추가하거나 지우려면 API를 사용하세요."
     },
     "group_exceptions": {
       "title": "상위 그룹의 예외",

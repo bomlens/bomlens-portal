@@ -130,6 +130,7 @@ function policyFixture(
     created_at: "2026-05-24T00:00:00Z",
     updated_at: "2026-05-24T00:00:00Z",
     applied_exceptions: [],
+    own_malicious_exceptions: [],
     policy_in_effect: true,
     ...over,
   };
@@ -503,10 +504,14 @@ describe("PoliciesPage + editor", () => {
     waiver("2020-01-01T12:00:00Z"),
   ];
 
-  it("shows the malicious package exceptions a save keeps, and leaves them out of it", async () => {
+  it.each([
+    ["the team's policy", { malicious_exceptions: WAIVERS }],
+    ["its disabled policy, under the organization's", { team_id: null }],
+    ["its disabled policy, under none", { policy_in_effect: false }],
+  ])("shows the malicious package exceptions a save keeps from %s, and leaves them out of it", async (_name, over) => {
     const user = userEvent.setup();
     mockedGetTeam.mockResolvedValue(
-      policyFixture({ malicious_exceptions: WAIVERS }),
+      policyFixture({ ...over, own_malicious_exceptions: WAIVERS }),
     );
     mockedUpsertTeam.mockResolvedValue(policyFixture());
     renderPage(`/policies?policy=team:${TEAM_ID}`);
@@ -514,7 +519,7 @@ describe("PoliciesPage + editor", () => {
 
     const kept = screen.getByTestId("policy-malicious-exceptions");
     expect(kept).toHaveTextContent(
-      `In effect: 3. Latest expiry: ${new Date("2099-03-20T12:00:00Z").toLocaleDateString("en")}.`,
+      `Not expired: 3. Latest expiry: ${new Date("2099-03-20T12:00:00Z").toLocaleDateString("en")}.`,
     );
     expect(within(kept).queryByRole("button")).toBeNull();
     await user.click(screen.getByTestId("policy-save"));
@@ -526,7 +531,7 @@ describe("PoliciesPage + editor", () => {
 
   it.each([
     ["the organization's policy", { team_id: null, malicious_exceptions: WAIVERS }],
-    ["only ended ones", { malicious_exceptions: [WAIVERS[3]] }],
+    ["only ended ones", { own_malicious_exceptions: [WAIVERS[3]] }],
   ])("shows no kept malicious package exceptions for %s", async (_name, over) => {
     mockedGetTeam.mockResolvedValue(policyFixture(over));
     renderPage(`/policies?policy=team:${TEAM_ID}`);

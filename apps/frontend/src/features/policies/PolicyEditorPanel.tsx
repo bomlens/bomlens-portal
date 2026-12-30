@@ -69,18 +69,10 @@ function toDraft(policy: LicensePolicyOut): LicensePolicyUpsertIn {
   };
 }
 
-/** Those a save of this scope keeps. A team can be shown the policy it is under,
- * whose exceptions do not move to a policy of its own. Ended ones are dropped. */
-function keptMaliciousExceptions(
-  policy: LicensePolicyOut | undefined,
-  scope: PolicyScope,
-  targetId: string,
-): MaliciousException[] {
-  if (!policy || policy.team_id !== (scope === "team" ? targetId : null)) {
-    return [];
-  }
+/** The current ones, the last to end first. */
+function current(exceptions: MaliciousException[]): MaliciousException[] {
   const now = Date.now();
-  return policy.malicious_exceptions
+  return exceptions
     .filter((item) => Date.parse(item.expires_at) > now)
     .sort((a, b) => Date.parse(b.expires_at) - Date.parse(a.expires_at));
 }
@@ -172,7 +164,13 @@ export function PolicyEditorPanel({ scope, targetId, canManage, notify }: Props)
     );
   }
 
-  const kept = keptMaliciousExceptions(query.data, scope, targetId);
+  // Those a save keeps. A team can be shown the policy it is under, whose
+  // exceptions do not move to a policy of its own, while its own is disabled.
+  const kept = current(
+    (scope === "team"
+      ? teamQuery.data?.own_malicious_exceptions
+      : orgQuery.data?.malicious_exceptions) ?? [],
+  );
 
   return (
     <div className="flex h-full flex-col" data-testid="policy-editor-panel">
