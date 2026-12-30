@@ -1791,7 +1791,7 @@
       "merge_failed": "The matched libraries could not be added to the SBOM.",
       "no_result": "The match wrote no result that can be read.",
       "precheck_failed": "The match service could not be reached before the match.",
-      "paused_after_failures": "Matching is paused after repeated failures of the match service.",
+      "paused_after_failures": "Matching is paused, either because the match service kept failing or because the match of this project kept running out of time or memory. The pause ends within a day.",
       "timed_out": "The match did not finish in time.",
       "carry_failed": "The result could not be compared with the earlier match.",
       "evidence_too_large": "The match found more libraries than can be kept.",
