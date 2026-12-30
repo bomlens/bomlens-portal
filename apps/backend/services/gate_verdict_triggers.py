@@ -99,6 +99,7 @@ WATCHED_TABLES: dict[str, Watch] = {
     "security_check_policies": _POLICY,
     "gate_policies": _POLICY,
     "license_policies": _POLICY,
+    "group_license_exceptions": Watch(None, group_column="group_id"),
     # The organisation's settings hold the gate policy floor.
     "organizations": Watch(None, inserts=False, fields=("settings",), organization_column="id"),
     # A project or group moved to another group comes under that group's

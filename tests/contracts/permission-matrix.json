@@ -683,6 +683,11 @@
       "gate": "role>=developer"
     },
     {
+      "method": "GET",
+      "path": "/v1/license-policies/teams/{team_id}/exceptions",
+      "gate": "role>=viewer"
+    },
+    {
       "method": "POST",
       "path": "/v1/license-policies/teams/{team_id}/exceptions",
       "gate": "role>=developer"

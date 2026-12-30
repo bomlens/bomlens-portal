@@ -42,6 +42,29 @@ export interface LicenseException {
   component_purl?: string | null;
 }
 
+/** One license exception on a team, and where it comes from. */
+export interface AppliedLicenseException {
+  spdx_id: string;
+  reason: string;
+  expires_at: string | null;
+  /** null applies to every component with the license. */
+  component_purl: string | null;
+  /** The group it belongs to; null for the organization's policy. */
+  group_id: string | null;
+  /** `group`: added to a group that has no policy of its own. */
+  source: "policy" | "group";
+  /** False once it has expired or no longer covers a forbidden license. */
+  in_force: boolean;
+  /** Why it is not in force; null when it is. */
+  not_in_force_reason: "expired" | "no_expiry" | "expiry_too_far" | null;
+}
+
+/** The exceptions on a team, its own first. */
+export interface AppliedLicenseExceptions {
+  team_id: string;
+  license_exceptions: AppliedLicenseException[];
+}
+
 /** ORM-derived response shape for a single license policy. */
 export interface LicensePolicyOut {
   id: string;
@@ -57,6 +80,17 @@ export interface LicensePolicyOut {
   created_by_user_id: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** The policy a team is under, with the exceptions on the team. */
+export interface TeamLicensePolicyOut extends LicensePolicyOut {
+  /**
+   * Each exception on the team. `license_exceptions` has the policy's and the
+   * team's own only, which are the ones a save writes back.
+   */
+  applied_exceptions: AppliedLicenseException[];
+  /** False when no policy applies: the other fields have built-in values. */
+  policy_in_effect: boolean;
 }
 
 /** Request body for PUT (upsert) of a team or org policy. */
@@ -139,8 +173,8 @@ export async function listLicensePolicies(
  */
 export async function getTeamPolicy(
   teamId: string,
-): Promise<LicensePolicyOut> {
-  const { data } = await api.get<LicensePolicyOut>(
+): Promise<TeamLicensePolicyOut> {
+  const { data } = await api.get<TeamLicensePolicyOut>(
     `/v1/license-policies/teams/${teamId}`,
   );
   return data;
@@ -170,8 +204,10 @@ export async function deleteTeamPolicy(teamId: string): Promise<void> {
  * duplicate. ``reason`` is mandatory; ``component_purl`` scopes the waiver to a
  * single ``purl_with_version`` so unrelated components keep failing the gate.
  *
- * Returns the refreshed effective {@link LicensePolicyOut} so callers can seed
- * the team-policy cache without a second round-trip.
+ * A team without a policy of its own stays under the one above it.
+ *
+ * Returns the {@link TeamLicensePolicyOut} now on the team so callers can
+ * seed the cache without a second round-trip.
  */
 export interface AddLicenseExceptionIn {
   spdx_id: string;
@@ -183,11 +219,21 @@ export interface AddLicenseExceptionIn {
   expires_at?: string | null;
 }
 
+/** The exceptions on a team: its own and those from above. */
+export async function getTeamLicenseExceptions(
+  teamId: string,
+): Promise<AppliedLicenseExceptions> {
+  const { data } = await api.get<AppliedLicenseExceptions>(
+    `/v1/license-policies/teams/${teamId}/exceptions`,
+  );
+  return data;
+}
+
 export async function addTeamLicenseException(
   teamId: string,
   payload: AddLicenseExceptionIn,
-): Promise<LicensePolicyOut> {
-  const { data } = await api.post<LicensePolicyOut>(
+): Promise<TeamLicensePolicyOut> {
+  const { data } = await api.post<TeamLicensePolicyOut>(
     `/v1/license-policies/teams/${teamId}/exceptions`,
     payload,
   );
@@ -197,13 +243,13 @@ export async function addTeamLicenseException(
 /**
  * Remove a per-component waiver (un-waive). The component falls back to its
  * static classification, so a forbidden license starts failing the gate again.
- * Returns the refreshed effective policy.
+ * Only the team's own exception is removed. Returns what is now on the team.
  */
 export async function deleteTeamLicenseException(
   teamId: string,
   params: { spdx_id: string; component_purl: string },
-): Promise<LicensePolicyOut> {
-  const { data } = await api.delete<LicensePolicyOut>(
+): Promise<TeamLicensePolicyOut> {
+  const { data } = await api.delete<TeamLicensePolicyOut>(
     `/v1/license-policies/teams/${teamId}/exceptions`,
     {
       params: {

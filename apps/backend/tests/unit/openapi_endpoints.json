@@ -424,6 +424,9 @@
   "GET /v1/license-policies/teams/{team_id}": [
     "team_id"
   ],
+  "GET /v1/license-policies/teams/{team_id}/exceptions": [
+    "team_id"
+  ],
   "GET /v1/license_findings/{finding_id}": [
     "finding_id"
   ],
