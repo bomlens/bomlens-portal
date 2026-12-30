@@ -67,6 +67,7 @@ CONTRACT_VERSIONS = {
     "image-registry-alpine": NEWEST,
     "source-deep-license": "1.0.0",
     "source-go-vulndb": NEWEST,
+    "source-joined-names": NEWEST,
     "source-deep-license-trivy-db": NEWEST,
     "source-degraded": "1.0.0-dev",
     "source-no-components": "1.0.0",
