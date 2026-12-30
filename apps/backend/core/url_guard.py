@@ -294,8 +294,28 @@ _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 _CGNAT_V4 = ipaddress.ip_network("100.64.0.0/10")  # RFC 6598
 
 
+#: The well-known prefix of NAT64 (RFC 6052): the last 32 bits are the IPv4 address.
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _with_carried_ipv4(ip: ipaddress._BaseAddress) -> list[ipaddress._BaseAddress]:
+    """``ip`` and the IPv4 addresses it carries, where a connection can end."""
+    found = [ip]
+    if isinstance(ip, ipaddress.IPv6Address):
+        carried = [ip.ipv4_mapped, ip.sixtofour, *(ip.teredo or ())]
+        if ip in _NAT64:
+            carried.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+        found += [address for address in carried if address is not None]
+    return found
+
+
 def _is_dangerous_address(ip: ipaddress._BaseAddress) -> bool:
-    """True if the IP is in any non-routable / metadata range we reject."""
+    """True if the IP, or an IPv4 address it carries, is in any non-routable /
+    metadata range we reject."""
+    return any(map(_is_dangerous, _with_carried_ipv4(ip)))
+
+
+def _is_dangerous(ip: ipaddress._BaseAddress) -> bool:
     if ip.is_loopback:
         return True
     if ip.is_private:
@@ -491,15 +511,17 @@ def _is_never_a_code_host(ip: ipaddress._BaseAddress) -> bool:
     super_admin can enter the address. Loopback, link-local (which covers the
     cloud metadata address), multicast, reserved, unspecified and the listed
     metadata addresses are refused, since no code host lives there and they
-    are where an SSRF would aim.
+    are where an SSRF would aim. An IPv6 address that carries an IPv4 one is
+    refused when that one is.
     """
-    return bool(
-        ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-        or str(ip) in _METADATA_IPS
+    return any(
+        address.is_loopback
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_reserved
+        or address.is_unspecified
+        or str(address) in _METADATA_IPS
+        for address in _with_carried_ipv4(ip)
     )
 
 

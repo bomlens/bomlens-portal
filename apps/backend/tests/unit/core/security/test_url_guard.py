@@ -16,6 +16,7 @@ the API layer hand-off note in the PR description. We pin:
 
 from __future__ import annotations
 
+import ipaddress
 import socket
 from typing import Any
 
@@ -577,3 +578,80 @@ def test_is_ssh_git_url(url: str, ssh: bool) -> None:
     from core.url_guard import is_ssh_git_url
 
     assert is_ssh_git_url(url) is ssh
+
+
+# ---------------------------------------------------------------------------
+# IPv6 addresses that carry an IPv4 one
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("address", "for_a_url", "for_a_code_host"),
+    [
+        # Mapped, 6to4 and Teredo (its server, then its client). A code host may
+        # be on a private network.
+        ("::ffff:127.0.0.1", False, False),
+        ("::ffff:169.254.169.254", False, False),
+        ("::ffff:100.100.100.200", False, False),
+        ("::ffff:192.0.0.192", False, False),
+        ("::ffff:100.64.0.1", False, True),
+        ("::ffff:10.0.0.1", False, True),
+        ("::ffff:93.184.216.34", True, True),
+        ("2002:7f00:1::", False, False),
+        ("2002:a9fe:a9fe::1", False, False),
+        ("2002:a00:1::", False, True),
+        ("2001:0:7f00:1:0:0:a247:27dd", False, False),
+        ("2001:0:5db8:d822:0:0:80ff:fffe", False, False),
+        # NAT64.
+        ("64:ff9b::7f00:1", False, False),
+        ("64:ff9b::a9fe:a9fe", False, False),
+        # Carrying none.
+        ("2606:2800:220:1:248:1893:25c8:1946", True, True),
+        ("fd12::1", False, True),
+    ],
+)
+def test_an_address_that_carries_an_ipv4_one_is_judged_by_both(
+    monkeypatch: pytest.MonkeyPatch, address: str, for_a_url: bool, for_a_code_host: bool
+) -> None:
+    from core.url_guard import (
+        CodeHostValidationError,
+        GitUrlValidationError,
+        screen_code_host,
+        validate_git_url,
+    )
+
+    def answer(*_: Any, **__: Any) -> Any:
+        return [(socket.AF_INET6, socket.SOCK_STREAM, 0, "", (address, 0, 0, 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", answer)
+    for host in (address, "git.example.com"):
+        shown = f"[{host}]" if ":" in host else host
+        if for_a_url:
+            validate_git_url(f"https://{shown}/a/b.git")
+        else:
+            with pytest.raises(GitUrlValidationError):
+                validate_git_url(f"https://{shown}/a/b.git")
+        if for_a_code_host:
+            assert screen_code_host(host) == str(ipaddress.ip_address(address))
+        else:
+            with pytest.raises(CodeHostValidationError):
+                screen_code_host(host)
+
+
+@pytest.mark.parametrize(
+    ("address", "carried"),
+    [
+        ("::ffff:1.2.3.4", {"1.2.3.4"}),
+        ("2002:102:304::", {"1.2.3.4"}),
+        ("64:ff9b::102:304", {"1.2.3.4"}),
+        ("2001:0:102:304:0:0:fafb:f9f8", {"1.2.3.4", "5.4.6.7"}),
+        ("2606:4700::1111", set()),
+        ("1.2.3.4", set()),
+    ],
+)
+def test_the_ipv4_addresses_an_address_carries(address: str, carried: set[str]) -> None:
+    from core.url_guard import _with_carried_ipv4
+
+    ip = ipaddress.ip_address(address)
+    first, *others = _with_carried_ipv4(ip)
+    assert first == ip and {str(other) for other in others} == carried
