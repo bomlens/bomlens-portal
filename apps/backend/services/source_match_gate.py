@@ -254,10 +254,7 @@ async def load_records(
         )
         .join(Scan, Scan.id == row.scan_id)
         .join(Project, Project.id == Scan.project_id)
-        .where(
-            row.scan_id == func.any(_array(scan_ids, PG_UUID(as_uuid=True))),
-            cast(Scan.kind, String) == _MATCHED_KIND,
-        )
+        .where(row.scan_id == func.any(_array(scan_ids, PG_UUID(as_uuid=True))))
     )
     found = rows.all()
     return await asyncio.to_thread(

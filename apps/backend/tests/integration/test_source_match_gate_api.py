@@ -294,23 +294,26 @@ async def _release(world: MatchWorld, api: Api) -> dict[str, Any]:
         return dict(row.diff)
 
 
-async def _only_the_pull_request_has_it(world: MatchWorld) -> uuid.UUID:
+async def _only_the_pull_request_has_it(
+    world: MatchWorld, outcome: SourceMatchOutcome | None = None
+) -> uuid.UUID:
     """The default branch is clean again, after a branch was given a copy of what
     it had."""
     world.scan(verified(LODASH))
-    branch = world.scan(unverified(), "feature/x", hour=1)
+    branch = world.scan(outcome or unverified(), "feature/x", hour=1)
     world.scan(clean(), hour=2)
     return branch
 
 
-@pytest.mark.parametrize("gone", ["emptied", "cleaned up"])
+@pytest.mark.parametrize("gone", ["emptied", "cleaned up", "cleaned up after a confirmed match"])
 async def test_a_copy_without_its_evidence_is_released_too(
     world: MatchWorld, api: Api, monkeypatch: pytest.MonkeyPatch, gone: str
 ) -> None:
     from services import gate_verdict_triggers
 
-    branch = await _only_the_pull_request_has_it(world)
-    if gone == "cleaned up":
+    confirmed = gone == "cleaned up after a confirmed match"
+    branch = await _only_the_pull_request_has_it(world, hidden() if confirmed else None)
+    if gone != "emptied":
         with sync_session_scope() as session:
             session.execute(
                 delete(SourceMatchEvidence).where(
@@ -339,8 +342,9 @@ async def test_a_copy_without_its_evidence_is_released_too(
     assert refused.value.reason == "no_evidence"
 
 
+@pytest.mark.parametrize("evidence_left", [True, False])
 async def test_a_second_administrator_sees_what_only_a_scan_still_has(
-    world: MatchWorld, api: Api
+    world: MatchWorld, api: Api, evidence_left: bool
 ) -> None:
     from core.db import _ensure_state
     from main import app
@@ -348,7 +352,10 @@ async def test_a_second_administrator_sees_what_only_a_scan_still_has(
     from services import change_request_service as crs
 
     old = await _only_the_pull_request_has_it(world)
-    world.scan(verified("pkg:github/acme/now@1.0"), hour=3)
+    purls = {LODASH}
+    if evidence_left:
+        purls.add("pkg:github/acme/now@1.0")
+        world.scan(verified("pkg:github/acme/now@1.0"), hour=3)
     switch(world, on=False)
     with sync_session_scope() as session:
         team_row = select(Team.organization_id).where(Team.id == api.team_id).scalar_subquery()
@@ -369,17 +376,22 @@ async def test_a_second_administrator_sees_what_only_a_scan_still_has(
         asked = await release_evidence(session, boss, world.project_id, justification="x")
         assert asked.change_request is not None
         said = asked.change_request.payload
-        assert (said["component_count"], said["blocking_count"]) == (2, 2)
-        assert {item["purl"] for item in said["components"]} == {LODASH, "pkg:github/acme/now@1.0"}
+        assert (said["component_count"], said["blocking_count"]) == (len(purls), len(purls))
+        assert {item["purl"] for item in said["components"]} == purls
         request_id, approver = asked.change_request.id, principal_for(second, **roles)
         # A scan since then has another copy, which nobody agreed to.
         _change_evidence(old, critical_cves=["CVE-2099-7"])
         with pytest.raises(crs.ChangeRequestApplyUnavailable):
             await crs.decide_request(session, approver, request_id, approve=True)
         _change_evidence(old, critical_cves=[])
+        # One of what the request is about does not stand in the way.
+        later = world.scan(unverified("project_disabled", "withdrawn"), hour=4)
+        if evidence_left:
+            assert world.judged_on(later) == ["pkg:github/acme/now@1.0"]
         done = await crs.decide_request(session, approver, request_id, approve=True)
         assert done.state == "applied"
-    assert (await api.gate(old))["gate"] == "pass"
+    for scan in (old, later):
+        assert (await api.gate(scan))["gate"] == "pass"
 
 
 async def test_the_release_names_a_malicious_package_first(
@@ -397,6 +409,16 @@ async def test_the_release_names_a_malicious_package_first(
     assert (said["component_count"], said["blocking_count"]) == (61, 1)
     assert (said["components"][0]["purl"], said["components"][0]["malicious"]) == (LODASH, True)
     assert not said["components"][1]["malicious"]
+
+
+async def test_a_known_package_that_is_not_malicious_is_not_called_so(
+    world: MatchWorld, api: Api, flagged: None
+) -> None:
+    world.scan(found("MIT"))
+    _flag(malicious_state="clear")
+    switch(world, on=False)
+    said = await _release(world, api)
+    assert (said["blocking_count"], said["components"][0]["malicious"]) == (0, False)
 
 
 async def test_a_waived_malicious_package_does_not_count_as_blocking(
@@ -423,8 +445,10 @@ async def test_the_lists_of_projects_say_nothing_new_without_a_match(
         assert (band.status_code, queue.status_code) == (200, 200), queue.text
         return band.json()["gate"], queue.json()
 
-    world.scan(None)
+    # Blocked for another reason, so the list has an entry of it.
+    world.critical_cve(world.scan(None))
     band, queue = await read()
+    assert (band["status"], len(queue["gate_blocked"])) == ("fail", 1)
     assert "source_match" not in str(band) + str(queue)
     world.scan(verified(LODASH), hour=1)
     world.scan(unverified(), hour=2)
