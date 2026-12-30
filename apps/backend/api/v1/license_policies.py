@@ -102,6 +102,7 @@ def _json(body: BaseModel, status_code: int) -> Response:
         404: {"description": "Team not found (existence-hidden)."},
         409: {"description": "Uniqueness conflict on the (org, team) scope."},
         422: {"description": "Malformed / oversized policy payload."},
+        503: {"description": "Another change to the groups or policies is in progress."},
     },
 )
 async def upsert_team_policy_endpoint(

@@ -138,7 +138,14 @@ from services.gate_axis_outcome import (
     classify_axis_outcome,
 )
 from services.gate_policy_service import resolve_for_projects
-from services.license_expression import evaluate_expression, license_ids
+from services.license_expression import (
+    ExpressionParseError,
+    combine_categories,
+    evaluate_expression,
+    fold_expression,
+    is_spdx_exception,
+    license_ids,
+)
 from services.license_policy_service import (
     AppliedPolicy,
     JudgingPolicy,
@@ -1139,26 +1146,47 @@ def _with_exceptions(expression: str, purl: str | None, stored: str, policy: Jud
     know has the stored category. So has every other part when the catalog reads the
     whole as less strict than it is stored: it does not say which part made it so. An
     expression that cannot be read keeps its category.
+
+    An SPDX exception after ``WITH``, such as ``Classpath-exception-2.0``, is no
+    license and has no category of its own, unless the license before it does not
+    explain the stored one. Any other name there counts as a license.
+
+    Where parts that all apply are stored as unknown, an unknown one among them
+    keeps the whole unknown.
     """
     excepted: set[str] = set()
 
     def rank(category: str) -> int:
         return CATEGORY_RANK.get(category, 0)
 
+    strategy = dict(policy.compound_operator_strategy)
+
+    def known(category: str) -> str:
+        return stored if category == "unknown" else category
+
+    type Part = tuple[str, bool]  # its category, and whether it is an SPDX exception
+
+    def combine(left: Part, right: Part, operator: str) -> Part:
+        if operator == "WITH" and right[1] and right[0] == "unknown":
+            return left[0], False
+        sides = known(left[0]), known(right[0])
+        if operator != "OR" and "unknown" in sides and "forbidden" not in sides:
+            return "unknown", False
+        return combine_categories(*sides, operator, strategy), False
+
     def read(resolve: Callable[[str], str]) -> str | None:
-        found = evaluate_expression(
-            expression,
-            resolve_id=resolve,
-            strategy=dict(policy.compound_operator_strategy),
-            unknown_category="unknown",
-        )
-        return None if found.warning else found.category
+        def part(name: str) -> Part:
+            return resolve(name), is_spdx_exception(name)
+
+        try:
+            return known(fold_expression(expression, resolve_id=part, combine=combine)[0])
+        except ExpressionParseError:
+            return None
 
     def by_catalog(spdx_id: str) -> str:
         if has_exception(spdx_id, policy, purl):
             excepted.add(spdx_id)
-        found = _static_default_for(spdx_id)
-        return stored if found == "unknown" else found
+        return _static_default_for(spdx_id)
 
     whole = read(by_catalog)
     if whole is None or not excepted:

@@ -238,7 +238,7 @@ def _tokenize(expression: str) -> list[str]:
 # ``A WITH e OR B`` parses as ``(A WITH e) OR B``.
 
 
-def _combine_categories(
+def combine_categories(
     left: str,
     right: str,
     operator: str,
@@ -508,7 +508,7 @@ def evaluate_expression(
         return category
 
     def _combine(left: str, right: str, operator: str) -> str:
-        return _combine_categories(left, right, operator, resolved_strategy)
+        return combine_categories(left, right, operator, resolved_strategy)
 
     try:
         category = fold_expression(
@@ -536,8 +536,10 @@ __all__ = [
     "ExpressionParseError",
     "ExpressionResult",
     "and_operands",
+    "combine_categories",
     "evaluate_expression",
     "fold_expression",
+    "is_spdx_exception",
     "join_all_apply",
     "license_ids",
     "validate_expression_syntax",
@@ -578,6 +580,40 @@ def and_operands(expression: str) -> tuple[str, ...]:
         )
     except ExpressionParseError:
         return (expression,)
+
+
+#: Names on the SPDX exception list (3.28) that do not contain ``-exception``, as
+#: every other one there does. Lower case.
+_SPDX_EXCEPTIONS_BY_ANOTHER_NAME = frozenset(
+    {
+        "google-patent-webm",
+        "gpl-cc-1.0",
+        "linux-syscall-note",
+        "llgpl",
+        "shl-2.0",
+        "shl-2.1",
+    }
+)
+
+#: On the SPDX license list, although the name reads like an exception. Lower case.
+_LICENSES_NAMED_LIKE_EXCEPTIONS = frozenset(
+    {"cal-1.0-combined-work-exception", "mpl-2.0-no-copyleft-exception"}
+)
+
+
+def is_spdx_exception(name: str) -> bool:
+    """Whether *name* is that of an SPDX license exception, which stands after
+    ``WITH`` and is no license. Case does not matter.
+
+    A name that brings its license along, such as
+    ``GPL-2.0-with-classpath-exception``, is a license, and so is a ``LicenseRef-``:
+    nobody but its author knows what it says."""
+    lowered = name.lower()
+    if lowered.startswith("licenseref-") or "-with-" in lowered:
+        return False
+    if lowered in _LICENSES_NAMED_LIKE_EXCEPTIONS:
+        return False
+    return "-exception" in lowered or lowered in _SPDX_EXCEPTIONS_BY_ANOTHER_NAME
 
 
 def join_all_apply(expressions: Iterable[str]) -> str:

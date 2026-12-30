@@ -29724,6 +29724,15 @@
             "title": "Organization Id",
             "type": "string"
           },
+          "own_malicious_exceptions": {
+            "description": "The exceptions for malicious packages in the team's own policy that have not expired, also while that policy is disabled. A save without `malicious_exceptions` keeps them.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Own Malicious Exceptions",
+            "type": "array"
+          },
           "policy_in_effect": {
             "description": "False when no policy applies to the team. `id` is then the team's id, the times are those of its exceptions, and the rest has the built-in values.",
             "title": "Policy In Effect",
@@ -29765,6 +29774,7 @@
           "created_at",
           "updated_at",
           "applied_exceptions",
+          "own_malicious_exceptions",
           "policy_in_effect"
         ],
         "title": "TeamLicensePolicyOut",
@@ -48353,6 +48363,16 @@
               }
             },
             "description": "Validation error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Another change to the groups or policies is in progress."
           }
         },
         "security": [
