@@ -80,6 +80,7 @@ from tasks.scan_source import (
     _persist_detected_licenses_or_skip,
     persist_sbom_components,
 )
+from tasks.source_match_result import is_matched, persist_matched_components, split_matched
 
 log = structlog.get_logger("tasks.bomlens_result")
 
@@ -101,10 +102,8 @@ _NON_PACKAGE_TYPES: Final = ("file", "operating-system")
 #: has its own default for a missing version, which is what it should get.
 _UNKNOWN_VERSION: Final = "UNKNOWN"
 
-#: BomLens property naming the tool that identified a vendored component, and
-#: the value the in-process pipeline records as ``raw_data.source`` for the
-#: same thing (``tasks.scan_source._SCANOSS_SOURCE``).
-_IDENTIFIED_BY: Final = "bomlens:identifiedBy"
+#: What the in-process pipeline records as ``raw_data.source`` for a component
+#: found by its files (``tasks.scan_source._SCANOSS_SOURCE``).
 _SCANOSS: Final = "scanoss"
 
 #: The only Trivy JSON report schema this reader accepts.
@@ -281,11 +280,7 @@ def _component_for_persistence(
         out["purl"] = purl_without_qualifiers(purl)
     if out.get("version") == _UNKNOWN_VERSION:
         out.pop("version")
-    properties = out.get("properties")
-    if isinstance(properties, list) and any(
-        isinstance(p, dict) and p.get("name") == _IDENTIFIED_BY and p.get("value") == _SCANOSS
-        for p in properties
-    ):
+    if is_matched(out):
         out.setdefault("source", _SCANOSS)
     nested = out.get("components")
     if isinstance(nested, list):
@@ -401,7 +396,12 @@ def _keep_verified(artifact_dir: Path, verified: VerifiedOutput) -> Path:
 
     A file already at that path that is a symbolic link is refused, never
     followed: the copy must land where the artifact row says it is.
+
+    So is an output the engine marked sensitive: a scan's artifacts can be
+    downloaded, and such a file quotes or lists the scanned sources.
     """
+    if verified.sensitive:
+        raise BomLensContractError(f"{clip(verified.role)} is marked sensitive")
     artifact_dir.mkdir(parents=True, exist_ok=True)
     path = artifact_dir / verified.name
     try:
@@ -605,6 +605,7 @@ def apply_bomlens_result(
     license_scan = _read_license_scan(result, output_dir)
 
     persisted, left_out = sbom_for_persistence(sbom.document, container_image=container_image)
+    declared, matched = split_matched(persisted)
     match = None if judge_source_match is None else judge_source_match(result, output_dir)
     kept_review = None if match is None else _keep_review(scan_uuid, match, result, output_dir)
     detected_failed = False
@@ -612,10 +613,12 @@ def apply_bomlens_result(
         persist_sbom_components(
             session,
             scan_uuid=scan_uuid,
-            sbom=persisted,
+            sbom=declared,
             source_dir=source_dir,
             engine_result=True,
         )
+        if matched:
+            persist_matched_components(session, scan_uuid=scan_uuid, libraries=matched)
         if license_scan.detections:
             detected_failed = _persist_detected_licenses_or_skip(
                 session,
