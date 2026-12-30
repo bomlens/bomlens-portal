@@ -148,7 +148,8 @@ async def test_who_may_read_it(db_factory: Any, caller: str | None, expected: An
         actor = await people.actor(caller)
         if expected is None:
             view = await project_view(session, actor, people.project_id)
-            assert (view.host, view.choice, view.active) == ("match.example.com", None, False)
+            # The address is for who can turn the match on (test_source_match_view).
+            assert (view.host, view.choice, view.active) == (None, None, False)
         else:
             assert type(await _refusal(project_view(session, actor, people.project_id))) is expected
 

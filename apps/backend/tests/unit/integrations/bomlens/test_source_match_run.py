@@ -689,6 +689,44 @@ def test_a_cancelled_scan_is_not_run_again(
     assert len(backend.runs_of("stage2")) == 1
 
 
+def test_only_the_container_that_sends_is_stopped_for_the_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    asked: list[int] = []
+    match = _match()
+    backend = _backend(Behaviour(hang=True), Behaviour(effect=write_result("source-ok")))
+
+    def withdrawn() -> str | None:
+        asked.append(len(backend.runs))
+        return "project_disabled" if len(asked) > 2 else None
+
+    match.withdrawn = withdrawn
+    metadata = _scan(monkeypatch, tmp_path, backend, match)
+    assert [r.spec.network for r in backend.runs_of("stage2")] == ["egress", "none"]
+    # While that one ran, and never again.
+    sending = backend.runs.index(backend.runs_of("stage2")[0]) + 1
+    assert asked == [sending] * 3
+    assert metadata["source_match"] == {"attempted": True, "reason": "project_disabled"}
+
+
+def test_a_cancelled_scan_ends_its_container_without_asking_the_switch() -> None:
+    match = _match()
+    match.withdrawn = lambda: pytest.fail("the switch was read")
+    assert match.watch(lambda: True)() is True
+    assert (match.stopped, match.reason) == (False, None)
+
+
+def test_a_scan_cancelled_when_its_match_was_stopped_is_not_run_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    match = _match()
+    match.withdrawn = lambda: "project_disabled" if backend.runs_of("stage2") else None
+    backend = _backend(Behaviour(hang=True))
+    with pytest.raises(engine.EngineScanCancelled):
+        _scan(monkeypatch, tmp_path, backend, match, is_cancelled=lambda: match.stopped)
+    assert len(backend.runs_of("stage2")) == 1
+
+
 def test_a_container_that_cannot_start_with_the_match_starts_without(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

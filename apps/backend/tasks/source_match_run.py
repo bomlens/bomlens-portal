@@ -2,7 +2,9 @@
 # Copyright 2026 BomLens Portal contributors
 """Run one scan's source match and say what came of it.
 
-Nothing registers a match service yet, so nothing calls this with a target.
+:func:`plan` when the scan starts. A target goes through :func:`prepare`,
+:func:`judge` and :func:`tell`; a scan of a project whose match was turned off
+only stores that (:func:`left_out`).
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from integrations.bomlens.source_match import (
     check_service,
 )
 from models import Project, Scan
+from models.scan import current_result_candidate
 from models.source_match import (
     MATCH_UNVERIFIED,
     MATCH_WITHDRAWN,
@@ -49,6 +52,7 @@ from services.source_match import (
     last_fetched_branch,
     on_default_branch,
 )
+from services.source_match_plan import KEY_CHANGED, MatchLeftOut, plan_match
 from tasks._progress import publish_log
 from tasks.bomlens_result import SourceMatchJudge
 from tasks.source_match_result import MatchedLibraries, judge_source_match
@@ -69,6 +73,8 @@ _LOG_LINES: Final[dict[str, str]] = {
 
 
 _OUT_OF_MEMORY: Final = "the engine ran out of memory with it"
+_KEY_CHANGED: Final = "its key or Secret was changed after the scan started"
+_SWITCH_UNREADABLE: Final = "BomLens Portal could not read whether it is still turned on"
 _PLACE_PAUSED: Final = (
     "the last matches of this branch or change request, or of several others of the "
     "project, ran out of time or memory, and it is left out for up to a day"
@@ -104,6 +110,11 @@ def _place(scan_uuid: uuid.UUID) -> tuple[str | None, uuid.UUID | None]:
             if scan is not None:
                 ref, origin = evidence_key(scan)
                 default = on_default_branch(origin, ref, _default_branch(session, scan.project_id))
+                if scan.requested_sha is not None and (
+                    scan.scanned_sha is None or scan.scanned_sha != scan.ref_tip_sha
+                ):
+                    # Of a commit that is not what the ref holds now, whatever its name.
+                    origin, default = f"{origin}@commit", False
                 return (
                     source_match_pause.place_of(scan.project_id, ref, origin),
                     None if default else scan.project_id,
@@ -159,6 +170,8 @@ def _last_times(
             Scan.project_id == project_id,
             Scan.kind == "source",
             Scan.status == "succeeded",
+            # One of another commit than the tip says nothing about the ref.
+            current_result_candidate(),
             func.jsonb_typeof(record["stage2_seconds"]) == "number",
             or_(
                 record["source_match"].astext.is_(None),
@@ -209,6 +222,22 @@ def _record_failure(generation: int, project_id: uuid.UUID) -> None:
         log.warning("source_match_failure_not_counted", exc_info=True)
 
 
+def plan(scan_uuid: uuid.UUID) -> MatchTarget | MatchLeftOut | None:
+    """:func:`services.source_match_plan.plan_match` in a session of its own."""
+    with sync_session_scope() as session:
+        scan = session.get(Scan, scan_uuid)
+        return None if scan is None else plan_match(session, scan)
+
+
+def left_out(left: MatchLeftOut) -> SourceMatchJudge:
+    """What to store for a scan that was never to be matched, and whose project
+    has evidence left."""
+    outcome = SourceMatchOutcome(
+        status=MATCH_WITHDRAWN, reason=left.reason, generation=left.generation, host=left.host
+    )
+    return lambda _result, _output_dir, _libraries: outcome
+
+
 def prepare(
     scan_uuid: uuid.UUID,
     project_id: uuid.UUID,
@@ -218,12 +247,26 @@ def prepare(
     """The match of ``scan_uuid`` under ``target``.
 
     ``withdrawn`` reads the registration and the project again, and returns one
-    of ``WITHDRAWN_REASONS`` when they no longer say what they did when the scan
-    started.
+    of ``WITHDRAWN_REASONS`` or ``KEY_CHANGED`` when they no longer say what they
+    did when the scan started.
     """
 
+    def turned_off() -> str | None:
+        """``withdrawn`` as a reason to store. Nothing is sent when it cannot be
+        read, and that is no failure of the service."""
+        try:
+            reason = withdrawn()
+        except SQLAlchemyError:
+            log.warning("source_match_switch_unreadable", exc_info=True)
+            run.problem = _SWITCH_UNREADABLE
+            return PRECHECK_FAILED
+        if reason == KEY_CHANGED:
+            run.problem = _KEY_CHANGED
+            return PRECHECK_FAILED
+        return reason
+
     def refusal(proxies: Mapping[str, str]) -> str | None:
-        reason = withdrawn()
+        reason = turned_off()
         if reason is not None:
             return reason
         if source_match_pause.is_paused(target.generation):
@@ -239,13 +282,15 @@ def prepare(
             log.warning("source_match_precheck_failed", problem=str(exc))
             _record_failure(target.generation, project_id)
             return PRECHECK_FAILED
-        return None
+        # The check can take ten seconds.
+        return turned_off()
 
     place, other_ref_of = _place(scan_uuid)
     run = SourceMatchRun(
         target=target,
         refusal=refusal,
         seconds_left=_seconds_left(scan_uuid),
+        withdrawn=turned_off,
         expected_seconds=_expected_seconds(scan_uuid),
         place=place,
         other_ref_of=other_ref_of,
@@ -303,4 +348,4 @@ def judge(run: SourceMatchRun, project_id: uuid.UUID) -> SourceMatchJudge:
     return decide
 
 
-__all__ = ["judge", "prepare", "tell"]
+__all__ = ["judge", "left_out", "plan", "prepare", "tell"]

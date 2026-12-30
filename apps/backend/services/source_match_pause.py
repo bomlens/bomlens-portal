@@ -9,7 +9,8 @@
 * In one place, for a day: three matches in a row that used up the time or the
   memory of stage 2. Each costs a second run of the scan. A place is a ref and
   origin of a project (``services.source_match.evidence_key``), so that a change
-  request from outside does not turn the match off for the default branch.
+  request from outside does not turn the match off for the default branch. Scans
+  of a commit that is not the tip of its ref have a place beside it.
 * Everywhere in a project but on its default branch, for a day: more than ten
   such matches in a day. Each place counts by itself, so new ones could go on
   for ever. The default branch is neither counted here nor paused.

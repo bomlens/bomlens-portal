@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Nobody can turn source matching on yet.
+"""No route registers a match service or turns source matching on yet.
 
-The services that register the match service, turn projects on and choose a
-scan's target exist without a route or a task that calls them. The change that
-connects them brings the screens, the documentation and the rest of the gate,
-and replaces this test.
+A scan asks whether it is to be matched, and a result can be read. The services
+that change the answer have no route. The change that adds one brings the
+screens and the documentation, and replaces this test.
 """
 
 from __future__ import annotations
@@ -39,7 +38,7 @@ def test_the_three_spellings_are_seen() -> None:
         assert _imported(ast.parse(source)) & UNCONNECTED == {"source_match_plan"}, source
 
 
-def test_no_route_or_task_uses_the_switches() -> None:
+def test_only_a_scan_asks_and_no_route_changes_anything() -> None:
     users: dict[str, set[str]] = {}
     seen = 0
     for path in BACKEND.rglob("*.py"):
@@ -55,10 +54,19 @@ def test_no_route_or_task_uses_the_switches() -> None:
         "services/source_match_projects.py": {"source_match_registration"},
         # Decides on a request to release evidence, which no route opens.
         "services/change_request_service.py": {"source_match_projects"},
+        # The engine task reads the switches.
+        "tasks/scan_source.py": {"source_match_plan"},
+        "tasks/scan_source_bomlens.py": {"source_match_plan"},
+        "tasks/source_match_run.py": {"source_match_plan"},
     }
 
 
-def test_no_route_is_named_after_it() -> None:
+def test_the_only_route_reads() -> None:
     paths = main.app.openapi()["paths"]
     assert len(paths) > 100
-    assert [path for path in paths if "source-match" in path or "source_match" in path] == []
+    named = {
+        path: set(methods)
+        for path, methods in paths.items()
+        if "source-match" in path or "source_match" in path
+    }
+    assert named == {"/v1/projects/{project_id}/source-match": {"get"}}

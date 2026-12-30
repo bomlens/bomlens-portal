@@ -38,8 +38,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import Component, ComponentVersion, Project, Scan, SecurityFinding
 from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
-from models.source_match import EVIDENCE_RELEASED, MATCH_VERIFIED, SourceMatchResult
+from models.source_match import MATCH_VERIFIED, SourceMatchResult
 from services.baseline_scan import baseline_scan_condition
+from services.license_expression import license_ids
 from services.malicious import malicious_catalog
 from services.portal_finding_identity import portal_identity
 from services.source_match_switch import matching_on
@@ -105,6 +106,8 @@ class BlockingLibrary:
     #: name is declared, or its package with other licenses
     #: (``services.source_match.CARRIED_*``).
     hidden_by: str | None = None
+    #: The single licenses that make them forbidden: what an exception can name.
+    exception_licenses: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -224,8 +227,7 @@ async def load_records(
 ) -> dict[uuid.UUID, MatchRecord]:
     """The source match of each scan that has one, in one statement."""
     row = SourceMatchResult
-    # Without a state it still counts: only a release lets it go.
-    kept = func.coalesce(row.evidence["state"].astext, "") != EVIDENCE_RELEASED
+    kept = ~row.copy_released
     judged_on = case(
         (
             and_(kept, row.status != MATCH_VERIFIED, row.evidence.has_key("components")),
@@ -268,6 +270,34 @@ async def load_records(
     )
 
 
+def _verdict_keys(
+    records: Collection[MatchRecord], known: Mapping[str, Any], check_type: str
+) -> dict[tuple[uuid.UUID, str], set[tuple[uuid.UUID, str, str]]]:
+    """Under which project and fingerprint a person's verdict on each critical CVE
+    is kept. That is the finding's identity, so it outlives the scan."""
+    asked: dict[tuple[uuid.UUID, str], set[tuple[uuid.UUID, str, str]]] = {}
+    for record in records:
+        for item in record.components:
+            stored = known.get(item["purl"])
+            if stored is None:
+                continue
+            for cve in item["critical_cves"]:
+                identity = portal_identity(
+                    check_type,
+                    purl_with_version=item["purl"],
+                    reported=None,
+                    package_type=stored.package_type,
+                    namespace=stored.namespace,
+                    name=stored.name,
+                    version=stored.version,
+                    vulnerability_id=cve,
+                )
+                asked.setdefault((record.project_id, identity.fingerprint), set()).add(
+                    (record.project_id, item["purl"], cve)
+                )
+    return asked
+
+
 async def load_facts(session: AsyncSession, records: Collection[MatchRecord]) -> LibraryFacts:
     """In at most two statements, whatever the number of scans."""
     purls = {item["purl"] for record in records for item in record.components}
@@ -296,28 +326,9 @@ async def load_facts(session: AsyncSession, records: Collection[MatchRecord]) ->
         if row.eol_state == "eol":
             end_of_life.add(row.purl_with_version)
 
-    # A verdict is kept with the finding's identity, so it outlives the scan.
     check_type = CHECK_TYPE_BY_SCAN_KIND[_MATCHED_KIND]
-    asked: dict[tuple[uuid.UUID, str], set[tuple[uuid.UUID, str, str]]] = {}
-    for record in records:
-        for item in record.components:
-            stored = known.get(item["purl"])
-            if stored is None:
-                continue
-            for cve in item["critical_cves"]:
-                identity = portal_identity(
-                    check_type,
-                    purl_with_version=item["purl"],
-                    reported=None,
-                    package_type=stored.package_type,
-                    namespace=stored.namespace,
-                    name=stored.name,
-                    version=stored.version,
-                    vulnerability_id=cve,
-                )
-                asked.setdefault((record.project_id, identity.fingerprint), set()).add(
-                    (record.project_id, item["purl"], cve)
-                )
+    # Off the event loop: a hash for each CVE of each library.
+    asked = await asyncio.to_thread(_verdict_keys, records, known, check_type)
     closed: set[tuple[uuid.UUID, str, str]] = set()
     fixed: set[tuple[uuid.UUID, str, str]] = set()
     if asked:
@@ -405,6 +416,14 @@ def judge(
             version=item["version"],
             licenses=tuple(item["licenses"]),
             forbidden_licenses=licenses,
+            exception_licenses=tuple(
+                dict.fromkeys(
+                    name
+                    for given in licenses
+                    for name in license_ids(given)
+                    if (name, item["purl"]) in forbidden
+                )
+            ),
             critical_cves=cves,
             malicious=malicious,
             scan_id=_scan(found.get("scan_id")),

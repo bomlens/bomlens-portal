@@ -22,6 +22,11 @@ import {
 import { Skeleton } from "@/components/primer/Skeleton";
 import { useGateResult } from "@/features/projects/api/useGateResult";
 import { GateReleasedCount } from "@/features/projects/components/GateReleasedCount";
+import {
+  LicenseWaiveAction,
+  type LicenseWaiveActionProps,
+  type LicenseWaiveTarget,
+} from "@/features/projects/components/LicenseWaiveAction";
 import { projectErrorMessageKey } from "@/features/projects/lib/projectErrorMessage";
 import type {
   GateResultResponse,
@@ -54,9 +59,11 @@ export interface GateResultCardProps {
    * evaluated against that historical scan. Omit → latest succeeded scan.
    */
   scanId?: string;
+  /** Who is looking. Omit where no exception can be added. */
+  waive?: Pick<LicenseWaiveActionProps, "teamId" | "projectRole">;
 }
 
-export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
+export function GateResultCard({ projectId, scanId, waive }: GateResultCardProps) {
   const { t } = useTranslation("project_detail");
   const query = useGateResult(projectId, scanId);
 
@@ -197,7 +204,15 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
               <GateFailReason data={data} />
             ) : null}
             {data.source_match ? (
-              <GateSourceMatchNote match={data.source_match} />
+              <GateSourceMatchNote match={data.source_match}>
+                {waive ? (
+                  <GateSourceMatchWaivers
+                    projectId={projectId}
+                    match={data.source_match}
+                    {...waive}
+                  />
+                ) : null}
+              </GateSourceMatchNote>
             ) : null}
             {data.released_by_exception != null &&
             (scanId || data.released_by_exception > 0) ? (
@@ -554,7 +569,65 @@ const MAX_NAMED_LIBRARIES = 10;
  * The libraries come from an earlier scan, so no list of this one shows them:
  * the card names those that block, why, and what resolves it.
  */
-function GateSourceMatchNote({ match }: { match: GateSourceMatch }) {
+/**
+ * The forbidden licenses among the libraries the gate named, each with the
+ * exception control of the Compliance tab: these libraries are not components
+ * of the scan, so that tab does not list them.
+ */
+function GateSourceMatchWaivers({
+  projectId,
+  match,
+  teamId,
+  projectRole,
+}: Pick<LicenseWaiveActionProps, "projectId" | "teamId" | "projectRole"> & {
+  match: GateSourceMatch;
+}) {
+  const { t } = useTranslation("project_detail");
+  const byLicense = new Map<string, LicenseWaiveTarget[]>();
+  for (const library of match.blocking) {
+    for (const name of library.exception_licenses) {
+      const targets = byLicense.get(name) ?? [];
+      targets.push({
+        key: library.purl,
+        label: [library.name, library.version].filter(Boolean).join("@"),
+        purl: library.purl,
+        // A waived library does not block any more, so none is listed here.
+        existing: null,
+      });
+      byLicense.set(name, targets);
+    }
+  }
+  if (byLicense.size === 0) return null;
+  return (
+    <ul
+      className="space-y-1"
+      aria-label={t("overview.gate_card.source_match.exceptions")}
+      data-testid="gate-source-match-waivers"
+    >
+      {[...byLicense].map(([name, targets]) => (
+        <li key={name} className="flex items-center gap-2">
+          <span className="font-mono text-xs">{name}</span>
+          <LicenseWaiveAction
+            projectId={projectId}
+            teamId={teamId}
+            projectRole={projectRole}
+            spdxId={name}
+            targets={targets}
+            requireExpiry
+          />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function GateSourceMatchNote({
+  match,
+  children,
+}: {
+  match: GateSourceMatch;
+  children?: ReactNode;
+}) {
   const { t } = useTranslation("project_detail");
   const named = match.blocking.slice(0, MAX_NAMED_LIBRARIES);
   const more = match.blocking_count - named.length;
@@ -598,6 +671,7 @@ function GateSourceMatchNote({ match }: { match: GateSourceMatch }) {
           <p className="text-muted-foreground" data-testid="gate-source-match-resolve">
             {t(`overview.gate_card.source_match.resolve_${match.state}`)}
           </p>
+          {children}
         </>
       ) : null}
     </div>
