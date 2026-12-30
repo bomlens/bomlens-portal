@@ -21,6 +21,7 @@ from alembic.script import ScriptDirectory
 from models import Base
 from models.source_match import (
     EVIDENCE_STATES,
+    SCAN_ORIGINS,
     SOURCE_MATCH_STATUSES,
     UNVERIFIED_REASONS,
     WITHDRAWN_REASONS,
@@ -116,8 +117,6 @@ def test_the_tables_can_be_used_and_go_with_what_they_belong_to(upgraded: sa.Eng
         "components": [],
         "scan_id": SCAN,
         "scan_created_at": now,
-        "scan_kind": "source",
-        "scan_request": {},
         "generation": 1,
     }
     with upgraded.begin() as conn:
@@ -130,22 +129,24 @@ def test_the_tables_can_be_used_and_go_with_what_they_belong_to(upgraded: sa.Eng
         )
         conn.execute(
             sa.insert(SourceMatchReview).values(
-                project_id=PROJECT, scan_id=SCAN, files={}, total_bytes=0
+                project_id=PROJECT, scan_id=SCAN, origin="branch", files={}, total_bytes=0
             )
         )
-        conn.execute(sa.insert(SourceMatchEvidence).values(ref=None, **evidence))
-        conn.execute(sa.insert(SourceMatchEvidence).values(ref="main", **evidence))
-    # Scans without a ref share one row.
+        for ref, origin in ((None, "branch"), (None, "upload"), ("main", "branch")):
+            conn.execute(sa.insert(SourceMatchEvidence).values(ref=ref, origin=origin, **evidence))
+    # Scans of one origin without a ref share one row.
     with upgraded.connect() as conn, pytest.raises(
-        sa.exc.IntegrityError, match="uq_source_match_evidence_project_ref"
+        sa.exc.IntegrityError, match="uq_source_match_evidence_project_ref_origin"
     ):
-        conn.execute(sa.insert(SourceMatchEvidence).values(ref=None, **evidence))
+        conn.execute(
+            sa.insert(SourceMatchEvidence).values(ref=None, origin="branch", **evidence)
+        )
 
     with upgraded.begin() as conn:
         conn.execute(sa.text("DELETE FROM scans"))
         assert conn.scalar(sa.select(sa.func.count()).select_from(SourceMatchResult)) == 0
         assert conn.scalars(sa.select(SourceMatchReview.scan_id)).all() == [None]
-        assert conn.scalar(sa.select(sa.func.count()).select_from(SourceMatchEvidence)) == 2
+        assert conn.scalar(sa.select(sa.func.count()).select_from(SourceMatchEvidence)) == 3
         conn.execute(sa.text("DELETE FROM projects"))
         assert conn.scalar(sa.select(sa.func.count()).select_from(SourceMatchReview)) == 0
         assert conn.scalar(sa.select(sa.func.count()).select_from(SourceMatchEvidence)) == 0
@@ -172,14 +173,19 @@ def test_the_constraints_take_exactly_the_names_the_code_uses(upgraded: sa.Engin
         | {("unverified", reason) for reason in UNVERIFIED_REASONS}
         | {("withdrawn", reason) for reason in WITHDRAWN_REASONS}
     )
-    with upgraded.connect() as conn:
-        definition = conn.scalar(
-            sa.text(
-                "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
-                " WHERE conname = 'ck_source_match_evidence_state'"
+    for name, values in (
+        ("ck_source_match_evidence_state", EVIDENCE_STATES),
+        ("ck_source_match_evidence_origin", SCAN_ORIGINS),
+        ("ck_source_match_reviews_origin", SCAN_ORIGINS),
+    ):
+        with upgraded.connect() as conn:
+            definition = conn.scalar(
+                sa.text(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = :name"
+                ),
+                {"name": name},
             )
-        )
-    assert {part for part in str(definition).split("'")[1::2]} == set(EVIDENCE_STATES)
+        assert set(str(definition).split("'")[1::2]) == set(values), name
 
 
 def test_the_models_declare_what_the_migration_creates(upgraded: sa.Engine) -> None:

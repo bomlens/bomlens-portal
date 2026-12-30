@@ -193,12 +193,13 @@ def _sweep_preserved_files() -> dict[str, Any]:
 def _sweep_source_matches() -> None:
     """Clean up after source matches. A failure is logged, never raised: the
     outcome of the task is that of the sweeps before it."""
-    try:
-        sweep_source_matches(datetime.now(UTC))
-    except SoftTimeLimitExceeded:
-        raise
-    except Exception:  # noqa: BLE001 - see above
-        log.error("source_match_cleanup_failed", exc_info=True)
+    with structlog.contextvars.bound_contextvars(task_name="scan_source_cleaner"):
+        try:
+            sweep_source_matches(datetime.now(UTC))
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:  # noqa: BLE001 - see above
+            log.error("source_match_cleanup_failed", exc_info=True)
 
 
 def _sweep_signing_files() -> None:

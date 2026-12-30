@@ -6,7 +6,8 @@ Two steps, both on the worker's session and committed by its caller:
 
 1. :func:`record_result`, in the transaction that saves the scan's components.
 2. :func:`settle_on_success`, in the transaction that marks the scan succeeded.
-   A confirmed match then replaces the evidence of its ref; any other result
+   A confirmed match then replaces the evidence of its ref and origin
+   (:func:`scan_origin`); any other result
    gets a copy of the evidence it is judged on. A scan that fails or is
    cancelled reaches neither, so it changes no evidence.
 
@@ -40,6 +41,11 @@ from models.source_match import (
     MATCH_UNVERIFIED,
     MATCH_VERIFIED,
     MATCH_WITHDRAWN,
+    ORIGIN_BRANCH,
+    ORIGIN_FALLBACK,
+    ORIGIN_OTHER_REF,
+    ORIGIN_UNREADABLE,
+    ORIGIN_UPLOAD,
     REASON_EVIDENCE_TOO_LARGE,
     UNVERIFIED_REASONS,
     WITHDRAWN_REASONS,
@@ -47,7 +53,7 @@ from models.source_match import (
     SourceMatchResult,
     SourceMatchReview,
 )
-from services.baseline_scan import is_baseline_scan
+from services.baseline_scan import is_baseline_scan, is_uploaded_archive, main_line_ref
 from services.source_match_files import KeptReview
 
 log = structlog.get_logger("source_match")
@@ -59,9 +65,6 @@ MAX_EVIDENCE_BYTES: Final = 2 * 1024 * 1024
 
 #: How long the files of a review stay after a newer one took its place.
 REPLACED_REVIEW_DAYS: Final = 30
-
-#: The ``scan_metadata`` keys ``is_baseline_scan`` reads.
-_REQUEST_KEYS: Final = ("source_type", "ref", "ref_fallback")
 
 _REASONS: Final[Mapping[str, tuple[str | None, ...]]] = {
     MATCH_VERIFIED: (None,),
@@ -105,6 +108,38 @@ class SourceMatchOutcome:
             raise ValueError(f"not a source match status and reason: {self.status}, {self.reason}")
         if self.status != MATCH_VERIFIED and (self.components or self.review_count is not None):
             raise ValueError("only a confirmed source match has components or a review")
+
+
+def scan_origin(scan: Scan) -> str:
+    """What ``scan.ref`` stands for, one of ``models.source_match.SCAN_ORIGINS``.
+
+    A ``branch`` scan is one :mod:`services.baseline_scan` would count if its ref
+    were the default branch. Its rule for a pinned commit is left out: that is
+    about the scan's age, and only a ref's current result leaves evidence.
+    """
+    metadata = scan.scan_metadata or {}
+    if metadata.get("ref") is not None and scan.ref is None:
+        return ORIGIN_UNREADABLE
+    if is_uploaded_archive(kind=scan.kind, metadata=metadata):
+        return ORIGIN_UPLOAD
+    if metadata.get("ref_fallback") is not None:
+        return ORIGIN_FALLBACK
+    names_its_branch = is_baseline_scan(
+        kind=scan.kind,
+        metadata=metadata,
+        scan_ref=scan.ref,
+        default_branch=scan.ref,
+        requested_sha=None,
+        scanned_sha=None,
+        ref_tip_sha=None,
+    )
+    return ORIGIN_BRANCH if names_its_branch else ORIGIN_OTHER_REF
+
+
+def on_default_branch(origin: str, ref: str | None, default_branch: str | None) -> bool:
+    """Whether scans of this origin and ref are the project's baseline scans, with
+    the default branch it has now."""
+    return origin == ORIGIN_BRANCH and (ref is None or ref == main_line_ref(default_branch))
 
 
 def _component(
@@ -180,6 +215,7 @@ def record_result(
                 project_id=scan.project_id,
                 scan_id=scan_id,
                 ref=scan.ref,
+                origin=scan_origin(scan),
                 commit_sha=scan.scanned_sha,
                 engine_version=storable_text(result.engine_version or "")[:200] or None,
                 files=kept.files,
@@ -226,7 +262,7 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
             if current() and _replace_evidence(session, scan, result.generation, components):
                 _make_latest_review(session, scan)
     if result.status != MATCH_VERIFIED:
-        result.evidence = _evidence_copy(evidence_for(session, scan.project_id, scan.ref))
+        result.evidence = _evidence_copy(evidence_for(session, scan))
     session.flush()
 
 
@@ -260,23 +296,20 @@ def _replace_evidence(
     session: Session, scan: Scan, generation: int, components: list[dict[str, Any]]
 ) -> bool:
     """Whether the evidence of the scan's ref is now this scan's."""
-    metadata = scan.scan_metadata or {}
     values = {
         "components": components,
         "scan_id": scan.id,
         "scan_created_at": scan.created_at,
-        "scan_kind": scan.kind,
-        "scan_request": {key: metadata[key] for key in _REQUEST_KEYS if key in metadata},
         "generation": generation,
         "state": EVIDENCE_ACTIVE,
         "updated_at": func.now(),
     }
     statement = insert(SourceMatchEvidence).values(
-        project_id=scan.project_id, ref=scan.ref, **values
+        project_id=scan.project_id, ref=scan.ref, origin=scan_origin(scan), **values
     )
     replaced = session.execute(
         statement.on_conflict_do_update(
-            index_elements=["project_id", "ref"],
+            index_elements=["project_id", "ref", "origin"],
             set_=values,
             where=SourceMatchEvidence.scan_created_at <= scan.created_at,
         ).returning(SourceMatchEvidence.id)
@@ -287,8 +320,8 @@ def _replace_evidence(
 
 
 def _make_latest_review(session: Session, scan: Scan) -> None:
-    """The scan's review, if it has one, is its ref's latest from now on. The
-    ones before it keep their files for a while."""
+    """The scan's review, if it has one, is the latest of its ref and origin from
+    now on. The ones before it keep their files for a while."""
     review_id = session.scalar(
         select(SourceMatchReview.id).where(SourceMatchReview.scan_id == scan.id)
     )
@@ -305,6 +338,7 @@ def _make_latest_review(session: Session, scan: Scan) -> None:
         .where(
             SourceMatchReview.project_id == scan.project_id,
             SourceMatchReview.ref.is_not_distinct_from(scan.ref),
+            SourceMatchReview.origin == scan_origin(scan),
             SourceMatchReview.id != review_id,
             SourceMatchReview.expires_at.is_(None),
         )
@@ -313,41 +347,40 @@ def _make_latest_review(session: Session, scan: Scan) -> None:
     )
 
 
-def evidence_for(
-    session: Session, project_id: uuid.UUID, ref: str | None
-) -> SourceMatchEvidence | None:
-    """The evidence a scan of ``ref`` is judged on: the ref's own, else the
-    newest that came from a baseline scan (:mod:`services.baseline_scan`, with
-    the default branch the project has now)."""
-    rows = list(
-        session.scalars(
-            select(SourceMatchEvidence).where(SourceMatchEvidence.project_id == project_id)
-        )
-    )
-    for row in rows:
-        if row.ref == ref:
-            return row
+def evidence_for(session: Session, scan: Scan) -> SourceMatchEvidence | None:
+    """The evidence ``scan`` is judged on when its own match is not confirmed.
+
+    * A scan of the default branch: the newest any scan of it left, whether that
+      one named the branch or not.
+    * Another scan: that of its own ref and origin, else the default branch's. The
+      ref of an ``unreadable`` scan is not known, so it has none of its own.
+
+    An upload falls back on the default branch too. ``services.baseline_scan`` only
+    says that an upload cannot speak for that branch, and so what it leaves is
+    never another scan's evidence; how the source came in is no reason to judge
+    it on nothing.
+
+    The components can be 2 MiB a row, so only those of the row chosen are read.
+    """
     default_branch = session.scalar(
-        select(Project.default_branch).where(Project.id == project_id)
+        select(Project.default_branch).where(Project.id == scan.project_id)
     )
-    baseline = [row for row in rows if is_from_baseline_scan(row, default_branch)]
-    if not baseline:
+    rows = session.execute(
+        select(SourceMatchEvidence.id, SourceMatchEvidence.ref, SourceMatchEvidence.origin)
+        .where(SourceMatchEvidence.project_id == scan.project_id)
+        .order_by(SourceMatchEvidence.scan_created_at.desc(), SourceMatchEvidence.scan_id.desc())
+    ).all()
+    baseline = [row.id for row in rows if on_default_branch(row.origin, row.ref, default_branch)]
+    origin = scan_origin(scan)
+    own = [
+        row.id
+        for row in rows
+        if (row.ref, row.origin) == (scan.ref, origin) and origin != ORIGIN_UNREADABLE
+    ]
+    chosen = baseline if on_default_branch(origin, scan.ref, default_branch) else own or baseline
+    if not chosen:
         return None
-    return max(baseline, key=lambda row: (row.scan_created_at, row.scan_id))
-
-
-def is_from_baseline_scan(evidence: SourceMatchEvidence, default_branch: str | None) -> bool:
-    return is_baseline_scan(
-        kind=evidence.scan_kind,
-        metadata=evidence.scan_request,
-        scan_ref=evidence.ref,
-        default_branch=default_branch,
-        # Only a scan that is its ref's current result leaves evidence, which
-        # is what these three decide.
-        requested_sha=None,
-        scanned_sha=None,
-        ref_tip_sha=None,
-    )
+    return session.get(SourceMatchEvidence, chosen[0], populate_existing=True)
 
 
 def _evidence_copy(evidence: SourceMatchEvidence | None) -> dict[str, Any] | None:
@@ -355,6 +388,7 @@ def _evidence_copy(evidence: SourceMatchEvidence | None) -> dict[str, Any] | Non
         return None
     return {
         "ref": evidence.ref,
+        "origin": evidence.origin,
         "scan_id": str(evidence.scan_id),
         "scan_created_at": evidence.scan_created_at.isoformat(),
         "generation": evidence.generation,
@@ -397,8 +431,9 @@ __all__ = [
     "SourceMatchOutcome",
     "clear_result",
     "evidence_for",
-    "is_from_baseline_scan",
+    "on_default_branch",
     "record_result",
     "refresh_critical_cves",
+    "scan_origin",
     "settle_on_success",
 ]

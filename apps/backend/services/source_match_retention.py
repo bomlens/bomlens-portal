@@ -5,15 +5,16 @@
 Part of the six-hourly ``tasks.scan_source_cleaner``. Each step commits its own
 work, and running it again finishes what a run that was cut short left.
 
-* The files of a review go 30 days after a newer one of the same ref took its
-  place. The latest review of each ref keeps its files.
+* The files of a review go 30 days after a newer one of the same ref and origin
+  took its place. The latest review of each keeps its files.
 * Over :data:`MAX_TOTAL_BYTES`, replaced reviews go early, oldest first, then the
   latest ones of refs other than the default branch. The default branch's latest
   stays, and so does what :func:`held_for_approval` names.
 * The review row stays and says its files were deleted. Evidence and results are
   not touched by either.
 * The evidence of a ref goes when no scan of the ref is left. That of the default
-  branch and of scans without a ref stays as long as the project.
+  branch, which scans that asked for no ref are of too, stays as long as the
+  project.
 * A folder no row accounts for goes after a day.
 """
 
@@ -32,7 +33,7 @@ from sqlalchemy import ColumnElement, String, cast, delete, exists, false, func,
 from core.db import sync_session_scope
 from models import Project, Scan
 from models.source_match import SourceMatchEvidence, SourceMatchReview
-from services.baseline_scan import main_line_ref
+from services.source_match import on_default_branch
 from services.source_match_files import TEMP_PREFIX, remove_folder, review_dir, reviews_root
 
 log = structlog.get_logger("source_match.retention")
@@ -135,6 +136,7 @@ def _delete_over_limit(_now: datetime) -> int:
             select(
                 SourceMatchReview.id,
                 SourceMatchReview.ref,
+                SourceMatchReview.origin,
                 SourceMatchReview.expires_at,
                 SourceMatchReview.total_bytes,
                 Project.default_branch,
@@ -152,7 +154,7 @@ def _delete_over_limit(_now: datetime) -> int:
         if total <= MAX_TOTAL_BYTES:
             break
         latest = row.expires_at is None
-        if latest and _on_default_branch(row.ref, row.default_branch):
+        if latest and on_default_branch(row.origin, row.ref, row.default_branch):
             continue
         # A review that became the latest since the read is not a replaced one.
         same = SourceMatchReview.expires_at.is_not_distinct_from(row.expires_at)
@@ -166,22 +168,27 @@ def _delete_over_limit(_now: datetime) -> int:
     return deleted
 
 
-def _on_default_branch(ref: str | None, default_branch: str | None) -> bool:
-    """A scan without a ref is one of the default branch."""
-    return ref is None or ref == main_line_ref(default_branch)
-
-
 def _delete_evidence_of_gone_refs(_now: datetime) -> int:
     no_scan_left = ~exists().where(
-        Scan.project_id == SourceMatchEvidence.project_id, Scan.ref == SourceMatchEvidence.ref
+        Scan.project_id == SourceMatchEvidence.project_id,
+        Scan.ref.is_not_distinct_from(SourceMatchEvidence.ref),
     )
     with sync_session_scope() as session:
         rows = session.execute(
-            select(SourceMatchEvidence.id, SourceMatchEvidence.ref, Project.default_branch)
+            select(
+                SourceMatchEvidence.id,
+                SourceMatchEvidence.ref,
+                SourceMatchEvidence.origin,
+                Project.default_branch,
+            )
             .join(Project, Project.id == SourceMatchEvidence.project_id)
-            .where(SourceMatchEvidence.ref.is_not(None), no_scan_left)
+            .where(no_scan_left)
         ).all()
-        gone = [row.id for row in rows if not _on_default_branch(row.ref, row.default_branch)]
+        gone = [
+            row.id
+            for row in rows
+            if not on_default_branch(row.origin, row.ref, row.default_branch)
+        ]
         if not gone:
             return 0
         deleted = session.execute(
@@ -211,33 +218,56 @@ def _delete_unrecorded_folders(_now: datetime) -> int:
     before = time.time() - UNRECORDED_MIN_AGE.total_seconds()
     deleted = 0
     for project_dir in list(root.iterdir()):
-        if _uuid(project_dir.name) is None or project_dir.is_symlink() or not project_dir.is_dir():
+        if _uuid(project_dir.name) is None:
             continue
-        old = [path for path in project_dir.iterdir() if path.lstat().st_mtime < before]
-        reviews = {found: path for path in old if (found := _uuid(path.name)) is not None}
-        recorded: set[uuid.UUID] = set()
-        if reviews:
-            with sync_session_scope() as session:
-                recorded = set(
-                    session.scalars(
-                        select(SourceMatchReview.id).where(
-                            SourceMatchReview.id.in_(reviews),
-                            SourceMatchReview.files_deleted_at.is_(None),
-                        )
+        try:
+            deleted += _delete_unrecorded_of(project_dir, before)
+        except OSError as exc:
+            # The next project still gets its turn, and this one the next run.
+            log.warning(
+                "source_match_folder_skipped",
+                project_id=project_dir.name,
+                error=type(exc).__name__,
+            )
+    return deleted
+
+
+def _delete_unrecorded_of(project_dir: Path, before: float) -> int:
+    if project_dir.is_symlink() or not project_dir.is_dir():
+        return 0
+    old = [path for path in project_dir.iterdir() if _is_older(path, before)]
+    reviews = {found: path for path in old if (found := _uuid(path.name)) is not None}
+    recorded: set[uuid.UUID] = set()
+    if reviews:
+        with sync_session_scope() as session:
+            recorded = set(
+                session.scalars(
+                    select(SourceMatchReview.id).where(
+                        SourceMatchReview.id.in_(reviews),
+                        SourceMatchReview.files_deleted_at.is_(None),
                     )
                 )
-        leftovers: list[Path] = [p for p in old if p.name.startswith(TEMP_PREFIX)]
-        leftovers += [path for found, path in reviews.items() if found not in recorded]
-        for path in leftovers:
-            if remove_folder(path):
-                deleted += 1
-            else:
-                log.warning("source_match_folder_left", folder=path.name)
-        try:
-            project_dir.rmdir()
-        except OSError:
-            pass  # not empty
+            )
+    leftovers: list[Path] = [p for p in old if p.name.startswith(TEMP_PREFIX)]
+    leftovers += [path for found, path in reviews.items() if found not in recorded]
+    deleted = 0
+    for path in leftovers:
+        if remove_folder(path):
+            deleted += 1
+        else:
+            log.warning("source_match_folder_left", folder=path.name)
+    try:
+        project_dir.rmdir()
+    except OSError:
+        pass  # not empty
     return deleted
+
+
+def _is_older(path: Path, before: float) -> bool:
+    try:
+        return path.lstat().st_mtime < before
+    except OSError:
+        return False  # renamed or gone since the listing
 
 
 __all__ = ["MAX_TOTAL_BYTES", "UNRECORDED_MIN_AGE", "held_for_approval", "sweep"]

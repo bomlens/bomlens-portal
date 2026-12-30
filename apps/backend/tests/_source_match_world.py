@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
@@ -33,6 +33,7 @@ from models import (
     VulnerabilityFinding,
 )
 from models.source_match import SourceMatchEvidence, SourceMatchResult, SourceMatchReview
+from services.scan_service import normalize_ref
 from services.source_match import MatchedComponent, SourceMatchOutcome
 from tasks._scan_pipeline import mark_succeeded
 from tasks.bomlens_result import apply_bomlens_result
@@ -102,6 +103,18 @@ def engine_folder(
     return target
 
 
+_CREATED: list[uuid.UUID] = []
+
+
+def remove_worlds() -> None:
+    """Delete the projects of this test. Their scans share the catalogue's lodash
+    with other tests, which look it up across projects."""
+    with sync_session_scope() as session:
+        session.execute(delete(Project).where(Project.id.in_(_CREATED)))
+        session.commit()
+    _CREATED.clear()
+
+
 class MatchWorld:
     def __init__(self, session: Session, folder: Path, default_branch: str | None = None) -> None:
         self.s = session
@@ -117,19 +130,26 @@ class MatchWorld:
         session.add(project)
         session.commit()
         self.project_id = project.id
+        _CREATED.append(project.id)
         self.start = datetime.now(UTC) - timedelta(hours=9)
 
     def start_scan(
-        self, ref: str | None = "main", *, hour: int = 0, pin: tuple[str, str] | None = None
+        self,
+        ref: str | None = "main",
+        *,
+        hour: int = 0,
+        pin: tuple[str, str] | None = None,
+        **metadata: Any,
     ) -> uuid.UUID:
-        """A running scan created ``hour`` hours after the project's first."""
+        """A running scan created ``hour`` hours after the project's first. ``ref``
+        is what was asked for; the row gets the key made of it, as in the API."""
         scan = Scan(
             project_id=self.project_id,
             kind="source",
             status="running",
             progress_percent=0,
-            ref=ref,
-            scan_metadata={"ref": ref} if ref else {},
+            ref=normalize_ref(ref),
+            scan_metadata={**metadata, **({"ref": ref} if ref else {})},
             created_at=self.start + timedelta(hours=hour),
             scanned_sha="c" * 40,
         )
@@ -153,9 +173,14 @@ class MatchWorld:
         return output
 
     def scan(
-        self, outcome: SourceMatchOutcome | None, ref: str | None = "main", *, hour: int = 0
+        self,
+        outcome: SourceMatchOutcome | None,
+        ref: str | None = "main",
+        *,
+        hour: int = 0,
+        **metadata: Any,
     ) -> uuid.UUID:
-        scan_id = self.start_scan(ref, hour=hour)
+        scan_id = self.start_scan(ref, hour=hour, **metadata)
         self.save(scan_id, outcome)
         mark_succeeded(scan_id)
         return scan_id
@@ -202,7 +227,27 @@ class MatchWorld:
                 )
             ).all()
             session.expunge_all()
-            return {row.ref: row for row in rows}
+            found = {row.ref: row for row in rows}
+            assert len(found) == len(rows), "two origins of one ref: use evidence_rows"
+            return found
+
+    def evidence_rows(self) -> dict[tuple[str | None, str], list[str]]:
+        """The purls of every row, by ref and origin."""
+        with sync_session_scope() as session:
+            rows = session.scalars(
+                select(SourceMatchEvidence).where(
+                    SourceMatchEvidence.project_id == self.project_id
+                )
+            ).all()
+            return {(row.ref, row.origin): purls(row) for row in rows}
+
+    def judged_on(self, scan_id: uuid.UUID) -> list[str] | None:
+        """The purls an unconfirmed scan was given to be judged on."""
+        result = self.result(scan_id)
+        assert result is not None and result.status != "verified"
+        if result.evidence is None:
+            return None
+        return [item["purl"] for item in result.evidence["components"]]
 
     def review(self, scan_id: uuid.UUID) -> SourceMatchReview | None:
         with sync_session_scope() as session:

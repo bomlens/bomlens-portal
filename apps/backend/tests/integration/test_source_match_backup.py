@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from services.source_match_files import review_dir, reviews_root
 from tasks.backup import _create_workspace_archive, _extract_workspace_archive
 from tests._db_required import migrate_to_head
-from tests._source_match_world import MatchWorld, verified
+from tests._source_match_world import MatchWorld, remove_worlds, verified
 
 pytestmark = pytest.mark.integration
 
@@ -46,3 +46,4 @@ def test_restored_review_files_match_their_rows(
     assert restored == {
         name: (entry["sha256"], entry["bytes"]) for name, entry in review.files.items()
     }
+    remove_worlds()

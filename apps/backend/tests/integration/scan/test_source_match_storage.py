@@ -5,18 +5,25 @@ steps and read back in a new session."""
 
 from __future__ import annotations
 
+import os
+import time
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from queue import Queue
+from threading import Thread
 from typing import Any
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import event, select, text, update
 from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from models import Scan, ScanArtifact
-from services import source_match
+from models.source_match import SCAN_ORIGINS, SourceMatchEvidence
+from services import source_match, source_match_files
+from services.baseline_scan import is_baseline_scan
 from services.source_match_files import review_dir, reviews_root
 from tasks._scan_pipeline import mark_failed, mark_succeeded
 from tasks.scan_source import _reset_scan_for_rerun
@@ -27,9 +34,12 @@ from tests._source_match_world import (
     REVIEW_FILES,
     MatchWorld,
     purls,
+    remove_worlds,
     unverified,
     verified,
 )
+from tests.integration.test_baseline_scan_sql import CASES as BASELINE_CASES
+from tests.integration.test_baseline_scan_sql import Case as BaselineCase
 
 pytestmark = pytest.mark.integration
 
@@ -43,10 +53,14 @@ def _migrate_once() -> None:
 
 
 @pytest.fixture
-def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sync_session: Session) -> MatchWorld:
+def world(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sync_session: Session
+) -> Iterator[MatchWorld]:
     monkeypatch.setenv("LICENSE_FETCH_ENABLED", "false")
     monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
-    return MatchWorld(sync_session, tmp_path)
+    yield MatchWorld(sync_session, tmp_path)
+    sync_session.rollback()
+    remove_worlds()
 
 
 def test_a_scan_nobody_asked_to_match_stores_nothing(world: MatchWorld) -> None:
@@ -378,21 +392,273 @@ def test_the_evidence_fallen_back_on_is_that_of_the_baseline_scan(
     assert (expected is None) == (refs == ["feature/x"] or renamed_to == "trunk")
 
 
-def test_an_uploaded_archive_is_no_evidence_for_another_ref(world: MatchWorld) -> None:
-    scan_id = world.start_scan(None)
+UPLOAD = {"source_type": "zip"}
+FELL_BACK = {"ref_fallback": {"requested_ref": "main", "reason": "gone"}}
+
+
+@pytest.mark.parametrize(
+    ("other", "judged"),
+    [
+        # What came second and its match found nothing, then the scan that could
+        # not be confirmed.
+        ((None, UPLOAD), (None, {})),
+        (("main", UPLOAD), ("main", {})),
+        (("main", UPLOAD), ("new-branch", {})),
+        (("fix#1", {}), (None, {})),
+        (("fix#1", {}), ("main", {})),
+        (("refs/tags/main", {}), ("main", {})),
+        (("refs/tags/main", {}), ("new-branch", {})),
+        (("main", FELL_BACK), ("main", {})),
+        # And a source that has left nothing yet itself.
+        ((None, UPLOAD), ("fix#2", {})),
+        (("fix#1", {}), ("fix#2", {})),
+        (("fix#1", {}), ("fix#1", {})),
+        (("fix#1", {}), (None, UPLOAD)),
+        (("fix#1", UPLOAD), (None, UPLOAD)),
+    ],
+)
+@pytest.mark.parametrize("asked_for", ["main", None])
+def test_what_another_source_leaves_does_not_stand_in_for_the_default_branch(
+    world: MatchWorld,
+    asked_for: str | None,
+    other: tuple[str | None, dict[str, Any]],
+    judged: tuple[str | None, dict[str, Any]],
+) -> None:
+    first = world.scan(verified(OPENSSL), asked_for)
+    world.scan(verified(), other[0], hour=1, **other[1])
+    assert world.judged_on(world.scan(unverified(), judged[0], hour=2, **judged[1])) == [OPENSSL]
+    # Nor does its review take the place of the default branch's.
+    review = world.review(first)
+    assert review is not None and review.expires_at is None
+
+
+def test_a_source_is_judged_on_its_own_evidence_first(world: MatchWorld) -> None:
+    sources: list[tuple[str | None, dict[str, Any], str]] = [
+        ("main", {}, OPENSSL),
+        (None, UPLOAD, ZLIB),
+        ("main", UPLOAD, LODASH),
+        ("refs/tags/main", {}, ZLIB),
+        ("feature/x", {}, LODASH),
+        ("feature/x", FELL_BACK, ZLIB),
+        ("refs/pull/7/merge", {}, LODASH),
+    ]
+    for hour, (ref, metadata, purl) in enumerate(sources):
+        world.scan(verified(purl), ref, hour=hour, **metadata)
+    assert world.evidence_rows() == {
+        ("main", "branch"): [OPENSSL],
+        (None, "upload"): [ZLIB],
+        ("main", "upload"): [LODASH],
+        ("main", "other_ref"): [ZLIB],
+        ("feature/x", "branch"): [LODASH],
+        ("feature/x", "fallback"): [ZLIB],
+        ("pr-7", "other_ref"): [LODASH],
+    }
+    for hour, (ref, metadata, purl) in enumerate(sources, 7):
+        assert world.judged_on(world.scan(unverified(), ref, hour=hour, **metadata)) == [purl]
+
+
+@pytest.mark.parametrize("judged", ["main", None, "refs/heads/main"])
+@pytest.mark.parametrize("newest", ["main", None])
+def test_a_default_branch_scan_is_judged_on_the_newest_of_them(
+    world: MatchWorld, newest: str | None, judged: str | None
+) -> None:
+    """The default branch is scanned by name and without one, and both rows hold
+    something else."""
+    older = None if newest == "main" else "main"
+    world.scan(verified(ZLIB), older)
+    world.scan(verified(OPENSSL), newest, hour=1)
+    world.scan(verified(LODASH), "feature/x", hour=2)
+    assert world.judged_on(world.scan(unverified(), judged, hour=3)) == [OPENSSL]
+
+
+def test_an_upload_only_project_has_only_its_own_evidence(world: MatchWorld) -> None:
+    world.scan(verified(OPENSSL), None, **UPLOAD)
+    assert world.judged_on(world.scan(unverified(), None, hour=1, **UPLOAD)) == [OPENSSL]
+    # What an upload held says nothing about a branch.
+    assert world.judged_on(world.scan(unverified(), "feature/x", hour=2)) is None
+    assert world.judged_on(world.scan(unverified(), "main", hour=3)) is None
+
+
+@pytest.mark.parametrize("case", BASELINE_CASES, ids=[repr(c) for c in BASELINE_CASES])
+def test_the_stored_origin_answers_as_the_baseline_rule(case: BaselineCase) -> None:
+    """The scan's origin and ref say the same as ``is_baseline_scan`` on the scan,
+    whatever the default branch is when it is asked."""
+    kind, metadata, ref, own_default = case
+    scan = Scan(kind=kind, scan_metadata=metadata, ref=ref)
+    origin = source_match.scan_origin(scan)
+    assert origin in SCAN_ORIGINS
+    for default_branch in (own_default, None, "main", "master", ref):
+        expected = is_baseline_scan(
+            kind=kind,
+            metadata=metadata,
+            scan_ref=ref,
+            default_branch=default_branch,
+            requested_sha=None,
+            scanned_sha=None,
+            ref_tip_sha=None,
+        )
+        assert source_match.on_default_branch(origin, ref, default_branch) is expected
+
+
+def test_only_the_components_of_the_chosen_evidence_are_read(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for hour, ref in enumerate(("main", "a", "b", "c")):
+        world.scan(verified(OPENSSL), ref, hour=hour)
+    scan_id = world.start_scan("main", hour=5)
+    loaded: list[str | None] = []
+
+    def _loaded(row: SourceMatchEvidence, _context: Any) -> None:
+        loaded.append(row.ref)
+
+    statements: list[str] = []
     with sync_session_scope() as session:
         scan = session.get(Scan, scan_id)
         assert scan is not None
-        scan.scan_metadata = {"source_type": "upload"}
-        session.commit()
-    world.save(scan_id, verified(OPENSSL))
-    mark_succeeded(scan_id)
+        event.listen(SourceMatchEvidence, "load", _loaded)
+        event.listen(
+            session.get_bind(),
+            "before_cursor_execute",
+            watch := (lambda _c, _cur, statement, *_rest: statements.append(statement)),
+        )
+        try:
+            evidence = source_match.evidence_for(session, scan)
+        finally:
+            event.remove(SourceMatchEvidence, "load", _loaded)
+            event.remove(session.get_bind(), "before_cursor_execute", watch)
+    assert evidence is not None and loaded == ["main"]
+    reading = [text for text in statements if "source_match_evidence.components" in text]
+    assert len(reading) == 1 and "source_match_evidence.id = " in reading[0]
 
-    result = world.result(world.scan(unverified(), "feature/x", hour=1))
-    assert result is not None and result.evidence is None
-    # The next upload is judged on it: that is its own.
-    own = world.result(world.scan(unverified(), None, hour=2))
-    assert own is not None and own.evidence is not None
+
+def test_the_older_of_two_scans_ending_at_once_changes_nothing(world: MatchWorld) -> None:
+    """The newer one has written and not committed when the older one gets there,
+    so what is there to compare with is decided only by waiting."""
+    scans: list[uuid.UUID] = []
+    for hour, purl in enumerate((ZLIB, OPENSSL)):
+        scan_id = world.start_scan(hour=hour)
+        world.save(scan_id, verified(purl))
+        # A ref has one scan in progress; these two only need what they saved.
+        with sync_session_scope() as session:
+            session.execute(update(Scan).where(Scan.id == scan_id).values(status="failed"))
+            session.commit()
+        scans.append(scan_id)
+    older, newer = scans
+    failures: list[BaseException] = []
+    backend = Queue[int]()
+
+    def _settle_older() -> None:
+        try:
+            with sync_session_scope() as session:
+                backend.put(session.scalar(text("SELECT pg_backend_pid()")) or 0)
+                scan = session.get(Scan, older)
+                assert scan is not None
+                source_match.settle_on_success(session, scan, current=lambda: True)
+                session.commit()
+        except BaseException as exc:  # noqa: BLE001 - raised again below
+            failures.append(exc)
+
+    thread = Thread(target=_settle_older, daemon=True)
+    with sync_session_scope() as session:
+        scan = session.get(Scan, newer)
+        assert scan is not None
+        source_match.settle_on_success(session, scan, current=lambda: True)
+        thread.start()
+        _wait_until_blocked(backend.get(timeout=20))
+        session.commit()
+    thread.join(timeout=20)
+    assert not thread.is_alive() and failures == []
+
+    evidence = world.evidence()["main"]
+    assert (purls(evidence), evidence.scan_id) == ([OPENSSL], newer)
+    latest, replaced = world.review(newer), world.review(older)
+    assert latest is not None and latest.expires_at is None
+    assert replaced is not None and replaced.expires_at is not None
+
+
+def _wait_until_blocked(backend: int) -> None:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        with sync_session_scope() as session:
+            if session.scalar(
+                text("SELECT cardinality(pg_blocking_pids(:pid))"), {"pid": backend}
+            ):
+                return
+        time.sleep(0.05)
+    raise AssertionError("the second session never waited for the first")
+
+
+def test_a_rematch_does_not_wait_for_the_scan_replacing_its_evidence(world: MatchWorld) -> None:
+    scan_id = world.scan(verified(LODASH))
+    cve = world.critical_cve(scan_id)
+    with sync_session_scope() as replacing, sync_session_scope() as rematch:
+        replacing.scalars(select(SourceMatchEvidence).with_for_update()).all()
+        rematch.execute(text("SET LOCAL lock_timeout = '2s'"))
+        source_match.refresh_critical_cves(rematch, scan_id)
+        rematch.commit()
+        assert world.evidence()["main"].components[0]["critical_cves"] == []
+        replacing.rollback()
+    # With nobody in the way it does refresh.
+    with sync_session_scope() as session:
+        source_match.refresh_critical_cves(session, scan_id)
+        session.commit()
+    assert world.evidence()["main"].components[0]["critical_cves"] == [cve]
+
+
+def test_a_success_whose_match_cannot_be_settled_is_not_recorded(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = world.scan(verified(OPENSSL))
+    scan_id = world.start_scan(hour=1)
+    world.save(scan_id, verified(ZLIB))
+
+    def _fail(*_args: Any) -> None:
+        raise RuntimeError("the database")
+
+    monkeypatch.setattr(source_match, "_make_latest_review", _fail)
+    with pytest.raises(RuntimeError, match="the database"):
+        mark_succeeded(scan_id)
+    with sync_session_scope() as session:
+        assert session.get(Scan, scan_id).status == "running"  # type: ignore[union-attr]
+    evidence = world.evidence()["main"]
+    assert (purls(evidence), evidence.scan_id) == ([OPENSSL], first)
+
+
+def test_the_kept_files_and_their_folders_are_written_through(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    synced: list[str] = []
+    real = os.fsync
+
+    def _fsync(descriptor: int) -> None:
+        synced.append(os.readlink(f"/proc/self/fd/{descriptor}"))
+        real(descriptor)
+
+    monkeypatch.setattr(os, "fsync", _fsync)
+    scan_id = world.start_scan()
+    world.save(scan_id, verified(OPENSSL))
+    review = world.review(scan_id)
+    assert review is not None
+    project = str(reviews_root() / str(world.project_id))
+    temporary = f"{project}/.tmp-{review.id}"
+    # What a folder lists is synced after the change to it.
+    ours = [path for path in synced if path.startswith(str(reviews_root().parent))]
+    assert sorted(ours[:4]) == sorted(f"{temporary}/{name}" for name in review.files)
+    assert ours[4:] == [temporary, project, str(reviews_root()), str(reviews_root().parent)]
+
+
+def test_files_whose_folder_cannot_be_synced_are_not_kept(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _fail(path: Path) -> None:
+        if path == reviews_root():
+            raise OSError("no")
+
+    monkeypatch.setattr(source_match_files, "_sync_folder", _fail)
+    scan_id = world.scan(verified(OPENSSL))
+    assert world.review(scan_id) is None
+    assert not [path for path in reviews_root().rglob("*") if not path.is_dir()]
+    assert purls(world.evidence()["main"]) == [OPENSSL]
 
 
 @pytest.mark.parametrize(

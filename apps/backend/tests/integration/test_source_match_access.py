@@ -81,6 +81,7 @@ async def _build(session: Any, caller: str) -> _World:
     for state, owner in (("kept", project), ("deleted", project), ("sibling", sibling)):
         review = SourceMatchReview(
             project_id=owner.id,
+            origin="branch",
             files={},
             total_bytes=0,
             files_deleted_at=datetime.now(UTC) if state == "deleted" else None,

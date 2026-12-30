@@ -5,9 +5,9 @@
 * ``source_match_results``: one row per scan that was matched, or that should
   have been. Whether the match could be confirmed, and for a scan where it
   could not, a copy of the evidence it is judged on instead.
-* ``source_match_evidence``: one row per project and ref, the components of the
-  last scan whose match was confirmed. It has no foreign key to that scan, so it
-  outlives it.
+* ``source_match_evidence``: one row per project, ref and origin, the components
+  of the last scan whose match was confirmed. It has no foreign key to that scan,
+  so it outlives it.
 * ``source_match_reviews``: the engine files a person's review starts from. The
   files are in the workspace (:mod:`services.source_match_files`).
 
@@ -71,6 +71,27 @@ EVIDENCE_ACTIVE: Final = "active"
 EVIDENCE_RELEASE_PENDING: Final = "release_pending"
 EVIDENCE_STATES: tuple[str, ...] = (EVIDENCE_ACTIVE, EVIDENCE_RELEASE_PENDING)
 
+#: What ``scans.ref`` stands for on a scan. The same value, or none, can name
+#: different sources, which must not take each other's place.
+#: The branch of that name, or the default branch for a scan that asked for none.
+ORIGIN_BRANCH: Final = "branch"
+#: A tag, a pull or merge request, or another ``refs/`` path.
+ORIGIN_OTHER_REF: Final = "other_ref"
+#: An uploaded archive, whatever ref it names.
+ORIGIN_UPLOAD: Final = "upload"
+#: The ref could not be fetched and another one was scanned.
+ORIGIN_FALLBACK: Final = "fallback"
+#: A ref was asked for that ``scans.ref`` cannot hold. Two such scans may be of
+#: two branches.
+ORIGIN_UNREADABLE: Final = "unreadable"
+SCAN_ORIGINS: tuple[str, ...] = (
+    ORIGIN_BRANCH,
+    ORIGIN_OTHER_REF,
+    ORIGIN_UPLOAD,
+    ORIGIN_FALLBACK,
+    ORIGIN_UNREADABLE,
+)
+
 
 class SourceMatchResult(Base):
     __tablename__ = "source_match_results"
@@ -125,8 +146,9 @@ class SourceMatchEvidence(Base):
     project_id: Mapped[uuid.UUID] = mapped_column(
         UUID_PK, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
-    #: ``scans.ref``. The scans without one share a row.
+    #: ``scans.ref``. The scans of one origin without a ref share a row.
     ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    origin: Mapped[str] = mapped_column(String(16), nullable=False)
     #: ``[{"purl", "name", "version", "licenses", "critical_cves"}]``: every
     #: component, not only the blocking ones, so a stricter policy still sees them.
     components: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
@@ -134,10 +156,6 @@ class SourceMatchEvidence(Base):
     scan_id: Mapped[uuid.UUID] = mapped_column(UUID_PK, nullable=False)
     #: When that scan was created. An older scan that ends later changes nothing.
     scan_created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    #: What :func:`services.baseline_scan.is_baseline_scan` reads of that scan,
-    #: kept so that it can be asked after the scan is gone.
-    scan_kind: Mapped[str] = mapped_column(String(16), nullable=False)
-    scan_request: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     generation: Mapped[int] = mapped_column(Integer, nullable=False)
     state: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default=text("'active'")
@@ -150,10 +168,14 @@ class SourceMatchEvidence(Base):
         CheckConstraint(
             f"state IN {sql_in_list(EVIDENCE_STATES)}", name="ck_source_match_evidence_state"
         ),
+        CheckConstraint(
+            f"origin IN {sql_in_list(SCAN_ORIGINS)}", name="ck_source_match_evidence_origin"
+        ),
         Index(
-            "uq_source_match_evidence_project_ref",
+            "uq_source_match_evidence_project_ref_origin",
             "project_id",
             "ref",
+            "origin",
             unique=True,
             postgresql_nulls_not_distinct=True,
         ),
@@ -174,6 +196,8 @@ class SourceMatchReview(Base):
         UUID_PK, ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
     )
     ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: As in ``source_match_evidence``: one origin's review does not replace another's.
+    origin: Mapped[str] = mapped_column(String(16), nullable=False)
     commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     engine_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
     #: ``{file name: {"role", "sha256", "bytes"}}``.
@@ -182,13 +206,16 @@ class SourceMatchReview(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
-    #: When the files may go. NULL for the ref's latest review.
+    #: When the files may go. NULL for the latest review of its ref and origin.
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     files_deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
 
     __table_args__ = (
+        CheckConstraint(
+            f"origin IN {sql_in_list(SCAN_ORIGINS)}", name="ck_source_match_reviews_origin"
+        ),
         Index("uq_source_match_reviews_scan_id", "scan_id", unique=True),
         Index("ix_source_match_reviews_project_ref", "project_id", "ref"),
         Index(
@@ -206,7 +233,13 @@ __all__ = [
     "MATCH_UNVERIFIED",
     "MATCH_VERIFIED",
     "MATCH_WITHDRAWN",
+    "ORIGIN_BRANCH",
+    "ORIGIN_FALLBACK",
+    "ORIGIN_OTHER_REF",
+    "ORIGIN_UNREADABLE",
+    "ORIGIN_UPLOAD",
     "REASON_EVIDENCE_TOO_LARGE",
+    "SCAN_ORIGINS",
     "SOURCE_MATCH_STATUSES",
     "UNVERIFIED_REASONS",
     "WITHDRAWN_REASONS",

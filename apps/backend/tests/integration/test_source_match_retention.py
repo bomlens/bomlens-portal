@@ -8,6 +8,7 @@ import os
 import shutil
 import time
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,7 @@ from services.source_match_files import remove_folder, review_dir, reviews_root
 from tasks import scan_source_cleaner
 from tasks.scan_source_cleaner import scan_source_cleaner_task
 from tests._db_required import migrate_to_head
-from tests._source_match_world import MatchWorld, purls, unverified, verified
+from tests._source_match_world import MatchWorld, purls, remove_worlds, unverified, verified
 
 pytestmark = pytest.mark.integration
 
@@ -39,13 +40,17 @@ def _migrate_once() -> None:
 
 
 @pytest.fixture
-def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sync_session: Session) -> MatchWorld:
+def world(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sync_session: Session
+) -> Iterator[MatchWorld]:
     monkeypatch.setenv("LICENSE_FETCH_ENABLED", "false")
     monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
     # The limit is over every project, those of other tests too.
     sync_session.execute(delete(SourceMatchReview))
     sync_session.commit()
-    return MatchWorld(sync_session, tmp_path)
+    yield MatchWorld(sync_session, tmp_path)
+    sync_session.rollback()
+    remove_worlds()
 
 
 def _folder(world: MatchWorld, scan_id: uuid.UUID) -> Path:
@@ -260,6 +265,93 @@ def test_folders_no_row_accounts_for_go_after_a_day(world: MatchWorld, tmp_path:
     scan_source_cleaner_task()
     assert {path for path in (*old, young) if path.exists()} == {recorded, young, not_ours}
     assert outside.exists()
+
+
+@pytest.mark.parametrize("ref", ["main", None])
+def test_an_uploads_evidence_goes_with_its_scans(world: MatchWorld, ref: str | None) -> None:
+    """The default branch's stays, under the same ref too."""
+    world.scan(verified(OPENSSL), ref)
+    upload = world.scan(verified(OPENSSL), ref, hour=1, source_type="zip")
+    scan_source_cleaner_task()
+    assert set(world.evidence_rows()) == {(ref, "branch"), (ref, "upload")}
+    with sync_session_scope() as session:
+        session.execute(delete(Scan).where(Scan.project_id == world.project_id))
+        session.commit()
+    assert world.result(upload) is None
+    scan_source_cleaner_task()
+    assert set(world.evidence_rows()) == {(ref, "branch")}
+
+
+def test_an_uploads_latest_review_goes_before_the_default_branchs(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    branch = world.scan(verified(OPENSSL), None)
+    upload = world.scan(verified(OPENSSL), None, hour=1, source_type="zip")
+    _limit_to(monkeypatch, 1)
+    scan_source_cleaner_task()
+    assert (_folder(world, branch).exists(), _folder(world, upload).exists()) == (True, False)
+
+
+@pytest.mark.parametrize("where", ["the project", "a link", "an entry"])
+def test_a_folder_that_cannot_be_read_does_not_keep_the_others(
+    world: MatchWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    root = reviews_root()
+    bad, good = root / str(uuid.UUID(int=1)), root / str(uuid.UUID(int=2))
+    bad_review, good_review = (parent / str(uuid.uuid4()) for parent in (bad, good))
+    # Next to the bad entry, and after it.
+    sibling = bad / str(uuid.UUID(int=2**128 - 1))
+    for path in (bad_review, good_review, sibling):
+        path.mkdir(parents=True)
+        _make_old(path)
+    if where == "a link":
+        bad_review.rmdir()
+        bad_review.symlink_to(tmp_path)
+        os.utime(bad_review, (0, 0), follow_symlinks=False)
+    method, target = {
+        "the project": ("iterdir", bad),
+        "a link": ("unlink", bad_review),
+        "an entry": ("lstat", bad_review),
+    }[where]
+    real = getattr(Path, method)
+    failed: list[Path] = []
+
+    def _fail(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self == target:
+            failed.append(self)
+            raise PermissionError(13, "no")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, method, _fail)
+    # The bad one first, whatever order the disk gives them in.
+    listing = Path.iterdir
+    monkeypatch.setattr(Path, "iterdir", lambda self: iter(sorted(listing(self))))
+    scan_source_cleaner_task()
+    assert failed
+    assert not good.exists() and os.path.lexists(bad_review)
+    # Only a project that cannot be listed has its other entries left as well.
+    assert sibling.exists() is (where == "the project")
+
+
+def test_the_clean_up_logs_name_the_task(world: MatchWorld) -> None:
+    _set(world.scan(verified(OPENSSL)), expires_at=_expired())
+    seen: list[dict[str, Any]] = []
+
+    def _capture(_logger: Any, _method: str, entry: Any) -> Any:
+        seen.append(dict(entry))
+        raise structlog.DropEvent
+
+    before = structlog.get_config()["processors"]
+    # In place: the loggers already made keep this list.
+    saved = list(before)
+    before[:] = [structlog.contextvars.merge_contextvars, _capture]
+    try:
+        scan_source_cleaner_task()
+    finally:
+        before[:] = saved
+    (done,) = [entry for entry in seen if entry["event"] == "source_match_cleanup_done"]
+    assert done["task_name"] == "scan_source_cleaner"
+    assert "task_name" not in structlog.contextvars.get_contextvars()
 
 
 @pytest.mark.parametrize("broken", ["_sweep_signing_files", "_sweep_preserved_files"])
