@@ -36,6 +36,7 @@ from integrations.bomlens.source_match import (
     check_service,
 )
 from models import Project, Scan
+from models.scan import current_result_candidate
 from models.source_match import (
     MATCH_UNVERIFIED,
     MATCH_WITHDRAWN,
@@ -107,6 +108,11 @@ def _place(scan_uuid: uuid.UUID) -> tuple[str | None, uuid.UUID | None]:
             if scan is not None:
                 ref, origin = evidence_key(scan)
                 default = on_default_branch(origin, ref, _default_branch(session, scan.project_id))
+                if scan.requested_sha is not None and (
+                    scan.scanned_sha is None or scan.scanned_sha != scan.ref_tip_sha
+                ):
+                    # Of a commit that is not what the ref holds now, whatever its name.
+                    origin, default = f"{origin}@commit", False
                 return (
                     source_match_pause.place_of(scan.project_id, ref, origin),
                     None if default else scan.project_id,
@@ -162,6 +168,8 @@ def _last_times(
             Scan.project_id == project_id,
             Scan.kind == "source",
             Scan.status == "succeeded",
+            # One of another commit than the tip says nothing about the ref.
+            current_result_candidate(),
             func.jsonb_typeof(record["stage2_seconds"]) == "number",
             or_(
                 record["source_match"].astext.is_(None),

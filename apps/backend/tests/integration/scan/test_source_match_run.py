@@ -453,6 +453,33 @@ def test_only_the_same_ref_and_the_default_branch_say_what_stage_2_takes(
     assert source_match_run._expected_seconds(now) == expected
 
 
+@pytest.mark.parametrize("tip", ["b", None])
+def test_a_commit_that_is_not_the_tip_does_not_say_what_stage_2_takes(
+    sync_session: Session, tip: str | None
+) -> None:
+    now = _seed_running_source_scan()
+    scan = sync_session.get_one(Scan, now)
+    scan.ref, scan.scan_metadata = _asked("main")
+    # The scan of a tip, then many of other commits, more than are looked at.
+    for minute, (its_tip, seconds) in enumerate([("a", 100), *[(tip, 200)] * 25], start=1):
+        sync_session.add(
+            Scan(
+                project_id=scan.project_id,
+                kind="source",
+                status="succeeded",
+                progress_percent=100,
+                ref="main",
+                requested_sha="a" * 40,
+                scanned_sha="a" * 40,
+                ref_tip_sha=its_tip and its_tip * 40,
+                scan_metadata={"ref": "main", "scan_engine_run": {"stage2_seconds": seconds}},
+                created_at=datetime.now(UTC) - timedelta(minutes=60 - minute),
+            )
+        )
+    sync_session.commit()
+    assert source_match_run._expected_seconds(now) == 100
+
+
 def test_a_match_that_would_not_finish_is_not_started(
     monkeypatch: pytest.MonkeyPatch,
     _engine_env: Path,
@@ -706,6 +733,31 @@ def test_all_but_the_default_branch_share_the_count_of_the_day(
     place, other_ref_of = source_match_run._place(scan_id)
     assert place is not None
     assert other_ref_of == (scan.project_id if other else None)
+
+
+@pytest.mark.parametrize("ref", ["main", "feature", None])
+@pytest.mark.parametrize(
+    ("scanned", "tip", "of_the_ref"),
+    [("a", "a", True), ("a", "b", False), ("a", None, False), (None, None, False)],
+)
+def test_a_commit_that_is_not_the_tip_has_a_place_of_its_own(
+    sync_session: Session, ref: str | None, scanned: str | None, tip: str | None, of_the_ref: bool
+) -> None:
+    scan_id = _seed_running_source_scan()
+    scan = sync_session.get_one(Scan, scan_id)
+    scan.ref, scan.scan_metadata = _asked(ref)
+    sync_session.commit()
+    place, other_ref_of = source_match_run._place(scan_id)
+    assert (other_ref_of is None) == (ref != "feature")
+    scan.requested_sha = "a" * 40
+    scan.scanned_sha = scanned and scanned * 40
+    scan.ref_tip_sha = tip and tip * 40
+    sync_session.commit()
+    pinned = source_match_run._place(scan_id)
+    if of_the_ref:
+        assert pinned == (place, other_ref_of)
+    else:
+        assert pinned[0] not in (None, place) and pinned[1] == scan.project_id
 
 
 def test_the_count_of_the_day_leaves_the_match_out_but_on_the_default_branch(
