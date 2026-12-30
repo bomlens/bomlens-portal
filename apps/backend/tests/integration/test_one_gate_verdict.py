@@ -353,7 +353,7 @@ async def test_the_dashboard_says_how_many_projects_an_exception_released(
     assert (also["gate_blocked_count"], also["gate_released_count"]) == (1, 0)
     assert also["gate_blocked_by"] == {
         "critical": 0, "forbidden_license": 1, "epss": 0, "kev": 0, "eol": 0,
-        "incomplete_scan": 0, "malicious": 0, "source_match_unverified": 0,
+        "incomplete_scan": 0, "malicious": 0,
     }  # fmt: skip
 
 
