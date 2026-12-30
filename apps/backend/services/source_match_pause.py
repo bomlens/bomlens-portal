@@ -6,12 +6,16 @@
   answer in between, and in two groups when more than one uses matching. How
   often one project fails says nothing, as it can be its own files that the
   service cannot take, and one group must not turn the match off for the others.
-* In one project, for a day: three matches in a row that used up the time or the
-  memory of stage 2. Each costs a second run of the scan.
+* In one place, for a day: three matches in a row that used up the time or the
+  memory of stage 2. Each costs a second run of the scan. A place is a ref and
+  origin of a project (``services.source_match.evidence_key``), so that a change
+  request from outside does not turn the match off for the default branch.
 
 A pause starts with the count cleared, so the next one takes as many failures
-again. An answer clears both for its project, and the first for all. Counted for
-each generation of the registration, so a new one starts clean.
+again, and what ends during one is not counted. A confirmed match clears the
+first, and a match that ended within its time and memory the count of its place,
+whatever it said. Counted for each generation of the registration, so a new one
+starts clean.
 
 Kept in Redis and nowhere else. When Redis cannot be read nothing is paused: the
 check before each match still keeps a dead service from holding a scan up.
@@ -34,10 +38,10 @@ PROJECTS_BEFORE_PAUSE: Final = 3
 PAUSE_SECONDS: Final = 30 * 60
 #: Failures further apart than this do not count as in a row.
 _COUNT_SECONDS: Final = 24 * 3600
-SCANS_BEFORE_PROJECT_PAUSE: Final = 3
-PROJECT_PAUSE_SECONDS: Final = 24 * 3600
-#: Long enough for a project that is scanned once a week.
-_PROJECT_COUNT_SECONDS: Final = 30 * 24 * 3600
+SCANS_BEFORE_PLACE_PAUSE: Final = 3
+PLACE_PAUSE_SECONDS: Final = 24 * 3600
+#: Long enough for a branch that is scanned once a week.
+_PLACE_COUNT_SECONDS: Final = 30 * 24 * 3600
 _TIMEOUT_SECONDS: Final = 2.0
 
 
@@ -55,8 +59,12 @@ def _keys(generation: int) -> tuple[str, str]:
     return f"{base}:failures", f"{base}:paused"
 
 
-def _project_keys(generation: int, project_id: uuid.UUID) -> tuple[str, str]:
-    base = f"source_match:{generation}:project:{project_id}"
+def place_of(project_id: uuid.UUID, ref: str | None, origin: str) -> str:
+    return f"{project_id}:{origin}:{ref or ''}"
+
+
+def _place_keys(generation: int, place: str) -> tuple[str, str]:
+    base = f"source_match:{generation}:place:{place}"
     return f"{base}:exhausted", f"{base}:paused"
 
 
@@ -73,8 +81,8 @@ def is_paused(generation: int) -> bool:
     return _is_there(_keys(generation)[1])
 
 
-def is_project_paused(generation: int, project_id: uuid.UUID) -> bool:
-    return _is_there(_project_keys(generation, project_id)[1])
+def is_place_paused(generation: int, place: str) -> bool:
+    return _is_there(_place_keys(generation, place)[1])
 
 
 def record_failure(
@@ -107,43 +115,54 @@ def record_failure(
         log.warning("source_match_pause_not_recorded")
 
 
-def record_exhausted(generation: int, project_id: uuid.UUID) -> None:
-    """A match of the project used up the time or the memory of stage 2."""
-    exhausted, paused = _project_keys(generation, project_id)
+def record_exhausted(generation: int, place: str) -> None:
+    """A match of the place used up the time or the memory of stage 2."""
+    exhausted, paused = _place_keys(generation, place)
     try:
         with _client() as client:
+            if client.exists(paused):
+                # Of a scan that was already under way.
+                return
             with client.pipeline() as pipe:
                 pipe.incr(exhausted)
-                pipe.expire(exhausted, _PROJECT_COUNT_SECONDS)
+                pipe.expire(exhausted, _PLACE_COUNT_SECONDS)
                 count = int(pipe.execute()[0])
-            if count >= SCANS_BEFORE_PROJECT_PAUSE and client.set(
-                paused, "1", ex=PROJECT_PAUSE_SECONDS, nx=True
+            if count >= SCANS_BEFORE_PLACE_PAUSE and client.set(
+                paused, "1", ex=PLACE_PAUSE_SECONDS, nx=True
             ):
                 client.delete(exhausted)
-                log.warning(
-                    "source_match_project_paused",
-                    generation=generation,
-                    project_id=str(project_id),
-                )
+                log.warning("source_match_place_paused", generation=generation, place=place)
     except redis.RedisError:
         log.warning("source_match_pause_not_recorded")
 
 
-def record_success(generation: int, project_id: uuid.UUID) -> None:
+def record_ended(generation: int, place: str) -> None:
+    """A match of the place ended within the time and the memory of stage 2."""
+    _forget(_place_keys(generation, place)[0])
+
+
+def record_success(generation: int) -> None:
+    """The service answered, and the match is confirmed."""
+    _forget(*_keys(generation))
+
+
+def _forget(*keys: str) -> None:
     try:
         with _client() as client:
-            client.delete(*_keys(generation), *_project_keys(generation, project_id))
+            client.delete(*keys)
     except redis.RedisError:
         log.warning("source_match_pause_not_recorded")
 
 
 __all__ = [
     "PAUSE_SECONDS",
+    "PLACE_PAUSE_SECONDS",
     "PROJECTS_BEFORE_PAUSE",
-    "PROJECT_PAUSE_SECONDS",
-    "SCANS_BEFORE_PROJECT_PAUSE",
+    "SCANS_BEFORE_PLACE_PAUSE",
     "is_paused",
-    "is_project_paused",
+    "is_place_paused",
+    "place_of",
+    "record_ended",
     "record_exhausted",
     "record_failure",
     "record_success",

@@ -51,7 +51,7 @@ KEY = "k3y-of-the-match-service"
 def generation() -> Iterator[int]:
     number = uuid.uuid4().int % 10**9
     yield number
-    source_match_pause.record_success(number, uuid.uuid4())
+    source_match_pause.record_success(number)
 
 
 @pytest.fixture
@@ -71,6 +71,7 @@ def _scan(
     *stage2: Behaviour,
     withdrawn: Callable[[], str | None] = lambda: None,
     project_id: uuid.UUID | None = None,
+    ref: str | None = None,
     plan: str = "node-ok",
     **target: Any,
 ) -> tuple[uuid.UUID, FakeBackend]:
@@ -83,11 +84,10 @@ def _scan(
     )
     _install(monkeypatch, backend)
     scan_id = _seed_running_source_scan()
-    if project_id is not None:
+    moved = {"project_id": project_id, "ref": ref}
+    if values := {name: value for name, value in moved.items() if value is not None}:
         with sync_session_scope() as session:
-            session.execute(
-                update(Scan).where(Scan.id == scan_id).values(project_id=project_id)
-            )
+            session.execute(update(Scan).where(Scan.id == scan_id).values(**values))
             session.commit()
     workspace, project_root = _workspace(root, scan_id, GOLDEN_NODE)
     run_bomlens_pipeline(
@@ -286,13 +286,46 @@ def test_a_project_whose_matches_run_out_goes_on_without_for_a_day(
         "memory": "the engine ran out of memory with it",
     }[out_of]
     paused = (
-        "the last matches of this project ran out of time or memory, "
+        "the last matches of this branch or change request ran out of time or memory, "
         "and it is left out for a day"
     )
     assert lines == [f"Source match left out: {text}." for text in (why, why, why, paused)]
-    # Another project is matched.
+    # Another project is matched, and another branch of this one.
     scan_id, _ = _scan(monkeypatch, _engine_env, generation, _case("matched"))
     assert _said(sync_session, scan_id)[1] == "verified"
+    scan_id, _ = _scan(
+        monkeypatch,
+        _engine_env,
+        generation,
+        _case("matched"),
+        project_id=project_id,
+        ref="refs/pull/7/head",
+    )
+    assert _said(sync_session, scan_id)[1] == "verified"
+
+
+@pytest.mark.parametrize("case", ["matched", "refused", "merge-failed"])
+def test_a_match_that_ends_in_time_starts_the_count_of_its_place_again(
+    monkeypatch: pytest.MonkeyPatch,
+    _engine_env: Path,
+    sync_session: Session,
+    generation: int,
+    checks: list[str],
+    case: str,
+) -> None:
+    """Whatever it says. It did not cost a second run."""
+    out = Behaviour(exit_code=137, oom=True)
+    project_id, said = None, []
+    for runs in ([out], [out], [], [out], [out], []):
+        last = _case("no-source") if runs else _case(case)
+        scan_id, _ = _scan(
+            monkeypatch, _engine_env, generation, *runs, last, project_id=project_id
+        )
+        project_id = _project_id(scan_id)
+        said.append(_said(sync_session, scan_id)[2])
+    assert "paused_after_failures" not in said
+    # What it says of the service counts as before.
+    assert _failures(generation) == (case == "refused")
 
 
 def test_a_slow_match_with_less_than_its_time_is_not_the_services_failure(
@@ -330,7 +363,8 @@ def test_the_last_scan_without_a_match_says_what_stage_2_takes(
     matched: dict[str, Any] | None,
     before: int | None,
 ) -> None:
-    project_id = _project_id(_seed_running_source_scan())
+    now = _seed_running_source_scan()
+    project_id = _project_id(now)
 
     def add(minute: int, status: str, seconds: int | None, match: Any = None) -> None:
         run = {"stage2_seconds": seconds, **({"source_match": match} if match else {})}
@@ -350,7 +384,66 @@ def test_the_last_scan_without_a_match_says_what_stage_2_takes(
     add(2, "succeeded", seconds, matched)
     add(3, "failed", 1700)
     sync_session.commit()
-    assert source_match_run._expected_seconds(project_id) == before
+    assert source_match_run._expected_seconds(now) == before
+
+
+PULL = "refs/pull/7/head"
+#: Archives, and refs git has no name for, which need not be the same one.
+UPLOAD, UPLOAD_OF_MAIN = {"source_type": "upload"}, {"source_type": "upload", "ref": "main"}
+UNREADABLE = {"ref": "a..b"}
+
+
+@pytest.mark.parametrize(
+    ("ref", "scans", "expected"),
+    [
+        # Of a change request: its own time, else that of the default branch.
+        (PULL, [("main", 100), (PULL, 200), ("main", 300)], 200),
+        (PULL, [("main", 100), ("refs/pull/8/head", 200), ("feature", 300)], 100),
+        (PULL, [(None, 100), ("refs/pull/8/head", 200)], 100),
+        # Its time says nothing for the default branch, or for another one.
+        ("main", [("main", 100), (PULL, 200)], 100),
+        ("main", [(PULL, 200), ("feature", 300)], None),
+        (None, [("main", 100), (PULL, 200)], 100),
+        ("feature", [(PULL, 200)], None),
+        # Nor does an archive, whatever ref it names, or the other way round.
+        ("main", [("main", 100), (UPLOAD, 200), (UPLOAD_OF_MAIN, 300)], 100),
+        (PULL, [("main", 100), (UPLOAD, 200), (UPLOAD_OF_MAIN, 300)], 100),
+        (UPLOAD_OF_MAIN, [(UPLOAD_OF_MAIN, 200), ("main", 100)], 200),
+        (UNREADABLE, [("main", 100), (UNREADABLE, 200)], 100),
+        # However many there are.
+        ("main", [("main", 100), *[(PULL, 200)] * 25], 100),
+    ],
+)
+def test_only_the_same_ref_and_the_default_branch_say_what_stage_2_takes(
+    sync_session: Session,
+    ref: str | dict[str, str] | None,
+    scans: list[tuple[str | dict[str, str] | None, int]],
+    expected: int | None,
+) -> None:
+    now = _seed_running_source_scan()
+    scan = sync_session.get_one(Scan, now)
+
+    def asked(ref: str | dict[str, str] | None) -> tuple[str | None, dict[str, str]]:
+        """``scans.ref`` and the metadata of a scan that asked for ``ref``."""
+        metadata = ref if isinstance(ref, dict) else {"ref": ref} if ref else {}
+        return None if metadata == UNREADABLE else metadata.get("ref"), dict(metadata)
+
+    scan.ref, scan.scan_metadata = asked(ref)
+    for minute, (other, seconds) in enumerate(scans, start=1):
+        its_ref, metadata = asked(other)
+        sync_session.add(
+            Scan(
+                project_id=scan.project_id,
+                kind="source",
+                status="succeeded",
+                progress_percent=100,
+                ref=its_ref,
+                scan_metadata={**metadata, "scan_engine_run": {"stage2_seconds": seconds}},
+                created_at=datetime.now(UTC) + timedelta(minutes=minute),
+            )
+        )
+    sync_session.commit()
+    assert source_match_run._expected_seconds(now) == expected
 
 
 def test_a_match_that_would_not_finish_is_not_started(
@@ -363,7 +456,7 @@ def test_a_match_that_would_not_finish_is_not_started(
     """What the first scan took is what the second is given time by."""
     first, _ = _scan(monkeypatch, _engine_env, generation, _case("matched"))
     assert _metadata(sync_session, first)["scan_engine_run"]["stage2_seconds"] == 0
-    monkeypatch.setattr(source_match_run, "_expected_seconds", lambda _project: 1801.0)
+    monkeypatch.setattr(source_match_run, "_expected_seconds", lambda _scan: 1801.0)
     scan_id, backend = _scan(monkeypatch, _engine_env, generation, _case("no-source"))
     assert _said(sync_session, scan_id) == ("succeeded", "unverified", "no_time_left")
     assert [r.spec.network for r in backend.runs_of("stage2")] == ["none"]
@@ -523,7 +616,7 @@ def test_the_pause_is_for_one_generation_and_ends(generation: int) -> None:
         client.delete(paused)
     # When it is over, it takes as many failures again.
     three()
-    source_match_pause.record_success(generation, projects[0])
+    source_match_pause.record_success(generation)
     assert not source_match_pause.is_paused(generation)
 
 
@@ -538,27 +631,43 @@ def test_one_group_does_not_turn_the_match_off_for_the_others(generation: int) -
     assert source_match_pause.is_paused(generation)
 
 
-def test_a_project_pauses_by_itself(generation: int) -> None:
-    project, other = uuid.uuid4(), uuid.uuid4()
+def test_a_place_pauses_by_itself(generation: int) -> None:
+    project = uuid.uuid4()
+    place = source_match_pause.place_of(project, "main", "branch")
+    others = [
+        source_match_pause.place_of(*key)
+        for key in (
+            (project, PULL, "other_ref"),
+            (project, "main", "upload"),
+            (project, None, "branch"),
+            (uuid.uuid4(), "main", "branch"),
+        )
+    ]
 
     def exhaust(times: int) -> bool:
         for _ in range(times):
-            source_match_pause.record_exhausted(generation, project)
-        return source_match_pause.is_project_paused(generation, project)
+            source_match_pause.record_exhausted(generation, place)
+        return source_match_pause.is_place_paused(generation, place)
 
     assert not exhaust(2)
-    # A match in between starts the count again, of its own project only.
-    source_match_pause.record_success(generation, other)
-    source_match_pause.record_success(generation, project)
+    # A match in between starts the count again, of its own place only.
+    source_match_pause.record_ended(generation, place)
     assert not exhaust(2)
-    source_match_pause.record_success(generation, other)
+    for other in others:
+        source_match_pause.record_ended(generation, other)
+    source_match_pause.record_success(generation)
     assert exhaust(1)
-    assert not source_match_pause.is_project_paused(generation, other)
-    assert not source_match_pause.is_project_paused(generation + 1, project)
+    assert not any(source_match_pause.is_place_paused(generation, other) for other in others)
+    assert not source_match_pause.is_place_paused(generation + 1, place)
     assert not source_match_pause.is_paused(generation)
-    base = f"source_match:{generation}:project:{project}"
+    base = f"source_match:{generation}:place:{place}"
     with source_match_pause._client() as client:
         assert 86_000 < int(client.ttl(f"{base}:paused")) <= 86_400
+        # Those of scans already under way neither extend it nor count.
+        client.expire(f"{base}:paused", 100)
+        assert exhaust(3)
+        source_match_pause.record_ended(generation, place)
+        assert 0 < int(client.ttl(f"{base}:paused")) <= 100
         client.delete(f"{base}:paused")
         assert not exhaust(2)
         assert int(client.ttl(f"{base}:exhausted")) > 7 * 86_400
@@ -568,11 +677,14 @@ def test_a_project_pauses_by_itself(generation: int) -> None:
 def test_which_groups_use_matching_is_read_from_the_results(
     sync_session: Session, generation: int, other_group: bool
 ) -> None:
-    def result(scan_id: uuid.UUID, number: int, days: int = 0) -> None:
+    def result(
+        scan_id: uuid.UUID, number: int, days: int = 0, status: str = "verified"
+    ) -> None:
         sync_session.add(
             SourceMatchResult(
                 scan_id=scan_id,
-                status="verified",
+                status=status,
+                reason="project_disabled" if status == "withdrawn" else None,
                 generation=number,
                 host="h.example",
                 created_at=datetime.now(UTC) - timedelta(days=days),
@@ -583,9 +695,11 @@ def test_which_groups_use_matching_is_read_from_the_results(
     result(first, generation)
     # Neither an older registration nor a match of long ago.
     result(_seed_running_source_scan(), generation + 1)
-    result(_seed_running_source_scan(), generation, days=40)
+    result(_seed_running_source_scan(), generation, days=8)
+    # Nor a scan that was not matched because matching was turned off.
+    result(_seed_running_source_scan(), generation, status="withdrawn")
     if other_group:
-        result(_seed_running_source_scan(), generation)
+        result(_seed_running_source_scan(), generation, days=6)
     scan = sync_session.get_one(Scan, first)
     group_id = sync_session.get_one(Project, scan.project_id).group_id
     projects = [scan.project_id]
@@ -611,11 +725,13 @@ def test_a_database_that_does_not_answer_does_not_fail_the_scan(
     assert source_match_run._expected_seconds(uuid.uuid4()) is None
     # Without knowing the time that is left, no match is started.
     assert source_match_run._seconds_left(uuid.uuid4())() == 0
+    assert source_match_run._place(uuid.uuid4()) is None
 
 
-@pytest.mark.parametrize("value", ["soon", "12", True, -1, None, [1], {"a": 1}])
+@pytest.mark.parametrize("value", ["soon", "12", True, -1, None, [1], {"a": 1}, 604_801, 10**400])
 def test_a_time_that_is_none_is_not_gone_by(sync_session: Session, value: Any) -> None:
-    project_id = _project_id(_seed_running_source_scan())
+    now = _seed_running_source_scan()
+    project_id = _project_id(now)
     sync_session.add(
         Scan(
             project_id=project_id,
@@ -626,7 +742,7 @@ def test_a_time_that_is_none_is_not_gone_by(sync_session: Session, value: Any) -
         )
     )
     sync_session.commit()
-    assert source_match_run._expected_seconds(project_id) is None
+    assert source_match_run._expected_seconds(now) is None
 
 
 def test_a_redis_that_does_not_answer_pauses_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -635,7 +751,8 @@ def test_a_redis_that_does_not_answer_pauses_nothing(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(source_match_pause, "_client", closed)
     _fail(1, uuid.uuid4(), uuid.uuid4())
-    source_match_pause.record_exhausted(1, uuid.uuid4())
-    source_match_pause.record_success(1, uuid.uuid4())
+    source_match_pause.record_exhausted(1, "place")
+    source_match_pause.record_ended(1, "place")
+    source_match_pause.record_success(1)
     assert source_match_pause.is_paused(1) is False
-    assert source_match_pause.is_project_paused(1, uuid.uuid4()) is False
+    assert source_match_pause.is_place_paused(1, "place") is False

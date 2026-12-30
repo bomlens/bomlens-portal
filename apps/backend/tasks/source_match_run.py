@@ -7,10 +7,9 @@ Nothing registers a match service yet, so nothing calls this with a target.
 
 from __future__ import annotations
 
-import math
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
@@ -18,6 +17,7 @@ from typing import Final
 import structlog
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from core.config import scan_soft_time_limit_seconds
 from core.db import sync_session_scope
@@ -37,11 +37,18 @@ from models import Project, Scan
 from models.source_match import (
     MATCH_UNVERIFIED,
     MATCH_WITHDRAWN,
+    ORIGIN_UNREADABLE,
     WITHDRAWN_REASONS,
     SourceMatchResult,
 )
 from services import source_match_pause
-from services.source_match import SourceMatchOutcome
+from services.source_match import (
+    SourceMatchOutcome,
+    default_branch_name,
+    evidence_key,
+    last_fetched_branch,
+    on_default_branch,
+)
 from tasks._progress import publish_log
 from tasks.bomlens_result import SourceMatchJudge
 from tasks.source_match_result import MatchedLibrary, judge_source_match
@@ -62,12 +69,17 @@ _LOG_LINES: Final[dict[str, str]] = {
 
 
 _OUT_OF_MEMORY: Final = "the engine ran out of memory with it"
-_PROJECT_PAUSED: Final = (
-    "the last matches of this project ran out of time or memory, and it is left out for a day"
+_PLACE_PAUSED: Final = (
+    "the last matches of this branch or change request ran out of time or memory, "
+    "and it is left out for a day"
 )
 
-#: A group uses matching when a scan of it asked for one in this many days.
-_USED_WITHIN: Final = timedelta(days=30)
+#: A group uses matching when a scan of it was matched in this many days.
+_USED_WITHIN: Final = timedelta(days=7)
+#: No stage 2 takes longer. The metadata is not only written by the engine's scans.
+_MAX_STAGE2_SECONDS: Final = 7 * 24 * 3600
+#: How many of the last scans of a ref are looked at for the time of stage 2.
+_LAST_SCANS: Final = 20
 
 
 def _seconds_left(scan_uuid: uuid.UUID) -> Callable[[], float]:
@@ -84,13 +96,56 @@ def _seconds_left(scan_uuid: uuid.UUID) -> Callable[[], float]:
     return lambda: end - time.monotonic()
 
 
-def _expected_seconds(project_id: uuid.UUID) -> float | None:
-    """What stage 2 takes without a match: the time of the project's last scan
-    that had none, or that ended without the one it had."""
+def _place(scan_uuid: uuid.UUID) -> str | None:
+    try:
+        with sync_session_scope() as session:
+            scan = session.get(Scan, scan_uuid)
+            if scan is not None:
+                return source_match_pause.place_of(scan.project_id, *evidence_key(scan))
+    except SQLAlchemyError:
+        log.warning("source_match_place_unreadable", exc_info=True)
+    return None
+
+
+def _expected_seconds(scan_uuid: uuid.UUID) -> float | None:
+    """What stage 2 takes without a match: the time of the last scan of the same
+    ref and origin that had none, or that ended without the one it had. Without
+    such a scan, that of the default branch. No other ref speaks for them: a
+    change request can hold anything."""
+    try:
+        with sync_session_scope() as session:
+            scan = session.get(Scan, scan_uuid)
+            if scan is None:
+                return None
+            ref, origin = evidence_key(scan)
+            if ref is not None or origin != ORIGIN_UNREADABLE:
+                for key, seconds in _last_times(session, scan.project_id, ref):
+                    if key == (ref, origin):
+                        return seconds
+            name = default_branch_name(
+                session.scalar(
+                    select(Project.default_branch).where(Project.id == scan.project_id)
+                ),
+                session.scalar(select(last_fetched_branch(scan.project_id))),
+            )
+            for (other, its_origin), seconds in _last_times(session, scan.project_id, name):
+                if on_default_branch(its_origin, other, name):
+                    return seconds
+    except SQLAlchemyError:
+        log.warning("source_match_last_run_unreadable", exc_info=True)
+    return None
+
+
+def _last_times(
+    session: Session, project_id: uuid.UUID, ref: str | None
+) -> Iterator[tuple[tuple[str | None, str], float]]:
+    """The evidence key and the time of stage 2 of the last scans that can be of
+    ``ref``, the newest first. A scan that asked for no ref can be of any branch."""
     record = Scan.scan_metadata["scan_engine_run"]
     query = (
-        select(record["stage2_seconds"])
+        select(Scan)
         .where(
+            or_(Scan.ref == ref, Scan.ref.is_(None)),
             Scan.project_id == project_id,
             Scan.kind == "source",
             Scan.status == "succeeded",
@@ -101,17 +156,12 @@ def _expected_seconds(project_id: uuid.UUID) -> float | None:
             ),
         )
         .order_by(Scan.created_at.desc(), Scan.id.desc())
-        .limit(1)
+        .limit(_LAST_SCANS)
     )
-    try:
-        with sync_session_scope() as session:
-            seconds = session.scalar(query)
-    except SQLAlchemyError:
-        log.warning("source_match_last_run_unreadable", exc_info=True)
-        return None
-    if not isinstance(seconds, int | float) or not 0 <= seconds < math.inf:
-        return None
-    return float(seconds)
+    for scan in session.scalars(query):
+        seconds = scan.scan_metadata["scan_engine_run"]["stage2_seconds"]
+        if 0 <= seconds <= _MAX_STAGE2_SECONDS:
+            yield evidence_key(scan), float(seconds)
 
 
 def _record_failure(generation: int, project_id: uuid.UUID) -> None:
@@ -125,6 +175,7 @@ def _record_failure(generation: int, project_id: uuid.UUID) -> None:
                 .join(SourceMatchResult, SourceMatchResult.scan_id == Scan.id)
                 .where(
                     SourceMatchResult.generation == generation,
+                    SourceMatchResult.status != MATCH_WITHDRAWN,
                     SourceMatchResult.created_at > datetime.now(UTC) - _USED_WITHIN,
                 )
                 .distinct()
@@ -162,8 +213,10 @@ def prepare(
             return reason
         if source_match_pause.is_paused(target.generation):
             return _PAUSED
-        if source_match_pause.is_project_paused(target.generation, project_id):
-            run.problem = _PROJECT_PAUSED
+        if run.place is not None and source_match_pause.is_place_paused(
+            target.generation, run.place
+        ):
+            run.problem = _PLACE_PAUSED
             return _PAUSED
         try:
             check_service(target.url, proxies)
@@ -177,7 +230,8 @@ def prepare(
         target=target,
         refusal=refusal,
         seconds_left=_seconds_left(scan_uuid),
-        expected_seconds=_expected_seconds(project_id),
+        expected_seconds=_expected_seconds(scan_uuid),
+        place=_place(scan_uuid),
     )
     return run
 
@@ -204,8 +258,8 @@ def judge(run: SourceMatchRun, project_id: uuid.UUID) -> SourceMatchJudge:
         result: EngineResult, output_dir: Path, libraries: tuple[MatchedLibrary, ...]
     ) -> SourceMatchOutcome:
         if run.reason is not None:
-            if run.ran_out_of is not None:
-                source_match_pause.record_exhausted(target.generation, project_id)
+            if run.ran_out_of is not None and run.place is not None:
+                source_match_pause.record_exhausted(target.generation, run.place)
             # One that had too little time says nothing about the service.
             if run.ran_out_of == "time" and run.fair_time:
                 _record_failure(target.generation, project_id)
@@ -215,12 +269,14 @@ def judge(run: SourceMatchRun, project_id: uuid.UUID) -> SourceMatchJudge:
                 generation=target.generation,
                 host=target.host,
             )
+        if run.place is not None:
+            source_match_pause.record_ended(target.generation, run.place)
         outcome = judge_source_match(
             result, output_dir, libraries, generation=target.generation, host=target.host
         )
         # A result that says nothing about the service is neither.
         if outcome.reason is None:
-            source_match_pause.record_success(target.generation, project_id)
+            source_match_pause.record_success(target.generation)
         elif outcome.reason == _SERVICE_UNAVAILABLE:
             _record_failure(target.generation, project_id)
         return outcome
