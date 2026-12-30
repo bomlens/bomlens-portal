@@ -206,7 +206,7 @@ export function PolicyEditorPanel({ scope, targetId, canManage, notify }: Props)
             className="mt-6 flex flex-col gap-1"
             data-testid="policy-malicious-exceptions"
           >
-            <h3 className="text-sm font-medium">
+            <h3 className="text-sm font-semibold">
               {t("policies.malicious_exceptions.title")}
             </h3>
             <p className="text-sm">
