@@ -101,6 +101,14 @@ def build_purl(
     return f"pkg:{purl_type}/{encoded_name}{suffix}"
 
 
+def purl_without_version(purl: str) -> str:
+    """Strip ``@version`` from a purl, returning a stable component identity."""
+    at = purl.rfind("@")
+    if at > 0:
+        return purl[:at]
+    return purl
+
+
 def purl_without_qualifiers(purl: str) -> str:
     """``purl`` with its ``?qualifiers`` (and anything after them) cut off.
 

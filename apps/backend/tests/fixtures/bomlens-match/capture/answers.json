@@ -1,0 +1,384 @@
+{
+  "src/openssl/a.c": [
+    {
+      "id": "file",
+      "component": "openssl",
+      "vendor": "example",
+      "version": "1.1.1w",
+      "licenses": [
+        {
+          "name": "OpenSSL"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/openssl/openssl"
+      ]
+    }
+  ],
+  "src/openssl/b.c": [
+    {
+      "id": "file",
+      "component": "openssl",
+      "vendor": "example",
+      "version": "1.1.1w",
+      "licenses": [
+        {
+          "name": "OpenSSL"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/openssl/openssl"
+      ]
+    }
+  ],
+  "src/onegpl/a.c": [
+    {
+      "id": "file",
+      "component": "onegpl",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/onegpl"
+      ]
+    }
+  ],
+  "src/onegpl/b.c": [
+    {
+      "id": "file",
+      "component": "onegpl",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/onegpl"
+      ]
+    }
+  ],
+  "src/mitgpl/a.c": [
+    {
+      "id": "file",
+      "component": "mitgpl",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "MIT"
+        },
+        {
+          "name": "GPL-2.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/mitgpl"
+      ]
+    }
+  ],
+  "src/mitgpl/b.c": [
+    {
+      "id": "file",
+      "component": "mitgpl",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "MIT"
+        },
+        {
+          "name": "GPL-2.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/mitgpl"
+      ]
+    }
+  ],
+  "src/twogpl/a.c": [
+    {
+      "id": "file",
+      "component": "twogpl",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only"
+        },
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/twogpl"
+      ]
+    }
+  ],
+  "src/twogpl/b.c": [
+    {
+      "id": "file",
+      "component": "twogpl",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only"
+        },
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/twogpl"
+      ]
+    }
+  ],
+  "src/sixlic/a.c": [
+    {
+      "id": "file",
+      "component": "sixlic",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "Apache-2.0"
+        },
+        {
+          "name": "BSD-2-Clause"
+        },
+        {
+          "name": "BSD-3-Clause"
+        },
+        {
+          "name": "GPL-2.0-only"
+        },
+        {
+          "name": "ISC"
+        },
+        {
+          "name": "LGPL-2.1-or-later"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/sixlic"
+      ]
+    }
+  ],
+  "src/sixlic/b.c": [
+    {
+      "id": "file",
+      "component": "sixlic",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "Apache-2.0"
+        },
+        {
+          "name": "BSD-2-Clause"
+        },
+        {
+          "name": "BSD-3-Clause"
+        },
+        {
+          "name": "GPL-2.0-only"
+        },
+        {
+          "name": "ISC"
+        },
+        {
+          "name": "LGPL-2.1-or-later"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/sixlic"
+      ]
+    }
+  ],
+  "src/named/a.c": [
+    {
+      "id": "file",
+      "component": "named",
+      "vendor": "example",
+      "version": "",
+      "licenses": [
+        {
+          "name": "Apache License, Version 2.0"
+        },
+        {
+          "name": "Example Source Licence"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/named"
+      ]
+    }
+  ],
+  "src/named/b.c": [
+    {
+      "id": "file",
+      "component": "named",
+      "vendor": "example",
+      "version": "",
+      "licenses": [
+        {
+          "name": "Apache License, Version 2.0"
+        },
+        {
+          "name": "Example Source Licence"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/named"
+      ]
+    }
+  ],
+  "src/nopurl/a.c": [
+    {
+      "id": "file",
+      "component": "nopurl",
+      "vendor": "example",
+      "version": "2.0.0",
+      "licenses": [
+        {
+          "name": "MIT"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all"
+    }
+  ],
+  "src/nopurl/b.c": [
+    {
+      "id": "file",
+      "component": "nopurl",
+      "vendor": "example",
+      "version": "2.0.0",
+      "licenses": [
+        {
+          "name": "MIT"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all"
+    }
+  ],
+  "src/lodashcopy/a.c": [
+    {
+      "id": "file",
+      "component": "lodash.js",
+      "vendor": "example",
+      "version": "4.17.21",
+      "licenses": [
+        {
+          "name": "MIT"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:npm/lodash"
+      ]
+    }
+  ],
+  "src/lodashcopy/b.c": [
+    {
+      "id": "file",
+      "component": "lodash.js",
+      "vendor": "example",
+      "version": "4.17.21",
+      "licenses": [
+        {
+          "name": "MIT"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:npm/lodash"
+      ]
+    }
+  ],
+  "src/single/only.c": [
+    {
+      "id": "file",
+      "component": "single",
+      "vendor": "example",
+      "version": "3.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/single"
+      ]
+    }
+  ]
+}

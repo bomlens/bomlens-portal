@@ -1,0 +1,15 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.75.0"
+  },
+  "ReportID": "01a2c44e-f7ca-7763-b25c-fa0c7bccff24",
+  "CreatedAt": "2026-12-30T00:17:19.30648472Z",
+  "ArtifactName": "demo_1.0.0_bom.json",
+  "ArtifactType": "cyclonedx",
+  "Results": [],
+  "UncheckedComponents": {
+    "Count": 0,
+    "Components": []
+  }
+}
