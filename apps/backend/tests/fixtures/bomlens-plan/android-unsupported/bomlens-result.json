@@ -1,12 +1,12 @@
 {
   "contract": {
     "name": "bomlens-engine",
-    "version": "1.6.0"
+    "version": "1.7.0"
   },
   "engine": {
-    "version": "1.19.0",
-    "image": "ghcr.io/sktelecom/bomlens:1.19.0",
-    "image_digest": "sha256:f17caddea4b8fc755b4ba766d624e0a386e49ddf2d5a370bf743e7de1c7de79e"
+    "version": "1.19.2",
+    "image": "ghcr.io/sktelecom/bomlens:1.19.2",
+    "image_digest": "sha256:c1ff5cf6928be54c32e512602107432fa9a6014b791085c53ab12cb803b4d12d"
   },
   "input": {
     "kind": "source",
@@ -16,8 +16,8 @@
   "run": {
     "status": "succeeded_degraded",
     "reason": "step_failed_or_degraded",
-    "started_at": "2026-12-26T07:56:59Z",
-    "ended_at": "2026-12-26T07:56:59Z",
+    "started_at": "2026-12-29T08:58:30Z",
+    "ended_at": "2026-12-29T08:58:30Z",
     "exit_code": 0
   },
   "steps": [
@@ -26,8 +26,8 @@
       "status": "skipped",
       "reason": "not_installed",
       "detail": "Android needs a locally built SDK image (bomlens-android-sdk34); it is not published",
-      "started_at": "2026-12-26T07:56:59Z",
-      "ended_at": "2026-12-26T07:56:59Z",
+      "started_at": "2026-12-29T08:58:30Z",
+      "ended_at": "2026-12-29T08:58:30Z",
       "stage": 2
     }
   ],
@@ -43,7 +43,7 @@
     {
       "role": "plan",
       "path": "bomlens-plan.json",
-      "sha256": "b3cbcd335c426d704562e89f083c061cd1e4630897cf0c569248cd4352ef9eab",
+      "sha256": "b2e3d12ec74f97fc3f63d599a9dc383f692142e2b293d1e5587801d135386629",
       "bytes": 7142
     }
   ]

@@ -3,8 +3,8 @@
   "Trivy": {
     "Version": "0.75.0"
   },
-  "ReportID": "01a2b15a-2ced-782b-88c0-15a714afb1b2",
-  "CreatedAt": "2026-12-26T07:56:46.701537051Z",
+  "ReportID": "01a2c105-9894-7f27-b8de-b25ba95f607c",
+  "CreatedAt": "2026-12-29T08:58:19.156994015Z",
   "ArtifactName": "go_1.0.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Results": [
@@ -138,14 +138,7 @@
           ],
           "PublishedDate": "2024-04-04T21:15:16.113Z",
           "LastModifiedDate": "2026-06-17T06:28:35.58Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2024-45338",
@@ -208,14 +201,7 @@
           ],
           "PublishedDate": "2024-12-18T21:15:08.173Z",
           "LastModifiedDate": "2026-06-17T07:54:03.51Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-25681",
@@ -292,14 +278,7 @@
           ],
           "PublishedDate": "2026-05-22T16:16:19.863Z",
           "LastModifiedDate": "2026-07-23T16:10:00.137Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-27136",
@@ -373,14 +352,7 @@
           ],
           "PublishedDate": "2026-05-22T16:16:20.087Z",
           "LastModifiedDate": "2026-07-23T16:10:00.137Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-33814",
@@ -549,14 +521,7 @@
           ],
           "PublishedDate": "2026-05-07T20:16:42.88Z",
           "LastModifiedDate": "2026-10-26T20:10:00.16Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-39821",
@@ -813,14 +778,7 @@
           ],
           "PublishedDate": "2026-05-22T16:16:20.41Z",
           "LastModifiedDate": "2026-11-23T21:17:03.49Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-46600",
@@ -876,14 +834,7 @@
           ],
           "PublishedDate": "2026-07-21T20:17:01.213Z",
           "LastModifiedDate": "2026-10-24T19:10:00.127Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-78661",
@@ -936,14 +887,7 @@
           ],
           "PublishedDate": "2026-10-27T22:18:05.93Z",
           "LastModifiedDate": "2026-11-04T17:17:37.673Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-78669",
@@ -1038,14 +982,7 @@
           ],
           "PublishedDate": "2026-10-08T23:17:04.01Z",
           "LastModifiedDate": "2026-10-09T17:16:49.857Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-97044",
@@ -1104,14 +1041,7 @@
           ],
           "PublishedDate": "2026-12-10T22:21:08.41Z",
           "LastModifiedDate": "2026-12-15T19:19:46.767Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-97047",
@@ -1161,14 +1091,7 @@
           ],
           "PublishedDate": "2026-12-10T22:21:08.54Z",
           "LastModifiedDate": "2026-12-15T19:19:47.487Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2025-22870",
@@ -1231,14 +1154,7 @@
           ],
           "PublishedDate": "2025-03-12T19:15:38.31Z",
           "LastModifiedDate": "2026-06-17T08:50:40.64Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2025-22872",
@@ -1297,14 +1213,7 @@
           ],
           "PublishedDate": "2025-04-16T18:16:04.183Z",
           "LastModifiedDate": "2026-06-17T08:50:41.693Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2025-47911",
@@ -1367,14 +1276,7 @@
           ],
           "PublishedDate": "2026-02-05T18:16:09.893Z",
           "LastModifiedDate": "2026-06-17T09:28:50.07Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2025-58190",
@@ -1440,14 +1342,7 @@
           ],
           "PublishedDate": "2026-02-05T18:16:10.027Z",
           "LastModifiedDate": "2026-06-17T09:44:02.557Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-25680",
@@ -1500,14 +1395,7 @@
           ],
           "PublishedDate": "2026-05-22T16:16:19.753Z",
           "LastModifiedDate": "2026-07-23T16:10:00.137Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-42502",
@@ -1584,14 +1472,7 @@
           ],
           "PublishedDate": "2026-05-22T16:16:20.587Z",
           "LastModifiedDate": "2026-07-23T16:10:00.137Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-42506",
@@ -1644,14 +1525,7 @@
           ],
           "PublishedDate": "2026-05-22T16:16:20.803Z",
           "LastModifiedDate": "2026-07-23T16:10:00.137Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-78659",
@@ -1758,14 +1632,7 @@
           ],
           "PublishedDate": "2026-10-08T23:17:03.27Z",
           "LastModifiedDate": "2026-10-09T16:35:35.9Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-78660",
@@ -1849,14 +1716,7 @@
           ],
           "PublishedDate": "2026-10-08T23:17:03.51Z",
           "LastModifiedDate": "2026-10-09T17:16:49.243Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-78663",
@@ -1960,14 +1820,7 @@
           ],
           "PublishedDate": "2026-10-08T23:17:03.647Z",
           "LastModifiedDate": "2026-10-09T17:16:49.42Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-97032",
@@ -2071,14 +1924,7 @@
           ],
           "PublishedDate": "2026-10-08T23:17:06.213Z",
           "LastModifiedDate": "2026-10-15T16:18:24.967Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-97045",
@@ -2131,14 +1977,7 @@
           ],
           "PublishedDate": "2026-10-27T22:19:22.613Z",
           "LastModifiedDate": "2026-11-04T17:17:38.33Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": true
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-56851",
@@ -2191,14 +2030,7 @@
           ],
           "PublishedDate": "2026-10-07T18:17:20.903Z",
           "LastModifiedDate": "2026-10-08T21:35:53.89Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": false
-            }
-          ]
+          "introducedBy": []
         },
         {
           "VulnerabilityID": "CVE-2026-56852",
@@ -2293,20 +2125,13 @@
           ],
           "PublishedDate": "2026-07-21T20:17:02.867Z",
           "LastModifiedDate": "2026-10-24T19:10:00.127Z",
-          "introducedBy": [
-            {
-              "name": "golang.org/x/net",
-              "version": "v0.17.0",
-              "purl": "pkg:golang/golang.org/x/net@v0.17.0",
-              "direct": false
-            }
-          ]
+          "introducedBy": []
         }
       ]
     }
   ],
   "IntroducedBy": {
-    "State": "ok",
+    "State": "no-graph",
     "Max": 3
   },
   "UncheckedComponents": {

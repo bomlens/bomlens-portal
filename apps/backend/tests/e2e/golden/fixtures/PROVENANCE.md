@@ -77,6 +77,11 @@ tools now run in worker-build, and only the SBOM and the lockfiles come back, so
 the source tree no longer lists the other files the scan itself wrote. Nothing
 else in these baselines changed.
 
+With BomLens 1.19.2 the count in `baselines-bomlens/python-poetry.json` went from
+2 to 3. The cdxgen 13.9.0 Python image has `poetry`, which the 13.8.0 image did
+not, so cdxgen locks this project and leaves its `poetry.lock` in the source
+folder. The components, licenses, findings and dependency edges are the same.
+
 The four `scancode-*` baselines and `multi-component` were regenerated after
 the worker image's scancode was repaired (issue 487). The four `scancode-*`
 baselines are identical to the old recording, so those fixtures produce the same

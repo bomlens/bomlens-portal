@@ -7,11 +7,51 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- If `SCAN_BOMLENS_IMAGE` or `SCAN_BOMLENS_DEEP_LICENSE_IMAGE` is set, as on a
+  mirror or an air-gapped install, copy the 1.19.2 images and the
+  [stage 1 images](https://bomlens.github.io/bomlens-portal/docs/admin-guide/offline-install#bomlens-stage1-images),
+  now tagged `13.9.0`, and change both values with the upgrade; otherwise the
+  old engine keeps running.
+- Look for proxy, CA, `strict-ssl` or `prefix` values in the `.npmrc` of yarn and
+  pnpm projects that commit no lock file. Their next scan is incomplete or fails
+  (see Changed), and an incomplete scan passes the build gate unless
+  `GATE_INCOMPLETE_SCAN_ENABLED=true`. Commit the lock file or remove the
+  setting before the upgrade.
+
+### Changed
+
+- The BomLens scan engine is updated from 1.19.0 to 1.19.2, and its cdxgen
+  images from 13.8.0 to 13.9.0. Results can differ from earlier scans of the
+  same target:
+  - The proxy and TLS settings in a project's own `.npmrc` are no longer used to
+    resolve a project without a lock file. An npm project is resolved with the
+    engine's settings. For yarn and pnpm, or a setting made for one registry or
+    scope, dependency resolution stops for the whole repository: the engine
+    reads the manifests only and the Overview shows SBOM generation as degraded
+    with `npmrc-refused`, or the scan fails when the manifests give no
+    component. Findings of the packages that are missing then disappear.
+  - A manifest that a symbolic link places outside the scanned folder is not
+    read.
+  - A Poetry project without a `poetry.lock` can be locked during the scan. The
+    preserved source then shows the generated `poetry.lock`, which is not in the
+    repository.
+  - Rust, npm, PyPI, Go and other language packages that share a name with a C
+    project, such as the `openssl` crate, no longer carry that project's CPE or
+    license.
+
+  See the
+  [BomLens changelog](https://github.com/sktelecom/bomlens/blob/v1.19.2/CHANGELOG.md).
+
 ### Fixed
 
 - The component detail (`GET /v1/components/{id}`) shows the newest scan among the
   projects you can open. A component in your project no longer answers 404 when another
   group scanned the same version later.
+- The static demo's system health page no longer shows the scan workers as down:
+  the demo has none, so the two rows are left out with a note. Its "updated"
+  times no longer lie in the future.
 
 ## [0.32.0] - 2026-12-30
 

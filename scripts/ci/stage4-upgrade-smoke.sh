@@ -21,7 +21,8 @@
 # prints the address of the backend container, which docker-compose.yml alone
 # publishes no port for, once it answers /health.
 #
-# Environment: ADMIN_EMAIL, ADMIN_PASSWORD, GITLAB_TOKEN (the portal's own).
+# Environment: ADMIN_EMAIL, ADMIN_PASSWORD, GITLAB_TOKEN (the portal's own);
+# for `seed` also POSTGRES_USER and POSTGRES_DB.
 set -euo pipefail
 
 COMMAND="${1:?usage: stage4-upgrade-smoke.sh <seed|verify|pipeline|backend-url> ...}"
@@ -156,8 +157,30 @@ if problems:
 PY
 }
 
+# An organization made on 0.32.0 or later holds a loosening policy change for
+# approval, and the policy seeded below is one. Give the first organization the
+# `off` that one from an earlier release keeps; policy-approval-smoke.sh expects
+# it after the upgrade too. Releases before the setting have no such column.
+apply_policy_changes_at_once() {
+  local container
+  container="$(docker ps -q --filter label=com.docker.compose.service=postgres)"
+  [ -n "$container" ] || { echo "::error::no running postgres container"; return 1; }
+  docker exec -i "$container" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q <<'SQL'
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_name = 'organizations' AND column_name = 'policy_change_approval') THEN
+    UPDATE organizations SET policy_change_approval = 'off' WHERE NOT is_personal;
+  END IF;
+END
+$$;
+SQL
+}
+
 seed() {
   : "${GITLAB_TOKEN:?}" "${NOTE_LOG:?the note log of fake_gitlab_notes.py}"
+  : "${POSTGRES_USER:?}" "${POSTGRES_DB:?}"
+  apply_policy_changes_at_once
   login
   local team project
   team="$(json_field "$STATE_FILE" team_id)"

@@ -8,21 +8,21 @@
               "name": "OWASP Foundation"
             }
           ],
-          "bom-ref": "pkg:npm/@cdxgen/cdxgen@13.8.0",
+          "bom-ref": "pkg:npm/@cdxgen/cdxgen@13.9.0",
           "group": "@cdxgen",
           "name": "cdxgen",
           "publisher": "OWASP Foundation",
-          "purl": "pkg:npm/%40cdxgen/cdxgen@13.8.0",
+          "purl": "pkg:npm/%40cdxgen/cdxgen@13.9.0",
           "type": "application",
-          "version": "13.8.0"
+          "version": "13.9.0"
         }
       },
       "bom-ref": "metadata-annotations",
       "subjects": [
         "pkg:npm/baseline-e2e-fixture@1.0.0"
       ],
-      "text": "This Software Bill-of-Materials (SBOM) document was created on Saturday, December 26, 2026 with cdxgen. The data was captured during the build lifecycle phase. The document describes an application named 'baseline-e2e-fixture' with version '1.0.0'.",
-      "timestamp": "2026-12-26T07:55:08Z"
+      "text": "This Software Bill-of-Materials (SBOM) document was created on Tuesday, December 29, 2026 with cdxgen. The data was captured during the build lifecycle phase. The document describes an application named 'baseline-e2e-fixture' with version '1.0.0'.",
+      "timestamp": "2026-12-29T08:57:02Z"
     }
   ],
   "bomFormat": "CycloneDX",
@@ -87,7 +87,7 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.19.0"
+        "name": "BomLens 1.19.2"
       }
     ],
     "component": {
@@ -135,7 +135,7 @@
         "value": "tool"
       }
     ],
-    "timestamp": "2026-12-26T07:55:08Z",
+    "timestamp": "2026-12-29T08:57:02Z",
     "tools": {
       "components": [
         {
@@ -144,24 +144,24 @@
               "name": "OWASP Foundation"
             }
           ],
-          "bom-ref": "pkg:npm/@cdxgen/cdxgen@13.8.0",
+          "bom-ref": "pkg:npm/@cdxgen/cdxgen@13.9.0",
           "group": "@cdxgen",
           "name": "cdxgen",
           "publisher": "OWASP Foundation",
-          "purl": "pkg:npm/%40cdxgen/cdxgen@13.8.0",
+          "purl": "pkg:npm/%40cdxgen/cdxgen@13.9.0",
           "type": "application",
-          "version": "13.8.0"
+          "version": "13.9.0"
         },
         {
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.19.0"
+          "version": "1.19.2"
         }
       ]
     }
   },
-  "serialNumber": "urn:uuid:39fb2376-584d-4016-9d7d-5bc165c41d50",
+  "serialNumber": "urn:uuid:80962377-6e78-4986-b90d-5f77875ff5cb",
   "services": [],
   "specVersion": "1.6",
   "version": 1,

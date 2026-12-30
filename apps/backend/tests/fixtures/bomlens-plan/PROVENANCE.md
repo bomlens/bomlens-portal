@@ -2,7 +2,7 @@
 
 <!-- recapture:begin captured -->
 Every `bomlens-plan.json` and `bomlens-result.json` here is unedited output of
-the published BomLens image, captured on 2026-12-26 with a plain
+the published BomLens image, captured on 2026-12-29 with a plain
 `docker run` (no compose) by `scripts/bomlens/recapture-fixtures.py`. Tests that
 need a hostile or broken plan copy a capture and change the copy
 (`tests/unit/integrations/bomlens/test_plan.py`).
@@ -13,9 +13,9 @@ need a hostile or broken plan copy a capture and change the copy
 <!-- recapture:begin images -->
 | | |
 |---|---|
-| Image | `ghcr.io/sktelecom/bomlens:1.19.0` (the BomLens v1.19.0 release) |
-| Index digest | `sha256:f17caddea4b8fc755b4ba766d624e0a386e49ddf2d5a370bf743e7de1c7de79e` |
-| Source commit | image label `org.opencontainers.image.revision=536cf54a`. Image label `com.sktelecom.sbom.engine-contract=1.6.0` |
+| Image | `ghcr.io/sktelecom/bomlens:1.19.2` (the BomLens v1.19.2 release) |
+| Index digest | `sha256:c1ff5cf6928be54c32e512602107432fa9a6014b791085c53ab12cb803b4d12d` |
+| Source commit | image label `org.opencontainers.image.revision=5fd15cfe`. Image label `com.sktelecom.sbom.engine-contract=1.7.0` |
 | Platform pulled | `linux/arm64` |
 <!-- recapture:end images -->
 
@@ -52,10 +52,10 @@ docker run --rm --read-only --network none --cap-drop ALL \
   --workdir /host-output \
   -e MODE=PLAN -e PROJECT_NAME=app -e PROJECT_VERSION=1.0 -e HOST_OUTPUT_DIR=/host-output \
   -e FETCH_LICENSE=false \
-  -e BOMLENS_IMAGE_REF=ghcr.io/sktelecom/bomlens:1.19.0 \
-  -e BOMLENS_IMAGE_DIGEST=sha256:f17caddea4b8fc755b4ba766d624e0a386e49ddf2d5a370bf743e7de1c7de79e \
+  -e BOMLENS_IMAGE_REF=ghcr.io/sktelecom/bomlens:1.19.2 \
+  -e BOMLENS_IMAGE_DIGEST=sha256:c1ff5cf6928be54c32e512602107432fa9a6014b791085c53ab12cb803b4d12d \
   -e HOST_UID=<uid> -e HOST_GID=<gid> \
-  ghcr.io/sktelecom/bomlens:1.19.0@sha256:f17caddea4b8fc755b4ba766d624e0a386e49ddf2d5a370bf743e7de1c7de79e
+  ghcr.io/sktelecom/bomlens:1.19.2@sha256:c1ff5cf6928be54c32e512602107432fa9a6014b791085c53ab12cb803b4d12d
 ```
 <!-- recapture:end command -->
 
@@ -80,8 +80,10 @@ It is the list the offline-install guide tells an operator to read and copy;
 commands on it.
 
 <!-- recapture:begin replaces -->
-Against the `1.15.7` captures these replaced: Outside the run times, serial numbers, report IDs, database dates and output digests, these cases differ: `node-ok` (163 places), `node-mirror-prefix` (163 places), `android-unsupported` (43 places), `engine-plan-1.json` (1 places).
+Against the `1.19.0` captures these replaced: Outside the run times, serial numbers, report IDs, database dates and output digests, these cases differ: `node-ok` (18 places), `node-mirror-prefix` (18 places), `android-unsupported` (9 places), `cdxgen-images.json` (16 places).
 <!-- recapture:end replaces -->
+
+Earlier, against the `1.15.7` captures these replaced: Outside the run times, serial numbers, report IDs, database dates and output digests, these cases differ: `node-ok` (163 places), `node-mirror-prefix` (163 places), `android-unsupported` (43 places), `engine-plan-1.json` (1 places).
 
 Earlier, against the `1.15.3` captures (2026-11-23) these replaced, the plans differ in
 the image fields, the digests in `input_fingerprint` and stage 1's image, now
