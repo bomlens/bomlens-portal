@@ -51,7 +51,6 @@ from services import sbom_component_walk
 from services.dependency_scope import EXCLUDED_SCOPE
 from services.eol import eol_catalog
 from services.license_expression import ExpressionParseError, fold_expression
-from services.license_normalize import normalize_license_name
 from services.malicious import malicious_catalog
 from services.purl_build import purl_without_version
 from services.sbom_conformance import sanitize_jsonb_text
@@ -75,6 +74,7 @@ from tasks.scan_source import (
     _persist_vendored_licenses,
     _purl_package_type,
     _purl_pinned_to_version,
+    _read_license_name,
     _version_key,
 )
 
@@ -235,14 +235,16 @@ def _licenses(component: dict[str, Any]) -> tuple[str, ...]:
         held = entry.get("license")
         held = held if isinstance(held, dict) else {}
         name = held.get("name")
-        for value in (
-            held.get("id"),
-            (normalize_license_name(name) or name) if isinstance(name, str) else None,
-            entry.get("expression"),
-        ):
-            text = storable_text(value) if isinstance(value, str) else ""
-            if text:
-                found.update(dict.fromkeys(_license_keys(text)))
+        names: list[Any] = []
+        if isinstance(name, str):
+            read = _read_license_name(name, component.get("purl"))
+            # The name itself stays where it holds a license nobody could read.
+            names = [*read.ids, name] if read.unread or not read.ids else read.ids
+        for values in ([held.get("id")], names, [entry.get("expression")]):
+            texts = [storable_text(value) for value in values if isinstance(value, str)]
+            if any(texts):
+                for text in filter(None, texts):
+                    found.update(dict.fromkeys(_license_keys(text)))
                 break
     return tuple(found)
 
