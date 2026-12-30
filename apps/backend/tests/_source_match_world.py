@@ -139,10 +139,13 @@ class MatchWorld:
         *,
         hour: int = 0,
         pin: tuple[str, str] | None = None,
+        got: str | None = None,
+        sha_source: str | None = None,
         **metadata: Any,
     ) -> uuid.UUID:
         """A running scan created ``hour`` hours after the project's first. ``ref``
-        is what was asked for; the row gets the key made of it, as in the API."""
+        is what was asked for; the row gets the key made of it, as in the API.
+        ``got`` is the branch git gave a scan that asked for none."""
         scan = Scan(
             project_id=self.project_id,
             kind="source",
@@ -152,6 +155,8 @@ class MatchWorld:
             scan_metadata={**metadata, **({"ref": ref} if ref else {})},
             created_at=self.start + timedelta(hours=hour),
             scanned_sha="c" * 40,
+            fetched_branch=got,
+            sha_source=sha_source,
         )
         if pin is not None:
             scan.requested_sha = scan.scanned_sha = pin[0]

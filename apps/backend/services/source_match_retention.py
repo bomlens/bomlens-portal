@@ -13,8 +13,7 @@ work, and running it again finishes what a run that was cut short left.
 * The review row stays and says its files were deleted. Evidence and results are
   not touched by either.
 * The evidence of a ref goes when no scan of the ref is left. That of the default
-  branch, which scans that asked for no ref are of too, stays as long as the
-  project.
+  branch stays as long as the project.
 * A folder no row accounts for goes after a day.
 """
 
@@ -28,12 +27,25 @@ from typing import Any, Final
 
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import ColumnElement, String, cast, delete, exists, false, func, or_, select
+from sqlalchemy import (
+    ColumnElement,
+    String,
+    and_,
+    cast,
+    delete,
+    exists,
+    false,
+    func,
+    literal,
+    or_,
+    select,
+)
 
 from core.db import sync_session_scope
 from models import Project, Scan
 from models.source_match import SourceMatchEvidence, SourceMatchReview
-from services.source_match import on_default_branch
+from services.baseline_scan import REF_WHITESPACE
+from services.source_match import default_branch_name, last_fetched_branch, on_default_branch
 from services.source_match_files import TEMP_PREFIX, remove_folder, review_dir, reviews_root
 
 log = structlog.get_logger("source_match.retention")
@@ -140,6 +152,7 @@ def _delete_over_limit(_now: datetime) -> int:
                 SourceMatchReview.expires_at,
                 SourceMatchReview.total_bytes,
                 Project.default_branch,
+                last_fetched_branch(Project.id).label("fetched_branch"),
             )
             .join(Project, Project.id == SourceMatchReview.project_id)
             .where(SourceMatchReview.files_deleted_at.is_(None), _not_in_use())
@@ -154,7 +167,8 @@ def _delete_over_limit(_now: datetime) -> int:
         if total <= MAX_TOTAL_BYTES:
             break
         latest = row.expires_at is None
-        if latest and on_default_branch(row.origin, row.ref, row.default_branch):
+        name = default_branch_name(row.default_branch, row.fetched_branch)
+        if latest and on_default_branch(row.origin, row.ref, name):
             continue
         # A review that became the latest since the read is not a replaced one.
         same = SourceMatchReview.expires_at.is_not_distinct_from(row.expires_at)
@@ -169,9 +183,22 @@ def _delete_over_limit(_now: datetime) -> int:
 
 
 def _delete_evidence_of_gone_refs(_now: datetime) -> int:
+    # The three ways a scan has the key's ref (services.source_match.evidence_key),
+    # of any origin.
+    asked = func.btrim(Scan.scan_metadata["ref"].astext, REF_WHITESPACE)
     no_scan_left = ~exists().where(
         Scan.project_id == SourceMatchEvidence.project_id,
-        Scan.ref.is_not_distinct_from(SourceMatchEvidence.ref),
+        or_(
+            Scan.ref.is_not_distinct_from(SourceMatchEvidence.ref),
+            Scan.fetched_branch == SourceMatchEvidence.ref,
+            and_(
+                Scan.ref.is_(None),
+                or_(
+                    asked == SourceMatchEvidence.ref,
+                    asked == literal("refs/heads/") + SourceMatchEvidence.ref,
+                ),
+            ),
+        ),
     )
     with sync_session_scope() as session:
         rows = session.execute(
@@ -184,10 +211,13 @@ def _delete_evidence_of_gone_refs(_now: datetime) -> int:
             .join(Project, Project.id == SourceMatchEvidence.project_id)
             .where(no_scan_left)
         ).all()
+        # The branch a scan got last is not asked for: that scan is left.
         gone = [
             row.id
             for row in rows
-            if not on_default_branch(row.origin, row.ref, row.default_branch)
+            if not on_default_branch(
+                row.origin, row.ref, default_branch_name(row.default_branch, None)
+            )
         ]
         if not gone:
             return 0

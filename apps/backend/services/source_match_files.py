@@ -103,10 +103,14 @@ def _copy(source_dir: Path, name: str, target_dir: Path, *, limit: int) -> tuple
 
 def _sync_folder(path: Path) -> None:
     """Make the names in a folder last through a crash, as the row that is
-    committed after them does."""
+    committed after them does. A file system that has no such sync is left as it
+    is: its folders cannot be made any safer, and the files are complete."""
     folder = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(folder)
+    except OSError as exc:
+        if exc.errno not in (errno.EINVAL, errno.ENOTSUP):
+            raise
     finally:
         os.close(folder)
 
