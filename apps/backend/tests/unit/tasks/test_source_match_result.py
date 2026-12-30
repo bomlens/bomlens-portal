@@ -726,6 +726,8 @@ def test_a_licence_only_one_of_two_libraries_of_a_package_url_lost_is_missed() -
         ("GPL-3.0-only", False),
         ("Custom AND GPL-3.0-only", False),
         ("Custom AND MPL-2.0", False),
+        ("gpl-3.0-only", False),
+        ("custom and Gpl-3.0-Only", False),
     ],
 )
 def test_a_restricted_name_that_is_not_stored_does_not_count_as_declared(

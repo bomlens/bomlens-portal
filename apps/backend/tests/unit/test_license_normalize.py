@@ -18,8 +18,12 @@ recovery would hand ``_classify_license_category`` an id it maps to ``unknown``.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
+from integrations.license_fetcher.pypi import _CLASSIFIER_TO_SPDX
 from services.license_normalize import normalize_license_name
 
 # (free-text input, expected SPDX id). Mirrors real cdxgen / scanner spellings.
@@ -29,6 +33,50 @@ _RECOGNIZED: list[tuple[str, str]] = [
     ("GNU General Public License v3.0 or later", "GPL-3.0-or-later"),
     ("GNU Lesser General Public License v2.1 or later", "LGPL-2.1-or-later"),
     ("GNU Library General Public License v3.0", "LGPL-3.0-only"),
+    ("GNU Library General Public License v2 or later (LGPLv2+)", "LGPL-2.0-or-later"),
+    ("GNU Library General Public License, Version 2.0", "LGPL-2.0-only"),
+    ("GNU Lesser General Public License v2 or later (LGPLv2+)", "LGPL-2.1-or-later"),
+    ("GNU Lesser General Public License 2.0", "LGPL-2.1-only"),
+    ("GPLv2 with classpath exception", "GPL-2.0-only WITH Classpath-exception-2.0"),
+    (
+        "GNU General Public License, version 2 with the GNU Classpath Exception",
+        "GPL-2.0-only WITH Classpath-exception-2.0",
+    ),
+    (
+        "GNU General Public License (GPL), version 2, with the Classpath exception",
+        "GPL-2.0-only WITH Classpath-exception-2.0",
+    ),
+    ("GNU Lesser General Public License 2 or later", "LGPL-2.1-or-later"),
+    ("GNU Lesser General Public License (LGPL2) or later", "LGPL-2.1-or-later"),
+    ("GNU Library General Public License 2", "LGPL-2.0-only"),
+    # Beside licenses that are not forbidden.
+    ("GNU Lesser General Public License v2 and MIT License", "LGPL-2.1-only"),
+    # A forbidden license beside it stays, or a word nobody knows.
+    (
+        "GNU General Public License v2 and GNU Lesser General Public License v2",
+        "GPL-2.0-only",
+    ),
+    ("GNU General Public License v2 and GNU Lesser General Public License", "GPL-2.0-only"),
+    (
+        "GNU Affero General Public License and GNU Lesser General Public License v2",
+        "GPL-2.0-only",
+    ),
+    ("GNU Lesser General Public License v2 and GNU Public License v2", "GPL-2.0-only"),
+    ("GNU Lesser General Public License v2 and GPL", "GPL-2.0-only"),
+    ("GNU Lesser General Public License v2 and GNU General\nPublic License", "GPL-2.0-only"),
+    ("GNU Lesser General Public License v2 and GNU General\tPublic License", "GPL-2.0-only"),
+    ("GNU Lesser General Public License v2 and GNU General\u00a0Public License", "GPL-2.0-only"),
+    ("GNU Lesser General Public License v2 and GNU General (Public) License", "GPL-2.0-only"),
+    ("GNU Lesser General Public License v2 and GNU License v2", "GPL-2.0-only"),
+    ("GNU Lesser General Public License v2 and GNU v2", "GPL-2.0-only"),
+    ("GNU Lesser General Public License v2 and GNU version 2", "GPL-2.0-only"),
+    ("GNU Lesser General Public License v2 or newer", "LGPL-2.1-or-later"),
+    ("GNU Library General Public License version 2 or any greater version", "LGPL-2.0-or-later"),
+    ("GNU Lesser General Public License v2 or above", "LGPL-2.1-or-later"),
+    ("GPLv2 or higher with classpath exception", "GPL-2.0-or-later WITH Classpath-exception-2.0"),
+    ("GPLv3 or newer with classpath exception", "GPL-3.0-or-later WITH Classpath-exception-2.0"),
+    ("GNU Lesser General Public License v2 and CC-BY-NC-4.0", "GPL-2.0-only"),
+    ("GNU Lesser General Public License v2\nCommercial", "GPL-2.0-only"),
     ("GNU Affero General Public License v3.0", "AGPL-3.0-only"),
     # Apache / MIT / Eclipse (ported from spdx-normalize.jq).
     ("Apache License, Version 2.0", "Apache-2.0"),
@@ -102,6 +150,15 @@ _UNRECOGNIZED: list[str | None] = [
     "MIT OR Apache-2.0",            # compound — do not collapse to one id
     "GPL-2.0-only AND Classpath",  # compound
     "Artistic License 1.0",        # only Artistic-2.0 is carried
+    "GNU Lesser General Public License",
+    # Another license beside the one with the exception.
+    "CDDL + GPLv2 with classpath exception",
+    "BSD or GPLv2 with classpath exception",
+    "GPLv2 with classpath exception and BSD",
+    "GPLv2 with classpath exception\nMIT",
+    "GPLv2 or GPLv3 with classpath exception",
+    # The version is that of the exception.
+    "GPL with Classpath exception 2.0",
 ]
 
 
@@ -198,7 +255,8 @@ def test_every_emitted_id_is_classifier_known() -> None:
         if isinstance(target, str)
     }
     assert emitted, "no emittable ids found — module layout changed?"
-    unknown = emitted - set(_LICENSE_CATEGORY_DEFAULTS)
+    # An exception is classified by its license (``GPL-2.0-only WITH ...``).
+    unknown = {i.partition(" WITH ")[0] for i in emitted} - set(_LICENSE_CATEGORY_DEFAULTS)
     assert unknown == set(), (
         f"normalizer emits ids the classifier does not know: {sorted(unknown)}"
     )
@@ -248,3 +306,24 @@ def test_osori_aliases_may_reach_outside_the_catalog_but_stay_classifiable() -> 
     # list must not be able to downgrade a classified licence.
     for spdx_id in sorted(emitted & set(_LICENSE_CATEGORY_DEFAULTS))[:20]:
         assert _classify_license_category(spdx_id) == _LICENSE_CATEGORY_DEFAULTS[spdx_id]
+
+
+def test_the_engine_and_the_portal_read_a_name_as_the_same_license() -> None:
+    """Recorded from the engine (``tests/fixtures/bomlens/PROVENANCE.md``). A name it
+    leaves as it is, it could not read; neither can the rules here."""
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "bomlens" / "license-names.json"
+    names: dict[str, str] = json.loads(fixture.read_text(encoding="utf-8"))["names"]
+    assert len(names) > 30
+    read = {name: normalize_license_name(name) for name in names}
+    assert read == {name: None if name == engine else engine for name, engine in names.items()}
+
+
+def test_a_pypi_classifier_reads_as_the_same_license_as_a_name() -> None:
+    """Except the Lesser GPL v2, which the table has as LGPL-2.0. The tier is the
+    same, and another id would ask again for approvals that were decided on it."""
+    differs = {
+        spdx_id: normalize_license_name(classifier)
+        for classifier, spdx_id in _CLASSIFIER_TO_SPDX.items()
+        if normalize_license_name(classifier) not in (None, spdx_id)
+    }
+    assert differs == {"LGPL-2.0-only": "LGPL-2.1-only", "LGPL-2.0-or-later": "LGPL-2.1-or-later"}

@@ -92,9 +92,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   conditional or forbidden, the component is `unknown`, and the package registry's
   answer is used only when it is conditional or forbidden. `MPL 1.1/GPL 2.0/LGPL 2.1`
   is read as a choice. Names of one license, such as `Apache License, Version 2.0`,
-  are read as before. A source scan with the BomLens engine takes these names from
-  the SBOM of the engine's first stage. The SBOM file of the engine is kept as the
-  engine wrote it.
+  are read as before, except for the two below. A source scan with the BomLens engine
+  takes these names from the SBOM of the engine's first stage. The SBOM file of the
+  engine is kept as the engine wrote it.
+- The names `GNU Library General Public License v2` and `GNU Lesser General Public
+  License v2` are recorded as `LGPL-2.0` and `LGPL-2.1`, as the BomLens engine does. They
+  were recorded as `GPL-2.0`, so a component with one of them moves from the forbidden to
+  the conditional tier at its next scan and can ask for an approval. A name that holds a
+  forbidden license too, or a word that is not known, is read as before.
+- A name that is only the GPL with the Classpath exception, such as `GPLv2 with classpath
+  exception`, is recorded as `GPL-2.0-only WITH Classpath-exception-2.0`. It was `unknown`
+  and is now forbidden, so the next scan of a project with such a component can fail the
+  build gate. In a list of licenses the name is read as before.
 - A CycloneDX export writes the licenses of a component that all apply as one `AND`
   expression instead of separate entries, which can be read as a choice. A tool that
   reads only `license.id` or `license.name` needs to read `expression` too.
