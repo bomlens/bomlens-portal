@@ -522,7 +522,7 @@ def test_a_match_gets_the_time_a_second_run_leaves(
     (stage2,) = backend.runs_of("stage2")
     if limit is None:
         assert (stage2.spec.network, stage2.spec.timeout) == ("none", 1800)
-        assert metadata["source_match"] == {"attempted": False, "reason": "timed_out"}
+        assert metadata["source_match"] == {"attempted": False, "reason": "no_time_left"}
     else:
         assert stage2.spec.network == "egress"
         assert limit - 5 <= stage2.spec.timeout <= limit
@@ -579,7 +579,7 @@ def test_a_match_needs_more_time_than_stage_2_takes_without_one(
     match = _time_left(_match(), 3600)  # leaves 1500
     match.expected_seconds = expected
     _scan(monkeypatch, tmp_path, _backend(), match)
-    assert (match.attempted, match.reason) == ((True, None) if started else (False, "timed_out"))
+    assert (match.attempted, match.reason) == ((True, None) if started else (False, "no_time_left"))
 
 
 @pytest.mark.parametrize(

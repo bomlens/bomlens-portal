@@ -228,7 +228,7 @@ def test_a_slow_service_does_not_fail_the_scan(
     assert len(backend.runs_of("stage1")) == 2
     assert stages == ["prep", "cdxgen", "scancode"]
     assert lines == [
-        "Source match left out: it would not have finished in the time the scan has."
+        "Source match left out: it did not finish in its time."
     ]
     assert _failures(generation) == 1
 
@@ -278,11 +278,11 @@ def test_a_project_whose_matches_run_out_goes_on_without_for_a_day(
         )
         project_id = _project_id(scan_id)
         said.append(_said(sync_session, scan_id)[2])
-    reason = "timed_out" if out_of == "time" else "no_result"
+    reason = "no_time_left" if out_of == "time" else "no_result"
     assert said == [reason] * 3 + ["paused_after_failures"]
     assert _failures(generation) == 0 and len(checks) == 3
     why = {
-        "time": "it would not have finished in the time the scan has",
+        "time": "the scan does not have the time for it",
         "memory": "the engine ran out of memory with it",
     }[out_of]
     paused = (
@@ -307,7 +307,7 @@ def test_a_slow_match_with_less_than_its_time_is_not_the_services_failure(
     scan_id, backend = _scan(
         monkeypatch, _engine_env, generation, Behaviour(hang=True), _case("no-source")
     )
-    assert _said(sync_session, scan_id) == ("succeeded", "unverified", "timed_out")
+    assert _said(sync_session, scan_id) == ("succeeded", "unverified", "no_time_left")
     assert [r.spec.network for r in backend.runs_of("stage2")] == ["egress", "none"]
     assert _failures(generation) == 0
 
@@ -365,7 +365,7 @@ def test_a_match_that_would_not_finish_is_not_started(
     assert _metadata(sync_session, first)["scan_engine_run"]["stage2_seconds"] == 0
     monkeypatch.setattr(source_match_run, "_expected_seconds", lambda _project: 1801.0)
     scan_id, backend = _scan(monkeypatch, _engine_env, generation, _case("no-source"))
-    assert _said(sync_session, scan_id) == ("succeeded", "unverified", "timed_out")
+    assert _said(sync_session, scan_id) == ("succeeded", "unverified", "no_time_left")
     assert [r.spec.network for r in backend.runs_of("stage2")] == ["none"]
     assert _failures(generation) == 0
 
@@ -433,7 +433,7 @@ def test_no_time_left_is_not_the_services_failure(
 ) -> None:
     monkeypatch.setenv("SCAN_SOFT_TIME_LIMIT_SECONDS", "2000")
     scan_id, backend = _scan(monkeypatch, _engine_env, generation, _case("no-source"))
-    assert _said(sync_session, scan_id) == ("succeeded", "unverified", "timed_out")
+    assert _said(sync_session, scan_id) == ("succeeded", "unverified", "no_time_left")
     assert [r.spec.network for r in backend.runs_of("stage2")] == ["none"]
     assert _failures(generation) == 0
 

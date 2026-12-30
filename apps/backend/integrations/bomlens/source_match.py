@@ -88,6 +88,9 @@ _CA_MAX_BYTES: Final = 8 * 1024 * 1024
 # Reasons of ``models.source_match.UNVERIFIED_REASONS``.
 PRECHECK_FAILED: Final = "precheck_failed"
 TIMED_OUT: Final = "timed_out"
+#: Not started, or given less time than a match may need. It says nothing of
+#: the service.
+NO_TIME_LEFT: Final = "no_time_left"
 NO_RESULT: Final = "no_result"
 
 
@@ -343,7 +346,7 @@ class SourceMatchRun:
             limit = min(limit, int(self.seconds_left() - again))
             if limit < (self.expected_seconds or 0) + MIN_MATCH_SECONDS:
                 log.warning("source_match_no_time_left", stage="stage2")
-                reason = TIMED_OUT
+                reason = NO_TIME_LEFT
         if reason is not None:
             self.reason = reason
             return self.without(spec)
@@ -415,6 +418,7 @@ __all__ = [
     "PERSIST_SECONDS",
     "PRECHECK_FAILED",
     "SECRET_STORE",
+    "NO_TIME_LEFT",
     "TIMED_OUT",
     "URL_ENV",
     "MatchAddressRefused",

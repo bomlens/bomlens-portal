@@ -24,6 +24,7 @@ from core.db import sync_session_scope
 from integrations.bomlens.contract import EngineResult
 from integrations.bomlens.source_match import (
     NO_RESULT,
+    NO_TIME_LEFT,
     PRECHECK_FAILED,
     TIMED_OUT,
     MatchAddressRefused,
@@ -54,7 +55,8 @@ _SERVICE_UNAVAILABLE: Final = "service_unavailable"
 _LOG_LINES: Final[dict[str, str]] = {
     PRECHECK_FAILED: "the match service could not be reached",
     _PAUSED: "the match service failed for several projects and is left out for a while",
-    TIMED_OUT: "it would not have finished in the time the scan has",
+    NO_TIME_LEFT: "the scan does not have the time for it",
+    TIMED_OUT: "it did not finish in its time",
     NO_RESULT: "the engine could not be started with it",
 }
 

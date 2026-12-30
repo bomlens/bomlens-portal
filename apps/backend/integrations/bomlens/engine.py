@@ -879,9 +879,12 @@ def run_source(
                     raise
                 usable.ran_out_of = "time" if stage2.timed_out else "memory"
                 # With a reason set, the backend leaves the match out.
-                usable.reason = (
-                    source_match.TIMED_OUT if stage2.timed_out else source_match.NO_RESULT
-                )
+                if not stage2.timed_out:
+                    usable.reason = source_match.NO_RESULT
+                elif usable.fair_time:
+                    usable.reason = source_match.TIMED_OUT
+                else:
+                    usable.reason = source_match.NO_TIME_LEFT
                 log.warning("source_match_scanning_again", reason=usable.reason)
                 result = scan()
         except PackageError as exc:
