@@ -8,21 +8,21 @@
               "name": "OWASP Foundation"
             }
           ],
-          "bom-ref": "pkg:npm/@cdxgen/cdxgen@13.8.0",
+          "bom-ref": "pkg:npm/@cdxgen/cdxgen@13.9.0",
           "group": "@cdxgen",
           "name": "cdxgen",
           "publisher": "OWASP Foundation",
-          "purl": "pkg:npm/%40cdxgen/cdxgen@13.8.0",
+          "purl": "pkg:npm/%40cdxgen/cdxgen@13.9.0",
           "type": "application",
-          "version": "13.8.0"
+          "version": "13.9.0"
         }
       },
       "bom-ref": "metadata-annotations",
       "subjects": [
         "library:baseline-go-vuln:"
       ],
-      "text": "This Software Bill-of-Materials (SBOM) document was created on Saturday, December 26, 2026. The xBOM tools used are: go, pnpm, and cdxgen. The data was captured during the build lifecycle phase. The document describes an application named 'baseline-go-vuln'. The package type in this SBOM is golang with a single purl namespace 'golang.org/x' described under components. The components were identified from the source files: go.mod.",
-      "timestamp": "2026-12-26T07:56:37Z"
+      "text": "This Software Bill-of-Materials (SBOM) document was created on Tuesday, December 29, 2026. The xBOM tools used are: go, pnpm, and cdxgen. The data was captured during the build lifecycle phase. The document describes an application named 'baseline-go-vuln'. The package type in this SBOM is golang with a single purl namespace 'golang.org/x' described under components. The components were identified from the source files: go.mod.",
+      "timestamp": "2026-12-29T08:58:11Z"
     }
   ],
   "bomFormat": "CycloneDX",
@@ -98,20 +98,16 @@
           "value": "false"
         },
         {
+          "name": "cdx:go:moduleGoVersion",
+          "value": "1.17"
+        },
+        {
           "name": "cdx:license:category",
           "value": "Permissive"
         },
         {
-          "name": "internal:ModuleGoVersion",
-          "value": "1.17"
-        },
-        {
           "name": "internal:SrcFile",
           "value": "go.mod"
-        },
-        {
-          "name": "internal:SrcGoMod",
-          "value": "/tmp/sbomhome/go/pkg/mod/cache/download/golang.org/x/net/@v/v0.17.0.mod"
         },
         {
           "name": "bomlens:copyrightSource",
@@ -198,20 +194,16 @@
           "value": "true"
         },
         {
+          "name": "cdx:go:moduleGoVersion",
+          "value": "1.17"
+        },
+        {
           "name": "cdx:license:category",
           "value": "Permissive"
         },
         {
-          "name": "internal:ModuleGoVersion",
-          "value": "1.17"
-        },
-        {
           "name": "internal:SrcFile",
           "value": "go.mod"
-        },
-        {
-          "name": "internal:SrcGoMod",
-          "value": "/tmp/sbomhome/go/pkg/mod/cache/download/golang.org/x/text/@v/v0.13.0.mod"
         },
         {
           "name": "bomlens:copyrightSource",
@@ -240,16 +232,14 @@
       "ref": "pkg:golang/golang.org/x/text@v0.13.0"
     },
     {
-      "dependsOn": [
-        "pkg:golang/golang.org/x/net@v0.17.0"
-      ],
+      "dependsOn": [],
       "ref": "library:baseline-go-vuln:"
     }
   ],
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.19.0"
+        "name": "BomLens 1.19.2"
       }
     ],
     "component": {
@@ -258,16 +248,20 @@
       "name": "go",
       "properties": [
         {
+          "name": "cdx:go:goDirective",
+          "value": "1.21"
+        },
+        {
           "name": "cdx:go:indirect",
           "value": "false"
         },
         {
-          "name": "internal:ModuleGoVersion",
+          "name": "cdx:go:moduleGoVersion",
           "value": "1.21"
         },
         {
-          "name": "internal:SrcGoMod",
-          "value": "/app/go.mod"
+          "name": "cdx:go:resolvedToolchain",
+          "value": "1.24.13"
         },
         {
           "name": "bomlens:source:versionPinning",
@@ -297,10 +291,6 @@
         "value": "golang"
       },
       {
-        "name": "cdx:bom:inferredRootDependencies",
-        "value": "1"
-      },
-      {
         "name": "bomlens:prep-step-applied",
         "value": "go-mod-tidy"
       },
@@ -317,13 +307,13 @@
         "value": "tool"
       }
     ],
-    "timestamp": "2026-12-26T07:56:37Z",
+    "timestamp": "2026-12-29T08:58:11Z",
     "tools": {
       "components": [
         {
           "name": "go",
           "type": "application",
-          "version": "unknown"
+          "version": "1.24.13"
         },
         {
           "name": "pnpm",
@@ -336,24 +326,24 @@
               "name": "OWASP Foundation"
             }
           ],
-          "bom-ref": "pkg:npm/@cdxgen/cdxgen@13.8.0",
+          "bom-ref": "pkg:npm/@cdxgen/cdxgen@13.9.0",
           "group": "@cdxgen",
           "name": "cdxgen",
           "publisher": "OWASP Foundation",
-          "purl": "pkg:npm/%40cdxgen/cdxgen@13.8.0",
+          "purl": "pkg:npm/%40cdxgen/cdxgen@13.9.0",
           "type": "application",
-          "version": "13.8.0"
+          "version": "13.9.0"
         },
         {
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.19.0"
+          "version": "1.19.2"
         }
       ]
     }
   },
-  "serialNumber": "urn:uuid:746cd7a6-1b19-4365-9e7d-efce7e4c4d34",
+  "serialNumber": "urn:uuid:3e20ab6d-6ae2-41d5-8017-ecfa45d4c183",
   "services": [],
   "specVersion": "1.6",
   "version": 1,

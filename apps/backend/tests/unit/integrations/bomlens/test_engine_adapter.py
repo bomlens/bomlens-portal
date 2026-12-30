@@ -142,6 +142,22 @@ def test_the_policy_carries_the_settings_and_the_pinned_images() -> None:
     assert policy.uid is not None and policy.gid is not None
 
 
+def test_the_source_match_stays_off_whatever_the_worker_environment_says(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Runner 1.19.1 takes the source match options in stage 2, one of which
+    sends file fingerprints to a search service."""
+    from bomlens_runner.policy import STAGE2_SOURCE_MATCH_NAMES
+
+    assert "IDENTIFY_VENDORED" in STAGE2_SOURCE_MATCH_NAMES
+    for name in STAGE2_SOURCE_MATCH_NAMES:
+        monkeypatch.setenv(name, "true")
+    policy, _ = engine.build_policy(deep_license=False, include_non_shipped=True)
+    assert policy.stage2_network is False
+    for env in (policy.stage1_env, policy.stage2_env, policy.image_env):
+        assert not STAGE2_SOURCE_MATCH_NAMES & set(env)
+
+
 def test_scope_filter_off_leaves_the_non_shipped_switch_unset() -> None:
     policy, _ = engine.build_policy(deep_license=False, include_non_shipped=False)
     assert "BOMLENS_INCLUDE_NON_SHIPPED" not in policy.stage1_env

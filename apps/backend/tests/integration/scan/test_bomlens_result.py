@@ -849,7 +849,7 @@ def test_a_trivy_database_past_its_age_fails_the_scan_without_findings(
 def test_a_go_run_with_the_go_vulndb_step_persists_trivy_findings_and_succeeds(
     tmp_path: Path, sync_session: Session
 ) -> None:
-    """Real BomLens 1.19.0 output of a Go module with two components. The Go
+    """Real BomLens 1.19.2 output of a Go module with two components. The Go
     vulnerability database lookup ran (``go-vulndb`` ok) and found nothing Trivy
     had not, so its output is empty and the 25 findings are Trivy's. The two
     more than the 1.15.1 capture had are golang.org/x/net advisories published
@@ -1203,7 +1203,7 @@ def test_the_scan_target_is_not_a_dependency_and_stdlib_keeps_its_identity(
 def test_an_image_from_the_next_release_counts_as_the_engine_counts_it(
     tmp_path: Path, sync_session: Session
 ) -> None:
-    """alpine 3.19.0 through 1.19.0: 15 packages, not 16 with the image
+    """alpine 3.19.0 through 1.19.2: 15 packages, not 16 with the image
     itself, at the depths the 1.15.7 capture of the same image has."""
     from tasks.bomlens_result import apply_bomlens_result
 
@@ -1311,3 +1311,115 @@ def test_a_rematch_skips_when_the_stdlib_rewrite_fails(
     assert scan is not None
     sync_session.refresh(scan)
     assert scan.last_rematched_at is None
+
+
+# ---------------------------------------------------------------------------
+# BomLens 1.19.2 (contract 1.7.0)
+# ---------------------------------------------------------------------------
+
+
+def test_a_go_source_scan_keeps_its_direct_dependency_without_a_root_edge(
+    tmp_path: Path, sync_session: Session
+) -> None:
+    """The engine removes the ``stdlib`` cdxgen 13.9 adds and, for a module name
+    with no slash, leaves the root without an edge. The direct dependency must
+    stay direct."""
+    from tasks.bomlens_result import apply_bomlens_result
+
+    folder = _copy_fixture("source-go-vulndb", tmp_path)
+    sbom = json.loads((folder / "go_1.0.0_bom.json").read_text(encoding="utf-8"))
+    root = sbom["metadata"]["component"]["bom-ref"]
+    assert [d["dependsOn"] for d in sbom["dependencies"] if d["ref"] == root] == [[]]
+    # Refs sorted the other way round: in the capture the direct dependency also
+    # sorts first, so a walk in name order would get the depths right by luck.
+    text_ref = "pkg:golang/golang.org/x/text@v0.13.0"
+    for component in sbom["components"]:
+        if component["bom-ref"] == text_ref:
+            component["bom-ref"] = "a-text"
+    for entry in sbom["dependencies"]:
+        entry["ref"] = "a-text" if entry["ref"] == text_ref else entry["ref"]
+        entry["dependsOn"] = ["a-text" if d == text_ref else d for d in entry["dependsOn"]]
+    path = folder / "go_1.0.0_bom.json"
+    path.write_text(json.dumps(sbom), encoding="utf-8")
+
+    def update(manifest: dict[str, Any]) -> None:
+        for output in manifest["outputs"]:
+            if output["path"] == path.name:
+                output.update(sha256=_sha256(path), bytes=path.stat().st_size)
+
+    _rewrite_manifest(folder, update)
+
+    scan_id = _seed_running_source_scan()
+    apply_bomlens_result(scan_uuid=scan_id, output_dir=folder)
+    assert _stored(sync_session, scan_id) == {
+        "pkg:golang/golang.org/x/net@v0.17.0": ("v0.17.0", True, 1),
+        "pkg:golang/golang.org/x/text@v0.13.0": ("v0.13.0", False, 2),
+    }
+
+
+def test_a_refused_npmrc_setting_makes_the_scan_incomplete(
+    tmp_path: Path, sync_session: Session
+) -> None:
+    """cdxgen refused the pnpm install, so the engine read the manifests only
+    and ``express`` is missing. The scan must say so and not read as complete."""
+    from services import sbom_completeness
+    from tasks.bomlens_result import apply_bomlens_result
+
+    folder = tmp_path / "npmrc"
+    shutil.copytree(NEXT / "source-npmrc-refused", folder)
+    scan_id = _seed_running_source_scan()
+    apply_bomlens_result(scan_uuid=scan_id, output_dir=folder)
+
+    assert "pkg:pypi/requests@2.31.0" in _stored(sync_session, scan_id)
+    metadata = _metadata(sync_session, scan_id)
+    assert so.degraded_stage_details(metadata) == [
+        {"stage": "generate", "reason": "fallback", "engine_detail": "npmrc-refused"}
+    ]
+    verdict = sbom_completeness.assess(
+        scan_kind="source", metadata=metadata, component_count=1, edge_count=0
+    )
+    assert (verdict.assemblies, verdict.basis) == (
+        sbom_completeness.INCOMPLETE,
+        "stage_degraded:generate",
+    )
+
+
+def test_the_files_of_a_source_match_are_not_kept(tmp_path: Path, sync_session: Session) -> None:
+    """They quote the scanned sources (``sensitive`` in contract 1.7.0). BomLens
+    Portal does not ask for a source match; if a run wrote them anyway, none
+    becomes an artifact or is copied beside the kept files."""
+    from tasks.bomlens_result import apply_bomlens_result
+
+    folder = _copy_fixture("source-trivy-db", tmp_path)
+    roles = {
+        "vendored.raw": "node_1.0.0_vendored_raw.json",
+        "match-review.queue": "node_1.0.0_vendored_review.json",
+        "match-review.texts": "node_1.0.0_vendored_texts.json",
+        "match-review.originals": "node_1.0.0_match_originals.json",
+        "match-review.page": "node_1.0.0_vendored_review.html",
+    }
+    for name in roles.values():
+        (folder / name).write_text('{"text": "int secret_source;"}', encoding="utf-8")
+
+    def add(manifest: dict[str, Any]) -> None:
+        # First, so a reader that took outputs by position would take these.
+        manifest["outputs"] = [
+            {
+                "role": role,
+                "path": name,
+                "sha256": _sha256(folder / name),
+                "bytes": (folder / name).stat().st_size,
+                "sensitive": True,
+            }
+            for role, name in roles.items()
+        ] + manifest["outputs"]
+
+    _rewrite_manifest(folder, add)
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    scan_id = _seed_running_source_scan()
+    apply_bomlens_result(scan_uuid=scan_id, output_dir=folder, artifact_dir=kept)
+    assert set(_artifact_kinds(sync_session, scan_id)) == {"sbom_cyclonedx", "trivy_sbom_report"}
+    copied = [p for p in kept.rglob("*") if p.is_file()]
+    assert len(copied) == 2
+    assert not [p for p in copied if b"secret_source" in p.read_bytes()]
