@@ -26,8 +26,13 @@ from services.sbom_component_walk import iter_components
 log = structlog.get_logger("integrations.bomlens.stage1_names")
 
 _FILE_SUFFIX: Final = "_bom.json"
-MAX_BYTES: Final = 128 * 1024 * 1024
+MAX_BYTES: Final = 32 * 1024 * 1024
+#: Objects and lists, counted before the file is parsed: what parsing it costs.
+MAX_VALUES: Final = 1_000_000
 MAX_COMPONENTS: Final = 50_000
+_MAX_FILES: Final = 10_000
+#: All names that are kept.
+MAX_KEPT_CHARS: Final = 4 * 1024 * 1024
 #: Longer than any list a name is read as (``services.license_normalize``).
 MAX_NAME_CHARS: Final = 4096
 _MAX_ENTRIES: Final = 64
@@ -36,6 +41,10 @@ _MAX_KEY_CHARS: Final = 2048
 #: By package URL and version: the name of each license entry, ``None`` for an
 #: entry that has an id or an expression.
 LicenseEntryNames = dict[tuple[str, str], tuple[str | None, ...]]
+
+
+class _Unusable(Exception):
+    """Why no name is read: ``missing``, ``too_large`` or ``invalid``."""
 
 
 def component_key(component: dict[str, Any]) -> tuple[str, str] | None:
@@ -59,34 +68,53 @@ def _entry_names(component: dict[str, Any]) -> tuple[str | None, ...]:
     return tuple(names)
 
 
+def _sbom_path(output_dir: Path) -> Path:
+    found: list[Path] = []
+    with os.scandir(output_dir) as files:
+        for number, file in enumerate(files):
+            if number >= _MAX_FILES:
+                raise _Unusable("too_large")
+            if file.name.endswith(_FILE_SUFFIX):
+                found.append(Path(file.path))
+    if len(found) != 1:
+        raise _Unusable("invalid" if found else "missing")
+    return found[0]
+
+
 def _read(path: Path) -> Any:
     # The folder was written by the engine: no link is followed, and no pipe
     # that nothing writes to is waited for.
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as file:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError("not a file")
+            raise _Unusable("invalid")
         data = file.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        raise ValueError("too large")
+    if len(data) > MAX_BYTES or data.count(b"{") + data.count(b"[") > MAX_VALUES:
+        raise _Unusable("too_large")
     return json.loads(data)
 
 
 def read_names(output_dir: Path) -> LicenseEntryNames:
     """The names in the one SBOM of ``output_dir``; none when it cannot be read."""
     try:
-        paths = [path for path in output_dir.iterdir() if path.name.endswith(_FILE_SUFFIX)]
-        if len(paths) != 1:
-            raise ValueError(f"{len(paths)} SBOMs")
-        document = _read(paths[0])
-        components = iter_components(
-            document.get("components") if isinstance(document, dict) else None
-        )
-        if len(components) > MAX_COMPONENTS:
-            raise ValueError("too many components")
-    except (OSError, ValueError, RecursionError) as exc:
-        log.warning("bomlens_stage1_names_unreadable", problem=type(exc).__name__)
-        return {}
+        return _names_of(_read(_sbom_path(output_dir)))
+    except FileNotFoundError:
+        reason = "missing"
+    except _Unusable as exc:
+        reason = str(exc)
+    except (OSError, ValueError, RecursionError):
+        reason = "invalid"
+    # A stage 1 that made no SBOM is no fault: stage 2 then has none to rewrite.
+    tell = log.info if reason == "missing" else log.warning
+    tell("bomlens_stage1_names_not_read", reason=reason)
+    return {}
+
+
+def _names_of(document: Any) -> LicenseEntryNames:
+    components = iter_components(document.get("components") if isinstance(document, dict) else None)
+    if len(components) > MAX_COMPONENTS:
+        raise _Unusable("too_large")
+    kept = 0
     found: LicenseEntryNames = {}
     unclear: set[tuple[str, str]] = set()
     for component in components:
@@ -94,6 +122,9 @@ def read_names(output_dir: Path) -> LicenseEntryNames:
         if key is None:
             continue
         names = _entry_names(component)
+        kept += sum(len(name) for name in names if name)
+        if kept > MAX_KEPT_CHARS:
+            raise _Unusable("too_large")
         if found.setdefault(key, names) != names:
             unclear.add(key)
     return {
@@ -101,4 +132,4 @@ def read_names(output_dir: Path) -> LicenseEntryNames:
     }
 
 
-__all__ = ["LicenseEntryNames", "component_key", "read_names"]
+__all__ = ["MAX_KEPT_CHARS", "LicenseEntryNames", "component_key", "read_names"]
