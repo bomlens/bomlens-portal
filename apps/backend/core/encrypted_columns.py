@@ -91,6 +91,8 @@ ENCRYPTED_COLUMNS: tuple[EncryptedColumn, ...] = (
     # A code host token (unit 4-07): the same class as the row above, so the
     # shared key.
     EncryptedColumn("vcs_connections", "token_encrypted"),
+    # The key of the source match service: a service credential as well.
+    EncryptedColumn("source_match_registrations", "api_key_encrypted"),
 )
 
 

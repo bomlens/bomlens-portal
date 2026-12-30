@@ -35,7 +35,7 @@ from services import source_match_pause
 from services.source_match import SourceMatchOutcome
 from tasks._progress import publish_log
 from tasks.bomlens_result import SourceMatchJudge
-from tasks.source_match_result import MatchedLibrary, judge_source_match
+from tasks.source_match_result import MatchedLibraries, judge_source_match
 
 log = structlog.get_logger("tasks.source_match_run")
 
@@ -101,7 +101,7 @@ def judge(run: SourceMatchRun) -> SourceMatchJudge:
     target = run.target
 
     def decide(
-        result: EngineResult, output_dir: Path, libraries: tuple[MatchedLibrary, ...]
+        result: EngineResult, output_dir: Path, libraries: MatchedLibraries
     ) -> SourceMatchOutcome:
         if run.reason is not None:
             if run.reason == TIMED_OUT and run.attempted:

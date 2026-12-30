@@ -39,7 +39,8 @@ What this module guarantees, whatever the request is about:
   its writer computed the change against (an argument, not read at save
   time). Approving takes the organization row ``FOR UPDATE`` and refuses
   (409) when the counter moved, so a change worked out against an older
-  policy is never applied over a newer one. Applying raises the counter.
+  policy is never applied over a newer one. Applying raises the counter,
+  except for a kind that changes no policy (``TargetHandler.changes_policy``).
 * Fail closed: approving a kind nobody has registered an applier for is
   refused (409) and the request stays pending. An approval is never recorded
   without the change it approves.
@@ -56,7 +57,8 @@ which :func:`load_appliers` imports: ``check_policy`` and ``org_setting``
 (``services.check_policy_service``), ``gate_policy``
 (``services.gate_policy_service``), ``not_applicable`` and ``baseline_key``
 (``services.project_check_changes``), ``service_attribute``
-(``services.service_attribute_changes``). A policy row request names the
+(``services.service_attribute_changes``), ``source_match``
+(``services.source_match_projects``). A policy row request names the
 group whose own row it changes (a reparent moves the group with its row and
 id), and an organization setting is organization-wide. A project's
 declaration or baseline key request follows the project's group
@@ -229,12 +231,15 @@ class TargetHandler:
     project); without it the group stored on the request is used.
     ``authority`` answers whether a principal may make the whole change: an
     approval needs it from the decider (403) and, still, from the requester
-    (409, the request stays pending).
+    (409, the request stays pending). ``changes_policy`` is false for a change
+    that is not one of the policy: applying it leaves ``policy_revision`` alone,
+    so the other pending requests stay valid. A policy change still outdates it.
     """
 
     apply: Applier
     current_group: GroupOf | None = None
     authority: Authority | None = None
+    changes_policy: bool = True
 
 
 _HANDLERS: dict[str, TargetHandler] = {}
@@ -278,6 +283,7 @@ def load_appliers() -> None:
     import services.project_check_changes  # noqa: F401
     import services.service_attribute_changes  # noqa: F401
     import services.service_link_changes  # noqa: F401
+    import services.source_match_projects  # noqa: F401
 
 
 # ---------------------------------------------------------------------------
@@ -855,7 +861,8 @@ async def decide_request(
                 )
             await _refuse_requester_without_authority(session, locked, handler)
             await handler.apply(session, decider, locked)
-            organization.policy_revision = organization.policy_revision + 1
+            if handler.changes_policy:
+                organization.policy_revision = organization.policy_revision + 1
             locked.state = "applied"
         else:
             locked.state = "rejected"

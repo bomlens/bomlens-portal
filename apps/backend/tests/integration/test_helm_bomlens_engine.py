@@ -202,6 +202,7 @@ def test_the_engine_worker_runs_on_kubernetes_with_the_claims_the_jobs_mount(
         volumes["trivy-cache"]["persistentVolumeClaim"]["claimName"]
         == (env["SCAN_ENGINE_K8S_TRIVY_CLAIM"]["value"])
     )
+    assert volumes["tmp"]["emptyDir"] == {"medium": "Memory", "sizeLimit": "256Mi"}
     # The worker reads no database from the Trivy claim.
     assert volumes["trivy-cache"]["persistentVolumeClaim"]["readOnly"] is True
 

@@ -19,6 +19,7 @@ later fill it in and register how the kind is applied):
 * ``org_setting``: the organization; ``group_id`` is NULL and super admins
   decide.
 * ``service_attribute``: the service.
+* ``source_match``: the project whose source match evidence is released.
 
 ``base_revision`` is ``organizations.policy_revision`` when the request was
 made. Approving after the counter moved is refused: the change was worked out
@@ -57,9 +58,9 @@ UUID_PK = UUID(as_uuid=True)
 GEN_UUID = text("gen_random_uuid()")
 NOW = text("now()")
 
-#: What a request can be about. Frozen in migration 0129's CHECK (0122's
-#: plus ``service_link``); a contract test holds this tuple, the migration's
-#: copy and the live CHECK together.
+#: What a request can be about. Frozen in migration 0157's CHECK;
+#: a contract test holds this tuple, the migration's copy and the live CHECK
+#: together.
 CHANGE_REQUEST_TARGET_KINDS: tuple[str, ...] = (
     "check_policy",
     "gate_policy",
@@ -68,6 +69,7 @@ CHANGE_REQUEST_TARGET_KINDS: tuple[str, ...] = (
     "org_setting",
     "service_attribute",
     "service_link",
+    "source_match",
 )
 
 #: Whether the change weakens enforcement anywhere (``policy_strictness``).

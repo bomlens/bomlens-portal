@@ -1556,6 +1556,13 @@ services:
       # the one worker that reaches the Docker API. A cancelled engine scan
       # stops at its next stage and the reaper removes its containers.
       CELERY_WORKER_REMOTE_CONTROL: "false"
+    # In memory: the settings of an engine container, registry credentials
+    # among them, pass through a file here while it is created. What is in it
+    # counts towards the memory limit below. The largest thing written is the
+    # bundle of a signature made without the public log. With another queue in
+    # WORKER_ENGINE_QUEUES, the temporary files of its tasks have to fit too.
+    tmpfs:
+      - /tmp:mode=1777,size=256m
     volumes:
       - workspace:/workspace
       # BACKUPS_ROOT comes with the shared env anchor; mounted so nothing this

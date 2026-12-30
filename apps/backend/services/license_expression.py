@@ -63,7 +63,7 @@ category is what survives. Teams may relax this via the strategy map.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Generic, TypeVar
 
@@ -535,7 +535,42 @@ __all__ = [
     "MAX_TOKEN_COUNT",
     "ExpressionParseError",
     "ExpressionResult",
+    "and_operands",
     "evaluate_expression",
     "fold_expression",
+    "join_all_apply",
     "validate_expression_syntax",
 ]
+
+
+def _join_operands(left: tuple[str, ...], right: tuple[str, ...], operator: str) -> tuple[str, ...]:
+    """Fold an SPDX expression into the operands of its outermost ``AND``."""
+    if operator == "AND":
+        return left + right
+    sides = []
+    for side in (left, right):
+        if len(side) > 1:
+            side = tuple(f"({part})" if " OR " in part else part for part in side)
+        text = " AND ".join(side)
+        sides.append(f"({text})" if len(side) > 1 else text)
+    return (f" {operator} ".join(sides),)
+
+
+def and_operands(expression: str) -> tuple[str, ...]:
+    """The licenses of *expression* that all apply: the operands of its outermost
+    ``AND``. An expression without one, or that cannot be read, is its own."""
+    try:
+        return fold_expression(
+            expression, resolve_id=lambda token: (token,), combine=_join_operands
+        )
+    except ExpressionParseError:
+        return (expression,)
+
+
+def join_all_apply(expressions: Iterable[str]) -> str:
+    """One expression of licenses that all apply. A choice among them keeps its
+    parentheses, as ``AND`` binds before ``OR``."""
+    operands = sorted({part for text in expressions for part in and_operands(text)})
+    if len(operands) == 1:
+        return operands[0]
+    return " AND ".join(f"({part})" if " OR " in part else part for part in operands)

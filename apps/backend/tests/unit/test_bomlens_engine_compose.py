@@ -94,6 +94,17 @@ def test_the_engine_worker_reaches_docker_through_the_proxy() -> None:
     assert services["worker-scan"]["networks"] == ["trustedoss", "scan-build"]
 
 
+def test_the_engine_workers_temporary_folder_is_in_memory() -> None:
+    worker = _compose()["services"]["worker-engine"]
+    (entry,) = worker["tmpfs"]
+    path, _, options = entry.partition(":")
+    size = re.search(r"(?:^|,)size=(\d+)m(?:,|$)", options)
+    limit = re.fullmatch(r"(\d+)G", worker["deploy"]["resources"]["limits"]["memory"])
+    assert path == "/tmp" and size is not None and limit is not None  # noqa: S108
+    # It counts towards the memory of the worker, which needs most of it.
+    assert int(size[1]) * 4 <= int(limit[1]) * 1024
+
+
 def test_the_egress_network_is_external_and_named_as_the_default() -> None:
     document = _compose()
     network = document["networks"]["scan-egress"]

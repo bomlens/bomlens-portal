@@ -510,6 +510,7 @@ async def test_every_target_kind_has_its_applier_outside_tests() -> None:
             "baseline_key",
             "service_attribute",
             "service_link",
+            "source_match",
         }
     )
     assert crs.registered_target_kinds() == frozenset(CHANGE_REQUEST_TARGET_KINDS)
