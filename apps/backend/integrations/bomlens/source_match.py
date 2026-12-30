@@ -23,7 +23,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final
@@ -32,12 +32,13 @@ from urllib.parse import urlsplit
 import structlog
 from bomlens_runner import SecretRef
 from bomlens_runner.backend import LABEL_NETWORK, NETWORK_NONE, ContainerSpec
+from bomlens_runner.errors import BomLensError as PackageError
 from bomlens_runner.masking import MAX_VALUE_LENGTH, MIN_VALUE_LENGTH, url_host_forms
 from bomlens_runner.orchestrator import EXTRA_CA_TARGET
 
 from core.config import app_env
 from core.url_guard import UrlValidationError, screen_code_host, screen_code_host_name
-from integrations.bomlens.engine_util import BomLensEngineError, is_loopback_proxy
+from integrations.bomlens.engine_util import BomLensEngineError
 from integrations.vcs.pinning import environment_proxy_for, pinned_client, proxied_client
 
 log = structlog.get_logger("integrations.bomlens.source_match")
@@ -74,6 +75,12 @@ SCAN_PATH: Final = "/scan/direct"
 PERSIST_SECONDS: Final = 300
 #: A match with less time than this is not started.
 MIN_MATCH_SECONDS: Final = 60
+#: One that ends with less time than this, or than twice what stage 2 takes
+#: without a match, says nothing about the service.
+FAIR_MATCH_SECONDS: Final = 600
+
+#: What ``source_match_results.host`` holds.
+_HOST_MAX: Final = 255
 
 #: The largest private CA file handed to the engine's containers.
 _CA_MAX_BYTES: Final = 8 * 1024 * 1024
@@ -86,6 +93,10 @@ NO_RESULT: Final = "no_result"
 
 class MatchAddressRefused(ValueError):
     """The address is not one a match service may have. The text names no part of it."""
+
+
+class MatchNotSetUp(ValueError):
+    """The registration does not fit the engine's settings. The text names no value."""
 
 
 class MatchServiceUnreachable(Exception):
@@ -122,7 +133,10 @@ def match_origin(url: str) -> str:
         raise MatchAddressRefused("the match service address does not name a valid host")
     shown = f"[{host}]" if ":" in host else host
     default = {"https": 443, "http": 80}[parts.scheme]
-    return f"{parts.scheme}://{shown}" + (f":{port}" if port not in (None, default) else "")
+    shown += f":{port}" if port not in (None, default) else ""
+    if len(shown) > _HOST_MAX:
+        raise MatchAddressRefused("the match service address is too long")
+    return f"{parts.scheme}://{shown}"
 
 
 @dataclass(frozen=True)
@@ -143,17 +157,27 @@ class MatchTarget:
 
     @property
     def host(self) -> str:
-        """What is shown and stored: the host, with a port that is not the scheme's."""
-        return urlsplit(match_origin(self.url)).netloc
+        """What is shown and stored: the host, with a port that is not the
+        scheme's. Empty for an address that is refused, which can hold a login."""
+        try:
+            return urlsplit(match_origin(self.url)).netloc
+        except MatchAddressRefused:
+            return ""
 
 
-def _check(origin: str) -> None:
+def _by_scheme(proxies: Mapping[str, str]) -> dict[str, str]:
+    """Proxy variables as a client that starts with only these reads them: the
+    lower-case name wins."""
+    found: dict[str, str] = {}
+    for name in sorted(proxies):  # capitals sort first
+        found[name.lower().removesuffix("_proxy")] = proxies[name]
+    return found
+
+
+def _check(origin: str, proxies: Mapping[str, str]) -> None:
     parts = urlsplit(origin)
     host = parts.hostname or ""
-    proxy = environment_proxy_for(origin)
-    if proxy is not None and is_loopback_proxy(proxy):
-        # The engine's containers do not get such a proxy; they dial themselves.
-        proxy = None
+    proxy = environment_proxy_for(origin, _by_scheme(proxies))
     if proxy is not None:
         screen_code_host_name(host, what="match service")
         client = proxied_client(proxy=proxy, timeout=CHECK_SECONDS)
@@ -173,8 +197,11 @@ def _check(origin: str) -> None:
         raise MatchServiceUnreachable(f"the match service answers HTTP {status}")
 
 
-def check_service(url: str) -> None:
+def check_service(url: str, proxies: Mapping[str, str]) -> None:
     """Refuse an address that may not be asked, and a service that does not answer.
+
+    ``proxies`` are the proxy variables the engine's container gets, so that the
+    check takes the way the match will.
 
     Sends one request without a key and without anything about the scan. Any
     other answer will do: what the service thinks of the request is not asked.
@@ -183,7 +210,7 @@ def check_service(url: str) -> None:
 
     def run() -> None:
         try:
-            _check(match_origin(url))
+            _check(match_origin(url), proxies)
         except Exception as exc:  # noqa: BLE001 - handed to the caller below
             failure.append(exc)
 
@@ -210,24 +237,44 @@ class SourceMatchRun:
     """One scan's match, from the policy to what came of it."""
 
     target: MatchTarget
-    #: Asked right before stage 2: a reason to leave the match out, or ``None``.
-    refusal: Callable[[], str | None]
+    #: Asked right before stage 2, with the proxy variables it has: a reason to
+    #: leave the match out, or ``None``.
+    refusal: Callable[[Mapping[str, str]], str | None]
     #: Seconds until the scan task is stopped.
     seconds_left: Callable[[], float]
+    #: What stage 2 took without a match in an earlier scan. ``None`` without one.
+    expected_seconds: float | None = None
     #: Why the result says nothing about a match; ``None`` when stage 2 matched.
     reason: str | None = None
     #: Whether a container was given the service's address.
     attempted: bool = False
+    #: Whether that container had time enough to blame the service for using it up.
+    fair_time: bool = False
+    #: Why the match could not be set up, for the scan log.
+    problem: str | None = None
     _values: dict[str, str] = field(default_factory=dict, repr=False)
+    _proxies: dict[str, str] = field(default_factory=dict, repr=False)
     _added: frozenset[str] = frozenset()
     _started: float = 0.0
 
     def begin(self) -> None:
         self._started = time.monotonic()
 
-    def read_secrets(self) -> None:
-        """Read the key once. One that cannot be read leaves the match out."""
+    def set_up(self, *, on_kubernetes: bool, has_network: bool) -> None:
+        """Check the registration against the engine's settings, and read the key
+        once. What raises here leaves the match out."""
         values = {URL_ENV: match_origin(self.target.url)}
+        if on_kubernetes != (self.target.secret_name is not None):
+            raise MatchNotSetUp(
+                "the match service is registered for another container platform than the engine's"
+            )
+        if not (on_kubernetes or has_network):
+            raise MatchNotSetUp("SCAN_BOMLENS_NETWORK names no network to reach it on")
+        if self.target.secret_name is not None:
+            try:
+                SecretRef(self.target.secret_name, URL_ENV)
+            except PackageError:
+                raise MatchNotSetUp("the name of its Secret is not valid") from None
         if self.target.secret_name is None and self.target.read_key is not None:
             key = self.target.read_key()
             if not key or len(key) > MAX_VALUE_LENGTH or any(c in key for c in "\0\n\r"):
@@ -235,12 +282,10 @@ class SourceMatchRun:
             values[KEY_ENV] = key
         self._values = values
 
-    def env(self, proxies: dict[str, object], *, on_kubernetes: bool) -> dict[str, object]:
-        """What stage 2 gets on top of its own settings."""
-        if on_kubernetes != (self.target.secret_name is not None):
-            raise BomLensEngineError(
-                "the match service is registered for another container platform than the engine's"
-            )
+    def env(self, proxies: dict[str, object]) -> dict[str, object]:
+        """What stage 2 gets on top of its own settings. ``proxies`` are the
+        worker's proxy variables it may have, a login as a reference."""
+        self._proxies = {name: os.environ.get(name, "") for name in proxies}
         store = self.target.secret_name or SECRET_STORE
         names = [URL_ENV]
         if KEY_ENV in self._values or self.target.secret_has_key:
@@ -275,20 +320,23 @@ class SourceMatchRun:
         The other stages run as they do in a scan without a match."""
         if URL_ENV not in spec.env:
             return _without_ca(spec)
-        reason = self.reason or self.refusal()
+        reason = self.reason or self.refusal(self._proxies)
         limit = spec.timeout
         if reason is None:
             # A match that uses up its time is followed by the same scan without
             # it, which must still fit: everything so far, and a full stage 2.
             again = (time.monotonic() - self._started) + spec.timeout + PERSIST_SECONDS
             limit = min(limit, int(self.seconds_left() - again))
-            if limit < MIN_MATCH_SECONDS:
+            if limit < (self.expected_seconds or 0) + MIN_MATCH_SECONDS:
                 log.warning("source_match_no_time_left", stage="stage2")
                 reason = TIMED_OUT
         if reason is not None:
             self.reason = reason
             return self.without(spec)
         self.attempted = True
+        self.fair_time = limit >= min(
+            spec.timeout, max(FAIR_MATCH_SECONDS, 2 * (self.expected_seconds or 0))
+        )
         return replace(spec, timeout=limit, env={**spec.env, **NO_UPDATE_CHECKS})
 
     def without(self, spec: ContainerSpec) -> ContainerSpec:
@@ -356,6 +404,7 @@ __all__ = [
     "TIMED_OUT",
     "URL_ENV",
     "MatchAddressRefused",
+    "MatchNotSetUp",
     "MatchServiceUnreachable",
     "MatchTarget",
     "SourceMatchRun",

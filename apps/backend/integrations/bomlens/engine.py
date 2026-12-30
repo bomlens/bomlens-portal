@@ -390,7 +390,7 @@ def build_policy(
     image_env["BOMLENS_TRIVY_DB_MAX_AGE_DAYS"] = str(trivy_db_max_age_days())
     if match is not None:
         stage2_env.update(
-            match.env(_worker_env(_PROXY_ENV, secret_store), on_kubernetes=on_kubernetes)
+            match.env(_worker_env(_PROXY_ENV, secret_store))
         )
         if isinstance(options, DockerOptions):
             options = replace(options, secrets=match.resolver(_resolve_secret))
@@ -787,6 +787,9 @@ def _run_metadata(stages: dict[str, _Stage], result: Any | None, *, image: bool)
         "source_restored": result.source_restored if result is not None else None,
         "stage2_image": stage2.image if stage2 is not None else None,
         "stage2_exit_code": stage2.exit_code if stage2 is not None else None,
+        "stage2_seconds": (
+            round((stage2.ended - stage2.started).total_seconds()) if stage2 is not None else None
+        ),
     }
 
 
@@ -826,16 +829,21 @@ def run_source(
     only when there are any. It has no default: a caller has to decide.
     ``on_stage`` is told ``prep``, ``cdxgen`` and ``scancode`` before each step.
     ``on_finish`` is called once, also when the run raised.
-    ``match`` is the scan's source match. A stage 2 that uses up its time with it
-    is followed by one run of the whole scan without it.
+    ``match`` is the scan's source match. A stage 2 that uses up its time or its
+    memory with it is followed by one run of the whole scan without it.
     """
     usable = match
     if match is not None:
         match.begin()
         try:
-            match.read_secrets()
+            match.set_up(
+                on_kubernetes=scan_engine_backend() == "kubernetes",
+                has_network=bool(bomlens_network()),
+            )
         except Exception as exc:  # noqa: BLE001 - a scan goes on without its match
-            log.warning("source_match_secrets_unreadable", problem=type(exc).__name__)
+            if isinstance(exc, source_match.MatchAddressRefused | source_match.MatchNotSetUp):
+                match.problem = str(exc)
+            log.warning("source_match_not_set_up", problem=match.problem or type(exc).__name__)
             match.reason, usable = source_match.PRECHECK_FAILED, None
     policy, options = build_policy(
         deep_license=deep_license,
@@ -881,11 +889,15 @@ def run_source(
                 result = scan()
             except PackageWroteNoResult:
                 stage2 = backend.stages.get("stage2")
-                if usable is None or usable.reason or stage2 is None or not stage2.timed_out:
+                if usable is None or usable.reason or stage2 is None:
+                    raise
+                if not (stage2.timed_out or stage2.oom_killed):
                     raise
                 # With a reason set, the backend leaves the match out.
-                usable.reason = source_match.TIMED_OUT
-                log.warning("source_match_timed_out_scanning_again")
+                usable.reason = (
+                    source_match.TIMED_OUT if stage2.timed_out else source_match.NO_RESULT
+                )
+                log.warning("source_match_scanning_again", reason=usable.reason)
                 result = scan()
         except PackageError as exc:
             still_running = isinstance(exc, ContainerStillRunning)

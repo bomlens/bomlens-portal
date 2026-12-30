@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import http.server
 import json
+import logging
 import re
 import socket
 import threading
@@ -23,6 +24,7 @@ from typing import Any
 import pytest
 from bomlens_runner import SecretRef
 
+from core.logging import configure_logging
 from core.url_guard import CodeHostValidationError, screen_code_host
 from integrations.bomlens import engine, source_match
 from integrations.bomlens.source_match import (
@@ -31,6 +33,7 @@ from integrations.bomlens.source_match import (
     SWITCHES,
     URL_ENV,
     MatchAddressRefused,
+    MatchNotSetUp,
     MatchServiceUnreachable,
     MatchTarget,
     SourceMatchRun,
@@ -71,7 +74,9 @@ def _engine_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 def _match(**changes: Any) -> SourceMatchRun:
     target = MatchTarget(**{"generation": 7, "url": URL, "read_key": lambda: KEY, **changes})
-    return SourceMatchRun(target=target, refusal=lambda: None, seconds_left=lambda: 100_000.0)
+    return SourceMatchRun(
+        target=target, refusal=lambda _proxies: None, seconds_left=lambda: 100_000.0
+    )
 
 
 def _backend(*stage2: Behaviour) -> FakeBackend:
@@ -203,7 +208,7 @@ def service(monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
 @pytest.mark.parametrize("status", [200, 400, 401, 404, 405, 410, 500])
 def test_any_answer_of_the_service_itself_passes(service: SimpleNamespace, status: int) -> None:
     service.answer.status = status
-    check_service(service.url)
+    check_service(service.url, {})
     ((command, path, headers),) = service.seen
     assert (command, path) == ("GET", "/scan/direct")
     assert headers["Host"].startswith("match.example:")
@@ -216,7 +221,7 @@ def test_a_redirect_or_a_gateway_error_does_not_pass(
 ) -> None:
     service.answer.status = status
     with pytest.raises(MatchServiceUnreachable) as caught:
-        check_service(service.url)
+        check_service(service.url, {})
     assert "match.example" not in str(caught.value)
     assert [path for _, path, _ in service.seen] == ["/scan/direct"]
 
@@ -228,7 +233,7 @@ def test_a_service_that_does_not_answer_is_given_up_in_time(
     service.answer.wait = 2.0
     started = time.monotonic()
     with pytest.raises(MatchServiceUnreachable):
-        check_service(service.url)
+        check_service(service.url, {})
     assert time.monotonic() - started < 1.5
 
 
@@ -237,7 +242,7 @@ def test_a_name_lookup_that_hangs_is_given_up_in_time(monkeypatch: pytest.Monkey
     monkeypatch.setattr(source_match, "screen_code_host", lambda host, *, what: time.sleep(2))
     started = time.monotonic()
     with pytest.raises(MatchServiceUnreachable, match="in time"):
-        check_service(URL)
+        check_service(URL, {})
     assert time.monotonic() - started < 1.5
 
 
@@ -246,36 +251,86 @@ def test_a_closed_port_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", 0))
         with pytest.raises(MatchServiceUnreachable) as caught:
-            check_service(f"https://match.example:{taken.getsockname()[1]}")
+            check_service(f"https://match.example:{taken.getsockname()[1]}", {})
     assert "match.example" not in str(caught.value) and caught.value.__cause__ is None
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "169.254.169.254", "[::1]"])
 def test_an_address_that_is_not_allowed_is_never_asked(host: str) -> None:
     with pytest.raises(MatchAddressRefused) as caught:
-        check_service(f"https://{host}")
+        check_service(f"https://{host}", {})
     assert host.strip("[]") not in str(caught.value)
 
 
-def test_a_proxy_is_used_unless_it_is_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The engine's containers get no loopback proxy, so the check takes none."""
+LOGIN_PROXY = "http://someone:hunter2@proxy.example:3128"
+
+
+@pytest.mark.parametrize(
+    ("worker", "way"),
+    [
+        ({"HTTPS_PROXY": "http://proxy.example:3128"}, "by name"),
+        ({"HTTPS_PROXY": LOGIN_PROXY}, "by name"),
+        ({"https_proxy": "http://proxy.example:3128"}, "by name"),
+        ({"HTTPS_PROXY": "http://proxy.example:3128", "NO_PROXY": ".example"}, "by address"),
+        ({"HTTP_PROXY": "http://proxy.example:3128"}, "by address"),
+        # The engine's containers get neither of these.
+        ({"HTTPS_PROXY": "http://127.0.0.1:3128"}, "by address"),
+        ({"ALL_PROXY": "http://proxy.example:3128"}, "by address"),
+        # One that is not passed does not hide the one that is.
+        ({"https_proxy": "http://127.0.0.1:1", "HTTPS_PROXY": LOGIN_PROXY}, "by name"),
+        ({"HTTPS_PROXY": "http://127.0.0.1:1", "ALL_PROXY": LOGIN_PROXY}, "by address"),
+    ],
+)
+def test_the_check_goes_the_way_the_engine_will(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, worker: dict[str, str], way: str
+) -> None:
     used: list[str] = []
 
-    def named(host: str, *, what: str) -> str:
-        used.append("by name")
-        raise CodeHostValidationError("stop here")
+    def screen(name: str) -> Any:
+        def stop(host: str, *, what: str) -> str:
+            used.append(name)
+            raise CodeHostValidationError("stop here")
 
-    def resolved(host: str, *, what: str) -> str:
-        used.append("by address")
-        raise CodeHostValidationError("stop here")
+        return stop
 
-    monkeypatch.setattr(source_match, "screen_code_host_name", named)
-    monkeypatch.setattr(source_match, "screen_code_host", resolved)
-    for proxy in ("http://proxy.example:3128", "http://127.0.0.1:3128"):
-        monkeypatch.setenv("HTTPS_PROXY", proxy)
+    monkeypatch.setattr(source_match, "screen_code_host_name", screen("by name"))
+    monkeypatch.setattr(source_match, "screen_code_host", screen("by address"))
+    for name, value in worker.items():
+        monkeypatch.setenv(name, value)
+    match = _match(url="https://match.example")
+    refused: list[str] = []
+
+    def refusal(proxies: Any) -> str:
         with pytest.raises(MatchAddressRefused):
-            check_service(URL)
-    assert used == ["by name", "by address"]
+            check_service("https://match.example", proxies)
+        refused.append("yes")
+        return "precheck_failed"
+
+    match.refusal = refusal
+    _scan(monkeypatch, tmp_path, _backend(), match)
+    assert (used, refused) == ([way], ["yes"])
+    assert "hunter2" not in repr(match)
+
+
+def test_the_check_logs_no_address(
+    service: SimpleNamespace, caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    configure_logging("INFO")
+    caplog.set_level(logging.INFO)
+    check_service(service.url, {})
+    service.answer.status = 503
+    with pytest.raises(MatchServiceUnreachable):
+        check_service(service.url, {})
+    assert len(service.seen) == 2
+    text = caplog.text + "".join(capfd.readouterr())
+    assert "match.example" not in text and "127.0.0.1" not in text
+
+
+def test_an_address_too_long_to_store_is_refused() -> None:
+    host = ".".join(["a" * 60] * 4)
+    assert MatchTarget(1, f"https://{host}:8443").host == f"{host}:8443"
+    with pytest.raises(MatchAddressRefused):
+        match_origin(f"https://{host}{'b' * 10}.example:8443")
 
 
 # -- a scan without a match ------------------------------------------------------
@@ -305,6 +360,8 @@ def test_the_policy_without_a_match_is_the_one_from_before(
     found = re.sub(r" at 0x[0-9a-f]+", "", f"{policy!r}\n{options!r}\n")
     found = re.sub(r"[ug]id=\d+", "", found)
     assert found == re.sub(r"[ug]id=\d+", "", POLICY_BEFORE.read_text(encoding="utf-8"))
+    # Not in its ``repr``.
+    assert policy.log_mask_values == ()
 
 
 def test_a_scan_without_a_match_asks_nobody(
@@ -385,7 +442,7 @@ def test_a_refusal_runs_the_scan_as_one_without_a_match(
     backend = _backend()
     match = _match()
 
-    def refuse() -> str:
+    def refuse(_proxies: Any) -> str:
         asked_after.append([r.label for r in backend.runs])
         return reason
 
@@ -493,6 +550,72 @@ def test_a_match_that_uses_up_its_time_is_followed_by_one_scan_without_it(
     assert metadata["source_match"] == {"attempted": True, "reason": "timed_out"}
 
 
+def test_a_match_that_runs_out_of_memory_is_followed_by_one_scan_without_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    killed = Behaviour(exit_code=137, oom=True)
+    backend = _backend(killed, Behaviour(effect=write_result("source-ok")))
+    metadata = _scan(monkeypatch, tmp_path, backend, _match())
+    assert [r.spec.network for r in backend.runs_of("stage2")] == ["egress", "none"]
+    assert metadata["source_match"] == {"attempted": True, "reason": "no_result"}
+
+    for match, runs in ((_match(), 2), (None, 1)):
+        backend = _backend(killed)
+        with pytest.raises(engine.EngineWroteNoResult):
+            _scan(monkeypatch, tmp_path, backend, match)
+        assert len(backend.runs_of("stage2")) == runs
+
+
+@pytest.mark.parametrize(("expected", "started"), [(1440, True), (1441, False)])
+def test_a_match_needs_more_time_than_stage_2_takes_without_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, expected: int, started: bool
+) -> None:
+    monkeypatch.setattr(source_match, "time", SimpleNamespace(monotonic=lambda: 0.0))
+    match = _time_left(_match(), 3600)  # leaves 1500
+    match.expected_seconds = expected
+    _scan(monkeypatch, tmp_path, _backend(), match)
+    assert (match.attempted, match.reason) == ((True, None) if started else (False, "timed_out"))
+
+
+@pytest.mark.parametrize(
+    ("limit", "expected", "fair"),
+    [
+        (600, None, True),
+        (599, None, False),
+        (600, 300, True),
+        (799, 400, False),
+        (800, 400, True),
+        # All the time stage 2 may take is enough for any project.
+        (1800, 1700, True),
+        (1799, 1700, False),
+    ],
+)
+def test_which_match_had_time_enough_to_blame_the_service(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    limit: int,
+    expected: float | None,
+    fair: bool,
+) -> None:
+    monkeypatch.setattr(source_match, "time", SimpleNamespace(monotonic=lambda: 0.0))
+    match = _time_left(_match(), 1800 + 300 + limit)
+    match.expected_seconds = expected
+    _scan(monkeypatch, tmp_path, _backend(), match)
+    assert (match.attempted, match.fair_time) == (True, fair)
+
+
+def test_the_lower_case_name_of_a_proxy_wins() -> None:
+    for names in (("https_proxy", "HTTPS_PROXY"), ("HTTPS_PROXY", "https_proxy")):
+        found = source_match._by_scheme({name: name for name in names})
+        assert found == {"https": "https_proxy"}
+
+
+def test_kubernetes_needs_no_network_name() -> None:
+    match = _match(secret_name="match-service")
+    match.set_up(on_kubernetes=True, has_network=False)
+    assert match.problem is None
+
+
 def test_a_scan_that_times_out_again_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -544,7 +667,7 @@ def test_a_container_that_cannot_start_with_the_match_starts_without(
 
 def test_docker_reads_the_values_of_this_scan_and_the_workers_for_the_rest() -> None:
     match = _match()
-    match.read_secrets()
+    match.set_up(on_kubernetes=False, has_network=True)
     resolve = match.resolver(lambda ref: f"worker:{ref.key}")
     assert resolve(SecretRef("source-match", URL_ENV)) == URL
     assert resolve(SecretRef("source-match", KEY_ENV)) == KEY
@@ -555,8 +678,8 @@ def test_docker_reads_the_values_of_this_scan_and_the_workers_for_the_rest() -> 
 
 def test_a_service_without_a_key_gets_none() -> None:
     match = _match(read_key=None)
-    match.read_secrets()
-    assert KEY_ENV not in match.env({}, on_kubernetes=False)
+    match.set_up(on_kubernetes=False, has_network=True)
+    assert KEY_ENV not in match.env({})
 
 
 @pytest.mark.parametrize("has_key", [False, True])
@@ -568,7 +691,7 @@ def test_kubernetes_gets_names_and_nothing_is_read(
     monkeypatch.setenv("SCAN_ENGINE_K8S_WORKSPACE_CLAIM", "workspace")
     monkeypatch.setenv("SCAN_ENGINE_K8S_TRIVY_CLAIM", "trivy")
     match = _match(secret_name="match-service", secret_has_key=has_key, read_key=pytest.fail)
-    match.read_secrets()
+    match.set_up(on_kubernetes=True, has_network=True)
     policy, _ = engine.build_policy(
         deep_license=False, include_non_shipped=False, registry_settings=True, match=match
     )
@@ -579,12 +702,21 @@ def test_kubernetes_gets_names_and_nothing_is_read(
     assert set(policy.log_mask_values) >= {URL, "match.internal.example"}
 
 
-@pytest.mark.parametrize("on_kubernetes", [False, True])
-def test_a_registration_for_the_other_platform_is_refused(on_kubernetes: bool) -> None:
-    match = _match() if on_kubernetes else _match(secret_name="match-service")
-    match.read_secrets()
-    with pytest.raises(engine.BomLensEngineError):
-        match.env({}, on_kubernetes=on_kubernetes)
+@pytest.mark.parametrize(
+    ("changes", "on_kubernetes", "has_network"),
+    [
+        ({}, True, True),
+        ({"secret_name": "match-service"}, False, True),
+        ({"secret_name": "Not_A_Name"}, True, True),
+        ({}, False, False),
+    ],
+)
+def test_a_registration_that_does_not_fit_the_engine_is_refused(
+    changes: dict[str, Any], on_kubernetes: bool, has_network: bool
+) -> None:
+    with pytest.raises(MatchNotSetUp) as caught:
+        _match(**changes).set_up(on_kubernetes=on_kubernetes, has_network=has_network)
+    assert KEY not in str(caught.value) and "Not_A_Name" not in str(caught.value)
 
 
 def test_the_ca_bundle_is_copied_when_it_is_one(
