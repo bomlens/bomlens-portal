@@ -503,32 +503,33 @@ def _is_never_a_code_host(ip: ipaddress._BaseAddress) -> bool:
     )
 
 
-def screen_code_host_name(host: str) -> str:
+def screen_code_host_name(host: str, *, what: str = "code host") -> str:
     """The checks on a code host that need no DNS, returning the clean name.
 
     Used on its own when an environment proxy carries the request
     (``integrations.vcs.pinning.environment_proxy_for``): the proxy resolves
     the name and owns egress policy, and the backend may not be able to
     resolve it at all. Metadata names and ``localhost`` are still refused,
-    and an IP literal is screened like a resolved address.
+    and an IP literal is screened like a resolved address. ``what`` names the
+    kind of host in the messages, for callers whose host is not a code host.
     """
     name = (host or "").strip().lower()
     if not name:
-        raise CodeHostValidationError("code host is missing")
+        raise CodeHostValidationError(f"{what} is missing")
     if name in _METADATA_HOSTNAMES or name == "localhost" or name.endswith(".localhost"):
-        raise CodeHostValidationError(f"code host {name!r} is not allowed")
+        raise CodeHostValidationError(f"{what} {name!r} is not allowed")
     try:
         literal = ipaddress.ip_address(name.strip("[]"))
     except ValueError:
         return name
     if _is_never_a_code_host(literal):
         raise CodeHostValidationError(
-            f"code host {name!r} resolves to a loopback, link-local or metadata address"
+            f"{what} {name!r} resolves to a loopback, link-local or metadata address"
         )
     return name
 
 
-def screen_code_host(host: str) -> str:
+def screen_code_host(host: str, *, what: str = "code host") -> str:
     """Resolve a code host, refuse it if any address is never a code host,
     and return the address to dial.
 
@@ -540,14 +541,14 @@ def screen_code_host(host: str) -> str:
     screened without DNS and returned as is. Messages name the host, which is
     not secret (the API returns it), and never a URL.
     """
-    name = screen_code_host_name(host)
+    name = screen_code_host_name(host, what=what)
     addresses = _resolve_host_addresses(
-        name, field_name="code host", error_cls=CodeHostValidationError
+        name, field_name=what, error_cls=CodeHostValidationError
     )
     for ip in addresses:
         if _is_never_a_code_host(ip):
             raise CodeHostValidationError(
-                f"code host {name!r} resolves to a loopback, link-local or metadata address"
+                f"{what} {name!r} resolves to a loopback, link-local or metadata address"
             )
     return str(addresses[0])
 

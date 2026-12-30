@@ -1,0 +1,615 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""The source match of a run (``integrations/bomlens/source_match.py``).
+
+The package's orchestrator runs for real; only the containers are played.
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import re
+import socket
+import threading
+import time
+import uuid
+from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from bomlens_runner import SecretRef
+
+from core.url_guard import CodeHostValidationError, screen_code_host
+from integrations.bomlens import engine, source_match
+from integrations.bomlens.source_match import (
+    KEY_ENV,
+    NO_UPDATE_CHECKS,
+    SWITCHES,
+    URL_ENV,
+    MatchAddressRefused,
+    MatchServiceUnreachable,
+    MatchTarget,
+    SourceMatchRun,
+    check_service,
+    match_origin,
+)
+from tests._bomlens_engine import (
+    Behaviour,
+    FakeBackend,
+    captured_images,
+    install_backend,
+    plan_as_published,
+    write_result,
+)
+
+URL = "https://match.internal.example:8443"
+KEY = "k3y-of-the-match-service"
+PEM = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+PROXIES = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY")
+
+
+@pytest.fixture(autouse=True)
+def _engine_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    for name in PROXIES:
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.setenv("APP_ENV", "production")
+    root = tmp_path / "ws"
+    root.mkdir()
+    (tmp_path / "trivy" / "db").mkdir(parents=True)
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(root))
+    monkeypatch.setenv("TRIVY_CACHE_DIR", str(tmp_path / "trivy"))
+    monkeypatch.setenv("SCAN_DOCKER_VOLUME_STRATEGY", "bind")
+    monkeypatch.setenv("SCAN_BOMLENS_IMAGE", captured_images())
+    monkeypatch.setenv("SCAN_BOMLENS_NETWORK", "bomlens-egress")
+
+
+def _match(**changes: Any) -> SourceMatchRun:
+    target = MatchTarget(**{"generation": 7, "url": URL, "read_key": lambda: KEY, **changes})
+    return SourceMatchRun(target=target, refusal=lambda: None, seconds_left=lambda: 100_000.0)
+
+
+def _backend(*stage2: Behaviour) -> FakeBackend:
+    return (
+        FakeBackend()
+        .behave("plan", Behaviour(effect=plan_as_published()))
+        .behave("stage2", *(stage2 or (Behaviour(effect=write_result("source-ok")),)))
+    )
+
+
+def _scan(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    backend: FakeBackend,
+    match: SourceMatchRun | None,
+    scan_uuid: uuid.UUID | None = None,
+    **options: Any,
+) -> dict[str, Any]:
+    install_backend(monkeypatch, backend)
+    records: list[Any] = []
+    folder = tmp_path / "ws" / uuid.uuid4().hex
+    source = folder / "source"
+    source.mkdir(parents=True)
+    (source / "package.json").write_text("{}")
+    engine.run_source(
+        scan_uuid=scan_uuid or uuid.uuid4(),
+        scan_dir=folder,
+        source=source,
+        project="demo",
+        version="1.0.0",
+        fetch_license=False,
+        deep_license=False,
+        include_non_shipped=False,
+        withhold_login=lambda: None,
+        on_finish=records.append,
+        match=match,
+        **options,
+    )
+    (record,) = records
+    return dict(record.metadata)
+
+
+# -- the address ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("given", "origin"),
+    [
+        (URL, URL),
+        ("https://Match.Example./", "https://match.example"),
+        ("https://match.example:443/scan/direct", "https://match.example"),
+        (" https://match.example/scan/direct/ ", "https://match.example"),
+        ("https://[2001:DB8::1]:8443", "https://[2001:db8::1]:8443"),
+        ("https://b\u00fccher.example", "https://xn--bcher-kva.example"),
+    ],
+)
+def test_an_address_is_a_scheme_a_host_and_a_port(given: str, origin: str) -> None:
+    assert match_origin(given) == origin
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        "",
+        "match.example",
+        "http://match.example",
+        "ftp://match.example",
+        "https://user:s3cret@match.example",
+        "https://@match.example",
+        "https://match.example/other/path",
+        "https://match.example/?key=s3cret",
+        "https://match.example?",
+        "https://match.example#x",
+        "https://match.example\n.evil.example",
+        "https://match.example\\@evil.example",
+        "https://match.example:99999",
+        "https://",
+        "https://[::1",
+        "https://" + "a" * 1100,
+    ],
+)
+def test_any_other_address_is_refused_without_quoting_it(given: str) -> None:
+    with pytest.raises(MatchAddressRefused) as caught:
+        match_origin(given)
+    assert "s3cret" not in str(caught.value) and "match.example" not in str(caught.value)
+    assert caught.value.__cause__ is None
+
+
+def test_plain_http_is_for_development(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "dev")
+    assert match_origin("http://match.example:8080") == "http://match.example:8080"
+    monkeypatch.setenv("APP_ENV", "production")
+    with pytest.raises(MatchAddressRefused):
+        match_origin("http://match.example:8080")
+
+
+# -- the check before the match --------------------------------------------------
+
+
+@pytest.fixture
+def service(monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
+    """A service on this machine, which the screen would refuse."""
+    seen: list[tuple[str, str, dict[str, str]]] = []
+    answer = SimpleNamespace(status=405, wait=0.0)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            seen.append((self.command, self.path, dict(self.headers)))
+            time.sleep(answer.wait)
+            self.send_response(answer.status)
+            if 300 <= answer.status < 400:
+                self.send_header("Location", "/moved")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *_args: Any) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setattr(source_match, "screen_code_host", lambda host, *, what: "127.0.0.1")
+    url = f"http://match.example:{server.server_port}"
+    yield SimpleNamespace(url=url, seen=seen, answer=answer)
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("status", [200, 400, 401, 404, 405, 410, 500])
+def test_any_answer_of_the_service_itself_passes(service: SimpleNamespace, status: int) -> None:
+    service.answer.status = status
+    check_service(service.url)
+    ((command, path, headers),) = service.seen
+    assert (command, path) == ("GET", "/scan/direct")
+    assert headers["Host"].startswith("match.example:")
+    assert not {name.lower() for name in headers} & {"x-session", "x-api-key", "authorization"}
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308, 502, 503, 504])
+def test_a_redirect_or_a_gateway_error_does_not_pass(
+    service: SimpleNamespace, status: int
+) -> None:
+    service.answer.status = status
+    with pytest.raises(MatchServiceUnreachable) as caught:
+        check_service(service.url)
+    assert "match.example" not in str(caught.value)
+    assert [path for _, path, _ in service.seen] == ["/scan/direct"]
+
+
+def test_a_service_that_does_not_answer_is_given_up_in_time(
+    service: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(source_match, "CHECK_SECONDS", 0.3)
+    service.answer.wait = 2.0
+    started = time.monotonic()
+    with pytest.raises(MatchServiceUnreachable):
+        check_service(service.url)
+    assert time.monotonic() - started < 1.5
+
+
+def test_a_name_lookup_that_hangs_is_given_up_in_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(source_match, "CHECK_SECONDS", 0.2)
+    monkeypatch.setattr(source_match, "screen_code_host", lambda host, *, what: time.sleep(2))
+    started = time.monotonic()
+    with pytest.raises(MatchServiceUnreachable, match="in time"):
+        check_service(URL)
+    assert time.monotonic() - started < 1.5
+
+
+def test_a_closed_port_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(source_match, "screen_code_host", lambda host, *, what: "127.0.0.1")
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        with pytest.raises(MatchServiceUnreachable) as caught:
+            check_service(f"https://match.example:{taken.getsockname()[1]}")
+    assert "match.example" not in str(caught.value) and caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "169.254.169.254", "[::1]"])
+def test_an_address_that_is_not_allowed_is_never_asked(host: str) -> None:
+    with pytest.raises(MatchAddressRefused) as caught:
+        check_service(f"https://{host}")
+    assert host.strip("[]") not in str(caught.value)
+
+
+def test_a_proxy_is_used_unless_it_is_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The engine's containers get no loopback proxy, so the check takes none."""
+    used: list[str] = []
+
+    def named(host: str, *, what: str) -> str:
+        used.append("by name")
+        raise CodeHostValidationError("stop here")
+
+    def resolved(host: str, *, what: str) -> str:
+        used.append("by address")
+        raise CodeHostValidationError("stop here")
+
+    monkeypatch.setattr(source_match, "screen_code_host_name", named)
+    monkeypatch.setattr(source_match, "screen_code_host", resolved)
+    for proxy in ("http://proxy.example:3128", "http://127.0.0.1:3128"):
+        monkeypatch.setenv("HTTPS_PROXY", proxy)
+        with pytest.raises(MatchAddressRefused):
+            check_service(URL)
+    assert used == ["by name", "by address"]
+
+
+# -- a scan without a match ------------------------------------------------------
+
+#: ``repr`` of the policy before source matching existed, made with the code of
+#: main 33f06485b and these settings.
+POLICY_BEFORE = (Path(__file__).parents[3] / "fixtures" / "source-match" / "policy-no-match.txt")
+
+
+def test_the_policy_without_a_match_is_the_one_from_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SCAN_DOCKER_VOLUME_STRATEGY", "named")
+    monkeypatch.setenv("SCAN_WORKSPACE_VOLUME", "workspace")
+    monkeypatch.setenv("SCAN_WORKSPACE_MOUNT", "/ws")
+    monkeypatch.setenv("SCAN_TRIVY_CACHE_VOLUME", "trivy")
+    monkeypatch.setenv("SCAN_BOMLENS_IMAGE", "registry.example/bomlens:1@sha256:" + "a" * 64)
+    monkeypatch.setenv("HTTPS_PROXY", "http://u:p@proxy.example:3128")
+    # Nothing here may make a difference.
+    monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt")
+    monkeypatch.setenv(URL_ENV, URL)
+    monkeypatch.setenv(KEY_ENV, KEY)
+    monkeypatch.delenv("SCAN_BOMLENS_NETWORK")
+    policy, options = engine.build_policy(
+        deep_license=False, include_non_shipped=False, registry_settings=True
+    )
+    found = re.sub(r" at 0x[0-9a-f]+", "", f"{policy!r}\n{options!r}\n")
+    found = re.sub(r"[ug]id=\d+", "", found)
+    assert found == re.sub(r"[ug]id=\d+", "", POLICY_BEFORE.read_text(encoding="utf-8"))
+
+
+def test_a_scan_without_a_match_asks_nobody(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def never(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("a scan without a match must not get here")
+
+    monkeypatch.setattr(socket, "getaddrinfo", never)
+    monkeypatch.setattr(socket.socket, "connect", never)
+    for name in ("match_origin", "check_service", "copy_ca", "SourceMatchRun"):
+        monkeypatch.setattr(source_match, name, never)
+    monkeypatch.setattr("services.source_match_pause._client", never)
+    monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt")
+    metadata = _scan(monkeypatch, tmp_path, _backend(), None)
+    assert "source_match" not in metadata
+
+
+# -- a scan with one ---------------------------------------------------------------
+
+
+def _specs(backend: FakeBackend) -> dict[str, Any]:
+    return {run.label: run.spec for run in backend.runs}
+
+
+def test_only_stage_2_gets_the_match_and_the_network(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ca = tmp_path / "ca.pem"
+    ca.write_text(PEM)
+    monkeypatch.setenv("SSL_CERT_FILE", str(ca))
+    monkeypatch.setenv("HTTPS_PROXY", "http://u:p@proxy.example:3128")
+    scan_uuid = uuid.uuid4()
+    plain, matched = _backend(), _backend()
+    _scan(monkeypatch, tmp_path, plain, None, scan_uuid)
+    match = _match()
+    metadata = _scan(monkeypatch, tmp_path, matched, match, scan_uuid)
+    before, after = _specs(plain), _specs(matched)
+
+    # The scan's folder has a random name; everything else must be the same.
+    def bare(spec: Any) -> Any:
+        mounts = tuple((m.target, m.volume, m.read_only) for m in spec.mounts)
+        return replace(spec, name="", scratch_subpath="", mounts=mounts, labels={})
+
+    for label in before.keys() - {"stage2"}:
+        assert bare(before[label]) == bare(after[label]), label
+    old, new = before["stage2"], after["stage2"]
+    assert (old.network, new.network) == ("none", "egress")
+    added = {k: v for k, v in new.env.items() if old.env.get(k) != v}
+    assert added == {
+        "IDENTIFY_VENDORED": "true",
+        "BOMLENS_KEEP_MATCHES": "true",
+        "COCOAPODS_CDN_URL": "https://127.0.0.1:1",
+        "SYFT_CHECK_FOR_APP_UPDATE": "false",
+        "TRIVY_SKIP_VERSION_CHECK": "true",
+        URL_ENV: SecretRef("source-match", URL_ENV),
+        KEY_ENV: SecretRef("source-match", KEY_ENV),
+        "HTTPS_PROXY": SecretRef("worker-env", "HTTPS_PROXY"),
+        "BOMLENS_EXTRA_CA_CERTS": "/bomlens-ca/extra.pem",
+    }
+    assert old.env.keys() <= new.env.keys()
+    assert "SCANOSS_SNIPPETS" not in new.env
+    assert {m.target for m in new.mounts} - {m.target for m in old.mounts} == {
+        "/bomlens-ca/extra.pem"
+    }
+    assert metadata["source_match"] == {"attempted": True, "reason": None}
+
+    # And without: the same container as a scan that never heard of a match.
+    given = replace(new, env={k: v for k, v in new.env.items() if k not in NO_UPDATE_CHECKS})
+    assert bare(match.without(given)) == bare(old)
+
+
+@pytest.mark.parametrize("reason", ["project_disabled", "precheck_failed"])
+def test_a_refusal_runs_the_scan_as_one_without_a_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, reason: str
+) -> None:
+    asked_after: list[list[str]] = []
+    backend = _backend()
+    match = _match()
+
+    def refuse() -> str:
+        asked_after.append([r.label for r in backend.runs])
+        return reason
+
+    match.refusal = refuse
+    metadata = _scan(monkeypatch, tmp_path, backend, match)
+    (stage2,) = backend.runs_of("stage2")
+    assert stage2.spec.network == "none"
+    assert not any(isinstance(v, SecretRef) for v in stage2.spec.env.values())
+    assert not {*SWITCHES, *NO_UPDATE_CHECKS} & set(stage2.spec.env)
+    # Once, and after everything that can take long.
+    assert asked_after == [["plan", "stage1"]]
+    assert metadata["source_match"] == {"attempted": False, "reason": reason}
+
+
+def test_neither_address_nor_key_is_in_a_record_or_a_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    said = f"POST {URL}/scan/direct to match.internal.example with {KEY}\n".encode()
+    lines: list[str] = []
+    match = _match()
+    metadata = _scan(
+        monkeypatch,
+        tmp_path,
+        _backend(Behaviour(effect=write_result("source-ok"), output=said)),
+        match,
+        line_sink=lambda _stage: lambda _stream, line: lines.append(line),
+    )
+    out, err = capfd.readouterr()
+    assert any("POST" in line for line in lines)
+    for text in (json.dumps(metadata), "\n".join(lines), out, err, repr(match)):
+        assert KEY not in text and "match.internal.example" not in text
+
+
+def test_a_key_that_cannot_be_read_leaves_the_match_out(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    def broken() -> str:
+        raise RuntimeError(f"cannot decrypt {KEY}")
+
+    for read_key in (broken, lambda: "", lambda: "two\nlines", lambda: "x" * 5000):
+        backend = _backend()
+        metadata = _scan(monkeypatch, tmp_path, backend, _match(read_key=read_key))
+        assert metadata["source_match"] == {"attempted": False, "reason": "precheck_failed"}
+        assert backend.runs_of("stage2")[0].spec.network == "none"
+    assert KEY not in "".join(capfd.readouterr())
+
+
+# -- time --------------------------------------------------------------------------
+
+
+def _time_left(match: SourceMatchRun, seconds: float) -> SourceMatchRun:
+    match.seconds_left = lambda: seconds
+    return match
+
+
+@pytest.mark.parametrize(
+    ("seconds_left", "limit"),
+    [
+        (10_000, 1800),
+        (3600, 1500),  # 3600 less a second stage 2 (1800) and 300 to store it
+        (1800 + 300 + 70, 70),
+        (1800 + 300 + 50, None),
+        (0, None),
+    ],
+)
+def test_a_match_gets_the_time_a_second_run_leaves(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, seconds_left: int, limit: int | None
+) -> None:
+    backend = _backend()
+    match = _time_left(_match(), seconds_left)
+    metadata = _scan(monkeypatch, tmp_path, backend, match)
+    (stage2,) = backend.runs_of("stage2")
+    if limit is None:
+        assert (stage2.spec.network, stage2.spec.timeout) == ("none", 1800)
+        assert metadata["source_match"] == {"attempted": False, "reason": "timed_out"}
+    else:
+        assert stage2.spec.network == "egress"
+        assert limit - 5 <= stage2.spec.timeout <= limit
+
+
+def test_what_came_before_the_match_counts_twice(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The second run needs the time of stage 1 again."""
+    match = _match()
+    clock = [1000.0]
+    monkeypatch.setattr(source_match, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def long(run: Any) -> None:  # noqa: ARG001
+        clock[0] += 400
+
+    match.seconds_left = lambda: 3600 - (clock[0] - 1000)
+    backend = _backend().behave("stage1", Behaviour(effect=long))
+    _scan(monkeypatch, tmp_path, backend, match)
+    assert backend.runs_of("stage2")[0].spec.timeout == 3600 - 400 - 400 - 1800 - 300
+
+
+def test_a_match_that_uses_up_its_time_is_followed_by_one_scan_without_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    backend = _backend(Behaviour(hang=True), Behaviour(effect=write_result("source-ok")))
+    metadata = _scan(monkeypatch, tmp_path, backend, _match())
+    assert [r.spec.network for r in backend.runs_of("stage2")] == ["egress", "none"]
+    assert len(backend.runs_of("stage1")) == 2
+    assert metadata["source_match"] == {"attempted": True, "reason": "timed_out"}
+
+
+def test_a_scan_that_times_out_again_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    backend = _backend(Behaviour(hang=True))
+    with pytest.raises(engine.EngineWroteNoResult):
+        _scan(monkeypatch, tmp_path, backend, _match())
+    assert len(backend.runs_of("stage2")) == 2
+
+
+@pytest.mark.parametrize("matching", [False, True])
+def test_only_a_timeout_of_a_match_is_run_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, matching: bool
+) -> None:
+    """Not one of a scan without a match, nor a match that failed another way."""
+    backend = _backend(Behaviour(exit_code=1) if matching else Behaviour(hang=True))
+    with pytest.raises(engine.EngineWroteNoResult):
+        _scan(monkeypatch, tmp_path, backend, _match() if matching else None)
+    assert len(backend.runs_of("stage2")) == 1
+
+
+def test_a_cancelled_scan_is_not_run_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cancelled: list[bool] = []
+
+    def stop(run: Any) -> None:  # noqa: ARG001
+        cancelled.append(True)
+
+    backend = _backend(Behaviour(hang=True, effect=stop))
+    with pytest.raises(engine.EngineScanCancelled):
+        _scan(
+            monkeypatch, tmp_path, backend, _match(), is_cancelled=lambda: bool(cancelled)
+        )
+    assert len(backend.runs_of("stage2")) == 1
+
+
+def test_a_container_that_cannot_start_with_the_match_starts_without(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    backend = _backend(Behaviour(fail_start=True), Behaviour(effect=write_result("source-ok")))
+    metadata = _scan(monkeypatch, tmp_path, backend, _match())
+    assert [r.spec.network for r in backend.runs_of("stage2")] == ["egress", "none"]
+    assert len(backend.runs_of("stage1")) == 1
+    assert metadata["source_match"] == {"attempted": True, "reason": "no_result"}
+
+
+# -- where the values come from ------------------------------------------------------
+
+
+def test_docker_reads_the_values_of_this_scan_and_the_workers_for_the_rest() -> None:
+    match = _match()
+    match.read_secrets()
+    resolve = match.resolver(lambda ref: f"worker:{ref.key}")
+    assert resolve(SecretRef("source-match", URL_ENV)) == URL
+    assert resolve(SecretRef("source-match", KEY_ENV)) == KEY
+    assert resolve(SecretRef("worker-env", "HTTPS_PROXY")) == "worker:HTTPS_PROXY"
+    with pytest.raises(engine.BomLensEngineError):
+        resolve(SecretRef("source-match", "OTHER"))
+
+
+def test_a_service_without_a_key_gets_none() -> None:
+    match = _match(read_key=None)
+    match.read_secrets()
+    assert KEY_ENV not in match.env({}, on_kubernetes=False)
+
+
+@pytest.mark.parametrize("has_key", [False, True])
+def test_kubernetes_gets_names_and_nothing_is_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, has_key: bool
+) -> None:
+    monkeypatch.setenv("SCAN_ENGINE_BACKEND", "kubernetes")
+    monkeypatch.setenv("SCAN_ENGINE_K8S_NAMESPACE", "portal")
+    monkeypatch.setenv("SCAN_ENGINE_K8S_WORKSPACE_CLAIM", "workspace")
+    monkeypatch.setenv("SCAN_ENGINE_K8S_TRIVY_CLAIM", "trivy")
+    match = _match(secret_name="match-service", secret_has_key=has_key, read_key=pytest.fail)
+    match.read_secrets()
+    policy, _ = engine.build_policy(
+        deep_license=False, include_non_shipped=False, registry_settings=True, match=match
+    )
+    refs = {v for v in policy.stage2_env.values() if isinstance(v, SecretRef)}
+    names = (URL_ENV, KEY_ENV) if has_key else (URL_ENV,)
+    assert refs == {SecretRef("match-service", name) for name in names}
+    assert policy.stage2_network
+    assert set(policy.log_mask_values) >= {URL, "match.internal.example"}
+
+
+@pytest.mark.parametrize("on_kubernetes", [False, True])
+def test_a_registration_for_the_other_platform_is_refused(on_kubernetes: bool) -> None:
+    match = _match() if on_kubernetes else _match(secret_name="match-service")
+    match.read_secrets()
+    with pytest.raises(engine.BomLensEngineError):
+        match.env({}, on_kubernetes=on_kubernetes)
+
+
+def test_the_ca_bundle_is_copied_when_it_is_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source = tmp_path / "ca.pem"
+    assert source_match.copy_ca(tmp_path) is None
+    monkeypatch.setenv("SSL_CERT_FILE", str(source))
+    assert source_match.copy_ca(tmp_path) is None
+    source.write_text("not a certificate")
+    assert source_match.copy_ca(tmp_path) is None
+    source.write_text(PEM)
+    source.chmod(0o600)
+    (tmp_path / "scan").mkdir()
+    # A link left there is replaced, not written through.
+    (tmp_path / "scan" / "bomlens-ca.pem").symlink_to(tmp_path / "victim")
+    copy = source_match.copy_ca(tmp_path / "scan")
+    assert copy is not None and copy.read_text() == PEM
+    assert (copy.stat().st_mode & 0o777, copy.is_symlink()) == (0o644, False)
+    assert not (tmp_path / "victim").exists()
+
+
+def test_the_screen_says_what_kind_of_host_it_refused() -> None:
+    for name, what in (("code host", {}), ("match service", {"what": "match service"})):
+        with pytest.raises(CodeHostValidationError, match=f"^{name} is missing"):
+            screen_code_host("", **what)
+        with pytest.raises(CodeHostValidationError, match=f"^{name} "):
+            screen_code_host("127.0.0.1", **what)
