@@ -665,6 +665,66 @@ def test_what_is_found_beside_a_hidden_library_becomes_evidence(world: MatchWorl
     assert set(purls(world.evidence()["main"])) == found - {FORK}
 
 
+@pytest.mark.parametrize("licences", [[], ["MIT"]])
+@pytest.mark.parametrize("declared", [["MIT"], []])
+def test_an_answer_with_fewer_licences_does_not_end_what_is_carried_on(
+    world: MatchWorld, licences: list[str], declared: list[str]
+) -> None:
+    """Carried on, then an answer without the licence that blocks, also while the
+    declared one is not known, and then the whole answer again."""
+
+    def answer(*names: str) -> Callable[[dict[str, Any]], None]:
+        def edit(document: dict[str, Any]) -> None:
+            for (match,) in document.values():
+                match.update(component="lodash", version="4.17.21", purl=["pkg:npm/lodash"])
+                match["licenses"] = [{"name": name} for name in names]
+
+        return edit
+
+    def scan(hour: int, stored: list[str], *names: str) -> uuid.UUID:
+        edits = {"sbom.cyclonedx": _licensed(LODASH, *stored), "vendored.raw": answer(*names)}
+        return _scan(world, hour=hour, case="same-name", edits=edits)
+
+    first = scan(0, [], "MIT", "GPL-3.0-only")
+    assert _forbidden(first) == {"lodash"}
+    kept = [(LODASH, "declared_otherwise")]
+    assert _carried(world, scan(1, ["MIT"], "MIT", "GPL-3.0-only")) == kept
+    assert _carried(world, scan(2, declared, *licences)) == kept
+    assert _carried(world, scan(3, ["MIT"], "MIT", "GPL-3.0-only")) == kept
+    (item,) = (
+        c for c in world.evidence()["main"].components if "GPL-3.0-only" in c["licenses"]
+    )
+    assert item["carried"]["scan_id"] == str(first)
+    # Declared with all of them, it blocks by itself.
+    both = _lodash(licenses=[{"expression": "MIT AND GPL-3.0-only"}])
+    last = _scan(world, hour=4, case="same-name", edits={**both, "vendored.raw": answer(*licences)})
+    assert _carried(world, last) == []
+
+
+def test_licences_that_count_replace_the_evidence(world: MatchWorld) -> None:
+    """Nothing was carried on: the service's newest answer is what counts."""
+    for hour, licence in enumerate(("GPL-3.0-only", "MIT")):
+        edits = {**_lodash(licenses=[]), "vendored.raw": _named_lodash(licence)}
+        scan_id = _scan(world, hour=hour, case="same-name", edits=edits)
+    assert _carried(world, scan_id) == []
+    (item,) = world.evidence()["main"].components
+    assert item["licenses"] == ["MIT"]
+
+
+def test_a_carried_item_that_is_declared_gets_no_cves_of_the_package(world: MatchWorld) -> None:
+    edits = {**_lodash(licenses=[]), "vendored.raw": _named_lodash("GPL-3.0-only")}
+    _scan(world, hour=0, case="same-name", edits=edits)
+    edits = {"vendored.raw": _named_lodash("GPL-3.0-only")}
+    scan_id = _scan(world, hour=1, case="same-name", edits=edits)
+    assert _carried(world, scan_id) == [(LODASH, "declared_otherwise")]
+    world.critical_cve(scan_id, LODASH)
+    with sync_session_scope() as session:
+        refresh_critical_cves(session, scan_id)
+        session.commit()
+    (item,) = world.evidence()["main"].components
+    assert (item["declared"], item["critical_cves"]) == (True, [])
+
+
 def test_a_carried_item_keeps_its_cves_and_gets_those_found_later(world: MatchWorld) -> None:
     first = world.start_scan(hour=0)
     world.save(first, _matched_before("lodash"))

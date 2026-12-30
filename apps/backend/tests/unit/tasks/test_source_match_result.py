@@ -28,6 +28,7 @@ from services.source_match import (
     licenses_cover,
 )
 from tasks.bomlens_result import _keep_verified, sbom_for_persistence
+from tasks.scan_source import _classify_license_category
 from tasks.source_match_result import (
     MatchedLibraries,
     MatchedLibrary,
@@ -531,13 +532,24 @@ def test_a_package_declared_twice_has_the_licences_of_both() -> None:
     assert not library.differs_from_declared
 
 
-def test_only_licences_that_do_not_count_are_compared() -> None:
-    library = MatchedLibrary("pkg:npm/b", "b", "1", ("MIT",), declared_purl="pkg:npm/b@1")
+@pytest.mark.parametrize(
+    ("licences", "declared", "counts"),
+    [(("MIT",), (), True), ((), (), False), (("MIT",), ("ISC",), False)],
+)
+def test_whether_the_licences_of_a_declared_library_count(
+    licences: tuple[str, ...], declared: tuple[str, ...], counts: bool
+) -> None:
+    library = MatchedLibrary(
+        "pkg:npm/b", "b", "1", licences, declared_purl="pkg:npm/b@1", declared_licenses=declared
+    )
     folder = MATCH / "no-match"
     outcome = judge_source_match(
         load_manifest(folder), folder, _found(library), generation=1, host="h.example"
     )
-    assert (len(outcome.components), outcome.also_declared) == (1, ())
+    assert len(outcome.components) == counts
+    assert outcome.also_declared == (
+        AlsoDeclared("pkg:npm/b@1", "b", licences, "pkg:npm/b@1", counts=counts),
+    )
 
 
 @pytest.mark.parametrize(
@@ -697,3 +709,20 @@ def test_a_sensitive_output_never_becomes_an_artifact(tmp_path: Path) -> None:
     with pytest.raises(BomLensContractError, match="marked sensitive"):
         _keep_verified(tmp_path, read_output(folder, queue))
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "stored"),
+    [
+        ("GPL-2.0-only, Apache-2.0", ("GPL-2.0-only", "Apache-2.0")),
+        ("Apache License, Version 2.0", ("Apache-2.0",)),
+        ("Apache-2.0, Acme EULA", ("Apache-2.0, Acme EULA",)),
+        ("GPL-2.0-only, Acme EULA", ("GPL-2.0-only", "GPL-2.0-only, Acme EULA")),
+    ],
+)
+def test_a_name_that_lists_licenses_gives_each(name: str, stored: tuple[str, ...]) -> None:
+    held = {"name": "a", "licenses": [{"license": {"name": name}}]}
+    _, (library,) = split_matched(_sbom(held))
+    assert library.licenses == stored
+    kept = [k for k in stored if k == name]
+    assert [_classify_license_category(k) for k in kept] == ["unknown"] * len(kept)

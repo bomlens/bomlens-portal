@@ -729,3 +729,35 @@ async def test_license_set_is_sorted_deduplicated_and_trimmed(client) -> None:
         comp.id: [f"Alpha-{suffix}", f"Custom {suffix}", f"Zed-{suffix}"],
         other.id: [],
     }
+
+
+async def test_reading_each_license_of_a_name_asks_once_more(client) -> None:
+    """The same name used to give one license, and now gives each it lists."""
+    from services.license_normalize import normalize_license_name, read_license_names
+    from tasks.scan_source import _LICENSE_CATEGORY_DEFAULTS
+
+    name = "GNU Lesser General Public License 2.1, MIT"
+    before = normalize_license_name(name)
+    now = read_license_names(name, _LICENSE_CATEGORY_DEFAULTS).ids
+    assert before == "LGPL-2.1-only"
+    assert now == ["LGPL-2.1-only", "MIT"]
+
+    admin, project = await _seed(client)
+    comp = await _component(client)
+    # Namespaced for the shared table; which licenses they are does not matter.
+    rows = {i: await _license(client, spdx_id=_conditional_id(), name=i) for i in now}
+    scan = await _scan(client, project=project, component=comp, findings=[("1", rows[before])])
+    _run_stage(scan_id=scan, project_id=project.id)
+    (asked,) = await _approvals(client, project_id=project.id, component_id=comp.id)
+    await _decide(client, admin=admin, approval=asked, verdict="approved")
+
+    each = [("1", rows[i]) for i in now]
+    for _ in range(2):
+        scan = await _scan(client, project=project, component=comp, findings=each)
+        _run_stage(scan_id=scan, project_id=project.id)
+        asked_again = _open(await _approvals(client, project_id=project.id, component_id=comp.id))
+        assert len(asked_again) == 1
+    await _decide(client, admin=admin, approval=asked_again[0], verdict="approved")
+    scan = await _scan(client, project=project, component=comp, findings=each)
+    _run_stage(scan_id=scan, project_id=project.id)
+    assert _open(await _approvals(client, project_id=project.id, component_id=comp.id)) == []

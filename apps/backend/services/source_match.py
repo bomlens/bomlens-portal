@@ -141,14 +141,16 @@ class LeftOut:
 
 @dataclass(frozen=True)
 class AlsoDeclared:
-    """A library that a package manager declared too, with licences of its own.
-    Those count, and the match's are only compared with them."""
+    """A library that a package manager declared too."""
 
     purl: str
     name: str
     licenses: tuple[str, ...]
     #: As the declared component is stored.
     declared_purl: str
+    #: Whether the match's licences count for it, because it was declared without
+    #: any. Otherwise they are only compared with its own.
+    counts: bool = False
 
 
 @dataclass(frozen=True)
@@ -344,6 +346,7 @@ def record_result(
                         {
                             "purl": storable_text(item.purl),
                             "declared_purl": storable_text(item.declared_purl),
+                            "counts": item.counts,
                             **_library(item),
                         }
                         for item in outcome.also_declared
@@ -418,12 +421,19 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
     pending = result.evidence or {}
     # What the match recognised and the scan is not judged on.
     left_out = pending.get("left_out") or []
-    differs = _differing(session, scan.id, pending.get("also_declared") or [])
+    also_declared = _with_stored_licenses(
+        session, scan.id, pending.get("also_declared") or []
+    )
+    differs = [
+        {key: item[key] for key in ("purl", "declared_purl", "name", "licenses")}
+        for item in also_declared
+        if not licenses_cover(item["stored"], item["licenses"])
+    ]
     noted = {"left_out": left_out, "differs": differs}
     if result.status == MATCH_VERIFIED:
         try:
             components = _with_critical_cves(session, scan.id, pending.get("components") or [])
-            carried = _carried(evidence_for(session, scan), components, left_out, differs)
+            carried = _carried(evidence_for(session, scan), components, left_out, also_declared)
             components = _within_limits([*components, *carried])
         except EvidenceTooLarge:
             log.warning("source_match_evidence_too_large", scan_id=str(scan.id))
@@ -477,10 +487,10 @@ def licenses_cover(stored: Iterable[str], matched: Iterable[str]) -> bool:
     return all(any(one <= wanted for one in applying) for wanted in _clauses(matched))
 
 
-def _differing(
+def _with_stored_licenses(
     session: Session, scan_id: uuid.UUID, also_declared: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Those whose declared component does not have every licence of the match.
+    """Each with the licences (``stored``) its declared component has.
 
     Read from what the scan stored: a registry can have answered since with
     other licences than the SBOM had.
@@ -499,38 +509,49 @@ def _differing(
     )
     for purl, spdx_id in rows:
         stored[purl].add(spdx_id or "")
-    return [
-        item
-        for item in also_declared
-        if not licenses_cover(stored[item["declared_purl"]], item["licenses"])
-    ]
+    return [{**item, "stored": stored[item["declared_purl"]]} for item in also_declared]
 
 
 def _carried(
     evidence: SourceMatchEvidence | None,
     components: list[dict[str, Any]],
     left_out: list[dict[str, Any]],
-    differs: list[dict[str, Any]],
+    also_declared: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """The evidence so far that this match found again and does not count.
 
     What blocked is still in the source. Declaring a package of that name, or
-    that package with another licence, is no reason to forget it. Each keeps
-    where it was last counted (``carried``), however often it is carried on.
+    that package with another licence, is no reason to forget it. Nor is an
+    answer that names fewer licences than an earlier one: the declared ones are
+    compared with those of the evidence. Each keeps where it was last counted
+    (``carried``), however often it is carried on.
     """
-    if evidence is None or not (left_out or differs):
+    if evidence is None:
         return []
     names = {name_key(item["name"]) for item in left_out}
-    other_names = {name_key(item["name"]) for item in differs}
-    # In any version: the copy and the declaration can both have moved on.
-    purls = {purl_without_version(item["purl"]).casefold() for item in differs}
     counted = {item["purl"]: item["licenses"] for item in components}
+
+    def declared_otherwise(item: dict[str, Any], own: set[str]) -> bool:
+        # In any version: the copy and the declaration can both have moved on.
+        purl = purl_without_version(item["purl"]).casefold()
+        return any(
+            (
+                name_key(other["name"]) in own
+                or purl_without_version(other["purl"]).casefold() == purl
+            )
+            # Where the match's licences count they replace the evidence's, but
+            # not those of one that is only carried on.
+            and (not other["counts"] or "carried" in item)
+            and not licenses_cover(other["stored"], item["licenses"])
+            for other in also_declared
+        )
+
     found = []
     for item in evidence.components:
         own = {name_key(library["name"]) for library in (item, *item.get("also", ()))}
         if own & names:
             why = CARRIED_NAME_DECLARED
-        elif own & other_names or purl_without_version(item["purl"]).casefold() in purls:
+        elif declared_otherwise(item, own):
             why = CARRIED_DECLARED_OTHERWISE
         else:
             continue
@@ -574,8 +595,10 @@ def _with_critical_cves(
 
 def _critical(item: dict[str, Any], found: Mapping[str, set[str]]) -> set[str]:
     if item.get("carried"):
-        # The scan does not have the component; these are from one that did.
-        return {*item["critical_cves"], *found.get(item["purl"], ())}
+        # From the scan it was counted in. This one can have the component without
+        # counting it.
+        new = () if item.get("declared") else found.get(item["purl"], ())
+        return {*item["critical_cves"], *new}
     # Those of a declared component are its own, with or without a match.
     return set() if item.get("declared") else found.get(item["purl"], set())
 

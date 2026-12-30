@@ -342,6 +342,12 @@ The legal-tier classification (`forbidden` / `conditional` / `allowed` / `unknow
 
 :::info
 A free-form license name (for example `The MIT License`) is normalized to an SPDX id first. An SPDX id must then match the catalog exactly: suffix-less variants (`LGPL-3.0` instead of `LGPL-3.0-or-later`, or `GPL-3.0+`) fall through to `unknown`. If a component shows `unknown` despite a well-known license, the source probably emitted a deprecated alias. You can set its tier in the [license policies](../reference/license-policies.md).
+
+A free-form name can hold several licenses, separated by a comma, a semicolon, a slash, a line break, ` + ` or ` & ` (for example `GPL-2.0-only, Apache-2.0` or `MIT/GPL`). Each of them is recorded and all of them count, because the name does not say whether you can choose one: the strictest decides the tier. Three spellings mean a choice: `or` in the name or a name that starts with `Dual`, a slash in a Cargo package, and Mozilla's `MPL 1.1/GPL 2.0/LGPL 2.1`. A GNU license without a version in a list counts as "or later". If a component has other license entries too, reading a list never makes it less strict than before: when it would, every license is recorded on its own.
+
+If a license in the list cannot be recognized, the conditional and forbidden ones are still recorded. When there are none, the component stays `unknown`.
+
+When no license can be read from the scan result, the portal asks the package registry (unless `LICENSE_FETCH_ENABLED=false`). For a list with an unrecognized license, it uses the registry's answer only when that is conditional or forbidden.
 :::
 
 A separate, common cause is a manifest that names dependencies without their
