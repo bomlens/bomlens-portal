@@ -47,6 +47,7 @@ from integrations.bomlens import engine as bomlens_engine
 from models import Project, RegistryCredential, Scan, Team
 from services.registry_allowlist import allowed_registries, split_registry_host
 from tasks._progress import make_line_callback
+from tasks.bomlens_engine_reaper import remove_env_files
 from tasks.bomlens_result import (
     ENGINE_METADATA_KEY,
     apply_bomlens_result,
@@ -241,6 +242,7 @@ def run_bomlens_container_pipeline(
     require_running(scan_uuid)
     set_stage(scan_uuid, "trivy")
     log.info("bomlens_image_scan_start", stage="trivy")
+    remove_env_files()
     try:
         run = bomlens_engine.run_image(
             scan_uuid=scan_uuid,

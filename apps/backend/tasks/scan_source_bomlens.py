@@ -47,6 +47,7 @@ from tasks import scan_source as pipeline
 from tasks import source_match_run
 from tasks._progress import make_line_callback, publish_log
 from tasks._scan_pipeline import is_cancelled, set_stage
+from tasks.bomlens_engine_reaper import remove_env_files
 from tasks.bomlens_result import (
     ENGINE_METADATA_KEY,
     apply_bomlens_result,
@@ -229,6 +230,7 @@ def run_bomlens_pipeline(
         reached.add(stage)
         _advance(scan_uuid, stage)
 
+    remove_env_files()
     try:
         run = bomlens_engine.run_source(
             scan_uuid=scan_uuid,
