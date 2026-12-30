@@ -188,17 +188,42 @@ describe("changeRows", () => {
       ],
     });
     expect(pairs(row)).toEqual([
+      ["source_match_blocking", "Nothing", "Nothing"],
       ["source_match_components", "zlib 1 (Zlib, MIT); bare; and 2 more", "None"],
     ]);
-    expect(changeRows(row, t)[0].label).toBe(
+    expect(changeRows(row, t)[1].label).toBe(
       "Components still judged from an earlier source match",
     );
-    const bad = { name: "evil", version: "1", licenses: ["MIT"], malicious: true };
-    expect(pairs(request("source_match", { components: [bad] }))[0][1]).toBe(
-      "evil 1 (known-malicious package, MIT)",
-    );
     const all = request("source_match", { components: [{ name: "zlib", version: "1" }] });
-    expect(pairs(all)).toEqual([["source_match_components", "zlib 1", "None"]]);
+    expect(pairs(all)[1]).toEqual(["source_match_components", "zlib 1", "None"]);
+  });
+
+  it("says first how many components of a source match block and why", () => {
+    const row = request("source_match", {
+      component_count: 9,
+      blocking_count: 4,
+      components: [
+        { name: "evil", version: "1", licenses: ["MIT"], malicious: true },
+        {
+          name: "copyleft",
+          version: "2",
+          licenses: ["AGPL-3.0-only", "MIT"],
+          forbidden_licenses: ["AGPL-3.0-only"],
+          critical_cves: ["CVE-2026-1"],
+          critical_cve_count: 3,
+        },
+        { name: "fine", version: "3", licenses: ["MIT"], forbidden_licenses: [] },
+      ],
+    });
+    expect(pairs(row)[0]).toEqual([
+      "source_match_blocking",
+      "4 in all: evil 1 (known-malicious package); " +
+        "copyleft 2 (forbidden license AGPL-3.0-only, critical CVE-2026-1, and 2 more); and 2 more",
+      "Nothing",
+    ]);
+    expect(pairs(row)[1][1]).toBe(
+      "evil 1 (MIT); copyleft 2 (AGPL-3.0-only, MIT); fine 3 (MIT); and 6 more",
+    );
   });
 
   it("reads a service change and a project link", () => {

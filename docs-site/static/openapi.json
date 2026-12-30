@@ -2066,6 +2066,18 @@
             "title": "Kind",
             "type": "string"
           },
+          "source_match": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when only a source match says that the component has this license, which nobody has reviewed. Absent otherwise.",
+            "title": "Source Match"
+          },
           "source_path": {
             "anyOf": [
               {
@@ -5202,6 +5214,18 @@
             ],
             "description": "Package URL including version, when known.",
             "title": "Purl"
+          },
+          "source_match": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when only a source match says that the component has this license, which nobody has reviewed. Absent otherwise.",
+            "title": "Source Match"
           },
           "version": {
             "title": "Version",
@@ -21310,6 +21334,11 @@
             "description": "Of the service. Only for a group administrator signed in as themselves.",
             "title": "Host"
           },
+          "may_change": {
+            "description": "Whether the caller may turn it on and off and release the evidence.",
+            "title": "May Change",
+            "type": "boolean"
+          },
           "registration_enabled": {
             "description": "Whether a match service is registered and turned on.",
             "title": "Registration Enabled",
@@ -21339,6 +21368,7 @@
           "choice",
           "active",
           "engine_supported",
+          "may_change",
           "registration_enabled",
           "host",
           "default_branch",

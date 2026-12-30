@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 BomLens Portal contributors
+/**
+ * Register the match service, or change its registration.
+ *
+ * The key lives only in the input's state. It is cleared as soon as the form is
+ * submitted, whether or not the server takes it.
+ */
+import { Radio } from "@primer/react";
+import { useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
+
+import { Button } from "@/components/primer/Button";
+import { Checkbox } from "@/components/primer/Checkbox";
+import { Input } from "@/components/primer/Input";
+import { Label } from "@/components/primer/Label";
+import { Notice } from "@/components/primer/Notice";
+import { PrimerDialog } from "@/components/primer/PrimerDialog";
+import { AgreeBox, WhatIsSent } from "@/features/source-match/WhatIsSent";
+import { sourceMatchErrorMessage } from "@/features/source-match/sourceMatchError";
+
+import { saveRegistration, type ApplyTo, type SourceMatchAdmin } from "./api";
+
+/** The host as the server will store it; null while the address is not one. */
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url.trim()).host || null;
+  } catch {
+    return null;
+  }
+}
+
+export function RegistrationDialog({
+  current,
+  onClose,
+  onDone,
+}: {
+  current: SourceMatchAdmin;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const { t } = useTranslation("admin");
+  const stored = current.registration;
+  const kubernetes = current.uses_kubernetes_secret;
+  const [url, setUrl] = useState(stored?.url ?? "");
+  const [key, setKey] = useState("");
+  const [withoutKey, setWithoutKey] = useState(false);
+  const [secretName, setSecretName] = useState(stored?.secret_name ?? "");
+  const [secretHasKey, setSecretHasKey] = useState(stored?.secret_has_key ?? false);
+  const [applyTo, setApplyTo] = useState<ApplyTo>(stored?.apply_to ?? "selected");
+  const [enabled, setEnabled] = useState(stored?.enabled ?? true);
+  const [agreed, setAgreed] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const host = hostOf(url);
+  // The server compares what it makes of the address; this only says early
+  // what a new one brings with it.
+  const newAddress = stored === null || host !== stored.host;
+  const wider = stored !== null && stored.apply_to !== "all" && applyTo === "all";
+  const mustAgree = newAddress || wider;
+  const mustEnterKey =
+    !kubernetes && stored !== null && newAddress && stored.has_api_key && !withoutKey;
+  const ready =
+    url.trim() !== "" &&
+    (!mustAgree || agreed) &&
+    (!mustEnterKey || key !== "") &&
+    (!kubernetes || secretName.trim() !== "");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!ready || pending) return;
+    const secret = key;
+    setKey("");
+    setPending(true);
+    setError(null);
+    try {
+      await saveRegistration(
+        {
+          url: url.trim(),
+          enabled,
+          apply_to: applyTo,
+          agreed,
+          ...(kubernetes
+            ? { secret_name: secretName.trim(), secret_has_key: secretHasKey }
+            : withoutKey
+              ? { api_key: null }
+              : secret !== ""
+                ? { api_key: secret }
+                : {}),
+        },
+        current.etag,
+      );
+      onDone();
+    } catch (err) {
+      setError(sourceMatchErrorMessage(err, t));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <PrimerDialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title={t(stored ? "admin.source_match.form.edit_title" : "admin.source_match.form.title")}
+      width="large"
+      testId="source-match-dialog"
+    >
+      <form className="space-y-4" onSubmit={(event) => void submit(event)}>
+        <div className="space-y-1">
+          <Label htmlFor="source-match-url">{t("admin.source_match.form.url")}</Label>
+          <Input
+            id="source-match-url"
+            data-testid="source-match-url"
+            value={url}
+            required
+            maxLength={1024}
+            placeholder="https://match.example.com"
+            onChange={(event) => setUrl(event.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            {t(
+              kubernetes
+                ? "admin.source_match.form.url_help_kubernetes"
+                : "admin.source_match.form.url_help",
+            )}
+          </p>
+        </div>
+
+        {kubernetes ? (
+          <>
+            <div className="space-y-1">
+              <Label htmlFor="source-match-secret">
+                {t("admin.source_match.form.secret_name")}
+              </Label>
+              <Input
+                id="source-match-secret"
+                data-testid="source-match-secret"
+                value={secretName}
+                required
+                maxLength={253}
+                onChange={(event) => setSecretName(event.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                {t("admin.source_match.form.secret_help")}
+              </p>
+            </div>
+            <Check
+              id="source-match-secret-key"
+              checked={secretHasKey}
+              onChange={setSecretHasKey}
+              label={t("admin.source_match.form.secret_has_key")}
+            />
+          </>
+        ) : (
+          <>
+            <div className="space-y-1">
+              <Label htmlFor="source-match-key">{t("admin.source_match.form.key")}</Label>
+              <Input
+                id="source-match-key"
+                data-testid="source-match-key"
+                type="password"
+                autoComplete="new-password"
+                value={key}
+                disabled={withoutKey}
+                maxLength={8192}
+                onChange={(event) => setKey(event.target.value)}
+              />
+              <p className="text-xs text-muted-foreground" data-testid="source-match-key-help">
+                {t(
+                  mustEnterKey
+                    ? "admin.source_match.form.key_again"
+                    : stored?.has_api_key && !newAddress
+                      ? "admin.source_match.form.key_keep"
+                      : "admin.source_match.form.key_help",
+                )}
+              </p>
+            </div>
+            {stored?.has_api_key ? (
+              <Check
+                id="source-match-without-key"
+                checked={withoutKey}
+                onChange={(next) => {
+                  setWithoutKey(next);
+                  setKey("");
+                }}
+                label={t("admin.source_match.form.without_key")}
+              />
+            ) : null}
+          </>
+        )}
+
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-semibold">
+            {t("admin.source_match.form.apply_to")}
+          </legend>
+          {(["selected", "all"] as const).map((value) => (
+            <div key={value} className="flex items-start gap-2">
+              <Radio
+                id={`source-match-apply-${value}`}
+                name="source-match-apply"
+                value={value}
+                checked={applyTo === value}
+                onChange={() => setApplyTo(value)}
+                data-testid={`source-match-apply-${value}`}
+              />
+              <Label htmlFor={`source-match-apply-${value}`} className="font-normal">
+                {t(`admin.source_match.form.apply_${value}`)}
+              </Label>
+            </div>
+          ))}
+        </fieldset>
+
+        <Check
+          id="source-match-enabled"
+          checked={enabled}
+          onChange={setEnabled}
+          label={t("admin.source_match.form.enabled")}
+        />
+
+        {mustAgree ? (
+          <div className="space-y-3 rounded-md border p-3" data-testid="source-match-consent">
+            {stored !== null && newAddress ? (
+              <p className="text-sm">{t("admin.source_match.form.new_address")}</p>
+            ) : null}
+            <WhatIsSent host={host} />
+            <AgreeBox
+              checked={agreed}
+              onChange={setAgreed}
+              label={t("admin.source_match.form.agree")}
+            />
+          </div>
+        ) : null}
+
+        {error ? (
+          <Notice tone="error" data-testid="source-match-form-error">
+            {error}
+          </Notice>
+        ) : null}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            {t("admin.source_match.action.cancel")}
+          </Button>
+          <Button type="submit" disabled={!ready || pending} data-testid="source-match-submit">
+            {t("admin.source_match.action.save")}
+          </Button>
+        </div>
+      </form>
+    </PrimerDialog>
+  );
+}
+
+function Check({
+  id,
+  checked,
+  onChange,
+  label,
+}: {
+  id: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <div className="flex items-start gap-2">
+      <Checkbox
+        id={id}
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+        data-testid={id}
+      />
+      <Label htmlFor={id} className="font-normal">
+        {label}
+      </Label>
+    </div>
+  );
+}

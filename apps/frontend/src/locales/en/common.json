@@ -106,7 +106,8 @@
       "tasks": "Scheduled tasks",
       "notifications": "Notification delivery",
       "downloads": "Download history",
-      "sign_in_failures": "Sign-in failures"
+      "sign_in_failures": "Sign-in failures",
+      "source_match": "Source matching"
     },
     "group": {
       "portfolio": "Portfolio",
@@ -224,5 +225,36 @@
   },
   "summary": {
     "archived_left_out": "Archived projects are left out."
+  },
+  "source_match": {
+    "sent": {
+      "to_host": "Each source scan sends this about the project's files to {{host}}:",
+      "to_service": "Each source scan sends this about the project's files to the match service:",
+      "paths": "their relative paths and names",
+      "hashes": "their size and MD5 hash, and for a text file a second hash with other line endings",
+      "key": "the key of the service, if it has one",
+      "not_contents": "The contents of the files are not sent.",
+      "names_tell": "Paths and names can tell the name of a product, a customer or an unreleased feature. Hidden files that are in the repository are included."
+    },
+    "errors": {
+      "failed": "The change was not made.",
+      "stale": "Somebody changed these settings since you opened them. Close this window, look at them again and repeat the change.",
+      "url": "This address cannot be used. Enter https:// with a host and, if needed, a port: no path, no login and no query. Loopback, link-local and cloud metadata addresses are refused.",
+      "api_key": "The key was refused. It needs at least 8 characters without spaces, and it has to be entered again when the address changes.",
+      "secret_name": "The Secret name was refused. Enter the name of a Kubernetes Secret, and use a new one for another address.",
+      "agreed": "Agree to what is sent first.",
+      "default_branch": "Enter the project's default branch.",
+      "justification": "Say why, in 2,000 characters or fewer.",
+      "engine_unsupported": "Source scans of this installation do not run on the BomLens engine, so they cannot be matched.",
+      "encryption_key_missing": "The key cannot be stored because the installation has no valid encryption key (GITHUB_APP_ENCRYPTION_KEY).",
+      "not_registered": "No match service is registered.",
+      "kubernetes_secret": "The key is in a Kubernetes Secret that BomLens Portal cannot read, so there is no connection test.",
+      "key_unreadable": "The stored key cannot be read any more. Enter it again.",
+      "project_archived": "The project is archived. Restore it first.",
+      "matching_on": "Turn source matching off for the project first.",
+      "no_evidence": "There is nothing left to release.",
+      "already_open": "A request to release it is already open.",
+      "change_requests_disabled": "The organization asks for approval of this change, but change requests are switched off in this installation."
+    }
   }
 }

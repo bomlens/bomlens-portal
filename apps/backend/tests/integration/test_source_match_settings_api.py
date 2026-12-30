@@ -338,7 +338,9 @@ async def test_a_project_is_turned_on_and_off(api: Api) -> None:
     read = await api("group_admin", "GET", api.settings)
     assert read.headers["etag"] == '"1.0"'
     assert read.json()["host"] == "match.example.com"
-    assert (await api("developer", "GET", api.settings)).json()["host"] is None
+    assert read.json()["may_change"] is True
+    seen = (await api("developer", "GET", api.settings)).json()
+    assert (seen["host"], seen["may_change"]) == (None, False)
     for changes, field in (({"agreed": False}, "agreed"), ({"default_branch": ""}, None)):
         refused = await api("group_admin", "PUT", api.settings, {**body, **changes}, "1.0")
         assert _problem(refused) == (422, field or "default_branch")

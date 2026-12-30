@@ -57,6 +57,8 @@ export interface ComplianceAffectedComponent {
   version: string;
   /** Package URL including version. Null when the scan did not record one. */
   purl: string | null;
+  /** Only a source match, which nobody has reviewed, says so. */
+  source_match?: true;
 }
 
 export interface ComplianceObligation {

@@ -249,6 +249,7 @@
       "exposure": "Exposure",
       "environment": "Environment",
       "service_context": "Services of the project (exposure / environment)",
+      "source_match_blocking": "Blocking a build now",
       "source_match_components": "Components still judged from an earlier source match"
     },
     "value": {
@@ -257,6 +258,10 @@
       "no": "No",
       "none": "None",
       "malicious": "known-malicious package",
+      "forbidden": "forbidden license {{names}}",
+      "critical": "critical {{names}}",
+      "libraries": "{{count}} in all",
+      "nothing_blocks": "Nothing",
       "approval": {
         "off": "Off",
         "loosening_only": "Changes that loosen",

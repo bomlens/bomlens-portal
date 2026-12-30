@@ -210,6 +210,13 @@ const ADMIN_NAV: NavItem[] = [
     feature: "vcs_connections",
   },
   {
+    to: "/admin/source-match",
+    labelKey: "nav.admin.source_match",
+    icon: NAV_ICON["/admin/source-match"],
+    testId: "nav-admin-source-match",
+    feature: "source_match",
+  },
+  {
     to: "/admin/disk",
     labelKey: "nav.admin.disk",
     icon: NAV_ICON["/admin/disk"],

@@ -31,6 +31,7 @@ import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
 import { Textarea } from "@/components/primer/Textarea";
 import { CredentialForNewServer } from "@/features/projects/components/CredentialForNewServer";
+import { SourceMatchSection } from "@/features/projects/components/SourceMatchSection";
 import { StatusPublisherNotice } from "@/features/projects/components/StatusPublisherNotice";
 import { TabSection } from "@/features/projects/components/TabSection";
 import { DefaultBranchHint } from "@/features/projects/components/DefaultBranchHint";
@@ -649,6 +650,11 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
       </TabSection>
 
       <StatusPublisherNotice projectId={projectId} />
+
+      <SourceMatchSection
+        projectId={projectId}
+        hasSourceMatch={project?.has_source_match === true}
+      />
 
       <TabSection
         title={t("settings.git_credential.title")}

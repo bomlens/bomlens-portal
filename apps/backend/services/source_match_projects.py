@@ -143,6 +143,8 @@ class ProjectMatchView:
     active: bool
     etag: str
     engine_supported: bool
+    #: Whether the caller may turn it on and off and release the evidence.
+    may_change: bool
     #: Of the registered service, for a person who may turn the match on: they
     #: agree to what is sent there. ``None`` for anybody else.
     host: str | None
@@ -281,6 +283,7 @@ async def project_view(
         active=bool(active) and engine_matches() and not demo_read_only(),
         etag=_etag(registration, choice),
         engine_supported=engine_matches(),
+        may_change=manages,
         host=registration.host if registration is not None and manages else None,
         registration_enabled=registration is not None and registration.enabled,
         default_branch=configured,
@@ -685,9 +688,7 @@ async def release_evidence(
                 justification=reason,
             )
             return ReleaseResult(released=0, change_request=request)
-        await _release(
-            session, project, rows, copies, justification=reason, change_request_id=None
-        )
+        await _release(session, project, rows, copies, justification=reason, change_request_id=None)
         await session.commit()
     log.info("source_match_evidence_released", project_id=str(project_id), rows=len(rows))
     return ReleaseResult(released=len(rows))

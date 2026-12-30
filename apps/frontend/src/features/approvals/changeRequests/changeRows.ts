@@ -230,21 +230,38 @@ function knownRows(request: ChangeRequest, t: TFunction): DiffRow[] {
       ];
     case "source_match": {
       const named = Array.isArray(payload.components) ? payload.components.map(record) : [];
-      const lines = named.map((item) => {
-        const licenses = [
-          ...(item.malicious === true ? [t("approvals:changes.value.malicious")] : []),
-          ...(Array.isArray(item.licenses) ? item.licenses : []),
-        ].join(", ");
-        const name = [item.name, item.version].filter(Boolean).join(" ");
-        return licenses ? `${name} (${licenses})` : name;
-      });
-      const more = Number(payload.component_count ?? named.length) - named.length;
-      if (more > 0) lines.push(t("approvals:changes.drawer.exempt_more", { count: more }));
+      const why = (item: Json) => blockingReasons(item, t);
+      const list = (items: Json[], total: unknown, word: (item: Json) => string) => {
+        const lines = items.map(word);
+        const more = Number(total ?? items.length) - items.length;
+        if (more > 0) lines.push(t("approvals:changes.drawer.exempt_more", { count: more }));
+        return lines.join("; ");
+      };
+      // What the release would let through comes first, with the reason.
+      const blocking = named.filter((item) => why(item).length > 0);
+      const count = Number(payload.blocking_count ?? blocking.length);
       return [
+        {
+          field: "source_match_blocking",
+          label: t("approvals:changes.field.source_match_blocking"),
+          before:
+            count === 0
+              ? t("approvals:changes.value.nothing_blocks")
+              : `${t("approvals:changes.value.libraries", { count })}: ${list(
+                  blocking,
+                  count,
+                  (item) => `${title(item)} (${why(item).join(", ")})`,
+                )}`,
+          after: t("approvals:changes.value.nothing_blocks"),
+          loosened: false,
+        },
         {
           field: "source_match_components",
           label: t("approvals:changes.field.source_match_components"),
-          before: lines.join("; "),
+          before: list(named, payload.component_count, (item) => {
+            const licenses = Array.isArray(item.licenses) ? item.licenses.join(", ") : "";
+            return licenses ? `${title(item)} (${licenses})` : title(item);
+          }),
           after: t("approvals:changes.value.none"),
           loosened: false,
         },
@@ -253,4 +270,31 @@ function knownRows(request: ChangeRequest, t: TFunction): DiffRow[] {
     default:
       return [];
   }
+}
+
+function title(item: Json): string {
+  return [item.name, item.version].filter(Boolean).join(" ");
+}
+
+/** Why the build gate blocks a library of an earlier source match. */
+function blockingReasons(item: Json, t: TFunction): string[] {
+  const licenses = Array.isArray(item.forbidden_licenses) ? item.forbidden_licenses : [];
+  const cves = Array.isArray(item.critical_cves) ? item.critical_cves : [];
+  const more = Number(item.critical_cve_count ?? cves.length) - cves.length;
+  return [
+    ...(item.malicious === true ? [t("approvals:changes.value.malicious")] : []),
+    ...(licenses.length > 0
+      ? [t("approvals:changes.value.forbidden", { names: licenses.join(", ") })]
+      : []),
+    ...(cves.length > 0
+      ? [
+          t("approvals:changes.value.critical", {
+            names: [
+              ...cves,
+              ...(more > 0 ? [t("approvals:changes.drawer.exempt_more", { count: more })] : []),
+            ].join(", "),
+          }),
+        ]
+      : []),
+  ];
 }

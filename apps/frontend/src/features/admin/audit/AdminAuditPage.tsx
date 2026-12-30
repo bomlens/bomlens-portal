@@ -67,6 +67,7 @@ import {
   type AuditTargetTable,
 } from "@/features/admin/audit/api/adminAuditApi";
 import { useDeploymentFeatures } from "@/features/about/api/useDeploymentFeatures";
+import { useSourceMatchAudited } from "@/features/admin/audit/useSourceMatchAudited";
 import { useAdminAudit } from "@/features/admin/audit/api/useAdminAudit";
 import { useToast } from "@/components/primer/toast";
 import {
@@ -267,14 +268,16 @@ export function AdminAuditPage() {
   // selectable rather than silently showing "All actions" over a filtered
   // table.
   const features = useDeploymentFeatures();
+  const matching = useSourceMatchAudited();
   const actionOptions = useMemo<readonly string[]>(() => {
     const offered: string[] = AUDIT_ACTIONS.filter((value) => {
+      if (value.startsWith("source_match.") && !matching) return false;
       const feature = FEATURE_GATED_ACTIONS[value];
       return !feature || features[feature] === true;
     });
     if (actionParam && !offered.includes(actionParam)) offered.push(actionParam);
     return offered;
-  }, [actionParam, features]);
+  }, [actionParam, features, matching]);
   const commitQ = useCallback(
     (next: string | null) => updateFilterParam("q", next),
     [updateFilterParam],

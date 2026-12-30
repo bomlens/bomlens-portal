@@ -90,6 +90,11 @@ const AdminSignInFailuresPage = lazy(() =>
     default: m.AdminSignInFailuresPage,
   })),
 );
+const AdminSourceMatchPage = lazy(() =>
+  import("@/features/admin/source-match/AdminSourceMatchPage").then((m) => ({
+    default: m.AdminSourceMatchPage,
+  })),
+);
 const AdminTasksPage = lazy(() =>
   import("@/features/admin/tasks/AdminTasksPage").then((m) => ({
     default: m.AdminTasksPage,
@@ -355,6 +360,7 @@ export function AppRoutes() {
             <Route path="downloads" element={<AdminDownloadsPage />} />
             <Route path="sign-in-failures" element={<AdminSignInFailuresPage />} />
             <Route path="connections" element={<AdminConnectionsPage />} />
+            <Route path="source-match" element={<AdminSourceMatchPage />} />
             <Route path="disk" element={<AdminDiskPage />} />
             <Route path="usage" element={<AdminUsagePage />} />
             <Route path="audit" element={<AdminAuditPage />} />

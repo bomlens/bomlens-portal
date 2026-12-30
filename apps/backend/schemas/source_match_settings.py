@@ -150,6 +150,9 @@ class ProjectSourceMatchSettings(BaseModel):
     )
     active: bool = Field(description="Whether the next source scan is matched.")
     engine_supported: bool
+    may_change: bool = Field(
+        description="Whether the caller may turn it on and off and release the evidence."
+    )
     registration_enabled: bool = Field(
         description="Whether a match service is registered and turned on."
     )

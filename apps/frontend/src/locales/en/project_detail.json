@@ -322,9 +322,9 @@
         "forbidden": "forbidden license {{name}}",
         "malicious": "known-malicious package",
         "more": "{{count}} more",
-        "resolve_unconfirmed": "To resolve this, scan again once the match service answers, add an exception for the license or package, or record a verdict on the CVE. An exception needs no new scan.",
-        "resolve_hidden_by_declaration": "To resolve this, remove the copy from the source and scan again, add an exception for the license or package, or record a verdict on the CVE. An exception needs no new scan.",
-        "resolve_release_pending": "To resolve this, ask a group administrator to release the evidence, add an exception for the license or package, or record a verdict on the CVE. None of them needs a new scan.",
+        "resolve_unconfirmed": "To resolve this, scan again once the match service answers, add an exception for the license or package, or record a verdict on a CVE that the Vulnerabilities tab lists. An exception needs no new scan.",
+        "resolve_hidden_by_declaration": "To resolve this, remove the copy from the source and scan again, add an exception for the license or package, or record a verdict on a CVE that the Vulnerabilities tab lists. An exception needs no new scan.",
+        "resolve_release_pending": "To resolve this, ask a group administrator to release the evidence, add an exception for the license or package, or record a verdict on a CVE that the Vulnerabilities tab lists. None of them needs a new scan.",
         "exceptions": "Add an exception for a license"
       },
       "subtitle": "Build-blocking verdict from the latest successful scan.",
@@ -951,7 +951,8 @@
       "unpaired": "This vulnerability has no security finding to ask about yet, so an exception cannot be asked for here. Either its scan row is not paired with a finding (the pairing is made while a scan is processed, so open this view again after the scan has finished), or uploads are the baseline of this check and only the portal's own scan has seen it: it becomes a finding once an upload reports it.",
       "load_failed": "The exception state of this vulnerability could not be loaded.",
       "secondary": "This finding comes from an upload that the portal's own scan supersedes for this check, so an exception cannot be asked for here."
-    }
+    },
+    "source_match": "Vulnerabilities of libraries found by source matching are not checked. Such libraries in this scan: {{count}}. An empty list does not mean that they have none."
   },
   "licenses": {
     "tab_label": "Licenses",
@@ -1071,7 +1072,8 @@
       "affected": {
         "empty": "No affected components.",
         "source_path_label": "Source",
-        "kind_label": "Kind"
+        "kind_label": "Kind",
+        "source_match": "Identified by source matching, not reviewed"
       },
       "affected_truncated": "Showing {{shown}} of {{total}} components. Open the Components tab to see the full list.",
       "cross_link_component": "View component",
@@ -1426,6 +1428,43 @@
         "host_mismatch": "No commit status would be posted: the bound connections are for another host or address.",
         "namespace_not_allowed": "No commit status would be posted: the repository is outside the namespaces allowed for this group."
       }
+    },
+    "source_match": {
+      "title": "Source matching",
+      "help": "Asks a match service about open-source files copied into the repository.",
+      "load_failed": "Could not load source matching.",
+      "state": {
+        "on": "On: source scans of this project are matched.",
+        "off": "Off: nothing about this project is sent.",
+        "not_chosen": "Off: nobody has turned it on for this project.",
+        "no_branch": "Off: the project has no default branch.",
+        "no_service": "Off: no match service is in use in this installation.",
+        "unsupported": "Off: source scans of this installation cannot be matched."
+      },
+      "branch_changed": "The default branch is now {{now}} and was {{before}} when matching was turned on. Until {{now}} has been matched, scans are judged on what {{before}} held.",
+      "branch_differs": "The default branch here is {{here}}, but the code host last gave {{there}}. Check which one is right.",
+      "left": "The build gate still judges this project on what an earlier match found.",
+      "release_open": "A request to release that evidence waits for a second person.",
+      "release_open_link": "See change requests",
+      "who": "A group administrator can change this.",
+      "turn_on": "Turn on",
+      "turn_off": "Turn off",
+      "release": "Release the evidence",
+      "turned_on": "Source matching is on. It starts with the next source scan.",
+      "turned_off": "Source matching is off.",
+      "released": "The evidence was released.",
+      "release_asked": "A second person has to agree. The request is in Approvals.",
+      "on_title": "Turn on source matching",
+      "branch": "Default branch",
+      "branch_help": "New branches are judged on what is found here. It is saved as the project's default branch.",
+      "agree": "I have read what is sent to the service.",
+      "off_title": "Turn off source matching",
+      "off_body": "Nothing more is sent, also by scans that are waiting.",
+      "off_evidence": "Libraries of an earlier match that block a build keep blocking it until the evidence is released.",
+      "release_title": "Release the evidence of earlier matches",
+      "release_body": "Branches with evidence: {{branches}}, with {{libraries}} libraries. Finished scans judged on a copy: {{scans}}.",
+      "release_effect": "It covers every branch of the project. A build that only an earlier match blocked passes after it, and the libraries are not looked for again while matching is off.",
+      "reason": "Reason"
     }
   },
   "releases": {

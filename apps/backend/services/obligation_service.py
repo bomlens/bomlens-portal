@@ -99,6 +99,7 @@ from services.scan_resolution import (
     latest_succeeded_scan_id,
     resolve_snapshot_scan_id,
 )
+from services.source_match_view import scan_was_matched
 
 log = structlog.get_logger("obligation.service")
 
@@ -1263,6 +1264,7 @@ def _md_fence_for(content: str) -> str:
 
 
 _DATASET_TAG = " [dataset]"
+_SOURCE_MATCH_TAG = " [identified by source matching, not reviewed]"
 
 
 def _component_label(comp: dict[str, Any]) -> str:
@@ -1276,7 +1278,9 @@ def _component_label(comp: dict[str, Any]) -> str:
     """
     label = str(comp.get("label") or "")
     if comp.get("cdx_type") == "data":
-        return f"{label}{_DATASET_TAG}"
+        label = f"{label}{_DATASET_TAG}"
+    if comp.get("source_match") is True:
+        label = f"{label}{_SOURCE_MATCH_TAG}"
     return label
 
 
@@ -1611,7 +1615,11 @@ async def _load_notice_data(
             ScanComponent.raw_data.op("->>")("copyright"),
             _NOTICE_COPYRIGHT_CAP_CHARS,
         ),
+        "source",
+        LicenseFinding.raw_data.op("->>")("source"),
     )
+    # Off for the scans of the in-process pipeline, which marks its findings alike.
+    matched = bool(await session.scalar(select(scan_was_matched(scan_id))))
     license_stmt = (
         select(
             LicenseModel.id.label("license_id"),
@@ -1663,6 +1671,8 @@ async def _load_notice_data(
         # a component credited as a dataset anywhere is a dataset, and losing the
         # tag is the failure that matters here.
         dataset_labels: set[str] = set()
+        # The other way around: one source other than the match is enough.
+        otherwise_known: set[str] = set()
         for raw in r.component_entries or []:
             if not isinstance(raw, dict):
                 continue
@@ -1671,6 +1681,8 @@ async def _load_notice_data(
                 continue
             if raw.get("cdx_type") == "data":
                 dataset_labels.add(label)
+            if raw.get("source") != "scanoss":
+                otherwise_known.add(label)
             copyright_ = _clean_copyright(raw.get("copyright"))
             purl = raw.get("purl") if isinstance(raw.get("purl"), str) else None
             existing = by_label.get(label)
@@ -1682,6 +1694,9 @@ async def _load_notice_data(
                 }
         for label in dataset_labels & by_label.keys():
             by_label[label]["cdx_type"] = "data"
+        if matched:
+            for label in by_label.keys() - otherwise_known:
+                by_label[label]["source_match"] = True
         all_components = [by_label[label] for label in sorted(by_label)]
         # G2: cap the credited-component list with an honest omitted-count so a
         # license attached to a pathological number of components cannot inflate
