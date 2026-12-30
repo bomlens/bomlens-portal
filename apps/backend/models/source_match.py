@@ -47,17 +47,20 @@ MATCH_UNVERIFIED: Final = "unverified"
 MATCH_WITHDRAWN: Final = "withdrawn"
 SOURCE_MATCH_STATUSES: tuple[str, ...] = (MATCH_VERIFIED, MATCH_UNVERIFIED, MATCH_WITHDRAWN)
 
+REASON_MERGE_FAILED: Final = "merge_failed"
 REASON_EVIDENCE_TOO_LARGE: Final = "evidence_too_large"
 #: Why a match could not be confirmed.
 UNVERIFIED_REASONS: tuple[str, ...] = (
     "service_unavailable",
-    "merge_failed",
+    REASON_MERGE_FAILED,
     "no_result",
     "precheck_failed",
     "paused_after_failures",
     "timed_out",
     "carry_failed",
     REASON_EVIDENCE_TOO_LARGE,
+    # The scan had too little time left to match, which says nothing of the service.
+    "no_time_left",
 )
 #: Why a scan of a project with evidence was not matched.
 WITHDRAWN_REASONS: tuple[str, ...] = (
@@ -69,6 +72,9 @@ WITHDRAWN_REASONS: tuple[str, ...] = (
 EVIDENCE_ACTIVE: Final = "active"
 #: Matching was turned off and nobody has released the evidence yet.
 EVIDENCE_RELEASE_PENDING: Final = "release_pending"
+#: Only in the copy a scan was given (``source_match_results.evidence``): what it
+#: was copied from has been released, and the scan is not judged on it any more.
+EVIDENCE_RELEASED: Final = "released"
 EVIDENCE_STATES: tuple[str, ...] = (EVIDENCE_ACTIVE, EVIDENCE_RELEASE_PENDING)
 
 #: What ``scans.ref`` stands for on a scan. The same value, or none, can name
@@ -112,6 +118,11 @@ class SourceMatchResult(Base):
     #: ``{"components": [...]}`` of a confirmed match until the scan succeeds,
     #: when it moves to ``source_match_evidence``. For any other status, the
     #: copy the scan is judged on, taken when it succeeded; NULL without one.
+    #: Either way with ``left_out``, the libraries the match recognised and the
+    #: engine kept out for having the name of a declared package, and ``differs``,
+    #: those declared with other licences than the match gives, if there are any.
+    #: A confirmed match also has ``carried``: the evidence it kept from before
+    #: for being one of either, in full.
     evidence: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True),  # type: ignore[no-untyped-call]
         nullable=True,

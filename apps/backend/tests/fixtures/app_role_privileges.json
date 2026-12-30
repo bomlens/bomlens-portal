@@ -414,6 +414,17 @@
       "SELECT",
       "UPDATE"
     ],
+    "source_match_projects": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "source_match_registrations": [
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "source_match_results": [
       "DELETE",
       "INSERT",

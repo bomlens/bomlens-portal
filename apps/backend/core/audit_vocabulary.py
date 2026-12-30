@@ -45,6 +45,7 @@ DIRECT_AUDIT_TARGETS: frozenset[str] = frozenset(
         "security_finding_holds",
         "security_findings",
         "services",
+        "source_match_evidence",
         "transition_approvals",
         "users",
         "vulnerability_findings",

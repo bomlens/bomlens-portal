@@ -4,7 +4,7 @@
 
 A target kind, a classification and a state each live in the model tuple,
 the frozen CHECK literals of the newest migration that wrote that CHECK
-(0122, and 0129 for the target kind), the model's CHECK, and the API's
+(0122, and 0157 for the target kind), the model's CHECK, and the API's
 ``Literal``. A kind added to one and not the others is a request the API
 promises and the database refuses, or the other way round. The live CHECKs
 are compared in ``tests/integration/test_change_requests.py``.
@@ -43,7 +43,11 @@ from services.policy_strictness import STRICTNESS
 
 _VERSIONS = Path(__file__).resolve().parents[2] / "alembic" / "versions"
 #: Oldest first: a later migration's literals replace an earlier one's.
-_MIGRATIONS = ("0122_change_requests.py", "0129_change_requests_service_link.py")
+_MIGRATIONS = (
+    "0122_change_requests.py",
+    "0129_change_requests_service_link.py",
+    "0157_source_match_registration.py",
+)
 
 EXPECTED: dict[str, tuple[str, ...]] = {
     "ck_change_requests_target_kind": CHANGE_REQUEST_TARGET_KINDS,

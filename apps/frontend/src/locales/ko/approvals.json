@@ -187,7 +187,8 @@
       "baseline_key": "근거 업로드 키",
       "org_setting": "조직 정책 설정",
       "service_attribute": "서비스 노출 또는 환경",
-      "service_link": "서비스의 프로젝트 연결"
+      "service_link": "서비스의 프로젝트 연결",
+      "source_match": "소스 매칭 근거"
     },
     "organization": "조직",
     "you": "나",
@@ -247,7 +248,8 @@
       "api_key_id": "근거 키",
       "exposure": "노출",
       "environment": "환경",
-      "service_context": "프로젝트의 서비스 (노출 / 환경)"
+      "service_context": "프로젝트의 서비스 (노출 / 환경)",
+      "source_match_components": "이전 소스 매칭의 근거로 판정하는 컴포넌트"
     },
     "value": {
       "inherit": "상속",
