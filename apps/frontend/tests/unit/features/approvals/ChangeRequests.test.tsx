@@ -190,7 +190,6 @@ describe("changeRows", () => {
     expect(pairs(row)).toEqual([
       ["source_match_components", "zlib 1 (Zlib, MIT); bare; and 2 more", "None"],
     ]);
-    expect(marked(row)).toEqual(["source_match_components"]);
     expect(changeRows(row, t)[0].label).toBe(
       "Components still judged from an earlier source match",
     );

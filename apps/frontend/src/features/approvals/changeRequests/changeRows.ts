@@ -243,7 +243,7 @@ function knownRows(request: ChangeRequest, t: TFunction): DiffRow[] {
           label: t("approvals:changes.field.source_match_components"),
           before: lines.join("; "),
           after: t("approvals:changes.value.none"),
-          loosened: true,
+          loosened: false,
         },
       ];
     }
