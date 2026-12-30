@@ -43,14 +43,14 @@ from typing import Any, Literal
 import structlog
 from sqlalchemy import ARRAY, String, and_, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from core.audit import bind_audit_team
 from core.authz import can_access_group, super_admin_group_filter, super_admin_reaches
 from core.security import CurrentUser
-from models import GroupLicenseException, License, LicensePolicy, Team
+from models import GroupLicenseException, License, LicensePolicy, Organization, Team
 from schemas.license_policy import (
     _MAX_EXCEPTIONS,
     AppliedLicenseException,
@@ -61,7 +61,12 @@ from schemas.license_policy import (
     TeamLicensePolicyOut,
     _default_compound_strategy,
 )
-from services.group_service import group_scoped_subquery_predicate, subtree_scope_filter
+from services.approval_core import is_lock_busy
+from services.group_service import (
+    _LOCK_TIMEOUT_SECONDS,
+    group_scoped_subquery_predicate,
+    subtree_scope_filter,
+)
 
 log = structlog.get_logger("license_policy.service")
 
@@ -93,6 +98,14 @@ class LicensePolicyConflict(LicensePolicyError):
 
     status_code = 409
     title = "License Policy Conflict"
+
+
+class LicensePolicyBusy(LicensePolicyError):
+    """503: a move of a group or another change holds a row this one needs for
+    longer than the wait limit. Nothing was changed; try again."""
+
+    status_code = 503
+    title = "License Policy Busy"
 
 
 class LicensePolicyValidationError(LicensePolicyError):
@@ -425,7 +438,35 @@ async def upsert_team_policy(
     )
     _enforce_malicious_ttl(payload.malicious_exceptions)
 
+    try:
+        return await _upsert_team_policy_locked(session, actor, org_id, team_id, payload)
+    except DBAPIError as exc:
+        if not is_lock_busy(exc):
+            raise
+        await session.rollback()
+        raise LicensePolicyBusy(
+            "another change to this organization's groups or policies is in progress; try again"
+        ) from exc
+
+
+async def _upsert_team_policy_locked(
+    session: AsyncSession,
+    actor: CurrentUser,
+    org_id: uuid.UUID,
+    team_id: uuid.UUID,
+    payload: LicensePolicyUpsertIn,
+) -> LicensePolicy:
+    """The part of :func:`upsert_team_policy` that waits for other changes."""
     bind_audit_team(team_id)
+    # A new policy refers to the organization, whose row a move of the group locks
+    # before the group's. In the same order here, neither waits for the other.
+    wait = f"{int(_LOCK_TIMEOUT_SECONDS * 1000)}ms"
+    await session.execute(select(func.set_config("lock_timeout", wait, True)))
+    await session.execute(
+        select(Organization.id)
+        .where(Organization.id == org_id)
+        .with_for_update(read=True, key_share=True)
+    )
     await _lock_group(session, team_id)
 
     existing = (
@@ -747,10 +788,23 @@ async def describe_team_policy(
             created_at=min((e.created_at for e in own), default=now),
             updated_at=max((e.updated_at for e in own), default=now),
         )
+    kept = policy.malicious_exceptions if policy is not None else []
+    if policy is None or policy.team_id != team_id:
+        own_policy = select(LicensePolicy.malicious_exceptions).where(
+            LicensePolicy.organization_id == org_id, LicensePolicy.team_id == team_id
+        )
+        kept = (await session.execute(own_policy)).scalar_one_or_none() or []
     fields = stored.model_dump()
     fields["license_exceptions"] = [*fields["license_exceptions"], *map(_as_entry, own)]
     return TeamLicensePolicyOut(
-        **fields, applied_exceptions=_listed(scope), policy_in_effect=policy is not None
+        **fields,
+        applied_exceptions=_listed(scope),
+        own_malicious_exceptions=[
+            entry
+            for entry in kept
+            if isinstance(entry, dict) and not _is_expired(entry.get("expires_at"), _now())
+        ],
+        policy_in_effect=policy is not None,
     )
 
 
@@ -785,10 +839,14 @@ async def upsert_org_policy(
 
     existing = (
         await session.execute(
-            select(LicensePolicy).where(
+            select(LicensePolicy)
+            .where(
                 LicensePolicy.organization_id == organization_id,
                 LicensePolicy.team_id.is_(None),
             )
+            # What a request leaves out is kept from this row, so one that waited
+            # must read what the first wrote.
+            .with_for_update()
         )
     ).scalar_one_or_none()
 
@@ -860,14 +918,17 @@ async def get_policy(
     """The EFFECTIVE policy for *team_id*, with the exceptions on the team.
 
     A team with exceptions of its own has an answer also when no policy applies:
-    it reads back what adding one answered. With neither: 404, so the UI can
+    it reads back what adding one answered, and sees those for malicious packages
+    that its disabled policy would bring back. With neither: 404, so the UI can
     render "no policy → static fallback". RBAC: any member of *team_id* (or
     super_admin); a non-member gets 403."""
     org_id = await _resolve_team_org(session, team_id)
     if not await can_access_group(session, actor, team_id):
         raise LicensePolicyForbidden(f"actor is not a member of team {team_id}")
     found = await describe_team_policy(session, org_id, team_id)
-    if not found.policy_in_effect and not found.license_exceptions:
+    if not (
+        found.policy_in_effect or found.license_exceptions or found.own_malicious_exceptions
+    ):
         raise LicensePolicyNotFound(
             f"no enabled license policy applies to team {team_id} "
             f"(falls back to the static catalog)"

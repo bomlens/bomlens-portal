@@ -28,6 +28,7 @@ from core.security import create_access_token
 from models import (
     ComponentVersion,
     GroupLicenseException,
+    License,
     LicensePolicy,
     Organization,
     Project,
@@ -853,6 +854,40 @@ async def test_a_license_exception_releases_it_and_its_end_blocks_again(
     assert (body["gate"], body["source_match"]["blocking_count"]) == ("pass", 0)
     _end_exceptions(api)
     assert (await api.gate())["gate"] == "fail"
+
+
+@pytest.mark.parametrize(
+    ("other", "gate"),
+    [
+        ("MIT", "pass"),
+        # Not in the catalog, so it can be the part that is forbidden.
+        (f"LicenseRef-{uuid.uuid4().hex}", "fail"),
+    ],
+)
+async def test_an_exception_releases_its_part_of_a_matched_expression(
+    world: MatchWorld, api: Api, other: str, gate: str
+) -> None:
+    """Without a policy, a library found by an earlier match is judged by the
+    category its expression is stored with, like a component of the scan."""
+    expression = f"{GPL} AND {other}"
+    world.scan(found(expression))
+    world.scan(unverified(), hour=1)
+    with sync_session_scope() as session:
+        stored = select(License).where(License.spdx_id == expression)
+        row = session.scalars(stored).one_or_none() or License(spdx_id=expression, name=expression)
+        row.category = "forbidden"
+        session.add(row)
+        session.commit()
+    before = await api.gate()
+    assert (before["gate"], before["source_match"]["blocking_count"]) == ("fail", 1)
+    url = f"/v1/license-policies/teams/{api.team_id}/exceptions"
+    response = await api.http.post(url, headers=api.headers("group_admin"), json=_exception())
+    assert response.status_code == 200, response.text
+    body = await api.gate()
+    assert body["gate"] == gate
+    assert [b["forbidden_licenses"] for b in body["source_match"]["blocking"]] == (
+        [] if gate == "pass" else [[expression]]
+    )
 
 
 def _end_exceptions(api: Api) -> None:

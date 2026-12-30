@@ -46785,7 +46785,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"name\": \"string\",\n  \"category_overrides\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"license_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"unknown_license_category\": \"string\",\n  \"compound_operator_strategy\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"enabled\": false,\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"applied_exceptions\": [\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    },\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    }\n  ],\n  \"policy_in_effect\": false,\n  \"malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ]\n}",
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"name\": \"string\",\n  \"category_overrides\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"license_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"unknown_license_category\": \"string\",\n  \"compound_operator_strategy\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"enabled\": false,\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"applied_exceptions\": [\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    },\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    }\n  ],\n  \"own_malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"policy_in_effect\": false,\n  \"malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ]\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
@@ -47360,6 +47360,60 @@
               "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "8eaf274b-71fb-5666-96d2-88391bc36818",
+              "name": "Another change to the groups or policies is in progress.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "license-policies",
+                    "teams",
+                    ":team_id"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "team_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "PUT",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"category_overrides\": {\n    \"key_0\": \"conditional\",\n    \"key_1\": \"conditional\"\n  },\n  \"compound_operator_strategy\": {\n    \"key_0\": \"least_restrictive\",\n    \"key_1\": \"least_restrictive\"\n  },\n  \"enabled\": true,\n  \"license_exceptions\": [\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"component_purl\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\"\n    },\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"component_purl\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\"\n    }\n  ],\n  \"malicious_exceptions\": [\n    {\n      \"component_purl\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\"\n    },\n    {\n      \"component_purl\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\"\n    }\n  ],\n  \"name\": \"string\",\n  \"unknown_license_category\": \"conditional\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
             }
           ],
           "event": [],
@@ -47480,7 +47534,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"name\": \"string\",\n  \"category_overrides\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"license_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"unknown_license_category\": \"string\",\n  \"compound_operator_strategy\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"enabled\": false,\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"applied_exceptions\": [\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    },\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    }\n  ],\n  \"policy_in_effect\": false,\n  \"malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ]\n}",
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"name\": \"string\",\n  \"category_overrides\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"license_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"unknown_license_category\": \"string\",\n  \"compound_operator_strategy\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"enabled\": false,\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"applied_exceptions\": [\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    },\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    }\n  ],\n  \"own_malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"policy_in_effect\": false,\n  \"malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ]\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
@@ -48117,7 +48171,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"name\": \"string\",\n  \"category_overrides\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"license_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"unknown_license_category\": \"string\",\n  \"compound_operator_strategy\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"enabled\": false,\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"applied_exceptions\": [\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    },\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    }\n  ],\n  \"policy_in_effect\": false,\n  \"malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ]\n}",
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"name\": \"string\",\n  \"category_overrides\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"license_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"unknown_license_category\": \"string\",\n  \"compound_operator_strategy\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"enabled\": false,\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"applied_exceptions\": [\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    },\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    }\n  ],\n  \"own_malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"policy_in_effect\": false,\n  \"malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ]\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },

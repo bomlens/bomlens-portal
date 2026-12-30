@@ -65,6 +65,13 @@ export interface AppliedLicenseExceptions {
   license_exceptions: AppliedLicenseException[];
 }
 
+/** A temporary exception for a package flagged as malicious. */
+export interface MaliciousException {
+  component_purl: string;
+  reason: string;
+  expires_at: string;
+}
+
 /** ORM-derived response shape for a single license policy. */
 export interface LicensePolicyOut {
   id: string;
@@ -74,6 +81,8 @@ export interface LicensePolicyOut {
   name: string | null;
   category_overrides: Record<string, PolicyCategory>;
   license_exceptions: LicenseException[];
+  /** Not edited in the portal: a save leaves them out, which keeps them. */
+  malicious_exceptions: MaliciousException[];
   unknown_license_category: PolicyCategory;
   compound_operator_strategy: Record<CompoundOperator, CompoundStrategy>;
   enabled: boolean;
@@ -89,6 +98,8 @@ export interface TeamLicensePolicyOut extends LicensePolicyOut {
    * team's own only, which are the ones a save writes back.
    */
   applied_exceptions: AppliedLicenseException[];
+  /** Those of the team's own policy still in effect, also while it is disabled. */
+  own_malicious_exceptions: MaliciousException[];
   /** False when no policy applies: the other fields have built-in values. */
   policy_in_effect: boolean;
 }

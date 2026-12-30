@@ -84,6 +84,7 @@ function policy(over: Partial<LicensePolicyOut> = {}): LicensePolicyOut {
     name: "Eng",
     category_overrides: {},
     license_exceptions: [],
+    malicious_exceptions: [],
     unknown_license_category: "conditional",
     compound_operator_strategy: defaultCompoundStrategy(),
     enabled: true,

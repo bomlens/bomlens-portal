@@ -70,6 +70,7 @@ const NONE: TeamLicensePolicyOut = {
   name: null,
   category_overrides: {},
   license_exceptions: [],
+  malicious_exceptions: [],
   unknown_license_category: "conditional",
   compound_operator_strategy: {
     AND: "most_restrictive",
@@ -81,7 +82,8 @@ const NONE: TeamLicensePolicyOut = {
   created_at: "2026-05-01T00:00:00Z",
   updated_at: "2026-05-01T00:00:00Z",
   applied_exceptions: [],
-  policy_in_effect: true,
+  own_malicious_exceptions: [],
+      policy_in_effect: true,
 };
 
 function renderAction(
