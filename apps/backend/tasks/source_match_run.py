@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
 import structlog
+from sqlalchemy import or_, select
 
 from core.config import scan_soft_time_limit_seconds
 from core.db import sync_session_scope
@@ -45,9 +46,9 @@ _SERVICE_UNAVAILABLE: Final = "service_unavailable"
 #: What the scan log says when a scan goes on without its match.
 _LOG_LINES: Final[dict[str, str]] = {
     PRECHECK_FAILED: "the match service could not be reached",
-    _PAUSED: "the match service failed several times in a row and is left out for a while",
+    _PAUSED: "the match service failed for several projects and is left out for a while",
     TIMED_OUT: "it would not have finished in the time the scan has",
-    NO_RESULT: "the engine could not be started with it",
+    NO_RESULT: "the engine could not be started with it, or ran out of memory",
 }
 
 
@@ -61,8 +62,34 @@ def _seconds_left(scan_uuid: uuid.UUID) -> Callable[[], float]:
     return lambda: end - time.monotonic()
 
 
+def _expected_seconds(project_id: uuid.UUID) -> float | None:
+    """What stage 2 takes without a match: the time of the project's last scan
+    that had none, or that ended without the one it had."""
+    record = Scan.scan_metadata["scan_engine_run"]
+    with sync_session_scope() as session:
+        seconds = session.scalar(
+            select(record["stage2_seconds"].astext)
+            .where(
+                Scan.project_id == project_id,
+                Scan.kind == "source",
+                Scan.status == "succeeded",
+                record["stage2_seconds"].astext.is_not(None),
+                or_(
+                    record["source_match"].astext.is_(None),
+                    record["source_match"]["reason"].astext.is_not(None),
+                ),
+            )
+            .order_by(Scan.created_at.desc(), Scan.id.desc())
+            .limit(1)
+        )
+    return None if seconds is None else float(seconds)
+
+
 def prepare(
-    scan_uuid: uuid.UUID, target: MatchTarget, withdrawn: Callable[[], str | None]
+    scan_uuid: uuid.UUID,
+    project_id: uuid.UUID,
+    target: MatchTarget,
+    withdrawn: Callable[[], str | None],
 ) -> SourceMatchRun:
     """The match of ``scan_uuid`` under ``target``.
 
@@ -71,32 +98,39 @@ def prepare(
     started.
     """
 
-    def refusal() -> str | None:
+    def refusal(proxies: Mapping[str, str]) -> str | None:
         reason = withdrawn()
         if reason is not None:
             return reason
         if source_match_pause.is_paused(target.generation):
             return _PAUSED
         try:
-            check_service(target.url)
+            check_service(target.url, proxies)
         except (MatchAddressRefused, MatchServiceUnreachable) as exc:
             log.warning("source_match_precheck_failed", problem=str(exc))
-            source_match_pause.record_failure(target.generation)
+            source_match_pause.record_failure(target.generation, project_id)
             return PRECHECK_FAILED
         return None
 
-    return SourceMatchRun(target=target, refusal=refusal, seconds_left=_seconds_left(scan_uuid))
+    return SourceMatchRun(
+        target=target,
+        refusal=refusal,
+        seconds_left=_seconds_left(scan_uuid),
+        expected_seconds=_expected_seconds(project_id),
+    )
 
 
-def tell(scan_uuid: uuid.UUID, reason: str) -> None:
-    """Say in the scan log that the scan goes on without its match."""
-    why = _LOG_LINES.get(reason, "it was turned off after the scan started")
+def tell(scan_uuid: uuid.UUID, run: SourceMatchRun) -> None:
+    """Say in the scan log that the scan went on without its match, if it did."""
+    if run.reason is None:
+        return
+    why = run.problem or _LOG_LINES.get(run.reason, "it was turned off after the scan started")
     publish_log(
         scan_uuid, stage="scancode", stream="stderr", line=f"Source match left out: {why}."
     )
 
 
-def judge(run: SourceMatchRun) -> SourceMatchJudge:
+def judge(run: SourceMatchRun, project_id: uuid.UUID) -> SourceMatchJudge:
     """What to store about the match, once the run has ended."""
     target = run.target
 
@@ -104,8 +138,9 @@ def judge(run: SourceMatchRun) -> SourceMatchJudge:
         result: EngineResult, output_dir: Path, libraries: tuple[MatchedLibrary, ...]
     ) -> SourceMatchOutcome:
         if run.reason is not None:
-            if run.reason == TIMED_OUT and run.attempted:
-                source_match_pause.record_failure(target.generation)
+            # One that had too little time says nothing about the service.
+            if run.reason == TIMED_OUT and run.fair_time:
+                source_match_pause.record_failure(target.generation, project_id)
             return SourceMatchOutcome(
                 status=MATCH_WITHDRAWN if run.reason in WITHDRAWN_REASONS else MATCH_UNVERIFIED,
                 reason=run.reason,
@@ -119,7 +154,7 @@ def judge(run: SourceMatchRun) -> SourceMatchJudge:
         if outcome.reason is None:
             source_match_pause.record_success(target.generation)
         elif outcome.reason == _SERVICE_UNAVAILABLE:
-            source_match_pause.record_failure(target.generation)
+            source_match_pause.record_failure(target.generation, project_id)
         return outcome
 
     return decide
