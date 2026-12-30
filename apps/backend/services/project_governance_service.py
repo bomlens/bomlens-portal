@@ -218,6 +218,11 @@ async def _build_governance(
             forbidden_license_count=gate_result.forbidden_license_count,
             epss_gate_count=gate_result.epss_gate_count,
             malicious_component_count=gate_result.malicious_component_count,
+            source_match_blocking_count=(
+                0
+                if gate_result.source_match is None
+                else gate_result.source_match.blocking_count
+            ),
             scan_id=current_scan_id,
         ),
         kev_sla=GovernanceKevSla(overdue=kev.overdue, due_soon=kev.due_soon),

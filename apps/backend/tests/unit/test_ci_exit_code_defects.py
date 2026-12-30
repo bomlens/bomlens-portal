@@ -535,9 +535,10 @@ def _gate_run(ci: str, tmp_path: Path, portal: Portal) -> tuple[Any, str]:
     return run, run.stdout
 
 
+@pytest.mark.parametrize(("count", "more"), [(22, 12), (10, 0), (None, 0), ("many", 0)])
 @pytest.mark.parametrize("ci", ["action", "gitlab", "jenkins"])
 def test_the_libraries_of_an_earlier_match_are_named(
-    ci: str, tmp_path: Path, portal: Portal
+    ci: str, count: Any, more: int, tmp_path: Path, portal: Portal
 ) -> None:
     def library(name: str, **values: Any) -> dict[str, Any]:
         nothing = {"forbidden_licenses": [], "critical_cves": [], "malicious": False}
@@ -554,7 +555,7 @@ def test_the_libraries_of_an_earlier_match_are_named(
         library(FIELD, critical_cves=["CVE-2099-2"]),
         *(library(f"l{i}", malicious=True) for i in range(20)),
     ]
-    match = {"blocking": blocking, "how_to_resolve": "Scan again."}
+    match = {"blocking": blocking, "blocking_count": count, "how_to_resolve": "Scan again."}
     answer = {"gate": "fail", "reason": "why", "source_match": match}
     portal.answers = {"gate": [(200, json.dumps(answer))]}
 
@@ -565,7 +566,8 @@ def test_the_libraries_of_an_earlier_match_are_named(
     assert lines[1] == "  - matched 1.2: GPL-3.0-only, CVE-2099-1, known-malicious package"
     assert lines[2].startswith("  - ") and lines[2].endswith("CVE-2099-2")
     assert [line[:5] for line in lines[1:11]] == ["  - " + line[4] for line in lines[1:11]]
-    assert lines[11] == "Scan again."
+    rest = [f"  - and {more} more"] if more else []
+    assert lines[11 : 12 + len(rest)] == [*rest, "Scan again."]
     _assert_filtered(run)
 
 

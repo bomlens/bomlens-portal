@@ -18,22 +18,36 @@ Importing this module registers how a release request is applied.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import uuid
 from collections import defaultdict
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
 
 import structlog
-from sqlalchemy import Text, and_, cast, func, literal_column, or_, select, update
+from sqlalchemy import (
+    ARRAY,
+    ColumnElement,
+    Text,
+    and_,
+    case,
+    cast,
+    func,
+    literal_column,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import bind_audit_team, get_audit_context
 from core.config import demo_read_only
 from core.security import CurrentUser
-from models import Project, Scan, Team
+from models import ComponentVersion, Project, Scan, Team
 from models.auth import AuditLog
 from models.change_request import ChangeRequest
 from models.source_match import (
@@ -53,13 +67,19 @@ from services import approval_core
 from services import change_request_service as crs
 from services.baseline_scan import main_line_ref
 from services.check_policy_service import CheckPolicyRequestsDisabled
+from services.gate_verdict_triggers import request_reevaluation_after_commit
 from services.license_policy_service import get_effective_policy
+from services.malicious import malicious_catalog
 from services.policy_change_gate import (
     lock_organization,
     needs_request,
     refuse_unless_requests_enabled,
 )
-from services.policy_gate import forbidden_pairs, stored_license_categories
+from services.policy_gate import (
+    active_malicious_waivers,
+    forbidden_pairs,
+    stored_license_categories,
+)
 from services.project_check_changes import (
     locked_project,
     project_authority,
@@ -136,6 +156,9 @@ class ProjectMatchView:
     #: The default branch is not the one the code host has.
     default_branch_differs_from_host: bool
     evidence: tuple[EvidenceSummary, ...]
+    #: Finished scans still judged on a copy of evidence, whose original may be
+    #: gone. While matching is off a release lets go of these too.
+    scans_with_a_copy: int
     release_request_id: uuid.UUID | None
 
 
@@ -260,6 +283,12 @@ async def project_view(
         and fetched is not None
         and main_line_ref(configured) != main_line_ref(fetched),
         evidence=await _evidence(session, project_id),
+        scans_with_a_copy=await session.scalar(
+            select(func.count())
+            .select_from(SourceMatchResult)
+            .where(*_judged_on_a_copy(project_id))
+        )
+        or 0,
         release_request_id=await _open_request(session, project_id),
     )
 
@@ -348,6 +377,80 @@ async def set_project(
 # ---------------------------------------------------------------------------
 
 
+#: What a finished scan is judged on besides its own components.
+_COPIED: Final = case(
+    (SourceMatchResult.status == MATCH_VERIFIED, SourceMatchResult.evidence["carried"]),
+    else_=SourceMatchResult.evidence["components"],
+)
+
+
+def _judged_on_a_copy(project_id: uuid.UUID) -> tuple[Any, ...]:
+    """Of ``source_match_results``: the project's scans with a copy that has
+    something in it and was not released."""
+    return (
+        SourceMatchResult.scan_id.in_(select(Scan.id).where(Scan.project_id == project_id)),
+        func.coalesce(func.jsonb_array_length(_COPIED), 0) > 0,
+        func.coalesce(SourceMatchResult.evidence["state"].astext, "") != EVIDENCE_RELEASED,
+    )
+
+
+def _digest(items: Any) -> ColumnElement[str]:
+    return func.encode(func.sha256(func.convert_to(cast(items, Text), "UTF8")), "hex")
+
+
+@dataclass(frozen=True)
+class _Copy:
+    """Copies with the same content, by one of the scans that have it."""
+
+    scan_id: uuid.UUID
+    digest: str
+
+
+async def _copies(session: AsyncSession, project_id: uuid.UUID) -> list[_Copy]:
+    """The copies the project's scans are judged on, each content once. Only the
+    digests leave the database: a copy can be 2 MiB, and every scan has one."""
+    digest = _digest(_COPIED)
+    rows = await session.execute(
+        select(func.min(cast(SourceMatchResult.scan_id, Text)), digest)
+        .where(*_judged_on_a_copy(project_id))
+        .group_by(digest)
+        .order_by(digest)
+    )
+    return [_Copy(uuid.UUID(scan_id), found) for scan_id, found in rows]
+
+
+async def _only_in_copies(
+    session: AsyncSession, copies: list[_Copy], rows: list[SourceMatchEvidence]
+) -> list[_Copy]:
+    """Those whose content is in no evidence row."""
+    if not copies:
+        return []
+    held = set(
+        await session.scalars(
+            select(_digest(SourceMatchEvidence.components)).where(
+                SourceMatchEvidence.id.in_([row.id for row in rows])
+            )
+        )
+    )
+    return [copy for copy in copies if copy.digest not in held]
+
+
+class _Released:
+    """The libraries a release lets go of, each once."""
+
+    def __init__(self) -> None:
+        self.named: dict[str, tuple[str, str | None]] = {}
+        self.licenses: dict[str, set[str]] = defaultdict(set)
+        self.cves: dict[str, set[str]] = defaultdict(set)
+
+    def add(self, components: Iterable[dict[str, Any]]) -> None:
+        for item in components:
+            purl = str(item["purl"])
+            self.named[purl] = (item["name"], item["version"])
+            self.licenses[purl].update(item["licenses"])
+            self.cves[purl].update(item["critical_cves"])
+
+
 def _identity(row: SourceMatchEvidence) -> dict[str, Any]:
     """What a request was made about. A later scan of the ref changes it, and so
     does a CVE added to what an earlier one found."""
@@ -363,30 +466,58 @@ def _identity(row: SourceMatchEvidence) -> dict[str, Any]:
     }
 
 
+async def _malicious(session: AsyncSession, purls: Collection[str]) -> set[str]:
+    """Those on the malicious-package list now. A waiver is for the policy to
+    apply (:func:`_describe`)."""
+    return set(
+        await session.scalars(
+            select(ComponentVersion.purl_with_version).where(
+                ComponentVersion.purl_with_version == func.any(cast(list(purls), ARRAY(Text))),
+                ComponentVersion.malicious_state == "flagged",
+            )
+        )
+    )
+
+
 async def _describe(
-    session: AsyncSession, project: Project, rows: list[SourceMatchEvidence]
+    session: AsyncSession,
+    project: Project,
+    rows: list[SourceMatchEvidence],
+    copies: list[_Copy],
 ) -> dict[str, Any]:
     """What is released, what blocks a build first: past the limit the rest is
-    only counted, and nobody may agree to a blocking one without a sign of it."""
-    licenses: dict[str, set[str]] = defaultdict(set)
-    cves: dict[str, set[str]] = defaultdict(set)
-    named: dict[str, tuple[str, str | None]] = {}
+    only counted, and nobody may agree to a blocking one without a sign of it.
+
+    A finished scan can be judged on a library that is in no evidence row any
+    more. The release reaches it, so it is said like the others."""
+    released = _Released()
     for row in rows:
-        for item in row.components:
-            purl = str(item["purl"])
-            named[purl] = (item["name"], item["version"])
-            licenses[purl].update(item["licenses"])
-            cves[purl].update(item["critical_cves"])
+        released.add(row.components)
+    # One at a time, so the memory held does not grow with the scans.
+    for copy in await _only_in_copies(session, copies, rows):
+        found = await session.scalar(
+            select(_COPIED).where(SourceMatchResult.scan_id == copy.scan_id)
+        )
+        released.add(found or [])
+    named, licenses, cves = released.named, released.licenses, released.cves
     pairs = {(name, purl) for purl, names in licenses.items() for name in names}
     policy = await get_effective_policy(session, team_id=project.team_id)
     stored = await stored_license_categories(session, {name for name, _ in pairs})
     forbidden: dict[str, list[str]] = defaultdict(list)
-    for name, purl in sorted(forbidden_pairs(pairs, policy, stored)):
+    # Thousands of license expressions can take a while: not on the event loop.
+    for name, purl in sorted(await asyncio.to_thread(forbidden_pairs, pairs, policy, stored)):
         forbidden[purl].append(name)
-    blocking = {purl for purl in named if forbidden[purl] or cves[purl]}
+    waived = active_malicious_waivers(policy, datetime.now(UTC))
+    malicious = {
+        purl
+        for purl in await _malicious(session, named)
+        if malicious_catalog.base_purl(purl) not in waived
+    }
+    blocking = {purl for purl in named if forbidden[purl] or cves[purl] or purl in malicious}
     first = sorted(named, key=lambda purl: (purl not in blocking, purl))
     return {
         "evidence": [_identity(row) for row in rows],
+        "copies": [copy.digest for copy in copies],
         "component_count": len(named),
         "blocking_count": len(blocking),
         "components": [
@@ -398,6 +529,7 @@ async def _describe(
                 "forbidden_licenses": forbidden[purl],
                 "critical_cves": sorted(cves[purl])[:MAX_NAMED_CVES],
                 "critical_cve_count": len(cves[purl]),
+                "malicious": purl in malicious,
             }
             for purl in first[:MAX_NAMED_COMPONENTS]
         ],
@@ -434,15 +566,16 @@ async def _release(
     session: AsyncSession,
     project: Project,
     rows: list[SourceMatchEvidence],
+    copies: list[_Copy],
     *,
     justification: str | None,
     change_request_id: uuid.UUID | None,
 ) -> None:
     """Drop the evidence, and stop judging finished scans on their copies of it."""
-    described = await _describe(session, project, rows)
+    described = await _describe(session, project, rows, copies)
     for row in rows:
         await session.delete(row)
-    copies = await session.execute(
+    reached = await session.execute(
         update(SourceMatchResult)
         .where(
             SourceMatchResult.scan_id.in_(select(Scan.id).where(Scan.project_id == project.id)),
@@ -464,6 +597,10 @@ async def _release(
         )
         .execution_options(synchronize_session=False)
     )
+    # A deleted evidence row asks for this by itself (gate_verdict_triggers); a
+    # release of nothing but copies deletes none.
+    if not rows:
+        request_reevaluation_after_commit(session, [project.id], cause="source_match_release")
     # The evidence is the worker's and has no audit rows of its own.
     context = get_audit_context()
     actor_id = context.get("user_id")
@@ -480,7 +617,7 @@ async def _release(
             diff={
                 **described,
                 # Finished scans that are not judged on their copy any more.
-                "scans_with_a_copy": int(getattr(copies, "rowcount", 0) or 0),
+                "scans_with_a_copy": int(getattr(reached, "rowcount", 0) or 0),
                 "justification": justification,
                 "change_request_id": str(change_request_id) if change_request_id else None,
             },
@@ -508,7 +645,8 @@ async def release_evidence(
                 "matching_on", "turn source matching off before releasing its evidence"
             )
         rows = await _evidence_to_release(session, project_id)
-        if not rows:
+        copies = await _copies(session, project_id)
+        if not rows and not copies:
             raise SourceMatchConflict("no_evidence", "there is no evidence to release")
         if await _open_request(session, project_id) is not None:
             raise SourceMatchConflict("already_open", "a request to release it is already open")
@@ -529,13 +667,18 @@ async def release_evidence(
                 group_id=project.team_id,
                 target_kind=SOURCE_MATCH,
                 target_id=project_id,
-                payload={"project_id": str(project_id), **await _describe(session, project, rows)},
+                payload={
+                    "project_id": str(project_id),
+                    **await _describe(session, project, rows, copies),
+                },
                 classification="loosening",
                 base_revision=organization.policy_revision,
                 justification=reason,
             )
             return ReleaseResult(released=0, change_request=request)
-        await _release(session, project, rows, justification=reason, change_request_id=None)
+        await _release(
+            session, project, rows, copies, justification=reason, change_request_id=None
+        )
         await session.commit()
     log.info("source_match_evidence_released", project_id=str(project_id), rows=len(rows))
     return ReleaseResult(released=len(rows))
@@ -546,22 +689,31 @@ async def apply_release_request(
 ) -> None:
     """Release what the request was made about, when it is still all there is."""
     payload = request.payload if isinstance(request.payload, dict) else {}
-    asked = payload.get("evidence")
-    if payload.get("project_id") != str(request.target_id) or not isinstance(asked, list):
+    asked, asked_copies = payload.get("evidence"), payload.get("copies")
+    if (
+        payload.get("project_id") != str(request.target_id)
+        or not isinstance(asked, list)
+        or not isinstance(asked_copies, list)
+    ):
         raise unappliable("the request does not say what to release")
     if await _lock_for_release(session, request.target_id):
         raise unappliable("source matching is on for the project again")
     project = await locked_project(session, request)
     rows = await _evidence_to_release(session, project.id)
-    if not rows:
+    copies = await _copies(session, project.id)
+    if not rows and not copies:
         raise unappliable("there is no evidence to release any more")
-    # Some may have been cleaned up with their branch. Nothing may have come.
-    if any(_identity(row) not in asked for row in rows):
+    # Some may have been cleaned up with their branch. Nothing may have come, but
+    # a copy a scan was given since of what the request is about.
+    unnamed = await _only_in_copies(session, copies, rows)
+    new = any(copy.digest not in asked_copies for copy in unnamed)
+    if new or any(_identity(row) not in asked for row in rows):
         raise unappliable("the evidence changed after this request was made; ask again")
     await _release(
         session,
         project,
         rows,
+        copies,
         justification=request.justification,
         change_request_id=request.id,
     )

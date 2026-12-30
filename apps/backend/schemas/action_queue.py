@@ -84,8 +84,10 @@ class GateBlockedProject(BaseModel):
     source_match_blocking_count: int = Field(
         default=0,
         ge=0,
+        # Left out at 0: an installation that does not match answers as before.
+        exclude_if=lambda value: value == 0,
         description="Libraries of an earlier source match that block, while the match of the "
-        "current scan is not confirmed.",
+        "current scan is not confirmed or does not count them. Absent at 0.",
     )
     blocked_by: list[GateBlocker] = Field(
         default_factory=list,
@@ -111,7 +113,12 @@ class GateBlockedBy(BaseModel):
     eol: int = Field(default=0, ge=0)
     incomplete_scan: int = Field(default=0, ge=0)
     malicious: int = Field(default=0, ge=0)
-    source_match_unverified: int = Field(default=0, ge=0)
+    source_match_unverified: int = Field(
+        default=0,
+        ge=0,
+        exclude_if=lambda value: value == 0,
+        description="Absent at 0.",
+    )
 
 
 class KevSlaBucket(BaseModel):

@@ -24,11 +24,12 @@ from core.db import sync_session_scope
 from core.security import create_access_token
 from models import ComponentVersion, Organization, Project, Scan
 from models.auth import AuditLog
-from models.source_match import SourceMatchResult
+from models.source_match import SourceMatchEvidence, SourceMatchResult
 from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
 from services.sca_identity_link import link_scan_findings
 from services.source_match import AlsoDeclared, LeftOut, MatchedComponent, SourceMatchOutcome
-from services.source_match_projects import release_evidence
+from services.source_match_access import SourceMatchConflict
+from services.source_match_projects import project_view, release_evidence
 from services.source_match_switch import follow_switch
 from tasks._scan_pipeline import mark_succeeded
 from tests._db_required import migrate_to_head
@@ -267,7 +268,7 @@ async def test_off_and_released(world: MatchWorld, api: Api) -> None:
     assert "source_match" not in body
 
 
-async def _release(world: MatchWorld, api: Api) -> None:
+async def _release(world: MatchWorld, api: Api) -> dict[str, Any]:
     from core.db import _ensure_state
     from main import app
 
@@ -279,6 +280,183 @@ async def _release(world: MatchWorld, api: Api) -> None:
         )
         done = await release_evidence(session, actor, world.project_id, justification="checked")
     assert done.change_request is None and world.evidence_rows() == {}
+    with sync_session_scope() as session:
+        row = session.scalars(
+            select(AuditLog)
+            .where(
+                AuditLog.action == "source_match.evidence_released",
+                AuditLog.target_id == str(world.project_id),
+            )
+            .order_by(AuditLog.created_at.desc())
+            .limit(1)
+        ).one()
+        assert row.diff is not None
+        return dict(row.diff)
+
+
+async def _only_the_pull_request_has_it(world: MatchWorld) -> uuid.UUID:
+    """The default branch is clean again, after a branch was given a copy of what
+    it had."""
+    world.scan(verified(LODASH))
+    branch = world.scan(unverified(), "feature/x", hour=1)
+    world.scan(clean(), hour=2)
+    return branch
+
+
+@pytest.mark.parametrize("gone", ["emptied", "cleaned up"])
+async def test_a_copy_without_its_evidence_is_released_too(
+    world: MatchWorld, api: Api, monkeypatch: pytest.MonkeyPatch, gone: str
+) -> None:
+    from services import gate_verdict_triggers
+
+    branch = await _only_the_pull_request_has_it(world)
+    if gone == "cleaned up":
+        with sync_session_scope() as session:
+            session.execute(
+                delete(SourceMatchEvidence).where(
+                    SourceMatchEvidence.project_id == world.project_id
+                )
+            )
+            session.commit()
+    switch(world, on=False)
+    assert world.evidence_rows() == {}
+    body = await api.gate(branch)
+    assert (body["gate"], body["source_match"]["state"]) == ("fail", "release_pending")
+
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
+    sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(gate_verdict_triggers, "_send", sent.append)
+    said = await _release(world, api)
+    assert [(s["project_ids"], s["cause"]) for s in sent] == [
+        ([str(world.project_id)], "source_match_release")
+    ]
+    assert (said["component_count"], said["blocking_count"], said["scans_with_a_copy"]) == (1, 1, 1)
+    assert said["components"][0]["purl"] == LODASH
+    body = await api.gate(branch)
+    assert (body["gate"], "source_match" in body) == ("pass", False)
+    with pytest.raises(SourceMatchConflict) as refused:
+        await _release(world, api)
+    assert refused.value.reason == "no_evidence"
+
+
+async def test_a_second_administrator_sees_what_only_a_scan_still_has(
+    world: MatchWorld, api: Api
+) -> None:
+    from core.db import _ensure_state
+    from main import app
+    from models import Team
+    from services import change_request_service as crs
+
+    old = await _only_the_pull_request_has_it(world)
+    world.scan(verified("pkg:github/acme/now@1.0"), hour=3)
+    switch(world, on=False)
+    with sync_session_scope() as session:
+        team_row = select(Team.organization_id).where(Team.id == api.team_id).scalar_subquery()
+        session.execute(
+            update(Organization)
+            .where(Organization.id == team_row)
+            .values(policy_change_approval="all")
+        )
+        session.commit()
+    async with _ensure_state(app)() as session:
+        team = await session.get(Team, api.team_id)
+        second = await make_user(session)
+        await make_membership(session, user=second, team=team, role="group_admin")
+        roles = {"team_ids": [api.team_id], "team_roles": {api.team_id: "group_admin"}}
+        boss = principal_for(api.users["group_admin"], **roles)
+        view = await project_view(session, boss, world.project_id)
+        assert view.scans_with_a_copy == 1
+        asked = await release_evidence(session, boss, world.project_id, justification="x")
+        assert asked.change_request is not None
+        said = asked.change_request.payload
+        assert (said["component_count"], said["blocking_count"]) == (2, 2)
+        assert {item["purl"] for item in said["components"]} == {LODASH, "pkg:github/acme/now@1.0"}
+        request_id, approver = asked.change_request.id, principal_for(second, **roles)
+        # A scan since then has another copy, which nobody agreed to.
+        _change_evidence(old, critical_cves=["CVE-2099-7"])
+        with pytest.raises(crs.ChangeRequestApplyUnavailable):
+            await crs.decide_request(session, approver, request_id, approve=True)
+        _change_evidence(old, critical_cves=[])
+        done = await crs.decide_request(session, approver, request_id, approve=True)
+        assert done.state == "applied"
+    assert (await api.gate(old))["gate"] == "pass"
+
+
+async def test_the_release_names_a_malicious_package_first(
+    world: MatchWorld, api: Api, flagged: None
+) -> None:
+    fine = [
+        MatchedComponent(purl=f"pkg:github/acme/a{n:02}@1", name=f"a{n:02}", licenses=("MIT",))
+        for n in range(60)
+    ]
+    outcome = found("MIT")
+    world.scan(replace(outcome, components=(*fine, *outcome.components)))
+    _flag(malicious_state="flagged")
+    switch(world, on=False)
+    said = await _release(world, api)
+    assert (said["component_count"], said["blocking_count"]) == (61, 1)
+    assert (said["components"][0]["purl"], said["components"][0]["malicious"]) == (LODASH, True)
+    assert not said["components"][1]["malicious"]
+
+
+async def test_a_waived_malicious_package_does_not_count_as_blocking(
+    world: MatchWorld, api: Api, flagged: None
+) -> None:
+    world.scan(found("MIT"))
+    _flag(malicious_state="flagged")
+    ends = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+    waiver = {"component_purl": "pkg:npm/lodash", "reason": "mistake", "expires_at": ends}
+    await api.policy(malicious_exceptions=[waiver])
+    switch(world, on=False)
+    said = await _release(world, api)
+    assert (said["blocking_count"], said["components"][0]["malicious"]) == (0, False)
+
+
+async def test_the_lists_of_projects_say_nothing_new_without_a_match(
+    world: MatchWorld, api: Api
+) -> None:
+    async def read() -> tuple[dict[str, Any], dict[str, Any]]:
+        band = await api.http.get(
+            f"/v1/projects/{world.project_id}/governance", headers=api.headers()
+        )
+        queue = await api.http.get("/v1/dashboard/action-queue", headers=api.headers())
+        assert (band.status_code, queue.status_code) == (200, 200), queue.text
+        return band.json()["gate"], queue.json()
+
+    world.scan(None)
+    band, queue = await read()
+    assert "source_match" not in str(band) + str(queue)
+    world.scan(verified(LODASH), hour=1)
+    world.scan(unverified(), hour=2)
+    band, queue = await read()
+    assert (band["status"], band["source_match_blocking_count"]) == ("fail", 1)
+    assert queue["gate_blocked"][0]["source_match_blocking_count"] == 1
+    assert str(queue).count("source_match_unverified") >= 1
+
+
+async def test_evidence_in_several_batches_is_judged_like_in_one(
+    world: MatchWorld, api: Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from core.db import _ensure_state
+    from main import app
+    from services import source_match_gate
+    from services.policy_gate import evaluate_gates
+
+    scans: dict[uuid.UUID, uuid.UUID] = {}
+    for n in range(3):
+        one = world if n == 0 else MatchWorld(world.s, tmp_path, "main")
+        switch(one, on=True)
+        one.scan(verified(*(f"pkg:github/acme/l{i}@1.0" for i in range(n))))
+        scans[one.project_id] = one.scan(unverified(), hour=1)
+    found_by = []
+    for limit in (50, 1):
+        monkeypatch.setattr(source_match_gate, "BATCH_SCANS", limit)
+        async with _ensure_state(app)() as session:
+            results = await evaluate_gates(session, scans)
+        found_by.append(
+            [r.source_match and r.source_match.blocking_count for r in results.values()]
+        )
+    assert found_by == [[0, 1, 2], [0, 1, 2]]
 
 
 async def test_the_release_asks_for_the_commit_status_again(

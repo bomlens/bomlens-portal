@@ -11424,6 +11424,7 @@
           },
           "source_match_unverified": {
             "default": 0,
+            "description": "Absent at 0.",
             "minimum": 0.0,
             "title": "Source Match Unverified",
             "type": "integer"
@@ -11522,7 +11523,7 @@
           },
           "source_match_blocking_count": {
             "default": 0,
-            "description": "Libraries of an earlier source match that block, while the match of the current scan is not confirmed.",
+            "description": "Libraries of an earlier source match that block, while the match of the current scan is not confirmed or does not count them. Absent at 0.",
             "minimum": 0.0,
             "title": "Source Match Blocking Count",
             "type": "integer"
@@ -13346,6 +13347,13 @@
             ],
             "description": "The snapshot the verdict was computed from.",
             "title": "Scan Id"
+          },
+          "source_match_blocking_count": {
+            "default": 0,
+            "description": "Libraries of an earlier source match that block the build and are in none of the counts above. Absent at 0.",
+            "minimum": 0.0,
+            "title": "Source Match Blocking Count",
+            "type": "integer"
           },
           "status": {
             "anyOf": [
@@ -48801,7 +48809,7 @@
                 }
               }
             },
-            "description": "A restore could not get its locks in time: an upload is being judged or the group is being changed. Nothing was changed; retry after ``Retry-After``."
+            "description": "A restore or a change of the default branch could not get its locks in time: an upload is being judged, the group is being changed or a scan is finishing. Nothing was changed; retry after ``Retry-After``."
           }
         },
         "security": [

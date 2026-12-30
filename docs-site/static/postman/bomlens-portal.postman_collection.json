@@ -56280,8 +56280,8 @@
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "4d940ba2-2200-5723-a274-deddfee4b7ee",
-              "name": "A restore could not get its locks in time: an upload is being judged or the group is being changed. Nothing was changed; retry after ``Retry-After``.",
+              "id": "957d1911-cae5-5239-9a31-63106791cfeb",
+              "name": "A restore or a change of the default branch could not get its locks in time: an upload is being judged, the group is being changed or a scan is finishing. Nothing was changed; retry after ``Retry-After``.",
               "originalRequest": {
                 "url": {
                   "path": [
@@ -58777,7 +58777,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"project_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"scanned\": false,\n  \"risk_score\": 50,\n  \"gate\": {\n    \"critical_cve_count\": 5000,\n    \"forbidden_license_count\": 5000,\n    \"epss_gate_count\": 5000,\n    \"malicious_component_count\": 0,\n    \"released_by_exception\": 5000,\n    \"scan_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"status\": \"string\"\n  },\n  \"kev_sla\": {\n    \"overdue\": 5000,\n    \"due_soon\": 5000\n  },\n  \"pending_approvals\": 5000,\n  \"trend\": [\n    {\n      \"scan_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"scanned_at\": \"1986-01-01T00:00:00.500Z\",\n      \"critical\": 5000\n    },\n    {\n      \"scan_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"scanned_at\": \"1986-01-01T00:00:00.500Z\",\n      \"critical\": 5000\n    }\n  ]\n}",
+              "body": "{\n  \"project_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"scanned\": false,\n  \"risk_score\": 50,\n  \"gate\": {\n    \"critical_cve_count\": 5000,\n    \"forbidden_license_count\": 5000,\n    \"epss_gate_count\": 5000,\n    \"malicious_component_count\": 0,\n    \"released_by_exception\": 5000,\n    \"scan_id\": \"88888888-8888-8888-8888-888888888888\",\n    \"source_match_blocking_count\": 0,\n    \"status\": \"string\"\n  },\n  \"kev_sla\": {\n    \"overdue\": 5000,\n    \"due_soon\": 5000\n  },\n  \"pending_approvals\": 5000,\n  \"trend\": [\n    {\n      \"scan_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"scanned_at\": \"1986-01-01T00:00:00.500Z\",\n      \"critical\": 5000\n    },\n    {\n      \"scan_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"scanned_at\": \"1986-01-01T00:00:00.500Z\",\n      \"critical\": 5000\n    }\n  ]\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },

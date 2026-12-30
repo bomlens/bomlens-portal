@@ -401,6 +401,8 @@ pipeline {
                                 while IFS= read -r library; do
                                   echo "  - $(one_line "$library")" >&2
                                 done
+                              more=$(printf '%s\\n' "$json_body" | jq -r '(.source_match.blocking_count | numbers) - 10 | if . > 0 then floor else empty end')
+                              [ -z "$more" ] || echo "  - and $more more" >&2
                               one_line "$resolve" >&2
                               echo "" >&2
                             fi
