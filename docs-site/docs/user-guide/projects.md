@@ -122,6 +122,7 @@ The detail page exposes the following tabs, left-to-right:
 | **Source** | The fetched first-party source tree from the latest succeeded scan, with file-level license findings highlighted. |
 | **Compliance** | Two views of the license data: licenses by SPDX identifier and tier, and per-component obligations with NOTICE-file generation. See [Components & licenses → Obligations](./components-and-licenses.md#obligations). |
 | **DevSecOps** | The state of the six security checks, findings, exceptions and verdicts. See [DevSecOps](./devsecops.md). |
+| **Identification** | Shown only once a source match ran: whether it was confirmed, and what the project is judged on. Read only. See [Copied open source](./components-and-licenses.md#source-match). |
 | **Reports** | Generate-cards for NOTICE, SBOM (CycloneDX / SPDX, byte-stable), Vulnerability PDF, and VEX **plus** the project's unified download / export history. See [The Reports tab](#the-reports-tab) and [SBOM](./sbom.md). |
 | **Settings** | Project metadata (name, description, Git URL, default branch, **Outbound license**, and the organizational attributes), Git credential, archive action, CI-integration helpers. |
 

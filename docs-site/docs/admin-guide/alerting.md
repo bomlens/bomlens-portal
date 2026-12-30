@@ -102,6 +102,7 @@ them needs a hand. There is nothing to switch on.
 | Automatic backup | The health page shows the backup as failed or overdue | After 24 hours | `/admin/health` |
 | Audit log export | The health page shows the export as stopped. Not watched without `AUDIT_EXPORT_URL` | After 24 hours | `/admin/health` |
 | Scheduled tasks | An entry of the default or security check queue was due and did not start, also after the time a long task may hold the queue | After 7 days | `/admin/tasks` |
+| Source matching | [Matching](./source-matching.md#unavailable) is paused because the match service kept failing. Not watched without a service that is turned on | After 24 hours | `/admin/source-match` |
 
 - A problem is told once it has lasted 15 minutes. New problems of the same row
   found by one check share one message.

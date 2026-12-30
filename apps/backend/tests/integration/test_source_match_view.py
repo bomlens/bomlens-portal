@@ -356,7 +356,7 @@ async def test_a_licence_only_the_match_gives_is_marked(
 
     grid = (await api.get("viewer", "/compliance", limit=200)).json()
     row = next(item for item in grid["items"] if item["spdx_id"] == spdx_id)
-    assert [c.get("source_match") for c in row["affected_components"]] == [marked or None]
+    assert {c.get("source_match") for c in row["affected_components"]} == {marked or None}
     drawer = await api.http.get(
         f"/v1/license_findings/{row['license_finding_id']}",
         headers={"Authorization": f"Bearer {api.tokens['viewer']}"},

@@ -511,6 +511,25 @@ SCANOSS is **disabled unless an operator sets `SCANOSS_ENABLED=true`**. When ena
 
 Like scancode, the stage is **best-effort**: if SCANOSS is off, the tool is missing, the endpoint is unreachable, or nothing matches, the scan simply continues without vendored-OSS results — it never fails because of this stage.
 
+## Copied open source (source matching) {#source-match}
+
+On the BomLens engine, a super admin can register a match service that recognizes
+open-source files copied into a repository, and a group administrator turns it on in the
+project's **Settings** ([what is sent and how to set it up](../admin-guide/source-matching.md)).
+
+- The libraries it finds are on the **Components** tab with the others, and their
+  licenses count for the build gate.
+- The **Compliance** tab, the license drawer and the NOTICE file mark a license that only
+  the match gives as identified by source matching and not reviewed. It is the service's
+  estimate, so check it before you publish the NOTICE.
+- Their vulnerabilities are not checked. The **Vulnerabilities** tab says so.
+- The **Identification** tab says whether the match of a scan was confirmed. If it was
+  not, the scan is judged on what the last confirmed match found, and the tab lists it.
+  Items the service could not decide are only counted there.
+
+If an earlier match blocks a build, see
+[how to resolve it](./merge-gates.md#source-match).
+
 ## Obligations
 
 Each license carries **obligations**: duties you must honor when redistributing the component. The portal records the kinds below (see the [glossary](../reference/glossary.md)):

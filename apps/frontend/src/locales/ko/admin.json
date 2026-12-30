@@ -1677,8 +1677,8 @@
       },
       "last": {
         "none": "이 등록으로 매칭한 스캔이 없습니다.",
-        "verified": "확인함",
-        "unverified": "확인하지 못함",
+        "verified": "확인됨",
+        "unverified": "확인 안 됨",
         "withdrawn": "매칭이 꺼져 있었음"
       },
       "left_out": {

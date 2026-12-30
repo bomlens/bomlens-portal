@@ -62,6 +62,24 @@ A finding stops counting when its status is `Not affected`, `False positive` or 
 
 Component approvals do not feed any of these conditions; see [Component approval does not gate the build](./triage.md#approval-does-not-gate).
 
+### Blocked by an earlier source match {#source-match}
+
+Libraries found by [source matching](./components-and-licenses.md#source-match) count for
+conditions 1 to 3 like any other. When a scan's match could not be confirmed, or matching
+was turned off, the gate judges it on what the last confirmed match found. The gate card,
+the CI output and the pull request comment name those libraries, the reason and what to do:
+
+| Situation | Without a new scan | With a new scan |
+|---|---|---|
+| The match could not be confirmed | Add an exception on the gate card: a forbidden license for at most 90 days, a malicious package for at most 30 | Scan again once the service answers |
+| A declared package has the name of a library that was found before | The same exceptions | Remove the copy and scan again |
+| Matching is off | The same exceptions, or a group administrator releases the evidence in the project's settings | Not needed |
+
+- An exception covers one version. It has to be added again when the match gives another.
+- A verdict on a Critical CVE works only if the project's vulnerabilities list that CVE.
+  EPSS, KEV and vulnerability exceptions are not applied to the CVEs of an earlier match.
+- Turning matching off and scanning again does not resolve the block. Only the release does.
+
 ## Policy of each gate {#policies}
 
 The **Policies** screen lists, for your group and for the organization, how

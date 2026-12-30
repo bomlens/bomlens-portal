@@ -1672,7 +1672,10 @@ networkPolicy:
             - fe80::/10
             - ::1/128
     # Raw NetworkPolicyEgressRule list appended as-is: an internal registry
-    # mirror or proxy the Jobs must reach.
+    # mirror or proxy the Jobs must reach. A source match service on a private
+    # address or on a port not listed above needs a rule here too, because a
+    # matched scan runs stage 2 with egress; without a match, stage 2 stays
+    # labelled network=none and has no egress at all.
     extraEgress: []
 
 # Pod scheduling extras applied to all workloads.

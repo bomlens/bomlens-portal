@@ -70,6 +70,7 @@ Further sources and what each does at scan time or on request:
 | ClearlyDefined | Licenses and copyright holders the registries did not give, including for npm | During a scan, sends package names and versions | Off | `CLEARLYDEFINED_ENABLED` |
 | deps.dev | The external package lookup a user starts by hand | On request only | On | `EXTERNAL_PACKAGE_LOOKUP_ENABLED` |
 | SCANOSS | Identifying vendored open source | During a scan | Off | `SCANOSS_ENABLED` |
+| The match service you register | [Libraries copied into the source](../admin-guide/source-matching.md), BomLens engine only | During a scan, sends paths, names and hashes of files | Off | The **Source matching** screen |
 | endoflife.date live refresh | Updated end-of-life dates | When its refresh runs | Off | `EOL_REFRESH_ENABLED` |
 
 ## Refresh cadence in the portal

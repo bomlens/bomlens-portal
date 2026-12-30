@@ -128,6 +128,7 @@ const sidebars: SidebarsConfig = {
           collapsed: true,
           items: [
           "admin-guide/scan-engine",
+          "admin-guide/source-matching",
           "admin-guide/dynamic-scan-executor",
           "admin-guide/vulnerability-data",
           "admin-guide/scan-retention",

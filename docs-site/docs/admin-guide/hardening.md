@@ -57,6 +57,7 @@ Every public-facing endpoint that costs CPU or opens a session already carries a
 A handful of enrichment stages call out to a public registry or feed by design; every one of them defaults to sending nothing more than a package name, ecosystem, or advisory id, never source code or proprietary metadata, and every one has an off switch for an air-gapped or otherwise network-restricted deployment:
 
 - `SCANOSS_ENABLED` (vendored-OSS fingerprint matching) defaults **off** - it is the one stage here that sends more than a name, so it is opt-in rather than opt-out.
+- [Source matching](./source-matching.md#sent) on the BomLens engine sends the paths, names and hashes of a project's files to a service you register. Nothing is sent until a super admin registers one and a project is matched.
 - `LICENSE_FETCH_ENABLED` and `EXTERNAL_PACKAGE_LOOKUP_ENABLED` default **on** (registry license lookups and the deps.dev catalog search), each sending only a package identifier to a fixed public host.
 - Four feeds are fetched by their own switches. They differ in their defaults, so check each one:
 
