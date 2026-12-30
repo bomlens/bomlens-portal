@@ -368,6 +368,27 @@ describe("ComplianceTab unified grid", () => {
     ).toHaveTextContent("+4 more");
   });
 
+  it("marks a component whose license only a source match gives", async () => {
+    const component = { component_version_id: "cv", version: "1.0.0", purl: null };
+    mockedList.mockResolvedValue(
+      response([
+        row("MIT", {
+          affected_components: [{ ...component, name: "matched", source_match: true }],
+        }),
+        row("ISC", { affected_components: [{ ...component, name: "declared" }] }),
+      ]),
+    );
+    renderTab();
+
+    await screen.findAllByTestId("compliance-row");
+    const badges = screen.getAllByTestId("compliance-row-affected-badge");
+    const marks = badges.map((badge) =>
+      badge.querySelector("[data-testid='compliance-row-affected-source-match']"),
+    );
+    expect(marks[0]).toHaveTextContent(/not reviewed/);
+    expect(marks[1]).toBeNull();
+  });
+
   it("shows one affected component with a minimum width and counts the rest", async () => {
     // Three badges in the one flexible column shrank to zero width on a
     // laptop screen (empty pills). One badge that cannot collapse, then +N.
