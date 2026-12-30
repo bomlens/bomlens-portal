@@ -11665,6 +11665,14 @@
             "title": "Critical Cves",
             "type": "array"
           },
+          "exception_licenses": {
+            "description": "The single licenses that make them forbidden. An exception names one license, not an expression.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Exception Licenses",
+            "type": "array"
+          },
           "forbidden_licenses": {
             "description": "Those of `licenses` that are forbidden by the policy in force now.",
             "items": {

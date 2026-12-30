@@ -40,6 +40,7 @@ from models import Component, ComponentVersion, Project, Scan, SecurityFinding
 from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
 from models.source_match import MATCH_VERIFIED, SourceMatchResult
 from services.baseline_scan import baseline_scan_condition
+from services.license_expression import license_ids
 from services.malicious import malicious_catalog
 from services.portal_finding_identity import portal_identity
 from services.source_match_switch import matching_on
@@ -105,6 +106,8 @@ class BlockingLibrary:
     #: name is declared, or its package with other licenses
     #: (``services.source_match.CARRIED_*``).
     hidden_by: str | None = None
+    #: The single licenses that make them forbidden: what an exception can name.
+    exception_licenses: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -413,6 +416,14 @@ def judge(
             version=item["version"],
             licenses=tuple(item["licenses"]),
             forbidden_licenses=licenses,
+            exception_licenses=tuple(
+                dict.fromkeys(
+                    name
+                    for given in licenses
+                    for name in license_ids(given)
+                    if (name, item["purl"]) in forbidden
+                )
+            ),
             critical_cves=cves,
             malicious=malicious,
             scan_id=_scan(found.get("scan_id")),

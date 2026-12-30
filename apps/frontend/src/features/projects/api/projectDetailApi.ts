@@ -690,6 +690,8 @@ export interface GateBlockingLibrary {
   version: string | null;
   licenses: string[];
   forbidden_licenses: string[];
+  /** The single licenses in them that are forbidden: an exception names one. */
+  exception_licenses: string[];
   critical_cves: string[];
   malicious: boolean;
   scan_id: string | null;

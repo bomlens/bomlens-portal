@@ -945,6 +945,24 @@ async def test_an_exception_for_another_component_does_not(
     assert (await api.gate())["gate"] == "fail"
 
 
+@pytest.mark.parametrize("policy", [True, False])
+async def test_an_exception_for_the_named_license_of_an_expression_clears_it(
+    world: MatchWorld, api: Api, policy: bool
+) -> None:
+    world.scan(found("GPL-2.0-only AND MIT"))
+    world.scan(unverified(), hour=1)
+    if policy:
+        await api.policy(category_overrides={"Zlib": "allowed"})
+    body = await api.gate()
+    assert body["gate"] == "fail"
+    (library,) = body["source_match"]["blocking"]
+    assert library["forbidden_licenses"] == ["GPL-2.0-only AND MIT"]
+    assert library["exception_licenses"] == ["GPL-2.0-only"]
+    (name,) = library["exception_licenses"]
+    await api.policy(license_exceptions=[{**_exception(library["purl"]), "spdx_id": name}])
+    assert (await api.gate())["gate"] == "pass"
+
+
 async def test_a_policy_made_stricter_during_the_outage_blocks(world: MatchWorld, api: Api) -> None:
     world.scan(found("Zlib"))
     world.scan(unverified(), hour=1)
