@@ -95,6 +95,7 @@ TOKEN_ONLY_ROUTES: set[tuple[str, str]] = {
         "reports/history",
         "sbom",
         "source-file",
+        "source-match",
         "source-tree",
         "vex",
         "vulnerabilities",
