@@ -12,9 +12,9 @@ import pytest
 from integrations.bomlens.source_match import KEY_ENV, URL_ENV
 from services.source_match_pause import (
     PAUSE_SECONDS,
-    PROJECT_PAUSE_SECONDS,
+    PLACE_PAUSE_SECONDS,
     PROJECTS_BEFORE_PAUSE,
-    SCANS_BEFORE_PROJECT_PAUSE,
+    SCANS_BEFORE_PLACE_PAUSE,
 )
 from services.source_match_registration import MIN_KEY_LENGTH
 
@@ -47,18 +47,31 @@ def test_the_table_has_the_codes_of_every_route(guide: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("guide", "key_length", "pause"),
+    ("guide", "key_length", "pause", "place"),
     [
-        (GUIDES[0], "It needs {} characters or more", "For all projects, for {} minutes"),
-        (GUIDES[1], "{}자 이상이어야 합니다", "모든 프로젝트, {}분"),
+        (
+            GUIDES[0],
+            "It needs {} characters or more",
+            "For all projects, for {} minutes",
+            "For one branch or change request, for a day",
+        ),
+        (
+            GUIDES[1],
+            "{}자 이상이어야 합니다",
+            "모든 프로젝트, {}분",
+            "한 브랜치나 변경 요청, 하루",
+        ),
     ],
     ids=["en", "ko"],
 )
-def test_the_guide_names_the_values_of_the_code(guide: Path, key_length: str, pause: str) -> None:
+def test_the_guide_names_the_values_of_the_code(
+    guide: Path, key_length: str, pause: str, place: str
+) -> None:
     text = " ".join(guide.read_text(encoding="utf-8").split())
     assert key_length.format(MIN_KEY_LENGTH) in text
     assert pause.format(PAUSE_SECONDS // 60) in text
+    assert place in text
     # Written as words in both.
-    assert (PROJECTS_BEFORE_PAUSE, SCANS_BEFORE_PROJECT_PAUSE) == (3, 3)
-    assert PROJECT_PAUSE_SECONDS == 24 * 3600
+    assert (PROJECTS_BEFORE_PAUSE, SCANS_BEFORE_PLACE_PAUSE) == (3, 3)
+    assert PLACE_PAUSE_SECONDS == 24 * 3600
     assert f"{URL_ENV}: https://" in text and f"{KEY_ENV}: " in text

@@ -129,8 +129,9 @@ Matching pauses after repeated failures, and scans go on without it meanwhile:
   answer in between. If more than one group uses matching, the failures have to come from
   at least two. [Super admins get an alert](./alerting.md#operator-alerts) once the pause
   has lasted.
-- **For one project, for a day**, when its match used up the time or the memory of the
-  scan three times in a row. The reason is on the project's Identification tab.
+- **For one branch or change request, for a day**, when its match used up the time or the
+  memory of the scan three times in a row. The project's other branches go on being
+  matched. The reason is on the project's Identification tab.
 
 A scan that starts during a pause is not matched, so scanning again helps only after it.
 
