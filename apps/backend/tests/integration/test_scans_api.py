@@ -1069,17 +1069,27 @@ async def test_provenance_reports_an_unreadable_row_as_not_recorded(client) -> N
 
 
 async def test_trigger_does_not_store_the_persist_steps_mark(client) -> None:
-    """``dependency_scope_rule`` belongs to the persist step: a client's value
-    is dropped from the stored row when the scan is created, before any worker
-    touches it."""
+    """``dependency_scope_rule`` belongs to the persist step, and the record of
+    the engine's run to the worker: a client's value is dropped from the stored
+    row when the scan is created, before any worker touches it."""
     from models import Scan
     from services.dependency_scope import SCOPE_RULE_KEY
+    from tasks import scan_container_bomlens, scan_source_bomlens
+
+    keys = {
+        SCOPE_RULE_KEY,
+        scan_source_bomlens.ENGINE_RUN_METADATA_KEY,
+        scan_container_bomlens.ENGINE_RUN_METADATA_KEY,
+    }
 
     _team, user, project = await _seed(client, role="developer")
 
     resp = await client.post(
         f"/v1/projects/{project.id}/scans",
-        json={"kind": "source", "metadata": {SCOPE_RULE_KEY: {"rule": 1}, "release": "1.0"}},
+        json={
+            "kind": "source",
+            "metadata": {**{key: {"rule": 1} for key in keys}, "release": "1.0"},
+        },
         headers=_bearer_for(user),
     )
 

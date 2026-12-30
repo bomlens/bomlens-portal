@@ -207,6 +207,24 @@ async def test_a_forbidden_address_is_refused_behind_a_proxy_too(
         assert (await register(session, admin, "https://bad.example.com")).generation == 1
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("HTTPS_PROXY", "http://127.0.0.1:3128"), ("ALL_PROXY", "http://proxy.example.com:3128")],
+)
+async def test_a_proxy_the_engine_does_not_get_does_not_count(
+    db_factory: Any, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    """The engine's container goes straight to the service, so the address is
+    judged as without a proxy."""
+    monkeypatch.setenv(name, value)
+    async with db_factory() as session:
+        people = await People.make(session)
+        admin = await people.actor("super_admin")
+        data = RegistrationInput(url="https://bad.example.com", agreed=True)
+        refused = await _refused(session, admin, data, None)
+        assert isinstance(refused, SourceMatchInvalid) and refused.field == "url"
+
+
 async def test_it_waits_for_a_scan_that_is_finishing(
     db_factory: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
