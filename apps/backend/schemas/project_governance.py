@@ -62,6 +62,15 @@ class GovernanceGate(BaseModel):
             "the only axis failing — otherwise it renders zeros and no reason."
         ),
     )
+    source_match_blocking_count: int = Field(
+        default=0,
+        ge=0,
+        exclude_if=lambda value: value == 0,
+        description=(
+            "Libraries of an earlier source match that block the build and are in "
+            "none of the counts above. Absent at 0."
+        ),
+    )
     scan_id: uuid.UUID | None = Field(
         default=None, description="The snapshot the verdict was computed from."
     )

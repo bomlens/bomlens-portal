@@ -237,8 +237,9 @@ async def test_action_queue_statements_stay_fixed(
         await _queue(session, after)
     # The snapshot and its JIT setting, whose gates read exceptions, the gate's own inputs for any
     # number of projects, the names of the blocked ones, KEV counts, KEV projects.
-    # The license exceptions of groups are one of the inputs.
-    assert count.count == 18
+    # The license exceptions of groups are one of the inputs, and which scans have
+    # source match evidence is another.
+    assert count.count == 19
 
 
 # ---------------------------------------------------------------------------

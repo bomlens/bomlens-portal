@@ -59,7 +59,8 @@
       "kev": "known-exploited vulnerabilities {{projects}}",
       "epss": "EPSS {{projects}}",
       "eol": "end of life {{projects}}",
-      "incomplete_scan": "incomplete scan {{projects}}"
+      "incomplete_scan": "incomplete scan {{projects}}",
+      "source_match_unverified": "libraries of an earlier source match {{projects}}"
     },
     "stale": "Not scanned lately",
     "stale_hint": "No successful scan in 14 days",

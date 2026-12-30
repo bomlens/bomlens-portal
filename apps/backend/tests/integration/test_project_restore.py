@@ -17,7 +17,7 @@ import secrets
 import time
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -28,7 +28,8 @@ from httpx import ASGITransport, AsyncClient, Response
 from core.crypto import encrypt_secret
 from core.db import sync_session_scope
 from core.security import create_access_token
-from models import AuditLog, Project, Scan, ScanSchedule, Team, User, WebhookDelivery
+from models import AuditLog, Organization, Project, Scan, ScanSchedule, Team, User, WebhookDelivery
+from services import project_restore
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -241,6 +242,169 @@ async def test_a_judgment_in_progress_answers_busy_and_holds_no_project_lock(
     project = await _project(client, scene)
     assert project is not None and project.archived_at is not None
     assert (await _restore(client, scene)).status_code == 200
+
+
+def _source_match_locks(scene: Scene) -> tuple[Any, Any]:
+    from services.source_match_switch import lock_project, lock_registration
+
+    return (
+        lock_registration(exclusive=False),
+        lock_project(scene.project_id, exclusive=False),
+    )
+
+
+async def _hold_rows(session: Any, scene: Scene) -> None:
+    """Fails at once when the request holds the group or the project row."""
+    for model, row in ((Team, scene.team_id), (Project, scene.project_id)):
+        await session.execute(
+            sa.select(model.id).where(model.id == row).with_for_update(nowait=True)
+        )
+
+
+async def test_a_restore_that_moves_the_branch_takes_the_locks_as_a_scan_does(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A finishing scan takes the judgment lock, source matching's, then rows.
+    While the request waits for one of them, the scan must get the rest."""
+    from services.security_check_ingest_service import _JUDGMENT_LOCK_SQL, _judgment_lock_params
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    scene = await _seed(client)
+    judgment = (_JUDGMENT_LOCK_SQL, _judgment_lock_params(scene.project_id, "sca"))
+    body = {"archived": False, "default_branch": "develop"}
+
+    async with _factory(client)() as scan:
+        await scan.execute(*judgment)
+        waiting = asyncio.create_task(
+            client.patch(scene.url, headers=_auth(scene.admin), json=body)
+        )
+        await asyncio.sleep(0.7)
+        assert not waiting.done()
+        await scan.execute(sa.text("SET LOCAL lock_timeout = '500ms'"))
+        for lock in _source_match_locks(scene):
+            await scan.execute(lock)
+        # Free the judgment lock only: the request now waits for the next one.
+        await scan.rollback()
+        for lock in _source_match_locks(scene):
+            await scan.execute(lock)
+        await asyncio.sleep(0.3)
+        if not waiting.done():
+            await _hold_rows(scan, scene)
+        await scan.rollback()
+        response = await waiting
+    assert response.status_code == 200, response.text
+    assert (response.json()["archived_at"], response.json()["default_branch"]) == (None, "develop")
+
+
+async def test_a_request_waiting_for_source_matching_holds_no_row(client: AsyncClient) -> None:
+    scene = await _seed(client)
+    body = {"archived": False, "default_branch": "develop"}
+    async with _factory(client)() as scan:
+        for lock in _source_match_locks(scene):
+            await scan.execute(lock)
+        waiting = asyncio.create_task(
+            client.patch(scene.url, headers=_auth(scene.admin), json=body)
+        )
+        await asyncio.sleep(0.7)
+        assert not waiting.done()
+        await _hold_rows(scan, scene)
+        await scan.rollback()
+        assert (await waiting).status_code == 200
+
+
+@pytest.mark.parametrize("held", ["source matching", "the project row"])
+async def test_a_branch_change_that_waits_too_long_answers_busy(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, held: str
+) -> None:
+    monkeypatch.setattr("services.project_service.LOCK_TIMEOUT_SECONDS", 1)
+    scene = await _seed(client, archived=False)
+
+    async def change() -> Response:
+        return await client.patch(
+            scene.url, headers=_auth(scene.admin), json={"default_branch": "develop", "name": "new"}
+        )
+
+    async with _factory(client)() as holder:
+        if held == "source matching":
+            await holder.execute(_source_match_locks(scene)[1])
+        else:
+            await _hold_rows(holder, scene)
+        response = await asyncio.wait_for(change(), 10)
+        await holder.rollback()
+    assert (response.status_code, response.json()["title"]) == (503, "Project Busy"), response.text
+    assert response.headers["retry-after"] == "5"
+    project = await _project(client, scene)
+    assert project is not None and project.name != "new" and project.default_branch != "develop"
+    assert (await change()).status_code == 200
+
+
+@pytest.mark.parametrize("meanwhile", ["demoted", "moved away", "moved along"])
+@pytest.mark.parametrize("archived", [False, True])
+async def test_rights_and_the_group_are_read_again_after_the_wait(
+    client: AsyncClient, archived: bool, meanwhile: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from models import Membership
+
+    locked: list[Any] = []
+
+    async def lock_rows(session: Any, project: Project) -> None:
+        locked.append(project.team_id)
+        await steps.lock_rows(session, project)
+
+    steps = project_restore._STEPS
+    monkeypatch.setattr(project_restore, "_STEPS", replace(steps, lock_rows=lock_rows))
+    scene = await _seed(client, archived=archived)
+    async with _factory(client)() as s:
+        org = await s.get(Organization, scene.org_id)
+        assert org is not None
+        target = await make_team(s, organization=org)
+        target_id = target.id
+        if meanwhile == "moved along":
+            await make_membership(s, user=scene.admin, team=target, role="group_admin")
+    body = {"default_branch": "develop"} | ({"archived": False} if archived else {})
+
+    async with _factory(client)() as holder:
+        await holder.execute(_source_match_locks(scene)[1])
+        waiting = asyncio.create_task(
+            client.patch(scene.url, headers=_auth(scene.admin), json=body)
+        )
+        await asyncio.sleep(0.7)
+        assert not waiting.done()
+        async with _factory(client)() as other:
+            if meanwhile == "demoted":
+                await other.execute(
+                    sa.update(Membership)
+                    .where(Membership.user_id == scene.admin.id)
+                    .values(role="developer")
+                )
+            else:
+                await other.execute(
+                    sa.update(Project)
+                    .where(Project.id == scene.project_id)
+                    .values(team_id=target_id)
+                )
+            await other.commit()
+        await holder.rollback()
+        response = await waiting
+
+    project = await _project(client, scene)
+    assert project is not None
+    if meanwhile != "moved along":
+        assert response.status_code == 403, response.text
+        assert project.default_branch != "develop" and (project.archived_at is not None) is archived
+        return
+    assert response.status_code == 200, response.text
+    async with _factory(client)() as s:
+        groups = await s.scalars(
+            sa.select(AuditLog.team_id).where(
+                AuditLog.target_table == "projects",
+                AuditLog.target_id == str(scene.project_id),
+                AuditLog.actor_user_id == scene.admin.id,
+            )
+        )
+        assert set(groups) == {target_id}
+    # The rows of the group it is in now, not of the one it left.
+    assert locked == ([target_id] if archived else [])
 
 
 async def test_a_long_calculation_is_not_a_busy_project(

@@ -193,6 +193,10 @@ describe("changeRows", () => {
     expect(changeRows(row, t)[0].label).toBe(
       "Components still judged from an earlier source match",
     );
+    const bad = { name: "evil", version: "1", licenses: ["MIT"], malicious: true };
+    expect(pairs(request("source_match", { components: [bad] }))[0][1]).toBe(
+      "evil 1 (known-malicious package, MIT)",
+    );
     const all = request("source_match", { components: [{ name: "zlib", version: "1" }] });
     expect(pairs(all)).toEqual([["source_match_components", "zlib 1", "None"]]);
   });

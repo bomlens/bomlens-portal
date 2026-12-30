@@ -675,8 +675,47 @@ export interface GateResultResponse {
    * released them. Absent while the organization's gate counts them.
    */
   released_by_exception?: number;
+  /** Absent unless the judged scan answers for an earlier source match. */
+  source_match?: GateSourceMatch;
+  /** Libraries only a source match found that are past end of life. Not blocking. */
+  matched_eol_count?: number;
   /** Server timestamp at which the verdict was computed (UTC, ISO-8601). */
   evaluated_at: string;
+}
+
+/** A library of an earlier source match that still blocks the build. */
+export interface GateBlockingLibrary {
+  purl: string;
+  name: string;
+  version: string | null;
+  licenses: string[];
+  forbidden_licenses: string[];
+  critical_cves: string[];
+  malicious: boolean;
+  scan_id: string | null;
+  scan_created_at: string | null;
+  /** Set when a later match found it and did not count it. */
+  hidden_by: "name_declared" | "declared_otherwise" | null;
+}
+
+/** The verdict on the libraries an earlier source match found. */
+export interface GateSourceMatch {
+  /**
+   * `unconfirmed`: this scan's match is not confirmed.
+   * `hidden_by_declaration`: it is, and a declared package hides a library.
+   * `release_pending`: matching is off, its evidence is not released yet.
+   */
+  state: "unconfirmed" | "hidden_by_declaration" | "release_pending";
+  /** Why the match is not confirmed; null when it is. */
+  reason: string | null;
+  evidence_ref: string | null;
+  evidence_scan_id: string | null;
+  evidence_scan_created_at: string | null;
+  /** All of them; `blocking` lists the first ones. */
+  blocking_count: number;
+  blocking: GateBlockingLibrary[];
+  /** English, for other clients: the screen builds its own sentence. */
+  how_to_resolve: string | null;
 }
 
 export async function getGateResult(

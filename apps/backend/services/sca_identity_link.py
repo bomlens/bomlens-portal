@@ -85,12 +85,6 @@ from core.config import priority_storage_enabled
 from integrations.sarif.fingerprint import (
     BASIS_PACKAGE,
     PACKAGE_FINGERPRINT_VERSION,
-    portal_package_fingerprint,
-    portal_package_purl,
-    portal_package_ref,
-    portal_package_ref_fingerprint,
-    portal_vulnerability_ref,
-    purl_epoch,
 )
 from models import (
     Component,
@@ -101,8 +95,13 @@ from models import (
     VulnerabilityFinding,
 )
 from models.security_finding_vocab import OBSERVED_BY_PORTAL, OBSERVED_BY_SARIF
+from services.portal_finding_identity import (
+    PortalIdentity,
+    identity_purl,
+    portal_identity,
+    reported_purl,
+)
 from services.priority_debt import inputs_changed
-from services.purl_build import purl_without_qualifiers
 from services.security_check_baseline_source import portal_judged_condition
 from services.security_check_ingest_service import (
     _JUDGMENT_LOCK_SQL,
@@ -142,16 +141,6 @@ class ScanIdentityLinkBusy(Exception):
         return (type(self), (self.scan_id, self.project_id, self.check_type))
 
 
-@dataclass(frozen=True)
-class PortalIdentity:
-    """The identity of one snapshot row, in the columns the row stores."""
-
-    fingerprint: str
-    package_purl: str | None
-    package_ref: str | None
-    vulnerability_ref: str
-
-
 @dataclass
 class LinkResult:
     status: LinkStatus
@@ -179,68 +168,6 @@ class LinkResult:
             "merged": self.merged,
             "fallback": self.fallback,
         }
-
-
-# ---------------------------------------------------------------------------
-# The identity of one row
-# ---------------------------------------------------------------------------
-
-
-def reported_purl(analysis_response: Any) -> str | None:
-    """``PkgIdentifier.PURL`` of a stored Trivy entry, as Trivy wrote it."""
-    if not isinstance(analysis_response, dict):
-        return None
-    identifier = analysis_response.get("PkgIdentifier")
-    if not isinstance(identifier, dict):
-        return None
-    value = identifier.get("PURL")
-    return value if isinstance(value, str) else None
-
-
-def identity_purl(stored: str, reported: str | None) -> str:
-    """The stored purl with the epoch Trivy reported, when the stored one lost it.
-
-    The container scan stores purls without qualifiers, which drops
-    ``epoch=1``. The reported purl's epoch is taken only when, without
-    qualifiers, it names exactly the stored package and version: an epoch is
-    never moved from one package to another.
-    """
-    if purl_epoch(stored) is not None or not reported:
-        return stored
-    epoch = purl_epoch(reported)
-    if epoch is None:
-        return stored
-    if purl_without_qualifiers(reported.strip()) != purl_without_qualifiers(stored):
-        return stored
-    head, hash_mark, subpath = stored.partition("#")
-    separator = "&" if "?" in head else "?"
-    return f"{head}{separator}epoch={epoch}{hash_mark}{subpath}"
-
-
-def portal_identity(
-    check_type: str,
-    *,
-    purl_with_version: str,
-    reported: str | None,
-    package_type: str,
-    namespace: str | None,
-    name: str,
-    version: str,
-    vulnerability_id: str,
-) -> PortalIdentity:
-    """The identity of one snapshot row (module docstring, D2b-1)."""
-    purl = identity_purl(purl_with_version, reported)
-    fingerprint = portal_package_fingerprint(check_type, purl, vulnerability_id)
-    vulnerability_ref = portal_vulnerability_ref(vulnerability_id)
-    if fingerprint is not None:
-        return PortalIdentity(fingerprint, portal_package_purl(purl), None, vulnerability_ref)
-    ref = portal_package_ref(package_type, namespace, name, version)
-    return PortalIdentity(
-        portal_package_ref_fingerprint(check_type, ref, vulnerability_id),
-        None,
-        ref,
-        vulnerability_ref,
-    )
 
 
 # ---------------------------------------------------------------------------

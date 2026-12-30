@@ -231,7 +231,10 @@ function knownRows(request: ChangeRequest, t: TFunction): DiffRow[] {
     case "source_match": {
       const named = Array.isArray(payload.components) ? payload.components.map(record) : [];
       const lines = named.map((item) => {
-        const licenses = Array.isArray(item.licenses) ? item.licenses.join(", ") : "";
+        const licenses = [
+          ...(item.malicious === true ? [t("approvals:changes.value.malicious")] : []),
+          ...(Array.isArray(item.licenses) ? item.licenses : []),
+        ].join(", ");
         const name = [item.name, item.version].filter(Boolean).join(" ");
         return licenses ? `${name} (${licenses})` : name;
       });

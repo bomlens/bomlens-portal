@@ -256,6 +256,7 @@
       "yes": "예",
       "no": "아니요",
       "none": "없음",
+      "malicious": "알려진 악성 패키지",
       "approval": {
         "off": "끔",
         "loosening_only": "완화하는 변경",
