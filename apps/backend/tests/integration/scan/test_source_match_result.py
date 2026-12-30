@@ -370,6 +370,110 @@ def test_declaring_a_package_of_its_name_does_not_clear_a_library(
     assert {key: purls(row) for key, row in world.evidence().items()} == before
 
 
+def _declare_onegpl(name: str, licence: str) -> Callable[[dict[str, Any]], None]:
+    """The package of ``onegpl``, declared under ``name``."""
+
+    def edit(document: dict[str, Any]) -> None:
+        document["components"].append(
+            {
+                "type": "library",
+                "name": name,
+                "version": "1.0.0",
+                "purl": "pkg:github/example/onegpl@1.0.0",
+                "licenses": [{"license": {"id": licence}}],
+            }
+        )
+
+    return edit
+
+
+ONEGPL = "pkg:github/example/onegpl@1.0.0"
+
+
+@pytest.mark.parametrize("ref", ["main", "feature/x"])
+def test_declaring_a_library_under_another_name_does_not_clear_it(
+    world: MatchWorld, ref: str
+) -> None:
+    first = _scan(world, hour=0)
+    assert "onegpl" in _forbidden(first)
+    scan_id = _scan(
+        world, hour=1, ref=ref, edits={"sbom.cyclonedx": _declare_onegpl("one-gpl", "MIT")}
+    )
+    result = world.result(scan_id)
+    assert result is not None and (result.status, result.reason) == ("unverified", "merge_failed")
+    assert ONEGPL in (world.judged_on(scan_id) or [])
+    assert result.evidence is not None and result.evidence["differs"] == [
+        {"purl": ONEGPL, "name": "onegpl", "licenses": ["GPL-2.0-only"]}
+    ]
+    assert ONEGPL in purls(world.evidence()["main"])
+
+
+def test_a_library_declared_from_the_start_is_judged_as_declared(world: MatchWorld) -> None:
+    edits = {"sbom.cyclonedx": _declare_onegpl("one-gpl", "MIT")}
+    for hour in (0, 1):
+        scan_id = _scan(world, hour=hour, edits=edits)
+        result = world.result(scan_id)
+        assert result is not None and result.status == "verified"
+        assert result.evidence is not None and [d["name"] for d in result.evidence["differs"]] == [
+            "onegpl"
+        ]
+        assert "onegpl" not in _forbidden(scan_id)
+        assert ONEGPL not in purls(world.evidence()["main"])
+
+
+@pytest.mark.parametrize(
+    ("name", "purl"),
+    [
+        # Another version of the package, or the same name at another address.
+        ("anything", "pkg:github/Example/onegpl@0.9"),
+        ("OneGPL", "pkg:github/elsewhere/fork@1"),
+    ],
+)
+def test_the_same_library_in_the_evidence_is_known_by_package_url_or_name(
+    world: MatchWorld, name: str, purl: str
+) -> None:
+    outcome = _matched_before(name, "GPL-2.0-only")
+    before = replace(outcome.components[0], purl=purl)
+    world.scan(replace(outcome, components=(before,)), hour=0)
+    edits = {"sbom.cyclonedx": _declare_onegpl("one-gpl", "MIT")}
+    result = world.result(_scan(world, hour=1, edits=edits))
+    assert result is not None and result.status == "unverified"
+
+
+def test_a_declared_package_of_the_same_name_gets_the_licence_it_lacks(
+    world: MatchWorld,
+) -> None:
+    """The engine drops the match for its name, before the SBOM and its own list."""
+
+    def answer(document: dict[str, Any]) -> None:
+        for (match,) in document.values():
+            match.update(component="lodash", version="4.17.21", purl=["pkg:npm/lodash"])
+
+    scan_id = _scan(
+        world, case="same-name", edits={**_lodash(licenses=[]), "vendored.raw": answer}
+    )
+    assert _licenses(scan_id, LODASH) == {("GPL-3.0-only", "detected", "scanoss")}
+    assert _forbidden(scan_id) == {"lodash"}
+    result = world.result(scan_id)
+    assert result is not None and (result.status, result.evidence) == ("verified", None)
+    (item,) = world.evidence()["main"].components
+    assert (item["purl"], item["licenses"]) == (LODASH, ["GPL-3.0-only"])
+
+
+def test_a_library_taken_out_for_no_known_reason_keeps_the_evidence(world: MatchWorld) -> None:
+    def gone(document: dict[str, Any]) -> None:
+        document["components"] = [c for c in document["components"] if c["name"] != "openssl"]
+
+    edits = {"sbom.cyclonedx": gone, "vendored.cyclonedx": gone}
+    first = _scan(world, hour=0, edits=edits)
+    result = world.result(first)
+    # Nothing declared has its name, so it is not said to be left out for that.
+    assert result is not None and (result.status, result.evidence) == ("unverified", None)
+    _scan(world, hour=1)
+    scan_id = _scan(world, hour=2, edits=edits)
+    assert OPENSSL in (world.judged_on(scan_id) or [])
+
+
 def test_a_library_that_shared_its_package_url_is_not_cleared_either(world: MatchWorld) -> None:
     outcome = _matched_before("other")
     also = (SameAddress("LODASH", None, ("GPL-3.0-only",)),)
@@ -405,6 +509,7 @@ def test_a_left_out_library_that_was_no_evidence_is_only_named(world: MatchWorld
     result = world.result(scan_id)
     assert result is not None and (result.status, result.included_count) == ("verified", 0)
     assert result.evidence == {"left_out": [{"name": "Lodash", "licenses": ["GPL-3.0-only"]}]}
+    assert set(_stored(scan_id)) == {LODASH}
     assert purls(world.evidence()["main"]) == []
 
 

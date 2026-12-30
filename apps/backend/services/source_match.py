@@ -63,6 +63,7 @@ from services.baseline_scan import (
     is_uploaded_archive,
     main_line_ref,
 )
+from services.purl_build import purl_without_version
 from services.source_match_files import KeptReview
 
 log = structlog.get_logger("source_match")
@@ -127,6 +128,16 @@ class LeftOut:
 
 
 @dataclass(frozen=True)
+class Differs:
+    """A library that a package manager declared too, with other licences. The
+    declared ones count."""
+
+    purl: str
+    name: str
+    licenses: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class SourceMatchOutcome:
     """What was decided about one scan's source match, for :func:`record_result`."""
 
@@ -140,12 +151,16 @@ class SourceMatchOutcome:
     review_count: int | None = None
     #: Of a confirmed match only.
     left_out: tuple[LeftOut, ...] = ()
+    differs: tuple[Differs, ...] = ()
 
     def __post_init__(self) -> None:
         if self.reason not in _REASONS.get(self.status, ()):
             raise ValueError(f"not a source match status and reason: {self.status}, {self.reason}")
         if self.status != MATCH_VERIFIED and (
-            self.components or self.left_out or self.review_count is not None
+            self.components
+            or self.left_out
+            or self.differs
+            or self.review_count is not None
         ):
             raise ValueError("only a confirmed source match has components or a review")
 
@@ -237,7 +252,7 @@ def on_default_branch(origin: str, ref: str | None, name: str) -> bool:
     return origin == ORIGIN_BRANCH and ref in (None, name)
 
 
-def _library(library: MatchedComponent | SameAddress | LeftOut) -> dict[str, Any]:
+def _library(library: MatchedComponent | SameAddress | LeftOut | Differs) -> dict[str, Any]:
     return {
         "name": storable_text(library.name),
         "licenses": [storable_text(item) for item in library.licenses],
@@ -300,7 +315,15 @@ def record_result(
         try:
             evidence = {
                 "components": _within_limits([_component(c) for c in outcome.components]),
-                **_with_left_out(_within_limits([_library(item) for item in outcome.left_out])),
+                **_not_counted(
+                    _within_limits([_library(item) for item in outcome.left_out]),
+                    _within_limits(
+                        [
+                            {"purl": storable_text(item.purl), **_library(item)}
+                            for item in outcome.differs
+                        ]
+                    ),
+                ),
             }
         except EvidenceTooLarge:
             status, reason = MATCH_UNVERIFIED, REASON_EVIDENCE_TOO_LARGE
@@ -347,8 +370,12 @@ def record_result(
     session.flush()
 
 
-def _with_left_out(left_out: list[dict[str, Any]]) -> dict[str, Any]:
-    return {"left_out": left_out} if left_out else {}
+def _not_counted(
+    left_out: list[dict[str, Any]], differs: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """What a match recognised and the scan is not judged on."""
+    found = {"left_out": left_out, "differs": differs}
+    return {key: items for key, items in found.items() if items}
 
 
 def clear_result(session: Session, scan_id: uuid.UUID) -> None:
@@ -369,11 +396,15 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
     result = session.get(SourceMatchResult, scan.id)
     if result is None:
         return
-    left_out = list((result.evidence or {}).get("left_out") or [])
-    if result.status == MATCH_VERIFIED and _hides_evidence(evidence_for(session, scan), left_out):
-        # What blocked is still in the source. Declaring a package of that name
-        # is no reason to forget it.
-        log.info("source_match_evidence_left_out_of_sbom", scan_id=str(scan.id))
+    noted = result.evidence or {}
+    left_out, differs = noted.get("left_out") or [], noted.get("differs") or []
+    not_counted = _not_counted(left_out, differs)
+    if result.status == MATCH_VERIFIED and _hides_evidence(
+        evidence_for(session, scan), left_out, differs
+    ):
+        # What blocked is still in the source. Declaring a package of that name,
+        # or that package with another licence, is no reason to forget it.
+        log.info("source_match_evidence_not_counted", scan_id=str(scan.id))
         result.status, result.reason = MATCH_UNVERIFIED, REASON_MERGE_FAILED
         result.included_count = result.review_count = None
     if result.status == MATCH_VERIFIED:
@@ -389,24 +420,29 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
             result.status, result.reason = MATCH_UNVERIFIED, REASON_EVIDENCE_TOO_LARGE
             result.included_count = result.review_count = None
         else:
-            result.evidence = _with_left_out(left_out) or None
+            result.evidence = not_counted or None
             if current() and _replace_evidence(session, scan, result.generation, components):
                 _make_latest_review(session, scan)
     if result.status != MATCH_VERIFIED:
         copy = _evidence_copy(evidence_for(session, scan)) or {}
-        result.evidence = {**copy, **_with_left_out(left_out)} or None
+        result.evidence = {**copy, **not_counted} or None
     session.flush()
 
 
 def _hides_evidence(
-    evidence: SourceMatchEvidence | None, left_out: list[dict[str, Any]]
+    evidence: SourceMatchEvidence | None,
+    left_out: list[dict[str, Any]],
+    differs: list[dict[str, Any]],
 ) -> bool:
-    """Whether a library that is evidence now is one the engine left out."""
-    if evidence is None or not left_out:
+    """Whether a library that is evidence now was found and does not count."""
+    if evidence is None or not (left_out or differs):
         return False
-    names = {name_key(item["name"]) for item in left_out}
+    names = {name_key(item["name"]) for item in (*left_out, *differs)}
+    # In any version: the copy and the declaration can both have moved on.
+    purls = {purl_without_version(item["purl"]).casefold() for item in differs}
     return any(
         name_key(library["name"]) in names
+        or purl_without_version(component["purl"]).casefold() in purls
         for component in evidence.components
         for library in (component, *component.get("also", ()))
     )
@@ -629,6 +665,7 @@ __all__ = [
     "MAX_EVIDENCE_BYTES",
     "MAX_EVIDENCE_COMPONENTS",
     "REPLACED_REVIEW_DAYS",
+    "Differs",
     "EvidenceTooLarge",
     "LeftOut",
     "MatchedComponent",

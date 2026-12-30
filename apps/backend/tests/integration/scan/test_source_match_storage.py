@@ -867,6 +867,11 @@ def test_files_whose_folder_cannot_be_synced_are_not_kept(
             "reason": "timed_out",
             "left_out": (source_match.LeftOut("lodash"),),
         },
+        {
+            "status": "unverified",
+            "reason": "timed_out",
+            "differs": (source_match.Differs("pkg:npm/b@1", "b"),),
+        },
         {"status": "other"},
     ],
 )

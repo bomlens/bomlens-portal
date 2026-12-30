@@ -15,14 +15,17 @@ from typing import Any
 import pytest
 
 from integrations.bomlens.contract import BomLensContractError, load_manifest, read_output
-from services.source_match import LeftOut, SameAddress, SourceMatchOutcome
+from services.source_match import Differs, LeftOut, SameAddress, SourceMatchOutcome
 from tasks.bomlens_result import _keep_verified, sbom_for_persistence
 from tasks.source_match_result import (
+    MatchedLibrary,
+    declared_names,
     judge_source_match,
-    left_out_libraries,
     recognised_libraries,
+    service_answers,
     split_matched,
     with_dropped,
+    with_left_out,
 )
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
@@ -36,15 +39,23 @@ def judge(folder: Path) -> SourceMatchOutcome:
     result = load_manifest(folder)
     output = result.output("sbom.cyclonedx")
     assert output is not None
-    _, libraries = split_matched(read_output(folder, output).document)
-    libraries = with_dropped(libraries, recognised_libraries(result, folder))
+    document = read_output(folder, output).document
+    rest, libraries = split_matched(document)
+    recognised = recognised_libraries(result, folder)
+    libraries = with_left_out(
+        with_dropped(libraries, recognised),
+        recognised,
+        service_answers(result, folder),
+        rest,
+        declared_names(document),
+    )
     return judge_source_match(
         result, folder, libraries, generation=3, host="match.example.com"
     )
 
 
-def changed(tmp_path: Path, case: str, change: Change) -> Path:
-    folder = tmp_path / case
+def changed(tmp_path: Path, case: str | Path, change: Change) -> Path:
+    folder = tmp_path / Path(case).name
     shutil.copytree(MATCH / case, folder)
     path = folder / "bomlens-result.json"
     manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -379,7 +390,127 @@ def test_the_answers_are_grouped_as_the_engine_does(
     matches: list[dict[str, Any]], expected: tuple[LeftOut, ...]
 ) -> None:
     answers = {f"f{n}.c": [match] for n, match in enumerate(matches)}
-    assert left_out_libraries(answers, [{"name": "known"}]) == expected
+    names = [left.name for left in expected] + ["known"]
+    libraries = with_left_out((), [{"name": "known"}], answers, {}, names)
+    assert tuple(LeftOut(library.name, library.licenses) for library in libraries) == expected
+    assert {library.absent for library in libraries} <= {"name_declared"}
+
+
+@pytest.mark.parametrize(
+    ("versions", "purls", "expected"),
+    [
+        (["b-v1.0", "1.0", "2"], ["pkg:npm/b", "pkg:npm/b", "pkg:npm/c"], ("1.0", "pkg:npm/b")),
+        (["b_1", "", "1"], [], ("1", "pkg:generic/b")),
+        # A tie goes to the last in order, as in the engine.
+        (["1", "2"], ["pkg:npm/b", "pkg:npm/c"], ("2", "pkg:npm/c")),
+        (["", ""], ["pkg:npm/b"], (None, "pkg:npm/b")),
+    ],
+)
+def test_the_version_and_package_url_most_answers_give(
+    versions: list[str], purls: list[str], expected: tuple[str | None, str]
+) -> None:
+    answers = {
+        str(n): [_file(component="b", version=version, purl=purls[n : n + 1])]
+        for n, version in enumerate(versions)
+    }
+    (library,) = with_left_out((), [], answers, {}, ["b"])
+    assert (library.version, library.purl) == expected
+
+
+@pytest.mark.parametrize("answers", [None, {}, {"a.c": None}, {"a.c": ["x", {"id": "file"}]}])
+def test_answers_of_another_shape_name_nothing(answers: Any) -> None:
+    assert with_left_out((), [], answers, {}, []) == ()
+
+
+def test_only_the_names_the_engine_compares_with_are_declared() -> None:
+    nested = {"name": "outer", "components": [{"name": "inner"}]}
+    assert declared_names(_sbom({"name": "matched"}, declared=(nested,))) == ["outer"]
+    assert declared_names({"components": None}) == []
+
+
+def test_what_differs_from_the_declared_licences_names_all_of_the_match() -> None:
+    library = MatchedLibrary(
+        "pkg:npm/b",
+        "b.js",
+        "1",
+        ("MIT",),
+        declared_purl="pkg:npm/b@1",
+        declared_licenses=("MIT",),
+        also=(SameAddress("b2", "1", ("GPL-3.0-only",)),),
+    )
+    folder = MATCH / "no-match"
+    outcome = judge_source_match(
+        load_manifest(folder), folder, (library,), generation=1, host="h.example"
+    )
+    assert outcome.components == ()
+    assert outcome.differs == (Differs("pkg:npm/b@1", "b.js", ("MIT", "GPL-3.0-only")),)
+
+
+def _declared_b(licences: list[dict[str, Any]], version: str = "1") -> dict[str, Any]:
+    purl = f"pkg:npm/b@{version}"
+    return {"components": [{"name": "b", "version": version, "purl": purl, "licenses": licences}]}
+
+
+@pytest.mark.parametrize(
+    ("declared", "counts"),
+    [
+        (_declared_b([]), True),
+        (_declared_b([{"license": {"id": "MIT"}}]), False),
+        (_declared_b([], "2"), False),
+    ],
+)
+def test_the_declared_package_itself_gets_the_licences_it_lacks(
+    declared: dict[str, Any], counts: bool
+) -> None:
+    match = _file("GPL-3.0-only", component="B", version="1", purl=["pkg:npm/b"])
+    answers = {"a.c": [match], "b.c": [match]}
+    (library,) = with_left_out((), [], answers, declared, ["b"])
+    assert library.licenses == ("GPL-3.0-only",)
+    assert library.absent == (None if counts else "name_declared")
+    assert library.declared_purl == ("pkg:npm/b@1" if counts else None)
+
+    # Beside another name for the same package it is one more of that.
+    other = MatchedLibrary("pkg:npm/b", "b.js", "1", ("MIT",), declared_purl="pkg:npm/b@1")
+    found = with_left_out((other,), [{"name": "b.js"}], answers, declared, ["b"])
+    assert len(found) == (1 if counts else 2)
+    assert found[0].also == ((SameAddress("B", "1", ("GPL-3.0-only",)),) if counts else ())
+
+
+def test_a_library_that_is_nowhere_for_no_known_reason_is_not_confirmed(
+    tmp_path: Path,
+) -> None:
+    def gone(document: dict[str, Any]) -> None:
+        document["components"] = [c for c in document["components"] if c["name"] != "openssl"]
+
+    folder = changed(tmp_path, "matched", rewritten("vendored.cyclonedx", gone))
+    folder = changed(tmp_path / "2", folder, rewritten("sbom.cyclonedx", gone))
+    outcome = judge(folder)
+    assert (outcome.status, outcome.reason) == ("unverified", "merge_failed")
+    assert outcome.left_out == ()
+
+
+@pytest.mark.parametrize(
+    ("licences", "status"),
+    [
+        ([], "unverified"),
+        ([{"license": {"id": "MIT"}}], "unverified"),
+        # As many, one of them written in another way.
+        (
+            [{"license": {"id": "GPL-2.0-only"}}, {"license": {"name": "The MIT Licence"}}],
+            "verified",
+        ),
+    ],
+)
+def test_a_licence_lost_on_the_way_to_the_sbom_is_not_confirmed(
+    tmp_path: Path, licences: list[dict[str, Any]], status: str
+) -> None:
+    def edit(document: dict[str, Any]) -> None:
+        for component in document["components"]:
+            if component["name"] == "mitgpl":
+                component["licenses"] = licences
+
+    outcome = judge(changed(tmp_path, "matched", rewritten("sbom.cyclonedx", edit)))
+    assert outcome.status == status
 
 
 MIT = [{"license": {"id": "MIT"}}]
