@@ -41,6 +41,9 @@ sidebar_label: SBOM
   (`LicenseRef-*`)는 SPDX에서 스펙 sentinel `NOASSERTION`으로 출력됩니다
   (CycloneDX는 라이선스 이름을 그대로 담음). `copyrightText`는 현재 항상
   `NOASSERTION`입니다.
+  한 컴포넌트에 여러 라이선스가 모두 적용되면 CycloneDX에는 `GPL-3.0-only AND MIT`
+  같은 `AND` 표현식 하나로 담습니다. 이때 SPDX 식별자가 없는 라이선스는 이름으로
+  만든 `LicenseRef-` 값이 됩니다.
 - **최상위 버전** — `metadata.component.version`은 스캔된 릴리스를 반영합니다.
   스캔 제출 시 `release` 라벨(예: `v1.2.3`)이 지정됐으면 그 값을, 없으면 스캔
   id를 안정적 fallback으로 사용합니다.

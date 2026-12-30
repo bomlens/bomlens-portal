@@ -160,8 +160,12 @@ spec:
         {{- if (.Values.worker.containerSecurityContext).readOnlyRootFilesystem }}
         - name: home
           emptyDir: {}
+        # In memory, as for the compose engine worker, and counted towards the
+        # memory limit.
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
         {{- end }}
         - name: workspace
           persistentVolumeClaim:
