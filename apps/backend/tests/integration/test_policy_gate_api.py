@@ -16,15 +16,18 @@ RFC 7807 contract: every 4xx response carries
 
 from __future__ import annotations
 
+import asyncio
+import shutil
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from core.security import create_access_token
-from models import User
+from models import Project, Scan, User
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -37,6 +40,7 @@ from tests._helpers import (
 )
 
 PROBLEM_JSON = "application/problem+json"
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 pytestmark = pytest.mark.integration
 
@@ -1505,6 +1509,48 @@ async def test_a_degraded_build_prep_fails_the_build_when_the_axis_is_on(
     assert body["incomplete_scan_basis"] == "stage_degraded:prep"
     assert "the scan is incomplete" in body["reason"]
     assert "stage_degraded:prep" in body["reason"]
+
+
+@pytest.mark.parametrize(
+    ("enabled", "gate", "outcome", "basis"),
+    [
+        (None, "pass", "not_configured", None),
+        ("true", "fail", "incomplete", "stage_degraded:generate"),
+    ],
+)
+async def test_a_refused_npmrc_setting_fails_the_build_only_when_the_axis_is_on(
+    client, monkeypatch, tmp_path, enabled, gate, outcome, basis
+) -> None:
+    """From the engine's own output to the gate answer: BomLens 1.19.2 read the
+    manifests only, because cdxgen refused the project's ``.npmrc`` setting."""
+    from tasks.bomlens_result import apply_bomlens_result
+
+    monkeypatch.setenv("LICENSE_FETCH_ENABLED", "false")
+    if enabled is None:
+        monkeypatch.delenv("GATE_INCOMPLETE_SCAN_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("GATE_INCOMPLETE_SCAN_ENABLED", enabled)
+    _, team, user = await _seed_team_and_user(client)
+    project_id = await _seed_project(client, team_id=team.id)
+    factory = await _factory(client)
+    async with factory() as session:
+        project = await session.get(Project, project_id)
+        scan_id = (await make_scan(session, project=project, status="running", kind="source")).id
+
+    folder = tmp_path / "out"
+    shutil.copytree(FIXTURES / "bomlens-next" / "source-npmrc-refused", folder)
+    await asyncio.to_thread(apply_bomlens_result, scan_uuid=scan_id, output_dir=folder)
+    async with factory() as session:
+        (await session.get(Scan, scan_id)).status = "succeeded"
+        await session.commit()
+
+    body = await _gate(client, user, project_id)
+    assert body["scan_id"] == str(scan_id)
+    assert (body["gate"], body["incomplete_scan_outcome"], body["incomplete_scan_basis"]) == (
+        gate,
+        outcome,
+        basis,
+    )
 
 
 async def test_an_empty_result_despite_manifests_fails_the_build(client, monkeypatch) -> None:

@@ -430,8 +430,10 @@ class GateResultResponse(BaseModel):
             "What the scan said about its own completeness, by the same rules the "
             "SBOM export uses for its component list. `not_configured`: the axis is "
             "off. `complete`: no recorded failure could have dropped a component. "
-            "`incomplete`: build preparation or the CocoaPods fill-in degraded, the "
-            "scan found nothing although manifests were present. `unknown`: the scan "
+            "`incomplete`: SBOM generation fell back to a simpler method, build "
+            "preparation or the CocoaPods fill-in degraded, distribution packages "
+            "were left out of vulnerability matching, or the scan found nothing "
+            "although manifests were present. `unknown`: the scan "
             "cannot vouch for itself (a scan from before the stage record, an "
             "uploaded SBOM, a source with no manifests)."
         ),
