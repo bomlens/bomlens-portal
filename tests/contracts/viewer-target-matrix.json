@@ -83,6 +83,10 @@
     ],
     [
       "GET",
+      "/v1/license-policies/teams/{team_id}/exceptions"
+    ],
+    [
+      "GET",
       "/v1/license_findings/{finding_id}"
     ],
     [

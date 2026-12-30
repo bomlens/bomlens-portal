@@ -127,7 +127,7 @@ from services.license_expression import (
     fold_expression,
     join_all_apply,
 )
-from services.license_policy_service import get_effective_policy
+from services.license_policy_service import get_applied_policy
 from services.policy_gate import (
     CATEGORY_RANK,
     ComponentPolicyVerdict,
@@ -1251,7 +1251,7 @@ async def _component_verdicts_for_profile(
     Uses the project team's effective (team > org-default) license policy when
     one is configured; otherwise falls back to the persisted static categories.
     """
-    policy = await get_effective_policy(session, team_id=project.team_id)
+    policy = await get_applied_policy(session, project.team_id)
     if policy is not None:
         return await compute_component_policy_categories(session, scan_id, policy)
     return await _static_component_verdicts(session, scan_id)

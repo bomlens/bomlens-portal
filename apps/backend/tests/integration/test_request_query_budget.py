@@ -68,11 +68,12 @@ pytestmark = pytest.mark.integration
 #                          1 (selectinload to joinedload on _load_current_user's
 #                          User.memberships load), so the prior 6-statement measurement
 #                          is now 5.
-#   gate evaluation     22 statements measured, budget 25. The checks take
+#   gate evaluation     23 statements measured, budget 26. The checks take
 #                          the answer `gate` was made from, in one snapshot.
-#                          With GATE_CHECKS_ENABLED=false it is 16, budget 19:
+#                          With GATE_CHECKS_ENABLED=false it is 17, budget 20:
 #                          the snapshot and the organization's setting are
-#                          read for `gate` too.
+#                          read for `gate` too. One of them reads the license
+#                          exceptions of groups without a policy of their own.
 #   status transition   22 statements measured, budget 25. Stage 2b-08a added
 #                          the pair's judgment lock (lock_timeout, the lock,
 #                          the pair state read under it) and the role on the
@@ -80,8 +81,8 @@ pytestmark = pytest.mark.integration
 #                          memberships), and reads the verdict for the reply
 #                          through the accessor; it was 13 before.
 AUTHENTICATED_READ_BUDGET = 7
-GATE_EVALUATION_BUDGET = 25
-GATE_WITHOUT_CHECKS_BUDGET = 19
+GATE_EVALUATION_BUDGET = 26
+GATE_WITHOUT_CHECKS_BUDGET = 20
 STATUS_TRANSITION_BUDGET = 25
 
 # The measured count above (5, not the 7-statement budget with its margin) is
@@ -107,7 +108,7 @@ AUTHENTICATED_READ_MEASURED_STATEMENTS = 5
 #   trends         8 statements measured (1 project, 1 succeeded scan)
 #   portfolio      8 statements measured (1 project, 1 succeeded scan)
 DASHBOARD_SUMMARY_BUDGET = 6
-DASHBOARD_ACTION_QUEUE_BUDGET = 19
+DASHBOARD_ACTION_QUEUE_BUDGET = 20
 DASHBOARD_TRENDS_BUDGET = 11
 DASHBOARD_PORTFOLIO_BUDGET = 11
 PROJECT_LIST_QUEUE_FILTER_BUDGET = 25

@@ -116,6 +116,12 @@
       "SELECT",
       "UPDATE"
     ],
+    "group_license_exceptions": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "groups": [
       "DELETE",
       "INSERT",

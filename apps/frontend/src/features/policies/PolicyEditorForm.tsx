@@ -29,8 +29,10 @@ import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
 import { Switch } from "@/components/primer/switch";
 import { Textarea } from "@/components/primer/Textarea";
+import { NotInForce } from "@/features/policies/GroupExceptions";
 import { cn } from "@/lib/utils";
 import type {
+  AppliedLicenseException,
   CompoundOperator,
   CompoundStrategy,
   LicensePolicyUpsertIn,
@@ -52,6 +54,8 @@ interface Props {
   draft: LicensePolicyUpsertIn;
   onChange: (next: LicensePolicyUpsertIn) => void;
   readOnly?: boolean;
+  /** The exceptions as the server judges them, to say which do not apply. */
+  applied?: AppliedLicenseException[];
 }
 
 /** Category dot — color paired with a label so color is never the only signal. */
@@ -70,7 +74,28 @@ function CategoryDot({ category }: { category: PolicyCategory }) {
   );
 }
 
-export function PolicyEditorForm({ draft, onChange, readOnly = false }: Props) {
+/** Why the exception, as it stands in the draft, does not apply. */
+function notInForceReason(
+  entry: LicensePolicyUpsertIn["license_exceptions"][number],
+  applied: AppliedLicenseException[],
+): AppliedLicenseException["not_in_force_reason"] {
+  const time = (value?: string | null) => (value ? Date.parse(value) : null);
+  return (
+    applied.find(
+      (item) =>
+        item.spdx_id === entry.spdx_id &&
+        item.component_purl === (entry.component_purl ?? null) &&
+        time(item.expires_at) === time(entry.expires_at),
+    )?.not_in_force_reason ?? null
+  );
+}
+
+export function PolicyEditorForm({
+  draft,
+  onChange,
+  readOnly = false,
+  applied = [],
+}: Props) {
   const { t } = useTranslation("policies");
 
   const overrideEntries = Object.entries(draft.category_overrides);
@@ -449,6 +474,7 @@ export function PolicyEditorForm({ draft, onChange, readOnly = false }: Props) {
                     }
                   />
                 </div>
+                <NotInForce reason={notInForceReason(ex, applied)} />
                 {!readOnly ? (
                   <div className="flex justify-end">
                     <Button

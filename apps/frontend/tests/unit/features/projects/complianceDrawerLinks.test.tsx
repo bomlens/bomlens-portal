@@ -104,8 +104,8 @@ vi.mock("@/features/projects/api/obligationsApi", async (original) => ({
 
 vi.mock("@/lib/licensePoliciesApi", async (original) => ({
   ...(await original<object>()),
-  getTeamPolicy: vi.fn(async () => {
-    throw new Error("no team policy");
+  getTeamLicenseExceptions: vi.fn(async () => {
+    throw new Error("no exceptions");
   }),
 }));
 
