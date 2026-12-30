@@ -1370,7 +1370,9 @@ def test_a_refused_npmrc_setting_makes_the_scan_incomplete(
     scan_id = _seed_running_source_scan()
     apply_bomlens_result(scan_uuid=scan_id, output_dir=folder)
 
-    assert "pkg:pypi/requests@2.31.0" in _stored(sync_session, scan_id)
+    stored = _stored(sync_session, scan_id)
+    assert "pkg:pypi/requests@2.31.0" in stored
+    assert not [purl for purl in stored if purl.startswith("pkg:npm/")], "express is missing"
     metadata = _metadata(sync_session, scan_id)
     assert so.degraded_stage_details(metadata) == [
         {"stage": "generate", "reason": "fallback", "engine_detail": "npmrc-refused"}
