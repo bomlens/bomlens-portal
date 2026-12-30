@@ -32,6 +32,7 @@ from tests._source_match_world import MatchWorld, purls, remove_worlds, unverifi
 pytestmark = pytest.mark.integration
 
 OPENSSL = "pkg:github/openssl/openssl@1.1.1"
+ZLIB = "pkg:github/madler/zlib@1.2.11"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -126,6 +127,47 @@ def test_the_default_branch_keeps_its_evidence_without_scans(
     _delete(Scan, scan_id)
     scan_source_cleaner_task()
     assert list(world.evidence()) == [ref]
+
+
+@pytest.mark.parametrize("asked", ["기능/결제", "refs/heads/기능/결제", "fix#1"])
+def test_evidence_stays_while_a_scan_of_its_unreadable_ref_is_left(
+    world: MatchWorld, asked: str
+) -> None:
+    world.scan(verified(OPENSSL), "main")
+    first = world.scan(verified(ZLIB), asked, hour=1)
+    prefix = "refs/heads/"
+    full = asked if asked.startswith(prefix) else prefix + asked
+    second = world.scan(unverified(), asked.removeprefix(prefix) if asked == full else full, hour=2)
+    other = world.scan(verified(ZLIB), "다른#브랜치", hour=3)
+    for scan_id, left in ((first, 3), (second, 2), (other, 1)):
+        _delete(Scan, scan_id)
+        scan_source_cleaner_task()
+        assert len(world.evidence()) == left
+
+
+def test_the_named_row_of_a_scan_without_a_ref_goes_and_the_other_stays(
+    world: MatchWorld,
+) -> None:
+    first = world.scan(verified(OPENSSL), None, got="master")
+    world.rename_default_branch("main")
+    scan_source_cleaner_task()
+    assert set(world.evidence()) == {"master", None}
+    _delete(Scan, first)
+    scan_source_cleaner_task()
+    assert set(world.evidence()) == {None}
+    # Deleting the scans does not let a new branch through.
+    assert world.judged_on(world.scan(unverified(), "new-branch", hour=1)) == [OPENSSL]
+
+
+def test_the_latest_review_of_an_unset_default_branch_stays(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default = world.scan(verified(OPENSSL), None, got="master")
+    feature = world.scan(verified(OPENSSL), "feature/x", hour=1)
+    _limit_to(monkeypatch, 1)
+    scan_source_cleaner_task()
+    assert _folder(world, default).is_dir()
+    assert not _folder(world, feature).exists()
 
 
 def test_a_replaced_review_goes_after_its_time_and_the_latest_stays(world: MatchWorld) -> None:
@@ -271,7 +313,7 @@ def test_folders_no_row_accounts_for_go_after_a_day(world: MatchWorld, tmp_path:
 def test_an_uploads_evidence_goes_with_its_scans(world: MatchWorld, ref: str | None) -> None:
     """The default branch's stays, under the same ref too."""
     world.scan(verified(OPENSSL), ref)
-    upload = world.scan(verified(OPENSSL), ref, hour=1, source_type="zip")
+    upload = world.scan(verified(OPENSSL), ref, hour=1, source_type="upload")
     scan_source_cleaner_task()
     assert set(world.evidence_rows()) == {(ref, "branch"), (ref, "upload")}
     with sync_session_scope() as session:
@@ -286,7 +328,7 @@ def test_an_uploads_latest_review_goes_before_the_default_branchs(
     world: MatchWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     branch = world.scan(verified(OPENSSL), None)
-    upload = world.scan(verified(OPENSSL), None, hour=1, source_type="zip")
+    upload = world.scan(verified(OPENSSL), None, hour=1, source_type="upload")
     _limit_to(monkeypatch, 1)
     scan_source_cleaner_task()
     assert (_folder(world, branch).exists(), _folder(world, upload).exists()) == (True, False)
