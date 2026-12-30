@@ -18,11 +18,12 @@ from typing import Any
 import pytest
 import redis
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from integrations.bomlens.source_match import MatchServiceUnreachable, MatchTarget
-from models import Scan, ScanArtifact
+from models import Project, Scan, ScanArtifact
 from models.source_match import SourceMatchResult
 from services import source_match_pause
 from tasks import scan_source_bomlens, source_match_run
@@ -50,7 +51,7 @@ KEY = "k3y-of-the-match-service"
 def generation() -> Iterator[int]:
     number = uuid.uuid4().int % 10**9
     yield number
-    source_match_pause.record_success(number)
+    source_match_pause.record_success(number, uuid.uuid4())
 
 
 @pytest.fixture
@@ -130,7 +131,7 @@ def test_a_confirmed_match_is_stored_and_clears_the_failures(
     generation: int,
     checks: list[str],
 ) -> None:
-    source_match_pause.record_failure(generation, uuid.uuid4())
+    _fail(generation, uuid.uuid4(), uuid.uuid4())
     scan_id, _ = _scan(monkeypatch, _engine_env, generation, _case("matched"))
     assert _said(sync_session, scan_id) == ("succeeded", "verified", None)
     assert checks == [URL]
@@ -159,7 +160,7 @@ def test_what_counts_as_a_failure_of_the_service(
     reason: str,
     failures: int,
 ) -> None:
-    source_match_pause.record_failure(generation, uuid.uuid4())
+    _fail(generation, uuid.uuid4(), uuid.uuid4())
     scan_id, _ = _scan(monkeypatch, _engine_env, generation, _case(case))
     assert _said(sync_session, scan_id) == ("succeeded", "unverified", reason)
     assert _failures(generation) == failures
@@ -250,6 +251,48 @@ def test_a_service_that_never_answers_is_paused_with_the_default_limits(
         said.append(_said(sync_session, scan_id)[2])
     assert said == ["timed_out"] * 3 + ["paused_after_failures"]
     assert len(checks) == 3
+
+
+@pytest.mark.parametrize("out_of", ["time", "memory"])
+def test_a_project_whose_matches_run_out_goes_on_without_for_a_day(
+    monkeypatch: pytest.MonkeyPatch,
+    _engine_env: Path,
+    sync_session: Session,
+    generation: int,
+    checks: list[str],
+    out_of: str,
+) -> None:
+    """However little time they had, and without a word about the service. Out of
+    memory says nothing about it either, with all the time there is."""
+    if out_of == "time":
+        monkeypatch.setenv("SCAN_SOFT_TIME_LIMIT_SECONDS", "2600")
+    lines: list[str] = []
+    monkeypatch.setattr(
+        source_match_run, "publish_log", lambda _scan, *, line, **_: lines.append(line)
+    )
+    ended = Behaviour(hang=True) if out_of == "time" else Behaviour(exit_code=137, oom=True)
+    project_id, said = None, []
+    for runs in ([ended], [ended], [ended], []):
+        scan_id, _ = _scan(
+            monkeypatch, _engine_env, generation, *runs, _case("no-source"), project_id=project_id
+        )
+        project_id = _project_id(scan_id)
+        said.append(_said(sync_session, scan_id)[2])
+    reason = "timed_out" if out_of == "time" else "no_result"
+    assert said == [reason] * 3 + ["paused_after_failures"]
+    assert _failures(generation) == 0 and len(checks) == 3
+    why = {
+        "time": "it would not have finished in the time the scan has",
+        "memory": "the engine ran out of memory with it",
+    }[out_of]
+    paused = (
+        "the last matches of this project ran out of time or memory, "
+        "and it is left out for a day"
+    )
+    assert lines == [f"Source match left out: {text}." for text in (why, why, why, paused)]
+    # Another project is matched.
+    scan_id, _ = _scan(monkeypatch, _engine_env, generation, _case("matched"))
+    assert _said(sync_session, scan_id)[1] == "verified"
 
 
 def test_a_slow_match_with_less_than_its_time_is_not_the_services_failure(
@@ -449,30 +492,141 @@ def test_failed_checks_in_three_projects_pause_the_match(
 # -- the pause itself -------------------------------------------------------------
 
 
-def test_the_pause_is_for_one_generation_and_ends(generation: int) -> None:
-    projects = [uuid.uuid4() for _ in range(3)]
-    # One project that keeps failing is one, however often it does.
-    for project in (projects[0], projects[1], *[projects[1]] * 5):
-        source_match_pause.record_failure(generation, project)
-    assert not source_match_pause.is_paused(generation)
-    source_match_pause.record_failure(generation, projects[2])
-    assert source_match_pause.is_paused(generation)
-    assert not source_match_pause.is_paused(generation + 1)
+def _fail(generation: int, project: uuid.UUID, group: uuid.UUID, *, several: bool = True) -> None:
+    source_match_pause.record_failure(
+        generation, project, group, several_groups=lambda: several
+    )
 
+
+def test_the_pause_is_for_one_generation_and_ends(generation: int) -> None:
+    projects, groups = [uuid.uuid4() for _ in range(3)], [uuid.uuid4() for _ in range(2)]
+
+    def three() -> None:
+        # One project that keeps failing is one, however often it does.
+        for n in (0, 1, 1, 1, 1, 1):
+            _fail(generation, projects[n], groups[0])
+        assert not source_match_pause.is_paused(generation)
+        _fail(generation, projects[2], groups[1])
+        assert source_match_pause.is_paused(generation)
+
+    three()
+    assert not source_match_pause.is_paused(generation + 1)
     paused = f"source_match:{generation}:paused"
     with source_match_pause._client() as client:
         assert 1790 < int(client.ttl(paused)) <= 1800
-        assert int(client.ttl(f"source_match:{generation}:failures")) > 3600
-        # One more failure of a scan already under way does not extend it.
+        # Failures of scans already under way neither extend it nor count.
         client.expire(paused, 100)
-        source_match_pause.record_failure(generation, uuid.uuid4())
+        for _ in range(3):
+            _fail(generation, uuid.uuid4(), uuid.uuid4())
         assert int(client.ttl(paused)) <= 100
-        # When it is over, one failure is enough to pause again.
+        assert _failures(generation) == 0
         client.delete(paused)
-    source_match_pause.record_failure(generation, projects[0])
-    assert source_match_pause.is_paused(generation)
-    source_match_pause.record_success(generation)
+    # When it is over, it takes as many failures again.
+    three()
+    source_match_pause.record_success(generation, projects[0])
     assert not source_match_pause.is_paused(generation)
+
+
+def test_one_group_does_not_turn_the_match_off_for_the_others(generation: int) -> None:
+    group = uuid.uuid4()
+    for _ in range(4):
+        _fail(generation, uuid.uuid4(), group)
+    assert not source_match_pause.is_paused(generation)
+    with source_match_pause._client() as client:
+        assert int(client.ttl(f"source_match:{generation}:failures")) > 3600
+    _fail(generation, uuid.uuid4(), group, several=False)
+    assert source_match_pause.is_paused(generation)
+
+
+def test_a_project_pauses_by_itself(generation: int) -> None:
+    project, other = uuid.uuid4(), uuid.uuid4()
+
+    def exhaust(times: int) -> bool:
+        for _ in range(times):
+            source_match_pause.record_exhausted(generation, project)
+        return source_match_pause.is_project_paused(generation, project)
+
+    assert not exhaust(2)
+    # A match in between starts the count again, of its own project only.
+    source_match_pause.record_success(generation, other)
+    source_match_pause.record_success(generation, project)
+    assert not exhaust(2)
+    source_match_pause.record_success(generation, other)
+    assert exhaust(1)
+    assert not source_match_pause.is_project_paused(generation, other)
+    assert not source_match_pause.is_project_paused(generation + 1, project)
+    assert not source_match_pause.is_paused(generation)
+    base = f"source_match:{generation}:project:{project}"
+    with source_match_pause._client() as client:
+        assert 86_000 < int(client.ttl(f"{base}:paused")) <= 86_400
+        client.delete(f"{base}:paused")
+        assert not exhaust(2)
+        assert int(client.ttl(f"{base}:exhausted")) > 7 * 86_400
+
+
+@pytest.mark.parametrize("other_group", [False, True])
+def test_which_groups_use_matching_is_read_from_the_results(
+    sync_session: Session, generation: int, other_group: bool
+) -> None:
+    def result(scan_id: uuid.UUID, number: int, days: int = 0) -> None:
+        sync_session.add(
+            SourceMatchResult(
+                scan_id=scan_id,
+                status="verified",
+                generation=number,
+                host="h.example",
+                created_at=datetime.now(UTC) - timedelta(days=days),
+            )
+        )
+
+    first = _seed_running_source_scan()
+    result(first, generation)
+    # Neither an older registration nor a match of long ago.
+    result(_seed_running_source_scan(), generation + 1)
+    result(_seed_running_source_scan(), generation, days=40)
+    if other_group:
+        result(_seed_running_source_scan(), generation)
+    scan = sync_session.get_one(Scan, first)
+    group_id = sync_session.get_one(Project, scan.project_id).group_id
+    projects = [scan.project_id]
+    for n in range(2):
+        project = Project(group_id=group_id, name=f"p{n}", slug=f"p{n}-{uuid.uuid4().hex[:8]}")
+        sync_session.add(project)
+        sync_session.flush()
+        projects.append(project.id)
+    sync_session.commit()
+    for project_id in projects:
+        source_match_run._record_failure(generation, project_id)
+    assert source_match_pause.is_paused(generation) is not other_group
+
+
+def test_a_database_that_does_not_answer_does_not_fail_the_scan(
+    monkeypatch: pytest.MonkeyPatch, generation: int
+) -> None:
+    def closed() -> Any:
+        raise OperationalError("select", {}, Exception("closed"))
+
+    monkeypatch.setattr(source_match_run, "sync_session_scope", closed)
+    source_match_run._record_failure(generation, uuid.uuid4())
+    assert source_match_run._expected_seconds(uuid.uuid4()) is None
+    # Without knowing the time that is left, no match is started.
+    assert source_match_run._seconds_left(uuid.uuid4())() == 0
+
+
+@pytest.mark.parametrize("value", ["soon", "12", True, -1, None, [1], {"a": 1}])
+def test_a_time_that_is_none_is_not_gone_by(sync_session: Session, value: Any) -> None:
+    project_id = _project_id(_seed_running_source_scan())
+    sync_session.add(
+        Scan(
+            project_id=project_id,
+            kind="source",
+            status="succeeded",
+            progress_percent=100,
+            scan_metadata={"scan_engine_run": {"stage2_seconds": value}},
+        )
+    )
+    sync_session.commit()
+    assert source_match_run._expected_seconds(project_id) is None
 
 
 def test_a_redis_that_does_not_answer_pauses_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -480,6 +634,8 @@ def test_a_redis_that_does_not_answer_pauses_nothing(monkeypatch: pytest.MonkeyP
         return redis.Redis(host="127.0.0.1", port=1, socket_connect_timeout=0.2)
 
     monkeypatch.setattr(source_match_pause, "_client", closed)
-    source_match_pause.record_failure(1, uuid.uuid4())
-    source_match_pause.record_success(1)
+    _fail(1, uuid.uuid4(), uuid.uuid4())
+    source_match_pause.record_exhausted(1, uuid.uuid4())
+    source_match_pause.record_success(1, uuid.uuid4())
     assert source_match_pause.is_paused(1) is False
+    assert source_match_pause.is_project_paused(1, uuid.uuid4()) is False

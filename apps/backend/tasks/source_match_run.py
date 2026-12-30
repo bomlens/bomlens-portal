@@ -7,15 +7,17 @@ Nothing registers a match service yet, so nothing calls this with a target.
 
 from __future__ import annotations
 
+import math
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
 import structlog
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from core.config import scan_soft_time_limit_seconds
 from core.db import sync_session_scope
@@ -30,8 +32,13 @@ from integrations.bomlens.source_match import (
     SourceMatchRun,
     check_service,
 )
-from models import Scan
-from models.source_match import MATCH_UNVERIFIED, MATCH_WITHDRAWN, WITHDRAWN_REASONS
+from models import Project, Scan
+from models.source_match import (
+    MATCH_UNVERIFIED,
+    MATCH_WITHDRAWN,
+    WITHDRAWN_REASONS,
+    SourceMatchResult,
+)
 from services import source_match_pause
 from services.source_match import SourceMatchOutcome
 from tasks._progress import publish_log
@@ -48,15 +55,28 @@ _LOG_LINES: Final[dict[str, str]] = {
     PRECHECK_FAILED: "the match service could not be reached",
     _PAUSED: "the match service failed for several projects and is left out for a while",
     TIMED_OUT: "it would not have finished in the time the scan has",
-    NO_RESULT: "the engine could not be started with it, or ran out of memory",
+    NO_RESULT: "the engine could not be started with it",
 }
+
+
+_OUT_OF_MEMORY: Final = "the engine ran out of memory with it"
+_PROJECT_PAUSED: Final = (
+    "the last matches of this project ran out of time or memory, and it is left out for a day"
+)
+
+#: A group uses matching when a scan of it asked for one in this many days.
+_USED_WITHIN: Final = timedelta(days=30)
 
 
 def _seconds_left(scan_uuid: uuid.UUID) -> Callable[[], float]:
     """Counts down to the task's soft time limit, which started with the scan."""
-    with sync_session_scope() as session:
-        scan = session.get(Scan, scan_uuid)
-        started = scan.started_at if scan is not None else None
+    try:
+        with sync_session_scope() as session:
+            scan = session.get(Scan, scan_uuid)
+            started = scan.started_at if scan is not None else None
+    except SQLAlchemyError:
+        log.warning("source_match_scan_start_unreadable", exc_info=True)
+        return lambda: 0.0
     spent = (datetime.now(UTC) - started).total_seconds() if started is not None else 0.0
     end = time.monotonic() + scan_soft_time_limit_seconds() - max(spent, 0.0)
     return lambda: end - time.monotonic()
@@ -66,23 +86,59 @@ def _expected_seconds(project_id: uuid.UUID) -> float | None:
     """What stage 2 takes without a match: the time of the project's last scan
     that had none, or that ended without the one it had."""
     record = Scan.scan_metadata["scan_engine_run"]
-    with sync_session_scope() as session:
-        seconds = session.scalar(
-            select(record["stage2_seconds"].astext)
-            .where(
-                Scan.project_id == project_id,
-                Scan.kind == "source",
-                Scan.status == "succeeded",
-                record["stage2_seconds"].astext.is_not(None),
-                or_(
-                    record["source_match"].astext.is_(None),
-                    record["source_match"]["reason"].astext.is_not(None),
-                ),
-            )
-            .order_by(Scan.created_at.desc(), Scan.id.desc())
-            .limit(1)
+    query = (
+        select(record["stage2_seconds"])
+        .where(
+            Scan.project_id == project_id,
+            Scan.kind == "source",
+            Scan.status == "succeeded",
+            func.jsonb_typeof(record["stage2_seconds"]) == "number",
+            or_(
+                record["source_match"].astext.is_(None),
+                record["source_match"]["reason"].astext.is_not(None),
+            ),
         )
-    return None if seconds is None else float(seconds)
+        .order_by(Scan.created_at.desc(), Scan.id.desc())
+        .limit(1)
+    )
+    try:
+        with sync_session_scope() as session:
+            seconds = session.scalar(query)
+    except SQLAlchemyError:
+        log.warning("source_match_last_run_unreadable", exc_info=True)
+        return None
+    if not isinstance(seconds, int | float) or not 0 <= seconds < math.inf:
+        return None
+    return float(seconds)
+
+
+def _record_failure(generation: int, project_id: uuid.UUID) -> None:
+    """Count a failure of the service. What cannot be looked up is not counted."""
+
+    def several_groups() -> bool:
+        with sync_session_scope() as session:
+            groups = session.scalars(
+                select(Project.group_id)
+                .join(Scan, Scan.project_id == Project.id)
+                .join(SourceMatchResult, SourceMatchResult.scan_id == Scan.id)
+                .where(
+                    SourceMatchResult.generation == generation,
+                    SourceMatchResult.created_at > datetime.now(UTC) - _USED_WITHIN,
+                )
+                .distinct()
+                .limit(2)
+            ).all()
+        return len(groups) > 1
+
+    try:
+        with sync_session_scope() as session:
+            group_id = session.scalar(select(Project.group_id).where(Project.id == project_id))
+        if group_id is not None:
+            source_match_pause.record_failure(
+                generation, project_id, group_id, several_groups=several_groups
+            )
+    except SQLAlchemyError:
+        log.warning("source_match_failure_not_counted", exc_info=True)
 
 
 def prepare(
@@ -104,27 +160,35 @@ def prepare(
             return reason
         if source_match_pause.is_paused(target.generation):
             return _PAUSED
+        if source_match_pause.is_project_paused(target.generation, project_id):
+            run.problem = _PROJECT_PAUSED
+            return _PAUSED
         try:
             check_service(target.url, proxies)
         except (MatchAddressRefused, MatchServiceUnreachable) as exc:
             log.warning("source_match_precheck_failed", problem=str(exc))
-            source_match_pause.record_failure(target.generation, project_id)
+            _record_failure(target.generation, project_id)
             return PRECHECK_FAILED
         return None
 
-    return SourceMatchRun(
+    run = SourceMatchRun(
         target=target,
         refusal=refusal,
         seconds_left=_seconds_left(scan_uuid),
         expected_seconds=_expected_seconds(project_id),
     )
+    return run
 
 
 def tell(scan_uuid: uuid.UUID, run: SourceMatchRun) -> None:
     """Say in the scan log that the scan went on without its match, if it did."""
     if run.reason is None:
         return
-    why = run.problem or _LOG_LINES.get(run.reason, "it was turned off after the scan started")
+    why = run.problem
+    if why is None and run.ran_out_of == "memory":
+        why = _OUT_OF_MEMORY
+    if why is None:
+        why = _LOG_LINES.get(run.reason, "it was turned off after the scan started")
     publish_log(
         scan_uuid, stage="scancode", stream="stderr", line=f"Source match left out: {why}."
     )
@@ -138,9 +202,11 @@ def judge(run: SourceMatchRun, project_id: uuid.UUID) -> SourceMatchJudge:
         result: EngineResult, output_dir: Path, libraries: tuple[MatchedLibrary, ...]
     ) -> SourceMatchOutcome:
         if run.reason is not None:
+            if run.ran_out_of is not None:
+                source_match_pause.record_exhausted(target.generation, project_id)
             # One that had too little time says nothing about the service.
-            if run.reason == TIMED_OUT and run.fair_time:
-                source_match_pause.record_failure(target.generation, project_id)
+            if run.ran_out_of == "time" and run.fair_time:
+                _record_failure(target.generation, project_id)
             return SourceMatchOutcome(
                 status=MATCH_WITHDRAWN if run.reason in WITHDRAWN_REASONS else MATCH_UNVERIFIED,
                 reason=run.reason,
@@ -152,9 +218,9 @@ def judge(run: SourceMatchRun, project_id: uuid.UUID) -> SourceMatchJudge:
         )
         # A result that says nothing about the service is neither.
         if outcome.reason is None:
-            source_match_pause.record_success(target.generation)
+            source_match_pause.record_success(target.generation, project_id)
         elif outcome.reason == _SERVICE_UNAVAILABLE:
-            source_match_pause.record_failure(target.generation, project_id)
+            _record_failure(target.generation, project_id)
         return outcome
 
     return decide
