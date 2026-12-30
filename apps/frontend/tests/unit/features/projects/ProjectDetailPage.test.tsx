@@ -56,7 +56,8 @@ vi.mock("@/features/projects/devsecops/DevSecOpsTab", async (importOriginal) => 
   ),
 }));
 
-vi.mock("@/features/projects/components/IdentificationTab", () => ({
+vi.mock("@/features/projects/components/IdentificationTab", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/projects/components/IdentificationTab")>()),
   IdentificationTab: ({ projectId }: { projectId: string }) => (
     <span data-testid="identification-stub" data-project={projectId} />
   ),
