@@ -201,7 +201,11 @@ class LicensePolicyUpsertIn(BaseModel):
     name: str | None = Field(default=None, max_length=_MAX_NAME_LEN)
     category_overrides: dict[str, PolicyCategory] = Field(default_factory=dict)
     license_exceptions: list[LicenseException] = Field(default_factory=list)
-    malicious_exceptions: list[MaliciousException] = Field(default_factory=list)
+    malicious_exceptions: list[MaliciousException] = Field(
+        default_factory=list,
+        description="Without this field the policy keeps the ones it has. An empty "
+        "list removes them.",
+    )
     unknown_license_category: PolicyCategory = "conditional"
     compound_operator_strategy: dict[CompoundOperator, CompoundStrategy] = Field(
         default_factory=lambda: _default_compound_strategy()

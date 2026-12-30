@@ -60,6 +60,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   with the policy the team is under and gain `applied_exceptions` (which group each
   exception belongs to, whether it is in force and why not) and `policy_in_effect`.
   Adding an exception while the team's own policy is disabled answers `409`.
+- Saving a license policy without `malicious_exceptions`, as the policy editor does, keeps
+  the entries the policy has. An empty list removes them.
 - The BomLens scan engine is updated from 1.19.0 to 1.19.2, and its cdxgen
   images from 13.8.0 to 13.9.0. Results can differ from earlier scans of the
   same target:

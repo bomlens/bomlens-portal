@@ -337,7 +337,11 @@ def _apply_upsert(row: LicensePolicy, payload: LicensePolicyUpsertIn) -> None:
     row.name = payload.name
     row.category_overrides = dumped["category_overrides"]
     row.license_exceptions = dumped["license_exceptions"]
-    row.malicious_exceptions = _prune_expired_waivers(dumped["malicious_exceptions"])
+    # Left out is not the same as empty: a client that does not know the field, or
+    # does not show it, must not remove what it holds.
+    given = "malicious_exceptions" in payload.model_fields_set
+    held = dumped["malicious_exceptions"] if given else row.malicious_exceptions or []
+    row.malicious_exceptions = _prune_expired_waivers(held)
     row.unknown_license_category = payload.unknown_license_category
     row.compound_operator_strategy = dumped["compound_operator_strategy"]
     row.enabled = payload.enabled

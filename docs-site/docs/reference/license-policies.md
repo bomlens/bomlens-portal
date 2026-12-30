@@ -159,6 +159,10 @@ its place in the `?malicious=true` filter and its drawer row are unchanged — t
 defers a block while you sort the advisory out, it does not retract the finding.
 Matching is on the base purl, so an entry pasted with a version still applies.
 
+A `PUT` without `malicious_exceptions` keeps the entries the policy has, and so does
+saving in the portal, which does not show them. To remove them, send the list without
+them, or an empty list.
+
 ### `compound_operator_strategy`
 
 ```json
