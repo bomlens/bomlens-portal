@@ -126,7 +126,8 @@ def test_the_default_branch_keeps_its_evidence_without_scans(
     scan_id = world.scan(verified(OPENSSL), ref)
     _delete(Scan, scan_id)
     scan_source_cleaner_task()
-    assert list(world.evidence()) == [ref]
+    # "develop" is set, so its evidence is also the default branch's.
+    assert set(world.evidence()) == ({ref, None} if ref == "develop" else {ref})
 
 
 @pytest.mark.parametrize("asked", ["기능/결제", "refs/heads/기능/결제", "fix#1"])
