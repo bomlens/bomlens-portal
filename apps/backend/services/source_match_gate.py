@@ -33,7 +33,7 @@ from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
 from models.source_match import EVIDENCE_RELEASED, MATCH_VERIFIED, SourceMatchResult
 from services.baseline_scan import baseline_scan_condition
 from services.malicious import malicious_catalog
-from services.sca_identity_link import portal_identity
+from services.portal_finding_identity import portal_identity
 from services.source_match_switch import matching_on
 
 log = structlog.get_logger("source_match.gate")

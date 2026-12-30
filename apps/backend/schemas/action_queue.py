@@ -85,7 +85,8 @@ class GateBlockedProject(BaseModel):
         default_factory=list,
         description=(
             "What fails the gate. `source_match_unverified`: the source match of the "
-            "scan is not confirmed, and libraries of an earlier match still block. `epss`, `kev` or `eol` beside a count of 0 "
+            "scan is not confirmed, and libraries of an earlier match still block. "
+            "`epss`, `kev` or `eol` beside a count of 0 "
             "means the axis had no data to judge with and is set to block then."
         ),
     )
