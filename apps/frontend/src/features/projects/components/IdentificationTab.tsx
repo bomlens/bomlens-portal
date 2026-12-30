@@ -327,7 +327,7 @@ function Section({
           <thead className="border-b text-left text-xs text-muted-foreground">
             <tr>
               {columns.map((column) => (
-                <th key={column} scope="col" className="px-3 py-2 font-medium">
+                <th key={column} scope="col" className="px-3 py-2 font-semibold">
                   {t(`identification.column.${column}`)}
                 </th>
               ))}
