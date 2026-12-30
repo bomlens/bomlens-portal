@@ -617,6 +617,7 @@ function library(overrides: Partial<GateBlockingLibrary> = {}): GateBlockingLibr
     version: "1.2",
     licenses: ["MIT"],
     forbidden_licenses: [],
+    exception_licenses: [],
     critical_cves: [],
     malicious: false,
     scan_id: null,
@@ -674,8 +675,11 @@ describe("GateResultCard, source match not confirmed", () => {
 
   it("adds an exception for a library the Compliance tab does not list", async () => {
     const blocking = [
-      library({ forbidden_licenses: ["AGPL-3.0-only", "GPL-3.0-only"] }),
-      library({ purl: "pkg:github/acme/two@2", name: "two", version: "2", forbidden_licenses: ["AGPL-3.0-only"] }),
+      library({
+        forbidden_licenses: ["AGPL-3.0-only AND GPL-3.0-only"],
+        exception_licenses: ["AGPL-3.0-only", "GPL-3.0-only"],
+      }),
+      library({ purl: "pkg:github/acme/two@2", name: "two", version: "2", exception_licenses: ["AGPL-3.0-only"] }),
       library({ purl: "pkg:github/acme/bad", name: "bad", malicious: true }),
     ];
     mockedGet.mockResolvedValue(
@@ -719,7 +723,11 @@ describe("GateResultCard, source match not confirmed", () => {
     ["no license", { teamId: "team-1", projectRole: "group_admin" as const }, null, false],
   ])("does not let %s add one", async (_who, waive, license, shown) => {
     const blocking = [
-      library({ forbidden_licenses: license ? [license] : [], malicious: true }),
+      library({
+        forbidden_licenses: ["AGPL-3.0-only"],
+        exception_licenses: license ? [license] : [],
+        malicious: true,
+      }),
     ];
     mockedGet.mockResolvedValueOnce(
       gate({ gate: "fail", source_match: sourceMatch({ blocking, blocking_count: 1 }) }),

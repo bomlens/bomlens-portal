@@ -539,8 +539,21 @@ __all__ = [
     "evaluate_expression",
     "fold_expression",
     "join_all_apply",
+    "license_ids",
     "validate_expression_syntax",
 ]
+
+
+def license_ids(expression: str) -> tuple[str, ...]:
+    """The single licenses *expression* names, each once: what an exception can be
+    for. None for an expression that cannot be read."""
+    try:
+        found = fold_expression(
+            expression, resolve_id=lambda token: (token,), combine=lambda a, b, _op: a + b
+        )
+    except ExpressionParseError:
+        return ()
+    return tuple(dict.fromkeys(found))
 
 
 def _join_operands(left: tuple[str, ...], right: tuple[str, ...], operator: str) -> tuple[str, ...]:

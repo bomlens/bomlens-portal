@@ -571,9 +571,9 @@ def _run_pipeline(
             project_root=project_root,
             manifest_inventory=manifest_inventory,
             match_target=target,
-            # Asked again right before the container that would send.
+            # Asked again before the container that sends, and while it runs.
             match_withdrawn=lambda: (
-                None if target is None else withdrawn_reason(project_id, target.generation)
+                None if target is None else withdrawn_reason(project_id, target)
             ),
             match_left_out=planned if isinstance(planned, MatchLeftOut) else None,
         )

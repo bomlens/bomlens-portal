@@ -258,6 +258,11 @@ class GateBlockingLibrary(BaseModel):
     forbidden_licenses: list[str] = Field(
         description="Those of `licenses` that are forbidden by the policy in force now."
     )
+    exception_licenses: list[str] = Field(
+        default_factory=list,
+        description="The single licenses that make them forbidden. An exception names one "
+        "license, not an expression.",
+    )
     critical_cves: list[str] = Field(description="Critical CVEs nobody has closed.")
     malicious: bool = Field(
         description="On the malicious-package list, and no waiver of the policy covers it."

@@ -105,6 +105,37 @@ def test_a_library_blocks_for_each_reason_of_its_own() -> None:
     assert (match.reason, match.evidence_ref) == ("service_unavailable", "main")
 
 
+@pytest.mark.parametrize(
+    ("given", "forbidden", "named"),
+    [
+        ("GPL-3.0-only", ["GPL-3.0-only"], ("GPL-3.0-only",)),
+        ("GPL-3.0-only AND MIT", ["GPL-3.0-only"], ("GPL-3.0-only",)),
+        (
+            "(GPL-3.0-only OR AGPL-3.0-only) AND GPL-3.0-only",
+            ["GPL-3.0-only", "AGPL-3.0-only"],
+            ("GPL-3.0-only", "AGPL-3.0-only"),
+        ),
+        (
+            "GPL-2.0-only WITH Classpath-exception-2.0",
+            ["GPL-2.0-only"],
+            ("GPL-2.0-only",),
+        ),
+        # Nothing an exception could name.
+        ("GPL-3.0-only AND (", [], ()),
+    ],
+)
+def test_an_exception_is_for_a_single_license(
+    given: str, forbidden: list[str], named: tuple[str, ...]
+) -> None:
+    match = _judge(
+        _record(_item(licenses=[given], critical_cves=[])),
+        forbidden={(name, PURL) for name in (given, *forbidden)},
+    )
+    (library,) = match.blocking
+    assert library.forbidden_licenses == (given,)
+    assert library.exception_licenses == named
+
+
 def test_a_library_carried_over_names_the_scan_that_found_it() -> None:
     carried = {"scan_id": OLDER, "scan_created_at": "2026-04-01T00:00:00+00:00"}
     match = _judge(_record(_item(carried=carried)))

@@ -13,7 +13,8 @@ operator made, which neither the worker nor BomLens Portal can read.
 
 Whether to match is decided right before the container that would send
 (:meth:`SourceMatchRun.admit`), not when the scan starts: stage 1 can take half
-an hour, and by then the registration may be gone or the service down.
+an hour, and by then the registration may be gone or the service down. While that
+container runs, turning the match off stops it (:meth:`SourceMatchRun.watch`).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import os
 import re
 import threading
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -157,6 +159,9 @@ class MatchTarget:
     read_key: Callable[[], str] | None = field(default=None, repr=False)
     secret_name: str | None = None
     secret_has_key: bool = False
+    #: The stored form of the key or the name of the Secret, to tell that it was
+    #: changed (``services.source_match_plan``).
+    login: tuple[str | None, str | None, bool] | None = field(default=None, repr=False)
 
     @property
     def host(self) -> str:
@@ -257,8 +262,16 @@ class SourceMatchRun:
     refusal: Callable[[Mapping[str, str]], str | None]
     #: Seconds until the scan task is stopped.
     seconds_left: Callable[[], float]
+    #: Asked while the container that sends runs, about once a second: a reason to
+    #: stop it, or ``None``.
+    withdrawn: Callable[[], str | None] = lambda: None
     #: What stage 2 took without a match in an earlier scan. ``None`` without one.
     expected_seconds: float | None = None
+    #: What running out of time or memory counts for (``services.source_match_pause``).
+    #: ``None`` when that could not be read.
+    place: str | None = None
+    #: The project, when the place is not its default branch.
+    other_ref_of: uuid.UUID | None = None
     #: Why the result says nothing about a match; ``None`` when stage 2 matched.
     reason: str | None = None
     #: Whether a container was given the service's address.
@@ -267,6 +280,8 @@ class SourceMatchRun:
     fair_time: bool = False
     #: What stage 2 ran out of with the match: ``time``, ``memory`` or nothing.
     ran_out_of: str | None = None
+    #: Whether the container was stopped for the match being turned off.
+    stopped: bool = False
     #: Why the match is left out, for the scan log, when the reason says too little.
     problem: str | None = None
     _values: dict[str, str] = field(default_factory=dict, repr=False)
@@ -355,6 +370,21 @@ class SourceMatchRun:
             spec.timeout, max(FAIR_MATCH_SECONDS, 2 * (self.expected_seconds or 0))
         )
         return replace(spec, timeout=limit, env={**spec.env, **NO_UPDATE_CHECKS})
+
+    def watch(self, cancelled: Callable[[], bool]) -> Callable[[], bool]:
+        """``cancelled`` for the container that sends, which also has to end when
+        the match is turned off. What it sent until then cannot be taken back."""
+
+        def end() -> bool:
+            if cancelled():
+                return True
+            if not self.stopped:
+                reason = self.withdrawn()
+                if reason is not None:
+                    self.reason, self.stopped = reason, True
+            return self.stopped
+
+        return end
 
     def without(self, spec: ContainerSpec) -> ContainerSpec:
         """``spec`` as a scan that does not match runs it."""

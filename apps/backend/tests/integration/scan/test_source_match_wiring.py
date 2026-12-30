@@ -12,13 +12,14 @@ from typing import Any
 
 import pytest
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 
 from core.crypto import encrypt_secret
 from core.db import sync_session_scope
 from models import Scan
 from models.source_match import SourceMatchEvidence, SourceMatchResult
 from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
-from services import source_match_pause
+from services import source_match_pause, source_match_plan
 from services.source_match_switch import follow_switch
 from tasks import source_match_run
 from tests._bomlens_engine import Behaviour, FakeBackend, plan_as_published, write_result
@@ -42,7 +43,7 @@ HOST = "match.example.com"
 def generation() -> Iterator[int]:
     number = uuid.uuid4().int % 10**9
     yield number
-    source_match_pause.record_success(number, uuid.uuid4())
+    source_match_pause.record_success(number)
 
 
 @pytest.fixture(autouse=True)
@@ -95,9 +96,11 @@ def _run(
     scan_id: uuid.UUID,
     case: str,
     meanwhile: Callable[[], None] = lambda: None,
+    during: Callable[[], None] | None = None,
 ) -> FakeBackend:
     """Run the engine task. ``meanwhile`` happens after the scan has read the
-    switches and before the container that could send."""
+    switches and before the container that could send, ``during`` while that
+    container runs: it does not end by itself then."""
     from tasks.scan_source import scan_source_engine_task
 
     write_plan = plan_as_published("node-ok")
@@ -106,10 +109,13 @@ def _run(
         meanwhile()
         return write_plan(*args, **kwargs)
 
+    sending: list[Behaviour] = []
+    if during is not None:
+        sending.append(Behaviour(hang=True, effect=lambda _run: during()))
     backend = (
         FakeBackend()
         .behave("plan", Behaviour(effect=planned))
-        .behave("stage2", Behaviour(effect=write_result(case)))
+        .behave("stage2", *sending, Behaviour(effect=write_result(case)))
     )
     _install(monkeypatch, backend)
     result = scan_source_engine_task.apply(args=[str(scan_id)])
@@ -185,6 +191,66 @@ def test_a_match_turned_off_while_the_scan_runs_sends_nothing(
     assert result is not None
     assert (result.status, result.reason) == ("withdrawn", "project_disabled")
     assert (_networks(backend), checks) == (["none"], [])
+
+
+def _registration(**values: Any) -> None:
+    with sync_session_scope() as session:
+        session.execute(
+            update(SourceMatchRegistration)
+            .where(SourceMatchRegistration.deleted_at.is_(None))
+            .values(**values)
+        )
+        session.commit()
+
+
+@pytest.mark.parametrize(
+    ("what", "status", "reason"),
+    [
+        ("project off", "withdrawn", "project_disabled"),
+        ("service off", "withdrawn", "registration_disabled"),
+        ("deleted", "withdrawn", "registration_deleted"),
+        ("key replaced", "unverified", "precheck_failed"),
+        ("database gone", "unverified", "precheck_failed"),
+    ],
+)
+def test_a_match_turned_off_while_it_is_made_is_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+    generation: int,
+    what: str,
+    status: str,
+    reason: str,
+) -> None:
+    _register(generation)
+    scan_id = _seed()
+    project_id = _project_id(scan_id)
+    _switch(project_id, generation, on=True)
+
+    def closed() -> Any:
+        raise OperationalError("select", {}, Exception("closed"))
+
+    def during() -> None:
+        if what == "project off":
+            _switch(project_id, generation, on=False)
+        elif what == "service off":
+            _registration(enabled=False)
+        elif what == "deleted":
+            _registration(enabled=False, deleted_at=datetime.now(UTC), api_key_encrypted=None)
+        elif what == "key replaced":
+            _registration(api_key_encrypted=encrypt_secret("another"), revision=2)
+        else:
+            monkeypatch.setattr(source_match_plan, "sync_session_scope", closed)
+
+    # The scan after it would find something, were it still matched.
+    backend = _run(monkeypatch, scan_id, "source-ok", during=during)
+    result = _stored(scan_id)
+    assert result is not None
+    assert (result.status, result.reason) == (status, reason)
+    first, second = _networks(backend)
+    assert (first, second) == ("egress", "none")
+    # A container that was stopped leaves files behind: none is kept.
+    assert len(backend.runs_of("stage1")) == 2
+    with source_match_pause._client() as client:
+        assert client.keys(f"source_match:{generation}:*") == []
 
 
 @pytest.mark.parametrize(

@@ -41,6 +41,7 @@ from integrations.bomlens.source_match import (
     match_origin,
     match_proxy,
 )
+from tasks.stage1_license_names import restore_listed_names
 from tests._bomlens_engine import (
     Behaviour,
     FakeBackend,
@@ -555,6 +556,37 @@ def test_a_match_that_uses_up_its_time_is_followed_by_one_scan_without_it(
     assert metadata["source_match"] == {"attempted": True, "reason": "timed_out"}
 
 
+def test_the_names_put_back_are_those_of_the_scan_without_the_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The second scan runs stage 1 again. Its names are read, not the first ones."""
+    listed = "GPL-2.0-only, Apache-2.0"
+
+    def bom(license_: dict[str, str]) -> dict[str, Any]:
+        purl = "pkg:npm/a@1"
+        component = {"name": "a", "version": "1", "purl": purl, "licenses": [{"license": license_}]}
+        return {"bomFormat": "CycloneDX", "components": [component]}
+
+    def stage1(name: str) -> Behaviour:
+        def write(run: Any) -> None:
+            (run.host("/out") / "demo_1.0.0_bom.json").write_text(
+                json.dumps(bom({"name": name}))
+            )
+
+        return Behaviour(effect=write)
+
+    backend = _backend(Behaviour(hang=True), Behaviour(effect=write_result("source-ok")))
+    backend.behave("stage1", stage1("MIT, GPL-3.0-only"), stage1(listed))
+    runs: list[Any] = []
+    run_source = engine.run_source
+    monkeypatch.setattr(engine, "run_source", lambda **given: runs.append(run_source(**given)))
+    metadata = _scan(monkeypatch, tmp_path, backend, _match())
+    assert metadata["source_match"] == {"attempted": True, "reason": "timed_out"}
+
+    final = bom({"id": "Apache-2.0"})
+    assert restore_listed_names(final, runs[0].stage1_names) == bom({"name": listed})
+
+
 def test_a_match_that_runs_out_of_memory_is_followed_by_one_scan_without_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -654,6 +686,44 @@ def test_a_cancelled_scan_is_not_run_again(
         _scan(
             monkeypatch, tmp_path, backend, _match(), is_cancelled=lambda: bool(cancelled)
         )
+    assert len(backend.runs_of("stage2")) == 1
+
+
+def test_only_the_container_that_sends_is_stopped_for_the_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    asked: list[int] = []
+    match = _match()
+    backend = _backend(Behaviour(hang=True), Behaviour(effect=write_result("source-ok")))
+
+    def withdrawn() -> str | None:
+        asked.append(len(backend.runs))
+        return "project_disabled" if len(asked) > 2 else None
+
+    match.withdrawn = withdrawn
+    metadata = _scan(monkeypatch, tmp_path, backend, match)
+    assert [r.spec.network for r in backend.runs_of("stage2")] == ["egress", "none"]
+    # While that one ran, and never again.
+    sending = backend.runs.index(backend.runs_of("stage2")[0]) + 1
+    assert asked == [sending] * 3
+    assert metadata["source_match"] == {"attempted": True, "reason": "project_disabled"}
+
+
+def test_a_cancelled_scan_ends_its_container_without_asking_the_switch() -> None:
+    match = _match()
+    match.withdrawn = lambda: pytest.fail("the switch was read")
+    assert match.watch(lambda: True)() is True
+    assert (match.stopped, match.reason) == (False, None)
+
+
+def test_a_scan_cancelled_when_its_match_was_stopped_is_not_run_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    match = _match()
+    match.withdrawn = lambda: "project_disabled" if backend.runs_of("stage2") else None
+    backend = _backend(Behaviour(hang=True))
+    with pytest.raises(engine.EngineScanCancelled):
+        _scan(monkeypatch, tmp_path, backend, match, is_cancelled=lambda: match.stopped)
     assert len(backend.runs_of("stage2")) == 1
 
 

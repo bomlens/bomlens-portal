@@ -64,6 +64,7 @@ from services.source_match import (
     name_key,
 )
 from tasks.scan_source import (
+    _LICENSE_CATEGORY_DEFAULTS,
     _SCANOSS_SOURCE,
     _SPDX_ID_MAX_LENGTH,
     _classify_license_category,
@@ -245,6 +246,17 @@ def _keys_of(values: Iterable[Any]) -> tuple[str, ...]:
     return tuple(key for text in texts if text for key in _license_keys(text))
 
 
+#: The licences of the catalog by their id in lower case.
+_IDS: Final = {spdx_id.casefold(): spdx_id for spdx_id in _LICENSE_CATEGORY_DEFAULTS}
+
+
+def _names_restricted(name: str) -> bool:
+    """Whether ``name`` is a restricted licence or an expression with one, in
+    whatever case it is written."""
+    text = re.sub(r"[A-Za-z0-9.+-]+", lambda m: _IDS.get(m[0].casefold(), m[0]), name)
+    return _classify_license_category(text) in ("conditional", "forbidden")
+
+
 def _unique(groups: Iterable[Iterable[str]]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(text for group in groups for text in group))
 
@@ -272,8 +284,8 @@ class _Declared:
     purls: dict[tuple[str, str], str]
     #: The licences the scan stores for each package URL that has any.
     licenses: dict[str, tuple[str, ...]]
-    #: The names of licences it cannot store, read as those of a match are. Not one
-    #: a policy restricts: it does not apply when it is not stored.
+    #: The names of licences it cannot store, read as those of a match are, without
+    #: the restricted ones. Only for what is shown as different.
     unread: dict[str, tuple[str, ...]]
 
     @classmethod
@@ -296,7 +308,7 @@ class _Declared:
                     name
                     for _, open_names in _license_entries(component)
                     for name in open_names
-                    if _classify_license_category(name) not in ("conditional", "forbidden")
+                    if not _names_restricted(name)
                 ]
                 unread[purl] = _unique([unread.get(purl, ()), names])
         return cls(purls, licenses, unread)

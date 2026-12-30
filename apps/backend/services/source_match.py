@@ -64,6 +64,7 @@ from models.source_match import (
     SourceMatchResult,
     SourceMatchReview,
 )
+from models.source_match_registration import SourceMatchRegistration
 from services.baseline_scan import (
     REF_WHITESPACE,
     is_baseline_scan,
@@ -73,7 +74,12 @@ from services.baseline_scan import (
 from services.license_expression import ExpressionParseError, fold_expression
 from services.purl_build import purl_without_version
 from services.source_match_files import KeptReview
-from services.source_match_switch import evidence_state, lock_project, lock_registration
+from services.source_match_switch import (
+    evidence_state,
+    lock_project,
+    lock_registration,
+    why_off,
+)
 
 log = structlog.get_logger("source_match")
 
@@ -84,6 +90,9 @@ MAX_EVIDENCE_BYTES: Final = 2 * 1024 * 1024
 
 #: How long the files of a review stay after a newer one took its place.
 REPLACED_REVIEW_DAYS: Final = 30
+
+#: The run record of the engine on a scan (``tasks.scan_source_bomlens``).
+_ENGINE_RUN: Final = "scan_engine_run"
 
 _REASONS: Final[Mapping[str, tuple[str | None, ...]]] = {
     MATCH_VERIFIED: (None,),
@@ -409,6 +418,38 @@ def clear_result(session: Session, scan_id: uuid.UUID) -> None:
     session.execute(delete(SourceMatchResult).where(SourceMatchResult.scan_id == scan_id))
 
 
+def _could_have_evidence(session: Session, scan: Scan) -> bool:
+    """Whether a scan without a match result can have to be judged on evidence:
+    one of the engine, where a match service has ever been registered."""
+    return (
+        scan.kind == "source"
+        and _ENGINE_RUN in (scan.scan_metadata or {})
+        and session.scalar(select(SourceMatchRegistration.id).limit(1)) is not None
+    )
+
+
+def _withdrawn_meanwhile(session: Session, scan: Scan) -> SourceMatchResult | None:
+    """The result of a scan that had no evidence to be judged on when it started,
+    and has now: a scan that was still matched ended in between."""
+    evidence = evidence_for(session, scan)
+    if evidence is None or not evidence.components:
+        return None
+    host = session.scalar(
+        select(SourceMatchRegistration.host).where(
+            SourceMatchRegistration.generation == evidence.generation
+        )
+    )
+    result = SourceMatchResult(
+        scan_id=scan.id,
+        status=MATCH_WITHDRAWN,
+        reason=why_off(session, scan.project_id, evidence.generation) or "project_disabled",
+        generation=evidence.generation,
+        host=host or "",
+    )
+    session.add(result)
+    return result
+
+
 def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], bool]) -> None:
     """Finish the source match of a scan that has just succeeded.
 
@@ -418,10 +459,14 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
     review as they are.
     """
     result = session.get(SourceMatchResult, scan.id)
-    if result is None:
+    if result is None and not _could_have_evidence(session, scan):
         return
     session.execute(lock_registration(exclusive=False))
-    session.execute(lock_project(scan.project_id, exclusive=False))
+    # A scan that was not matched waits for one that is about to leave evidence.
+    session.execute(lock_project(scan.project_id, exclusive=result is None))
+    result = result or _withdrawn_meanwhile(session, scan)
+    if result is None:
+        return
     pending = result.evidence or {}
     # What the match recognised and the scan is not judged on.
     left_out = pending.get("left_out") or []
@@ -431,7 +476,8 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
     differs = [
         {key: item[key] for key in ("purl", "declared_purl", "name", "licenses")}
         for item in also_declared
-        if not licenses_cover(item["stored"], item["licenses"])
+        # A name nobody could read is only shown to be the same one.
+        if not licenses_cover([*item["stored"], *(item.get("unread") or ())], item["licenses"])
     ]
     noted = {"left_out": left_out, "differs": differs}
     if result.status == MATCH_VERIFIED:
@@ -519,8 +565,8 @@ def licenses_cover(stored: Iterable[str], matched: Iterable[str]) -> bool:
 def _with_stored_licenses(
     session: Session, scan_id: uuid.UUID, also_declared: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Each with the licences (``stored``) its declared component has, and the
-    names it was declared with that could not be stored.
+    """Each with the licences (``stored``) its declared component has. A name that
+    could not be stored is not one of them: nothing judges the scan by it.
 
     Read from what the scan stored: a registry can have answered since with
     other licences than the SBOM had.
@@ -539,10 +585,7 @@ def _with_stored_licenses(
     )
     for purl, spdx_id in rows:
         stored[purl].add(spdx_id or "")
-    return [
-        {**item, "stored": stored[item["declared_purl"]] | set(item.get("unread") or ())}
-        for item in also_declared
-    ]
+    return [{**item, "stored": stored[item["declared_purl"]]} for item in also_declared]
 
 
 def _carried(
