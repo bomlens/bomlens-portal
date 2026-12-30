@@ -179,6 +179,25 @@ describe("changeRows", () => {
     expect(pairs(link)).toHaveLength(1);
   });
 
+  it("names the components whose source match evidence would go", () => {
+    const row = request("source_match", {
+      component_count: 4,
+      components: [
+        { purl: "pkg:github/x/zlib@1", name: "zlib", version: "1", licenses: ["Zlib", "MIT"] },
+        { purl: "pkg:github/x/bare", name: "bare", version: "", licenses: [] },
+      ],
+    });
+    expect(pairs(row)).toEqual([
+      ["source_match_components", "zlib 1 (Zlib, MIT); bare; and 2 more", "None"],
+    ]);
+    expect(marked(row)).toEqual(["source_match_components"]);
+    expect(changeRows(row, t)[0].label).toBe(
+      "Components still judged from an earlier source match",
+    );
+    const all = request("source_match", { components: [{ name: "zlib", version: "1" }] });
+    expect(pairs(all)).toEqual([["source_match_components", "zlib 1", "None"]]);
+  });
+
   it("reads a service change and a project link", () => {
     expect(
       pairs(

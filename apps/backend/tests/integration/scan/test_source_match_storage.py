@@ -93,7 +93,8 @@ def test_a_confirmed_match_becomes_the_evidence_of_its_ref(world: MatchWorld) ->
     assert (result.included_count, result.review_count) == (2, 2)
     assert (result.host, result.generation, result.evidence) == ("match.example.com", 1, None)
     (evidence,) = world.evidence().values()
-    assert (evidence.ref, evidence.scan_id, evidence.state) == ("main", scan_id, "active")
+    # Nothing is registered in these tests, so it waits to be released.
+    assert (evidence.ref, evidence.scan_id, evidence.state) == ("main", scan_id, "release_pending")
     assert evidence.components == [
         {
             "purl": OPENSSL,

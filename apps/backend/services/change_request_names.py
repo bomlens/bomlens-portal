@@ -34,7 +34,7 @@ from models.change_request import ChangeRequest
 from models.service import Service
 from schemas.change_request import ChangeRequestOut
 
-_PROJECT_KINDS = frozenset({"not_applicable", "baseline_key"})
+_PROJECT_KINDS = frozenset({"not_applicable", "baseline_key", "source_match"})
 _SERVICE_KINDS = frozenset({"service_attribute", "service_link"})
 
 

@@ -455,6 +455,16 @@ class RestoreSteps:
     after: Callable[[AsyncSession, uuid.UUID, CurrentUser], Awaitable[None]]
 
 
+async def main_line_changed(session: AsyncSession, project_id: uuid.UUID) -> None:
+    """Another branch's scans give the stored priorities their facts now. Called
+    after the project's default branch was changed, before the commit."""
+    await session.flush()
+    await session.run_sync(lambda sync: project_inputs_changed(sync, [project_id]))
+    request_recompute_after_commit(
+        session.sync_session, project_ids=[project_id], cause="default_branch"
+    )
+
+
 async def update_project(
     session: AsyncSession,
     *,
@@ -588,12 +598,7 @@ async def update_project(
             await session.flush()
             await restore_steps.after(session, project_id, actor)
         if main_line_ref(project.default_branch) != main_line_before:
-            # Another branch's scans give the stored priorities their facts now.
-            await session.flush()
-            await session.run_sync(lambda sync: project_inputs_changed(sync, [project_id]))
-            request_recompute_after_commit(
-                session.sync_session, project_ids=[project_id], cause="default_branch"
-            )
+            await main_line_changed(session, project_id)
         await session.commit()
     except IntegrityError as exc:
         # Currently no updatable field is unique-constrained, but `name` could

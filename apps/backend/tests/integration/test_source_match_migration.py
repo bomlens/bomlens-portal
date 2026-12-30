@@ -9,6 +9,7 @@ import os
 import subprocess
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -49,12 +50,12 @@ def _migrate_once() -> None:
     migrate_to_head()
 
 
-def _revisions() -> tuple[str, str]:
-    """This migration and the one before it, whatever they are numbered."""
+def _revisions(file: str) -> tuple[str, str]:
+    """The migration of that file name and the one before it, whatever they are numbered."""
     config = Config(str(BACKEND_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
     for script in ScriptDirectory.from_config(config).walk_revisions():
-        if script.path.endswith("_source_match_storage.py"):
+        if script.path.endswith(file):
             assert isinstance(script.down_revision, str)
             return script.revision, script.down_revision
     raise AssertionError("the migration is gone")
@@ -62,6 +63,23 @@ def _revisions() -> tuple[str, str]:
 
 @pytest.fixture(params=["empty", "previous"])
 def upgraded(request: pytest.FixtureRequest) -> Iterator[sa.Engine]:
+    # 0157 replaced one of the constraints.
+    with database_after(
+        "_source_match_storage.py",
+        request.param,
+        _SEED,
+        through="_source_match_registration.py",
+    ) as engine:
+        yield engine
+
+
+@contextmanager
+def database_after(
+    file: str, start: str, seed: str, *, through: str | None = None
+) -> Iterator[sa.Engine]:
+    """A database of its own upgraded to the migration of that file, with the
+    seed put in at the migration before it (``previous``) or afterwards. ``through``
+    is a later migration to go on to."""
     from core.config import database_url_sync
 
     url = make_url(database_url_sync())
@@ -91,17 +109,19 @@ def upgraded(request: pytest.FixtureRequest) -> Iterator[sa.Engine]:
         )
         assert result.returncode == 0, result.stderr[-2000:]
 
-    revision, previous = _revisions()
+    revision, previous = _revisions(file)
     engine = sa.create_engine(target)
     try:
-        if request.param == "previous":
+        if start == "previous":
             upgrade(previous)
             with engine.begin() as conn:
-                conn.execute(sa.text(_SEED))
+                conn.execute(sa.text(seed))
         upgrade(revision)
-        if request.param == "empty":
+        if through is not None:
+            upgrade(_revisions(through)[0])
+        if start == "empty":
             with engine.begin() as conn:
-                conn.execute(sa.text(_SEED))
+                conn.execute(sa.text(seed))
         yield engine
     finally:
         engine.dispose()

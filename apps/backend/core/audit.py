@@ -127,6 +127,8 @@ _SENSITIVE_COLUMNS = frozenset(
         # Unit 4-07 - code host connection token (``vcs_connections``).
         # Fernet ciphertext; masked for the same reason as the row above.
         "token_encrypted",
+        # The key of the source match service (``source_match_registrations``).
+        "api_key_encrypted",
         # The person's id at a sign-in provider; some providers use the email
         # address. Not in ``_PII_COLUMNS``: the ids are few enough to guess, so
         # the unlink row records a keyed hash (``oauth_identity_service``), and
@@ -284,8 +286,8 @@ _EMAIL_ADDRESS = re.compile(
 # not signed in, so an audit row for one would name no actor and change with
 # every save.
 #
-# The three ``source_match_*`` tables hold what the engine found, written by the
-# worker, with component lists of up to 2 MiB. A person's change to one of them
+# ``source_match_results``, ``_evidence`` and ``_reviews`` hold what the engine found,
+# written by the worker, with component lists of up to 2 MiB. A person's change to one of them
 # has to write its own audit row.
 _NON_AUDITED_TABLES = frozenset(
     {
