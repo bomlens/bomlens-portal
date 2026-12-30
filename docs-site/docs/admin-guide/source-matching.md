@@ -124,7 +124,7 @@ new address needs the key, the choice of projects and the agreement again, and t
   source scan on.
 
 Projects where matching was turned off stay off in both cases, at every later address and
-also after a deletion.
+also after a deletion. While no service is registered, turning a project off is not saved.
 
 The [audit log](./audit-log.md) keeps every registration and change, every project that is
 turned on or off, every connection test and every release of evidence.

@@ -5,11 +5,13 @@ ever goes with the address it was entered for."""
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
+from structlog.testing import capture_logs
 
 from core.audit import install_audit_listeners
 from core.crypto import SecretEncryptionError, decrypt_secret
@@ -490,6 +492,70 @@ async def test_a_project_that_was_turned_off_stays_off_at_every_later_address(
         (4, "enabled"),
     ]
     assert {who for *_, who in rows} == {boss.id}
+
+
+async def test_a_project_turned_off_while_the_address_changes_is_not_sent_there(
+    db_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second waits for the first. A choice made for the old address comes
+    along, and one that comes after the change is refused, not dropped."""
+    new = "https://match-2.example.com"
+    async with db_factory() as moving, db_factory() as turning, db_factory() as watching:
+        people = await People.make(moving)
+        admin, boss = await people.actor("super_admin"), await people.actor("group_admin")
+        projects = [await make_project(moving, team=people.team) for _ in range(2)]
+        for project in projects:
+            project.default_branch = "main"
+        await moving.commit()
+        first, second = [project.id for project in projects]
+        await register(moving, admin, apply_to="all")
+
+        async def held(session: Any, change: Any, other: Any) -> Any:
+            """``change`` up to its commit, then ``other`` until it waits for it."""
+            reached, go, commit = asyncio.Event(), asyncio.Event(), session.commit
+
+            async def wait() -> None:
+                reached.set()
+                await go.wait()
+                await commit()
+
+            with monkeypatch.context() as patch:
+                patch.setattr(session, "commit", wait)
+                one = asyncio.create_task(change)
+                await asyncio.wait_for(reached.wait(), 10)
+                two = asyncio.create_task(other)
+                async with asyncio.timeout(4):
+                    while not await watching.scalar(
+                        text(
+                            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+                            "AND NOT granted AND database = "
+                            "(SELECT oid FROM pg_database WHERE datname = current_database())"
+                        )
+                    ):
+                        assert not two.done(), "it did not wait"
+                        await asyncio.sleep(0.02)
+                go.set()
+                return await asyncio.gather(one, two, return_exceptions=True)
+
+        def off(project_id: Any) -> Any:
+            return set_project(turning, boss, project_id, enabled=False, expected="1.0")
+
+        with capture_logs() as logged:
+            _, row = await held(turning, off(first), register(moving, admin, new, apply_to="all"))
+        assert row.generation == 2
+        (saved,) = [e for e in logged if e["event"] == "source_match_registration_saved"]
+        assert saved["projects_kept_off"] == 1
+        assert not (await project_view(watching, boss, first)).active
+        assert (await project_view(watching, boss, second)).active
+
+        change = register(moving, admin, URL, apply_to="all")
+        late = set_project(turning, boss, second, enabled=False, expected="2.0")
+        row, refused = await held(moving, change, late)
+        assert row.generation == 3
+        assert isinstance(refused, SourceMatchStale)
+        await watching.rollback()
+        assert not (await project_view(watching, boss, first)).active
+        assert (await project_view(watching, boss, second)).active
 
 
 async def test_pausing_and_resuming_moves_the_evidence_along(db_factory: Any) -> None:

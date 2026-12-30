@@ -344,9 +344,10 @@ def _close(row: SourceMatchRegistration) -> None:
     row.revision += 1
 
 
-async def _keep_excluded(session: AsyncSession, before: int, now: int) -> None:
+async def _keep_excluded(session: AsyncSession, before: int, now: int) -> int:
     """Carry the projects that were turned off over to the next generation. A
-    choice not to send anything holds for any address, one to send does not."""
+    choice not to send anything holds for any address, one to send does not.
+    Returns how many there were."""
     choice = SourceMatchProject
     kept = select(
         choice.project_id,
@@ -354,13 +355,16 @@ async def _keep_excluded(session: AsyncSession, before: int, now: int) -> None:
         choice.state,
         choice.changed_by_user_id,
     ).where(choice.generation == before, choice.state == PROJECT_EXCLUDED)
-    await session.execute(
-        insert(choice).from_select(
+    rows = await session.scalars(
+        insert(choice)
+        .from_select(
             ["project_id", "generation", "state", "changed_by_user_id"],
             kept,
             include_defaults=False,
         )
+        .returning(choice.id)
     )
+    return len(rows.all())
 
 
 async def _follow(session: AsyncSession) -> None:
@@ -413,6 +417,7 @@ async def save_registration(
             # Out of the one-live index before the next generation goes in.
             await session.flush()
         before: int | None = None
+        kept_off = 0
         if row is None or new_address:
             before = await session.scalar(select(func.max(SourceMatchRegistration.generation)))
             row = SourceMatchRegistration(
@@ -438,7 +443,7 @@ async def save_registration(
             row.api_key_encrypted = None if key is None else _encrypt(key)
         if before is not None:
             await session.flush()
-            await _keep_excluded(session, before, row.generation)
+            kept_off = await _keep_excluded(session, before, row.generation)
         await _follow(session)
         await session.commit()
     await session.refresh(row)
@@ -448,6 +453,7 @@ async def save_registration(
         revision=row.revision,
         enabled=row.enabled,
         apply_to=row.apply_to,
+        projects_kept_off=kept_off,
     )
     return row
 
