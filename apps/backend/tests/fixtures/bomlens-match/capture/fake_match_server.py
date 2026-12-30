@@ -12,7 +12,7 @@ each kind of answer has its own port:
 * 8081: HTTP 410 with a text body.
 * 8082: JSON in which a component name is a number.
 * 8083: a web page with status 200, as a proxy may answer.
-* 8084 to 8088: status 200 and JSON that is not a result (``OTHER_JSON``).
+* 8084 to 8089: status 200 and JSON that is not a result (``OTHER_JSON``).
 
 Every answer is made up. Nothing is looked up or passed on.
 """
@@ -32,6 +32,7 @@ OTHER_JSON: dict[int, object] = {
     8086: {},
     8087: None,
     8088: [],
+    8089: {"errors": [{"code": 429, "message": "quota used up"}]},
 }
 
 

@@ -123,8 +123,7 @@ class AppliedBomLensResult:
     """What :func:`apply_bomlens_result` persisted."""
 
     result: EngineResult
-    #: ``None`` when the engine marked the SBOM sensitive.
-    sbom_path: Path | None
+    sbom_path: Path
     sbom: dict[str, Any]
     components_left_out: int
     findings_persisted: int
@@ -394,7 +393,7 @@ def trivy_report_problem(report: dict[str, Any], *, sbom_has_components: bool) -
     return None
 
 
-def _keep_verified(artifact_dir: Path, verified: VerifiedOutput) -> Path | None:
+def _keep_verified(artifact_dir: Path, verified: VerifiedOutput) -> Path:
     """Write the bytes that were checked to a file BomLens Portal owns, and return it.
 
     The artifact row then points at exactly what was hashed and parsed, never
@@ -403,13 +402,11 @@ def _keep_verified(artifact_dir: Path, verified: VerifiedOutput) -> Path | None:
     A file already at that path that is a symbolic link is refused, never
     followed: the copy must land where the artifact row says it is.
 
-    An output the engine marked sensitive is left out, and ``None`` returned: a
-    scan's artifacts can be downloaded, and such a file quotes or lists the
-    scanned sources.
+    So is an output the engine marked sensitive: a scan's artifacts can be
+    downloaded, and such a file quotes or lists the scanned sources.
     """
     if verified.sensitive:
-        log.warning("bomlens_sensitive_output_not_kept", role=clip(verified.role))
-        return None
+        raise BomLensContractError(f"{clip(verified.role)} is marked sensitive")
     artifact_dir.mkdir(parents=True, exist_ok=True)
     path = artifact_dir / verified.name
     try:
@@ -427,11 +424,10 @@ def _keep_verified(artifact_dir: Path, verified: VerifiedOutput) -> Path | None:
 
 def _keep_artifact(
     scan_uuid: uuid.UUID, artifact_dir: Path, kind: str, verified: VerifiedOutput
-) -> Path | None:
-    """Keep ``verified`` and record it as an artifact of the scan, or neither."""
+) -> Path:
+    """Keep ``verified`` and record it as an artifact of the scan."""
     path = _keep_verified(artifact_dir, verified)
-    if path is not None:
-        _persist_artifact(scan_uuid, kind=kind, path=path, sha256=verified.sha256)
+    _persist_artifact(scan_uuid, kind=kind, path=path, sha256=verified.sha256)
     return path
 
 
@@ -661,7 +657,10 @@ def apply_bomlens_result(
     if detected_failed:
         record_stage_outcome(scan_uuid, "detected_licenses")
     sbom_path = _keep_artifact(scan_uuid, keep_dir, "sbom_cyclonedx", sbom)
-    if license_scan.verified is not None:
+    if license_scan.verified is not None and license_scan.verified.sensitive:
+        # The scan is complete without the file; its detections are stored.
+        log.warning("bomlens_sensitive_output_not_kept", role=clip(license_scan.verified.role))
+    elif license_scan.verified is not None:
         _keep_artifact(scan_uuid, keep_dir, "scancode_result", license_scan.verified)
     detections_persisted = 0 if detected_failed else len(license_scan.detections)
     log.info(

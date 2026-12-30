@@ -79,6 +79,8 @@ _IDENTIFIED_BY: Final = "bomlens:identifiedBy"
 #: is not JSON (a proxy's page, say). It then goes on without that answer, and
 #: the result reads as if the service knew none of the files it was asked about.
 _IGNORED_ANSWERS: Final = "bad_json-*"
+#: What the service can say about a file: not known, known, or partly known.
+_ANSWER_IDS: Final = ("none", "file", "snippet")
 
 #: What a component without a version is stored as (the in-process stage's word).
 _NO_VERSION: Final = "unknown"
@@ -150,8 +152,9 @@ def _license_keys(text: str) -> tuple[str, ...]:
 
     Licences that all apply are stored one by one when the expression as a whole
     is too long. A part that still is counts as the forbidden licences in it when
-    it is forbidden as a whole. Any other keeps a name of its own, in a form no
-    policy can read as a licence or a choice.
+    it is forbidden as a whole, and as the conditional ones when it is that. Any
+    other keeps a name of its own, in a form no policy can read as a licence or a
+    choice.
     """
     if len(text) <= _SPDX_ID_MAX_LENGTH:
         return (text,)
@@ -161,15 +164,16 @@ def _license_keys(text: str) -> tuple[str, ...]:
         parts = (text,)
     keys: list[str] = []
     for part in parts:
+        category = _classify_license_category(part)
         if len(part) <= _SPDX_ID_MAX_LENGTH:
             keys.append(part)
-        elif _classify_license_category(part) == "forbidden":
+        elif category in ("forbidden", "conditional"):
             tokens = fold_expression(
                 part,
                 resolve_id=lambda token: (token,),
                 combine=lambda left, right, _operator: left + right,
             )
-            keys.extend(t for t in tokens if _classify_license_category(t) == "forbidden")
+            keys.extend(t for t in tokens if _classify_license_category(t) == category)
         else:
             slug = re.sub(r"[^A-Za-z0-9.]+", "-", part).strip("-")[:40]
             digest = hashlib.sha256(part.encode()).hexdigest()[:8]
@@ -351,12 +355,24 @@ def _stamp_catalogs(scan_uuid: uuid.UUID, stored: list[ComponentVersion]) -> Non
             )
 
 
+def _is_answer(value: Any) -> bool:
+    """Whether ``value`` is what the service says about one file."""
+    return (
+        isinstance(value, list)
+        and bool(value)
+        and all(isinstance(item, dict) and item.get("id") in _ANSWER_IDS for item in value)
+    )
+
+
 def _unusable_answers(result: EngineResult, output_dir: Path) -> str | None:
     """Why the answers themselves confirm nothing, or ``None`` when they do.
 
     They hold a list for every file the service was asked about, also for one it
-    does not know. The client keeps an answer without any (``null``, ``{}``) as
-    nothing at all, and that reads as if nothing had been found.
+    does not know (``none``). The client keeps an answer without any (``null``,
+    ``{}``) as nothing at all, and that reads as if nothing had been found.
+
+    One of several requests answered that way cannot be told: the files of the
+    others are there, and nothing says how many there should be.
     """
     if any(output_dir.glob(_IGNORED_ANSWERS)):
         return "service_unavailable"
@@ -367,7 +383,7 @@ def _unusable_answers(result: EngineResult, output_dir: Path) -> str | None:
         answers = read_output(output_dir, output).document
     except (BomLensContractError, OSError):
         return "service_unavailable"
-    if not all(isinstance(answer, list) for answer in answers.values()):
+    if not all(map(_is_answer, answers.values())):
         return "service_unavailable"
     # Also a tree without a file worth asking about. Not the service's fault as
     # far as can be told, so not said to be.

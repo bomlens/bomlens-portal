@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from core.config import database_url
 from core.db import sync_session_scope
+from integrations.bomlens.contract import BomLensContractError
 from models import (
     ComponentVersion,
     License,
@@ -79,6 +80,14 @@ def _rewrite(folder: Path, role: str, edit: Callable[[dict[str, Any]], None]) ->
     for entry in manifest["outputs"]:
         if entry["path"] == output["path"]:
             entry.update(sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def _mark_sensitive(folder: Path, role: str) -> None:
+    path = folder / "bomlens-result.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    (output,) = (o for o in manifest["outputs"] if o["role"] == role)
+    output["sensitive"] = True
     path.write_text(json.dumps(manifest), encoding="utf-8")
 
 
@@ -274,20 +283,23 @@ def test_a_catalog_that_cannot_answer_does_not_fail_the_scan_or_stop_the_other(
     assert OPENSSL in asked
 
 
-@pytest.mark.parametrize(
-    ("role", "kind"),
-    [("sbom.cyclonedx", "sbom_cyclonedx"), ("vulnerabilities.trivy", "trivy_sbom_report")],
-)
-def test_an_output_marked_sensitive_is_left_out_and_the_scan_goes_on(
-    world: MatchWorld, role: str, kind: str
+@pytest.mark.parametrize("role", ["sbom.cyclonedx", "vulnerabilities.trivy"])
+def test_a_scan_whose_sbom_or_report_is_marked_sensitive_fails(
+    world: MatchWorld, role: str
 ) -> None:
     folder = world.folder / uuid.uuid4().hex
     shutil.copytree(MATCHED, folder)
-    path = folder / "bomlens-result.json"
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    (output,) = (o for o in manifest["outputs"] if o["role"] == role)
-    output["sensitive"] = True
-    path.write_text(json.dumps(manifest), encoding="utf-8")
+    _mark_sensitive(folder, role)
+    with pytest.raises(BomLensContractError, match="marked sensitive"):
+        apply_bomlens_result(scan_uuid=world.start_scan(hour=0), output_dir=folder)
+
+
+def test_a_licence_report_marked_sensitive_is_left_out_and_the_scan_goes_on(
+    world: MatchWorld,
+) -> None:
+    folder = world.folder / uuid.uuid4().hex
+    shutil.copytree(MATCHED.parents[1] / "bomlens" / "source-deep-license", folder)
+    _mark_sensitive(folder, "license-scan.scancode")
     scan_id = world.start_scan(hour=0)
     applied = apply_bomlens_result(scan_uuid=scan_id, output_dir=folder)
 
@@ -295,9 +307,8 @@ def test_an_output_marked_sensitive_is_left_out_and_the_scan_goes_on(
         kinds = set(
             session.scalars(select(ScanArtifact.kind).where(ScanArtifact.scan_id == scan_id))
         )
-    assert kinds == {"sbom_cyclonedx", "trivy_sbom_report"} - {kind}
-    assert (applied.sbom_path is None) == (kind == "sbom_cyclonedx")
-    assert OPENSSL in _stored(scan_id)
+    assert kinds == {"sbom_cyclonedx", "trivy_sbom_report"}
+    assert applied.detections_persisted > 0
 
 
 def test_the_evidence_is_what_is_stored(world: MatchWorld) -> None:

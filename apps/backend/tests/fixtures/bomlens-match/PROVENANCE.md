@@ -27,6 +27,7 @@ engine makes of it, unedited.
 | `error-object` | as `matched` | port 8084, status 200 and `{"error": "..."}` |
 | `status-object` | as `matched` | port 8085, status 200 and `{"status": "failed", "message": "..."}` |
 | `empty-object`, `null`, `empty-list` | as `matched` | ports 8086 to 8088, status 200 and `{}`, `null` and `[]` |
+| `error-list` | as `matched` | port 8089, status 200 and `{"errors": [{...}]}` |
 | `merge-failed` | as `matched` | port 8080. Stage 2 also got `MERGE_ROOT_TYPE=none`, which the merge script refuses |
 | `no-source` | as `no-match` | port 8080, not asked. Stage 2 also got `SOURCE_ROOT=/no-such-folder` |
 
@@ -39,7 +40,8 @@ it in `bad_json-*.txt`, and went on.
 In `error-object` and `status-object` the client fails and the engine reports
 `unavailable`. In `empty-object`, `null` and `empty-list` it reports `no-match`,
 and the only trace is that `vendored.raw` holds `{}`: in `no-match` it has a list
-for each file.
+for each file. In `error-list` it reports `no-match` too, and `vendored.raw` holds
+that answer.
 
 Only the files the adapter reads are kept, so a manifest also lists outputs that
 are not here. In some cases stage 1 could not look licences up without a network,

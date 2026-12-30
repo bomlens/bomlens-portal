@@ -244,9 +244,7 @@ def run_bomlens_pipeline(
     # Signing follows generation, as in the in-process pipeline; its percent
     # (30) is below stage 2's, so the row keeps the percent it has.
     set_stage(scan_uuid, "sign", None)
-    if applied.sbom_path is not None and pipeline._sign_sbom(
-        scan_uuid=scan_uuid, sbom_path=applied.sbom_path, workspace=workspace
-    ):
+    if pipeline._sign_sbom(scan_uuid=scan_uuid, sbom_path=applied.sbom_path, workspace=workspace):
         pipeline._attest_sbom(
             scan_uuid=scan_uuid,
             project_id=project_id,

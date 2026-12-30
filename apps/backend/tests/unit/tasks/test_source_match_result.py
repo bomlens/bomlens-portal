@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from integrations.bomlens.contract import load_manifest, read_output
+from integrations.bomlens.contract import BomLensContractError, load_manifest, read_output
 from services.source_match import SourceMatchOutcome
 from tasks.bomlens_result import _keep_verified, sbom_for_persistence
 from tasks.source_match_result import judge_source_match, split_matched
@@ -91,6 +91,7 @@ def with_status(*values: Any) -> Change:
         ("not-json", "unverified", "service_unavailable", 0, None),
         ("error-object", "unverified", "service_unavailable", 0, None),
         ("status-object", "unverified", "service_unavailable", 0, None),
+        ("error-list", "unverified", "service_unavailable", 0, None),
         ("empty-object", "unverified", "no_result", 0, None),
         ("null", "unverified", "no_result", 0, None),
         ("empty-list", "unverified", "no_result", 0, None),
@@ -134,6 +135,12 @@ def test_every_capture_is_judged() -> None:
         (lambda folder, _: (folder / RAW).unlink(), DOWN),
         (rewritten("vendored.raw", lambda d: d.update({"src/x.c": "busy"})), DOWN),
         (rewritten("vendored.raw", lambda d: d.update({"src/x.c": {"id": "none"}})), DOWN),
+        # One request answered with an error, the others as they should be.
+        (rewritten("vendored.raw", lambda d: d.update(errors=[{"code": 429}])), DOWN),
+        (rewritten("vendored.raw", lambda d: d.update(errors=[{"id": "E429"}])), DOWN),
+        (rewritten("vendored.raw", lambda d: d.update(errors=["busy"])), DOWN),
+        (rewritten("vendored.raw", lambda d: d.update(errors=[])), DOWN),
+        (rewritten("vendored.raw", lambda d: d["src/single/only.c"].append({"code": 1})), DOWN),
         (rewritten("vendored.raw", dict.clear), "no_result"),
         # The status of a match whose merge failed does not matter.
         (step_status("vendored", "failed"), "merge_failed"),
@@ -228,10 +235,15 @@ FILLER = "BSD-3-Clause-No-Nuclear-License-2014"
             "MIT AND (GPL-2.0-only OR GPL-3.0-only OR (AGPL-3.0-only AND ISC AND Zlib AND 0BSD))",
             ("MIT", "GPL-2.0-only", "GPL-3.0-only", "AGPL-3.0-only"),
         ),
+        # Conditional as a whole: a choice that need not be the forbidden one.
+        (
+            "LGPL-2.1-only OR MPL-2.0 OR GPL-3.0-only OR (EPL-2.0 AND ISC AND Zlib AND 0BSD)",
+            ("LGPL-2.1-only", "MPL-2.0", "EPL-2.0"),
+        ),
     ],
 )
 @pytest.mark.parametrize("as_name", [False, True])
-def test_a_forbidden_licence_in_a_long_expression_stays_forbidden(
+def test_a_long_expression_keeps_the_weight_it_has(
     expression: str, stored: tuple[str, ...], as_name: bool
 ) -> None:
     assert len(expression) > 64
@@ -332,5 +344,6 @@ def test_a_sensitive_output_never_becomes_an_artifact(tmp_path: Path) -> None:
     }
     queue = result.output("match-review.queue")
     assert queue is not None
-    assert _keep_verified(tmp_path, read_output(folder, queue)) is None
+    with pytest.raises(BomLensContractError, match="marked sensitive"):
+        _keep_verified(tmp_path, read_output(folder, queue))
     assert list(tmp_path.iterdir()) == []
