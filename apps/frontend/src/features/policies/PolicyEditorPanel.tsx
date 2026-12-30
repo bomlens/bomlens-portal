@@ -22,6 +22,7 @@ import { useTranslation } from "react-i18next";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
 import { Skeleton } from "@/components/primer/Skeleton";
+import { GroupExceptions } from "@/features/policies/GroupExceptions";
 import { PolicyEditorForm } from "@/features/policies/PolicyEditorForm";
 import {
   useOrgPolicy,
@@ -85,6 +86,8 @@ export function PolicyEditorPanel({ scope, targetId, canManage, notify }: Props)
     query.error instanceof ProblemError ? query.error.status : undefined;
   const isNotFound = status === 404;
   const isForbidden = status === 403;
+  // Exceptions of the team without a policy: there is none to reset.
+  const noPolicy = isNotFound || teamQuery.data?.policy_in_effect === false;
   const isLoadError =
     query.isError && !isNotFound && !isForbidden ? query.error : null;
 
@@ -154,7 +157,7 @@ export function PolicyEditorPanel({ scope, targetId, canManage, notify }: Props)
 
   return (
     <div className="flex h-full flex-col" data-testid="policy-editor-panel">
-      {isNotFound ? (
+      {noPolicy ? (
         <Alert className="mb-4" data-testid="policy-editor-no-policy">
           <AlertDescription>
             {t("policies.editor.no_policy_hint")}
@@ -177,7 +180,11 @@ export function PolicyEditorPanel({ scope, targetId, canManage, notify }: Props)
           draft={draft}
           onChange={setDraft}
           readOnly={readOnly}
+          applied={teamQuery.data?.applied_exceptions}
         />
+        {scope === "team" && !isForbidden ? (
+          <GroupExceptions teamId={targetId} />
+        ) : null}
       </div>
 
       {!readOnly ? (
@@ -187,7 +194,7 @@ export function PolicyEditorPanel({ scope, targetId, canManage, notify }: Props)
               type="button"
               variant="outline"
               onClick={handleReset}
-              disabled={isResetting || isSaving || isNotFound}
+              disabled={isResetting || isSaving || noPolicy}
               data-testid="policy-reset"
             >
               {isResetting

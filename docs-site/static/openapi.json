@@ -2595,6 +2595,121 @@
         "title": "AppCommitStatusesOut",
         "type": "object"
       },
+      "AppliedLicenseException": {
+        "description": "One license exception on a group, and where it comes from.",
+        "properties": {
+          "component_purl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Component Purl"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group the exception belongs to; null for the organization's policy.",
+            "title": "Group Id"
+          },
+          "in_force": {
+            "description": "False when it has expired, or when the policy forbids the license and the exception has no expiry within the limit for a forbidden one.",
+            "title": "In Force",
+            "type": "boolean"
+          },
+          "not_in_force_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "expired",
+                  "no_expiry",
+                  "expiry_too_far"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it is not in force; null when it is. `no_expiry` and `expiry_too_far`: the policy forbids the license, which asks for an expiry within the limit counted from when the exception was added.",
+            "title": "Not In Force Reason"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source": {
+            "description": "`policy`: an entry of a license policy. `group`: added to a group that has no policy of its own.",
+            "enum": [
+              "policy",
+              "group"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "spdx_id": {
+            "title": "Spdx Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "spdx_id",
+          "reason",
+          "expires_at",
+          "component_purl",
+          "group_id",
+          "source",
+          "in_force",
+          "not_in_force_reason"
+        ],
+        "title": "AppliedLicenseException",
+        "type": "object"
+      },
+      "AppliedLicenseExceptions": {
+        "description": "The license exceptions on a group, its own first.",
+        "properties": {
+          "license_exceptions": {
+            "items": {
+              "$ref": "#/components/schemas/AppliedLicenseException"
+            },
+            "title": "License Exceptions",
+            "type": "array"
+          },
+          "team_id": {
+            "format": "uuid",
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "license_exceptions"
+        ],
+        "title": "AppliedLicenseExceptions",
+        "type": "object"
+      },
       "ApprovalCreateIn": {
         "description": "Request body for creating a new approval request.",
         "properties": {
@@ -29510,6 +29625,137 @@
         "title": "TaskScheduleOut",
         "type": "object"
       },
+      "TeamLicensePolicyOut": {
+        "description": "The license policy a team is under, with the exceptions on the team.",
+        "properties": {
+          "applied_exceptions": {
+            "description": "Every exception on the team, its own first, and where each comes from.",
+            "items": {
+              "$ref": "#/components/schemas/AppliedLicenseException"
+            },
+            "title": "Applied Exceptions",
+            "type": "array"
+          },
+          "category_overrides": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Category Overrides",
+            "type": "object"
+          },
+          "compound_operator_strategy": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Compound Operator Strategy",
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By User Id"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "license_exceptions": {
+            "description": "The exceptions stored in the policy and the team's own. Those of the groups above are in `applied_exceptions` only.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "License Exceptions",
+            "type": "array"
+          },
+          "malicious_exceptions": {
+            "description": "Time-boxed waivers for packages the malicious snapshot flags. Readable so an operator can see which waivers are live and when they lapse — a waiver nobody can enumerate is one nobody reviews.",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Malicious Exceptions",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "policy_in_effect": {
+            "description": "False when no policy applies to the team. `id` is then the team's id, the times are those of its exceptions, and the rest has the built-in values.",
+            "title": "Policy In Effect",
+            "type": "boolean"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Id"
+          },
+          "unknown_license_category": {
+            "title": "Unknown License Category",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "organization_id",
+          "team_id",
+          "name",
+          "category_overrides",
+          "license_exceptions",
+          "unknown_license_category",
+          "compound_operator_strategy",
+          "enabled",
+          "created_by_user_id",
+          "created_at",
+          "updated_at",
+          "applied_exceptions",
+          "policy_in_effect"
+        ],
+        "title": "TeamLicensePolicyOut",
+        "type": "object"
+      },
       "TeamMembershipPublic": {
         "description": "Team-membership info embedded in admin user/team responses.",
         "properties": {
@@ -34575,6 +34821,7 @@
                     "gate_verdicts",
                     "github_app_credentials",
                     "github_app_installations",
+                    "group_license_exceptions",
                     "groups",
                     "kev_catalog_entries",
                     "kev_sync_state",
@@ -34905,6 +35152,7 @@
                     "gate_verdicts",
                     "github_app_credentials",
                     "github_app_installations",
+                    "group_license_exceptions",
                     "groups",
                     "kev_catalog_entries",
                     "kev_sync_state",
@@ -42309,6 +42557,7 @@
                     "gate_verdicts",
                     "github_app_credentials",
                     "github_app_installations",
+                    "group_license_exceptions",
                     "groups",
                     "kev_catalog_entries",
                     "kev_sync_state",
@@ -47949,7 +48198,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LicensePolicyOut"
+                  "$ref": "#/components/schemas/TeamLicensePolicyOut"
                 }
               }
             },
@@ -47983,7 +48232,7 @@
                 }
               }
             },
-            "description": "No enabled policy applies (the team falls back to the static catalog)."
+            "description": "No enabled policy applies (the team falls back to the static catalog) and the team has no exceptions of its own."
           },
           "422": {
             "content": {
@@ -48105,6 +48354,7 @@
     },
     "/v1/license-policies/teams/{team_id}/exceptions": {
       "delete": {
+        "description": "Removes the team's own exception. One of a group above, or of the organization, is removed there. Returns the policy the team is under and the exceptions on the team.",
         "operationId": "remove_team_exception_endpoint_v1_license_policies_teams__team_id__exceptions_delete",
         "parameters": [
           {
@@ -48151,97 +48401,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LicensePolicyOut"
+                  "$ref": "#/components/schemas/TeamLicensePolicyOut"
                 }
               }
             },
             "description": "Exception removed (idempotent — no-op if absent)."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not authenticated"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Caller is not a team_admin of this team."
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Team or policy not found."
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Validation error"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "summary": "Remove a license exception (a license_exceptions entry from the team policy)",
-        "tags": [
-          "license-policies"
-        ]
-      },
-      "post": {
-        "operationId": "add_team_exception_endpoint_v1_license_policies_teams__team_id__exceptions_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "team_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Team Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LicenseException"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LicensePolicyOut"
-                }
-              }
-            },
-            "description": "Exception added/updated (idempotent on spdx_id+purl)."
           },
           "401": {
             "content": {
@@ -48289,7 +48453,181 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Add a license exception (a license_exceptions entry in the team policy)",
+        "summary": "Remove a license exception of a team",
+        "tags": [
+          "license-policies"
+        ]
+      },
+      "get": {
+        "description": "The team's own exceptions and those of the groups above it, up to the policy the team is under, with that policy's. Each says which group it belongs to and whether it is in force.",
+        "operationId": "list_team_exceptions_endpoint_v1_license_policies_teams__team_id__exceptions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Team Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppliedLicenseExceptions"
+                }
+              }
+            },
+            "description": "The exceptions, the team's own first."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Caller is not a member of this team."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Team not found."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the license exceptions on a team",
+        "tags": [
+          "license-policies"
+        ]
+      },
+      "post": {
+        "description": "A team with a license policy of its own has the exception in that policy. A team without one stays under the policy above it; the exception applies to the team and the groups below it. Returns the policy the team is under and the exceptions on the team.",
+        "operationId": "add_team_exception_endpoint_v1_license_policies_teams__team_id__exceptions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Team Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LicenseException"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamLicensePolicyOut"
+                }
+              }
+            },
+            "description": "Exception added/updated (idempotent on spdx_id+purl)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Caller is not a team_admin of this team."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Team not found (existence-hidden)."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The team's own license policy is disabled."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Add a license exception to a team",
         "tags": [
           "license-policies"
         ]

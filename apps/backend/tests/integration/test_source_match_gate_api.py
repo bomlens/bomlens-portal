@@ -23,7 +23,15 @@ from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from core.security import create_access_token
-from models import ComponentVersion, Organization, Project, Scan
+from models import (
+    ComponentVersion,
+    GroupLicenseException,
+    LicensePolicy,
+    Organization,
+    Project,
+    Scan,
+    Team,
+)
 from models.auth import AuditLog
 from models.source_match import SourceMatchEvidence, SourceMatchResult
 from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
@@ -132,8 +140,6 @@ async def api(world: MatchWorld) -> AsyncIterator[Api]:
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         api = Api(client, world.project_id, team_id)
         async with _ensure_state(app)() as session:
-            from models import Team
-
             team = await session.get(Team, team_id)
             assert team is not None
             organization = await session.get(Organization, team.organization_id)
@@ -697,16 +703,76 @@ async def test_a_license_exception_releases_it_and_its_end_blocks_again(
 
 
 def _end_exceptions(api: Api) -> None:
-    from models import LicensePolicy
-
+    now = datetime.now(UTC)
     with sync_session_scope() as session:
-        policy = session.scalars(
+        session.execute(
+            update(GroupLicenseException)
+            .where(GroupLicenseException.group_id == api.team_id)
+            .values(expires_at=now - timedelta(minutes=1))
+        )
+        for policy in session.scalars(
             select(LicensePolicy).where(LicensePolicy.group_id == api.team_id)
-        ).one()
-        past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
-        for name in ("license_exceptions", "malicious_exceptions"):
-            setattr(policy, name, [{**e, "expires_at": past} for e in getattr(policy, name)])
+        ):
+            past = (now - timedelta(minutes=1)).isoformat()
+            for name in ("license_exceptions", "malicious_exceptions"):
+                setattr(policy, name, [{**e, "expires_at": past} for e in getattr(policy, name)])
         session.commit()
+
+
+@pytest.mark.parametrize("under_a_policy", [True, False])
+@pytest.mark.parametrize("excepted", [0, 1])
+async def test_an_exception_of_one_group_is_not_its_siblings(
+    world: MatchWorld,
+    api: Api,
+    tmp_path: Path,
+    under_a_policy: bool,
+    excepted: int,
+) -> None:
+    """Judged together, two groups that share the organization's policy, or have
+    none, are judged like each alone."""
+    from core.db import _ensure_state
+    from main import app
+    from services.policy_gate import evaluate_gates
+
+    # The policy is the only one that forbids it, or its stored category does.
+    name = "MIT" if under_a_policy else GPL
+    other = MatchWorld(world.s, tmp_path, "main")
+    with sync_session_scope() as session:
+        group = session.get_one(Team, api.team_id)
+        sibling = Team(
+            organization_id=group.organization_id, name="sibling", slug=f"s-{uuid.uuid4().hex}"
+        )
+        session.add(sibling)
+        session.flush()
+        session.get_one(Project, other.project_id).group_id = sibling.id
+        if under_a_policy:
+            session.add(
+                LicensePolicy(
+                    organization_id=group.organization_id, category_overrides={"MIT": "forbidden"}
+                )
+            )
+        session.add(
+            GroupLicenseException(
+                group_id=(group.id, sibling.id)[excepted],
+                spdx_id=name,
+                reason="agreed",
+                component_purl=LODASH,
+                expires_at=datetime.now(UTC) + timedelta(days=2),
+                time_limited=True,
+            )
+        )
+        session.commit()
+    scans: dict[uuid.UUID, uuid.UUID] = {}
+    for one in (world, other):
+        switch(one, on=True)
+        one.scan(found(name))
+        scans[one.project_id] = one.scan(unverified(), hour=1)
+    async with _ensure_state(app)() as session:
+        alone = {p: (await evaluate_gates(session, {p: s}))[p] for p, s in scans.items()}
+        together = await evaluate_gates(session, scans)
+    expected = ["pass" if n == excepted else "fail" for n in range(2)]
+    assert [alone[p].gate for p in scans] == expected
+    assert [together[p].gate for p in scans] == expected
 
 
 @pytest.mark.parametrize("purl", ["pkg:npm/lodash@4.17.20", "pkg:npm/other@4.17.21"])

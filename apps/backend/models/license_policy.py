@@ -295,8 +295,63 @@ class LicensePolicy(Base):
     )
 
 
+# ---------------------------------------------------------------------------
+# GroupLicenseException
+# ---------------------------------------------------------------------------
+
+
+class GroupLicenseException(Base):
+    """A license exception of a group that had no license policy of its own.
+
+    It adds to the policy the group is under and changes nothing else of it. An
+    exception of a group with a policy is in that policy's
+    ``license_exceptions``. ``services.license_policy_service`` puts the two
+    together.
+    """
+
+    __tablename__ = "group_license_exceptions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID_PK, primary_key=True, server_default=GEN_UUID)
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        UUID_PK, ForeignKey("groups.id", ondelete="CASCADE"), nullable=False
+    )
+    spdx_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    #: None: every component with the license.
+    component_purl: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    reason: Mapped[str] = mapped_column(String(1000), nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Whether the expiry was, when written, one that an exception for a forbidden
+    #: license may have. Only then does it apply while a policy forbids the license.
+    time_limited: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=NOW
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=NOW
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "group_id",
+            "spdx_id",
+            "component_purl",
+            name="uq_group_license_exceptions_target",
+            postgresql_nulls_not_distinct=True,
+        ),
+        CheckConstraint(
+            "expires_at IS NOT NULL OR NOT time_limited",
+            name="ck_group_license_exceptions_time_limited",
+        ),
+        Index("ix_group_license_exceptions_created_by_user_id", "created_by_user_id"),
+    )
+
+
 __all__ = [
     "DEFAULT_COMPOUND_OPERATOR_STRATEGY",
+    "GroupLicenseException",
     "LicensePolicy",
     "POLICY_CATEGORY_VALUES",
 ]

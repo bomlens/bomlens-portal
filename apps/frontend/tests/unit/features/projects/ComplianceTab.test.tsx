@@ -58,9 +58,8 @@ vi.mock("@/features/projects/api/licensesApi", async () => {
 
 vi.mock("@/lib/licensePoliciesApi", async () => {
   return {
-    // The waive strip reads the effective team policy; a 404 → null (no
-    // exceptions yet). Mutations are not exercised by the grid tests.
-    getTeamPolicy: vi.fn().mockRejectedValue(new Error("no team policy")),
+    // The waive strip reads the exceptions on the team. Mutations are not exercised by the grid tests.
+    getTeamLicenseExceptions: vi.fn().mockRejectedValue(new Error("no exceptions")),
     addTeamLicenseException: vi.fn(),
     deleteTeamLicenseException: vi.fn(),
   };

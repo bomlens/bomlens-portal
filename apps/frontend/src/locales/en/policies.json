@@ -91,6 +91,18 @@
       "reason_label": "Reason",
       "reason_placeholder": "Why this license is allowed here (e.g. legal approval TICKET-123)."
     },
+    "group_exceptions": {
+      "title": "Exceptions from parent groups",
+      "help": "They apply while this team has no policy of its own. Each one is changed in the group it belongs to.",
+      "every_component": "Every component",
+      "expires": "Expires {{date}}",
+      "not_in_force": {
+        "expired": "Not in effect: it has expired.",
+        "no_expiry": "Not in effect: the policy forbids this license and the exception has no expiry date.",
+        "expiry_too_far": "Not in effect: the policy forbids this license and the expiry date is beyond the longest period allowed."
+      },
+      "load_error": "Could not load the exceptions from parent groups."
+    },
     "editor": {
       "team_title": "Team policy — {{team}}",
       "org_title": "Organization default policy",

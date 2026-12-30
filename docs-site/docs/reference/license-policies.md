@@ -47,7 +47,8 @@ chain:
 5. nothing (the team falls back to the built-in static catalog).
 
 The deepest (nearest to the team) **enabled** policy in the chain wins
-**wholesale**; resolution does not merge fields from two different scopes.
+**wholesale**; resolution does not merge fields from two different scopes. The
+one thing added to it are the [license exceptions of groups](#group-exceptions).
 A disabled or absent policy at one level simply falls through to the next
 ancestor; it does not stop the walk or fall straight to the org default. For
 a deployment that never nests a group below the organization's root, this is
@@ -57,6 +58,36 @@ chain has only one entry before the org default.
 Setting `enabled: false` disables a policy without deleting it, so a group can
 turn dynamic policy off and back on without re-authoring it. The chain then
 simply continues to whichever ancestor (or the org default) is next.
+
+### License exceptions of a group {#group-exceptions}
+
+A single license exception can be added to a group at any time, on the
+**Compliance** tab of a project or with `POST .../exceptions`. Where it is kept
+depends on the group:
+
+- **The group has a policy of its own**: the exception goes into that policy.
+- **The group has none**: the exception is kept with the group. The group stays
+  under the policy above it, or under the built-in catalog, and only the license
+  the exception names is judged differently. Removing it restores the earlier
+  result.
+
+An exception kept with a group applies to the group and to the groups below it, up
+to the first group that has an enabled policy of its own.
+
+Saving a policy for the group, in the portal or with `PUT`, replaces the group's
+exceptions as a whole, like the rest of the policy: the ones in the request go into
+the policy, and the ones left out end. The exceptions of the groups above are not
+touched.
+
+When the policy in effect forbids the license, the exception needs an `expires_at`
+within `LICENSE_WAIVE_MAX_DAYS`, also when that policy belongs to a parent group or
+to the organization. The `422` names whose policy it is. An exception added without
+such a date, while the license was not forbidden, stops applying once the policy in
+effect forbids the license. Add it again with a date.
+
+While the group's own policy is disabled, adding an exception answers `409`: enable
+the policy or delete it first. Removing an exception is possible at any time. An
+exception from a parent group can be removed only there.
 
 ## Policy fields
 
@@ -175,6 +206,11 @@ longer.
      category.
    - **License exceptions**: add / remove exceptions (SPDX id + reason required;
      optional expiry date and component PURL).
+     An exception that is not in effect says why. The list also holds the
+     exceptions the team had before it had a policy; saving puts them into it.
+   - **Exceptions from parent groups**: shown when there are any
+     [from a group above the team](#group-exceptions). They are read-only here and
+     are not saved with the policy.
 3. **Save or reset.** **Save policy** issues the upsert `PUT`; **Reset to default**
    (team scope only) deletes the team policy via `DELETE`, reverting to the org
    default / static catalog. Validation failures from the server (oversized maps,
@@ -215,7 +251,8 @@ the gate. See [what waits for approval](change-requests-api.md#what-waits).
 The build-blocking gate (see [CI integration](../ci-integration/github-actions.md))
 blocks a build when a project has at least one **forbidden-licensed** component.
 With **no** effective policy, "forbidden" means the license category the scanner
-persisted at scan time against the built-in catalog — behaviour is unchanged.
+persisted at scan time against the built-in catalog. [Exceptions kept with a
+group](#group-exceptions) are taken off that result.
 
 When the project's owning team has an **effective, enabled** policy, the gate
 re-classifies each component's license expression **dynamically** before
@@ -258,17 +295,35 @@ All endpoints are rooted at `/v1/license-policies`, require a JWT, and return RF
 | --- | --- | --- | --- |
 | `PUT` | `/v1/license-policies/teams/{team_id}` | `group_admin` | Create / update a team policy. |
 | `GET` | `/v1/license-policies/teams/{team_id}` | team member (Viewer up) | Read the **effective** policy for the team. |
-| `POST` | `/v1/license-policies/teams/{team_id}/exceptions` | `group_admin` | Add one license exception without rewriting the whole policy (same spdx id and purl updates the entry). |
-| `DELETE` | `/v1/license-policies/teams/{team_id}/exceptions` | `group_admin` | Remove one license exception. |
+| `GET` | `/v1/license-policies/teams/{team_id}/exceptions` | team member (Viewer up) | List the license exceptions on the team: its own, those of the groups above it and those of the policy in effect. |
+| `POST` | `/v1/license-policies/teams/{team_id}/exceptions` | `group_admin` | Add one license exception (same spdx id and purl updates it). A team without a policy of its own stays under the one above. |
+| `DELETE` | `/v1/license-policies/teams/{team_id}/exceptions` | `group_admin` | Remove one license exception of the team. |
 | `DELETE` | `/v1/license-policies/teams/{team_id}` | `group_admin` | Reset (delete) the team policy. |
 | `PUT` | `/v1/license-policies/org/{organization_id}` | `super_admin` | Create / update the org-default policy. |
 | `GET` | `/v1/license-policies/org/{organization_id}` | `super_admin` | Read the org-default policy. |
 | `GET` | `/v1/license-policies` | authenticated | Paginated list of visible policies. |
 
 The team `GET` returns the **effective** policy (the team's own, else the nearest parent group's, else the org default)
-and `404`s when neither applies — that `404` means "no policy, falls back to the
+and `404`s when neither applies and the team has no exceptions of its own. That `404` means "no policy, falls back to the
 static catalog", not an error. The org endpoints are super-admin only and
 existence-hide (a non-super-admin sees `404`).
+
+The team `GET` and the `POST` and `DELETE` of an exception give the same answer: the
+effective policy, with two more fields.
+
+- `applied_exceptions` lists every exception on the team. Each has the `group_id` it
+  belongs to (`null` for the organization default policy), its `source` (`policy`, or
+  `group` for one kept with a group), `in_force`, and `not_in_force_reason`:
+  `expired`, `no_expiry` or `expiry_too_far`. The last two are for a license the
+  policy forbids.
+- `policy_in_effect` is `false` when no policy applies but the team has exceptions of
+  its own. `id` is then the team's id, the times are those of its exceptions, and the
+  other fields have the built-in values.
+
+`license_exceptions` holds those of the policy and the team's own, not those of the
+groups above, so an answer can be changed and written back with `PUT`.
+`GET .../exceptions` answers with `team_id` and, as `license_exceptions`, the entries
+of `applied_exceptions`, also for a team without a policy.
 
 ### Example
 

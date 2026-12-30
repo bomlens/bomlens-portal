@@ -15,7 +15,7 @@ import type { TeamScopedRole } from "@/features/projects/api/projectDetailApi";
 import {
   useUnwaiveLicense,
   useWaiveLicense,
-  type LicenseException,
+  type AppliedLicenseException,
 } from "@/features/projects/api/useLicenseWaive";
 import { ProblemError } from "@/lib/problem";
 import { problemMessage } from "@/lib/problemMessage";
@@ -60,7 +60,9 @@ export interface LicenseWaiveTarget {
   /** purl_with_version the waiver is scoped to. */
   purl: string;
   /** Existing exception for this (spdx, purl) pair, or null when not waived. */
-  existing: LicenseException | null;
+  existing: AppliedLicenseException | null;
+  /** Why an exception this pair does have is not in effect. */
+  lapsed?: AppliedLicenseException["not_in_force_reason"];
 }
 
 export interface LicenseWaiveActionProps {
@@ -277,7 +279,11 @@ export function LicenseWaiveAction({
                   groupName={targetGroupName}
                   checked={chosen?.purl === tg.purl}
                   onChoose={() => setSelectedPurl(tg.purl)}
-                  onUnwaive={() => handleUnwaive(tg.purl)}
+                  onUnwaive={
+                    tg.existing?.group_id === teamId
+                      ? () => handleUnwaive(tg.purl)
+                      : null
+                  }
                   unwaiveDisabled={!canWaive || unwaive.isPending}
                   unwaiving={
                     unwaive.isPending &&
@@ -373,7 +379,8 @@ interface WaiveTargetRowProps {
   groupName: string;
   checked: boolean;
   onChoose: () => void;
-  onUnwaive: () => void;
+  /** Null for an exception that comes from above the team. */
+  onUnwaive: (() => void) | null;
   unwaiveDisabled: boolean;
   unwaiving: boolean;
 }
@@ -422,16 +429,25 @@ function WaiveTargetRow({
             >
               {t("waive.waived_badge")}
             </Badge>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={unwaiveDisabled}
-              onClick={onUnwaive}
-              data-testid="license-unwaive"
-            >
-              {unwaiving ? t("waive.unwaiving") : t("waive.unwaive_button")}
-            </Button>
+            {onUnwaive ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={unwaiveDisabled}
+                onClick={onUnwaive}
+                data-testid="license-unwaive"
+              >
+                {unwaiving ? t("waive.unwaiving") : t("waive.unwaive_button")}
+              </Button>
+            ) : (
+              <span
+                className="shrink-0 text-xs text-muted-foreground"
+                data-testid="license-waive-inherited"
+              >
+                {t("waive.inherited")}
+              </span>
+            )}
           </>
         ) : (
           <>
@@ -450,6 +466,14 @@ function WaiveTargetRow({
             >
               {target.label}
             </label>
+            {target.lapsed ? (
+              <span
+                className="shrink-0 text-xs text-muted-foreground"
+                data-testid="license-waive-lapsed"
+              >
+                {t(`waive.lapsed.${target.lapsed}`)}
+              </span>
+            ) : null}
           </>
         )}
       </span>

@@ -1544,7 +1544,13 @@
     "no_team": "Project team is still loading.",
     "error_forbidden": "You do not have permission to add license exceptions for this team.",
     "error_malformed": "The exception was not saved. Check the reason and try again.",
-    "error_generic": "Could not update the exception. Try again."
+    "error_generic": "Could not update the exception. Try again.",
+    "inherited": "Set above this team",
+    "lapsed": {
+      "expired": "Exception expired",
+      "no_expiry": "Exception not in effect: no expiry date",
+      "expiry_too_far": "Exception not in effect: expiry too far ahead"
+    }
   },
   "compare": {
     "title": "Compare releases",

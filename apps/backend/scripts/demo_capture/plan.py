@@ -628,6 +628,7 @@ CAPTURES: tuple[Capture, ...] = (
         source="group",
         note="No group overrides the organisation policy in the seed.",
     ),
+    Capture("/v1/license-policies/teams/{group_id}/exceptions", both(), source="group"),
     Capture(
         "/v1/gate-policies/teams/{group_id}",
         both(404),
