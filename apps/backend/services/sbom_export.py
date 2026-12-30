@@ -88,6 +88,7 @@ which we mirror by replacing CR/LF with spaces in any free-form text.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
@@ -121,6 +122,11 @@ from models import (
     VulnerabilityFinding,
 )
 from services import sbom_completeness
+from services.license_expression import (
+    ExpressionParseError,
+    fold_expression,
+    join_all_apply,
+)
 from services.license_policy_service import get_effective_policy
 from services.policy_gate import (
     CATEGORY_RANK,
@@ -441,10 +447,10 @@ def _spdx_license_expr(entries: list[LicenseEntry]) -> str:
     entry has an SPDX id we fall back to the spec sentinel ``NOASSERTION``.
     Multiple ids are conjoined with `` AND `` in sorted order for stability.
     """
-    ids = sorted({e["spdx_id"] for e in entries if e["spdx_id"]})
+    ids = {e["spdx_id"] for e in entries if e["spdx_id"]}
     if not ids:
         return "NOASSERTION"
-    return " AND ".join(ids)
+    return join_all_apply(ids)
 
 
 # Document metadata statements are shared with the scan pipeline, which
@@ -545,24 +551,65 @@ def _deterministic_serial_uuid(project: Project, scan: Scan | None) -> uuid.UUID
     return uuid.uuid5(_SBOM_UUID_NAMESPACE, anchor)
 
 
-def _cyclonedx_license_entries(entries: list[LicenseEntry]) -> list[dict[str, Any]]:
-    """Render license entries as CycloneDX ``licenses`` array members.
+#: One license of an SPDX expression.
+_LICENSE_TOKEN = re.compile(r"[A-Za-z0-9.\-]+\+?")
 
-    SPDX-identified licenses use the ``license.id`` form (validators map it to
-    the SPDX list); ORT custom licenses without an id fall back to
-    ``license.name``.
+
+def _license_expression(entry: LicenseEntry) -> str:
+    """*entry* in an SPDX expression. One that is not an expression itself becomes
+    a ``LicenseRef`` that keeps its name readable."""
+    text = entry["spdx_id"] or entry["name"] or ""
+    try:
+        tokens = fold_expression(
+            text, resolve_id=lambda token: (token,), combine=lambda a, b, _operator: a + b
+        )
+    except ExpressionParseError:
+        tokens = ()
+    if tokens and all(_LICENSE_TOKEN.fullmatch(token) for token in tokens):
+        # A name without an id reads as a license only when it says it is a reference.
+        if entry["spdx_id"] or text.startswith("LicenseRef-"):
+            return text
+    slug = re.sub(r"[^A-Za-z0-9.]+", "-", text).strip("-")[:40]
+    return f"LicenseRef-{slug}-{hashlib.sha256(text.encode()).hexdigest()[:8]}"
+
+
+def _cyclonedx_license_entries(entries: list[LicenseEntry]) -> list[dict[str, Any]]:
+    """Render license entries as the CycloneDX ``licenses`` array.
+
+    One license uses ``license.id`` (validators map it to the SPDX list), or
+    ``license.name`` when it has no id. All licenses of a component apply, and a
+    list of ``license`` members does not say so: a reader can take it as a choice,
+    as this portal does. So several, or one that is an expression, are one
+    ``expression`` member, which the schema allows only alone.
     """
-    out: list[dict[str, Any]] = []
-    for e in entries:
+    if not entries:
+        return []
+    if len(entries) == 1:
         # id / name are scan-derived; strip XML-illegal control chars so the
         # XML serializer cannot emit a non-well-formed document (a hostile
         # dependency's license string carrying e.g. a vertical tab). Normal
         # SPDX ids / names contain none, so this is a no-op for valid data.
-        if e["spdx_id"]:
-            out.append({"license": {"id": _xml_safe(e["spdx_id"])}})
-        else:
-            out.append({"license": {"name": _xml_safe(e["name"] or "")}})
-    return out
+        spdx_id = _xml_safe(entries[0]["spdx_id"] or "")
+        if not spdx_id:
+            return [{"license": {"name": _xml_safe(entries[0]["name"] or "")}}]
+        if _license_expression(entries[0]) != entries[0]["spdx_id"]:
+            return [{"license": {"name": spdx_id}}]
+        if " " not in spdx_id:
+            return [{"license": {"id": spdx_id}}]
+    return [{"expression": join_all_apply(_license_expression(e) for e in entries)}]
+
+
+def _license_elements(parent: ET.Element, entries: list[dict[str, Any]]) -> None:
+    """Write the ``licenses`` array of a component as its XML element."""
+    lics_el = ET.SubElement(parent, f"{{{_CDX_NS}}}licenses")
+    for entry in entries:
+        if "expression" in entry:
+            ET.SubElement(lics_el, f"{{{_CDX_NS}}}expression").text = entry["expression"]
+            continue
+        lic_el = ET.SubElement(lics_el, f"{{{_CDX_NS}}}license")
+        for key in ("id", "name"):
+            if key in entry["license"]:
+                ET.SubElement(lic_el, f"{{{_CDX_NS}}}{key}").text = entry["license"][key]
 
 
 def _cyclonedx_policy_properties(
@@ -857,14 +904,7 @@ def _serialize_cyclonedx_xml(doc: dict[str, Any]) -> str:
         if "description" in comp:
             ET.SubElement(c, f"{{{_CDX_NS}}}description").text = comp["description"]
         if "licenses" in comp:
-            lics_el = ET.SubElement(c, f"{{{_CDX_NS}}}licenses")
-            for entry in comp["licenses"]:
-                lic_el = ET.SubElement(lics_el, f"{{{_CDX_NS}}}license")
-                lic = entry["license"]
-                if "id" in lic:
-                    ET.SubElement(lic_el, f"{{{_CDX_NS}}}id").text = lic["id"]
-                else:
-                    ET.SubElement(lic_el, f"{{{_CDX_NS}}}name").text = lic["name"]
+            _license_elements(c, comp["licenses"])
         if "purl" in comp:
             ET.SubElement(c, f"{{{_CDX_NS}}}purl").text = comp["purl"]
         # C3: per-component policy-verdict properties (annotate profile).

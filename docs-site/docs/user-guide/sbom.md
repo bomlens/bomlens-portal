@@ -42,6 +42,9 @@ detected for it:
   license, and licenses with no SPDX identifier (`LicenseRef-*`), emit the
   spec sentinel `NOASSERTION` in SPDX (CycloneDX still carries the license
   name). `copyrightText` is currently always `NOASSERTION`.
+  When several licenses apply to a component, CycloneDX carries them as one
+  `AND` expression, such as `GPL-3.0-only AND MIT`. In it, a license without an
+  SPDX identifier becomes a `LicenseRef-` made from its name.
 - **Top-level version** — `metadata.component.version` reflects the scanned
   release: if the scan was submitted with a `release` label (e.g. `v1.2.3`),
   that label is used; otherwise the scan id is used as a stable fallback.

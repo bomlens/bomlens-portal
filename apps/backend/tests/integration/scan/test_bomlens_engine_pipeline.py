@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
@@ -321,6 +322,26 @@ def test_a_scan_that_is_gone_is_not_given_the_login(sync_session: Session) -> No
 
     with pytest.raises(BomLensEngineError, match="the scan is gone"):
         scan_source_bomlens._withhold_login(uuid.uuid4(), Path("unused"))
+
+
+def test_a_scan_starts_by_removing_old_env_files(
+    monkeypatch: pytest.MonkeyPatch, _engine_env: Path, sync_session: Session, tmp_path: Path
+) -> None:
+    """Before the engine's own files of this scan can be there."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    left = tmp_path / "bomlens-env-left"
+    left.write_text("A=1")
+    os.utime(left, (0, 0))
+    there: list[bool] = []
+
+    def note(run: Any) -> None:
+        there.append(left.exists())
+        write_plan("node-ok")(run)
+
+    docker = _clean_docker().behave("plan", Behaviour(effect=note))
+    _install(monkeypatch, docker)
+    _run_pipeline(_engine_env, _seed_running_source_scan())
+    assert there == [False]
 
 
 def test_without_mounted_files_nothing_is_withheld_or_said(

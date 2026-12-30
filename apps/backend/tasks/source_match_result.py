@@ -48,7 +48,7 @@ from models import ComponentVersion, ScanComponent
 from models.source_match import MATCH_UNVERIFIED, MATCH_VERIFIED
 from services import sbom_component_walk
 from services.eol import eol_catalog
-from services.license_expression import ExpressionParseError, fold_expression
+from services.license_expression import and_operands, fold_expression
 from services.malicious import malicious_catalog
 from services.purl_build import purl_without_version
 from services.sbom_conformance import sanitize_jsonb_text
@@ -134,19 +134,6 @@ def _purl(value: Any, name: str) -> str:
     return re.sub(r"^pkg:npm/@", "pkg:npm/%40", purl)
 
 
-def _join(left: tuple[str, ...], right: tuple[str, ...], operator: str) -> tuple[str, ...]:
-    """Fold an SPDX expression into the operands of its outermost ``AND``."""
-    if operator == "AND":
-        return left + right
-    sides = []
-    for side in (left, right):
-        if len(side) > 1:
-            side = tuple(f"({part})" if " OR " in part else part for part in side)
-        text = " AND ".join(side)
-        sides.append(f"({text})" if len(side) > 1 else text)
-    return (f" {operator} ".join(sides),)
-
-
 def _license_keys(text: str) -> tuple[str, ...]:
     """``text`` as it fits the licence catalog.
 
@@ -158,10 +145,7 @@ def _license_keys(text: str) -> tuple[str, ...]:
     """
     if len(text) <= _SPDX_ID_MAX_LENGTH:
         return (text,)
-    try:
-        parts = fold_expression(text, resolve_id=lambda token: (token,), combine=_join)
-    except ExpressionParseError:
-        parts = (text,)
+    parts = and_operands(text)
     keys: list[str] = []
     for part in parts:
         category = _classify_license_category(part)

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -319,6 +320,26 @@ def test_the_engine_container_gets_the_hardened_run_and_nothing_more(
     # installation goes on every container through the backend's options.
     _, options = engine_mod.build_policy(deep_license=False, include_non_shipped=False)
     assert options.instance_labels == {"bomlens_portal.instance": "container-tests"}
+
+
+def test_a_scan_starts_by_removing_old_env_files(
+    monkeypatch: pytest.MonkeyPatch, sync_session: Session, tmp_path: Path
+) -> None:
+    """Before the engine's own files of this scan can be there."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    left = tmp_path / "bomlens-env-left"
+    left.write_text("A=1")
+    os.utime(left, (0, 0))
+    there: list[bool] = []
+
+    def note(run: Any) -> None:
+        there.append(left.exists())
+        write_result(CASE)(run)
+
+    docker = _clean_docker().behave("image", Behaviour(effect=note))
+    _install(monkeypatch, docker)
+    _run_task(_seed())
+    assert there == [False]
 
 
 def test_progress_reports_the_container_stages_in_order(

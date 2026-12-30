@@ -828,6 +828,8 @@ def test_extract_spdx_ids_keeps_each_os_package_license_separate(purl_type: str)
         ("GPL-2.0-or-later", None),
         ("MPL-2.0", "https://mozilla.org/MPL/2.0/"),
         ("Apache-2.0", None),
+        # From the expression, which is too long to be stored as a whole.
+        ("GPL-3.0-or-later", None),
     ]
     assert _classify_license_category(extracted[0][0]) == "forbidden"
 
