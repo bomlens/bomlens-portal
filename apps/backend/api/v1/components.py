@@ -9,8 +9,8 @@ Single endpoint:
 
 The id is a ``component_versions.id`` because that is the identity the UI
 list endpoint (`GET /v1/projects/{id}/components`) emits in each row's `id`
-field. The service resolves the cv → owning team via the project's latest
-scan and applies the standard team-membership IDOR guard. Components only
+field. The service reads the newest succeeded scan holding the component among
+the projects the caller can access, never another group's. Components only
 visible inside teams the actor cannot read return 404 (existence-hiding) —
 see `services.project_detail_service.get_component_detail` for the rationale.
 """

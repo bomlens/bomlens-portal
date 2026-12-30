@@ -7,6 +7,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- The component detail (`GET /v1/components/{id}`) shows the newest scan among the
+  projects you can open. A component in your project no longer answers 404 when another
+  group scanned the same version later.
+
 ## [0.32.0] - 2026-12-30
 
 ### Upgrade notes
