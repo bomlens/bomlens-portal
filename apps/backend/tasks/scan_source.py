@@ -166,7 +166,7 @@ from services.dependency_scope import (
 )
 from services.engine_login import FETCHED_REF_KEY
 from services.eol import eol_catalog
-from services.license_expression import evaluate_expression
+from services.license_expression import and_operands, evaluate_expression
 from services.license_normalize import LicenseNames, read_license_names
 from services.malicious import malicious_catalog
 from services.purl_build import purl_without_version
@@ -4804,6 +4804,9 @@ def _forbidden_single_license(
     if len(spdx_pairs) != 1:
         return False
     spdx_id, _url = spdx_pairs[0]
+    if len(and_operands(spdx_id)) > 1:
+        # "A AND B" names several, and the registry would answer with one.
+        return False
     return _classify_license_category(spdx_id) == "forbidden"
 
 
@@ -4949,7 +4952,10 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
             expression = sanitize_jsonb_text(expression)
             if expression:
                 ids.append(expression)
-                separate.append((expression, None))
+                # Too long for the column as a whole: each license that applies.
+                parts = and_operands(expression) if len(expression) > 64 else (expression,)
+                has_list |= len(parts) > 1
+                separate.extend((part, None) for part in parts)
     combined = ids[0] if len(ids) == 1 else " OR ".join(ids)
     if all_apply or (has_list and (len(ids) == 1 or len(combined) > 64)):
         kept: list[tuple[str, str | None]] = []
@@ -4958,6 +4964,11 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
             if spdx_id not in seen and len(spdx_id) <= 64:
                 seen.add(spdx_id)
                 kept.append((spdx_id, entry_url))
+        if any(len(spdx_id) > 64 for spdx_id, _url in separate) and not all_apply:
+            # What is left out can be the stricter license.
+            restricted = ("conditional", "forbidden")
+            if not any(_classify_license_category(i) in restricted for i, _url in kept):
+                return []
         return kept
     if not ids:
         return []
