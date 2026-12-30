@@ -12,9 +12,10 @@ from __future__ import annotations
 import uuid
 from typing import Any, Final
 
-from sqlalchemy import and_, case, func, literal, or_, select
+from sqlalchemy import and_, case, exists, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from core.security import CurrentUser
 from models import Scan
@@ -108,7 +109,8 @@ async def _result(
     if found is None:
         return None
     state = None
-    if found.has_evidence:
+    # With matching off, evidence without a library has nothing to release.
+    if found.has_evidence and (found.on or found.library_count):
         # The copy keeps the state it was taken in; only a release is written to it.
         if found.state == EVIDENCE_RELEASED:
             state = EVIDENCE_RELEASED
@@ -157,7 +159,7 @@ async def project_source_match(
     is not a succeeded one of the project."""
     role = await _role(session, actor, project_id)
     resolved = await resolve_snapshot_scan_id(session, project_id, scan_id)
-    row = SourceMatchEvidence
+    row, named = SourceMatchEvidence, aliased(SourceMatchEvidence)
     evidence = (
         await session.execute(
             select(
@@ -169,7 +171,20 @@ async def project_source_match(
                 func.jsonb_array_length(row.components).label("library_count"),
                 func.count().over().label("total"),
             )
-            .where(row.project_id == project_id)
+            .where(
+                row.project_id == project_id,
+                # A scan of the default branch keeps its evidence without a name
+                # too. Listed once.
+                or_(
+                    row.ref.is_not(None),
+                    ~exists().where(
+                        named.project_id == project_id,
+                        named.scan_id == row.scan_id,
+                        named.origin == row.origin,
+                        named.ref.is_not(None),
+                    ),
+                ),
+            )
             .order_by(row.scan_created_at.desc(), row.ref.asc().nulls_last(), row.id)
             .limit(MAX_EVIDENCE_ROWS)
         )

@@ -46,7 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import bind_audit_team, get_audit_context
 from core.config import demo_read_only
-from core.security import CurrentUser
+from core.security import CurrentUser, _has_at_least
 from models import ComponentVersion, Project, Scan, Team
 from models.auth import AuditLog
 from models.change_request import ChangeRequest
@@ -143,7 +143,8 @@ class ProjectMatchView:
     active: bool
     etag: str
     engine_supported: bool
-    #: ``None`` without a registration.
+    #: Of the registered service, for a person who may turn the match on: they
+    #: agree to what is sent there. ``None`` for anybody else.
     host: str | None
     registration_enabled: bool
     default_branch: str | None
@@ -176,9 +177,9 @@ def _etag(registration: SourceMatchRegistration | None, choice: SourceMatchProje
     return f"{registration.generation}.{0 if choice is None else choice.revision}"
 
 
-async def _reach(
+async def _reach_as(
     session: AsyncSession, actor: CurrentUser, project_id: uuid.UUID, least: str
-) -> Project:
+) -> tuple[Project, str]:
     project, role = await reachable_project(
         session,
         actor,
@@ -188,6 +189,13 @@ async def _reach(
         deny=SourceMatchProjectNotFound,
     )
     require_role(role, least)
+    return project, role
+
+
+async def _reach(
+    session: AsyncSession, actor: CurrentUser, project_id: uuid.UUID, least: str
+) -> Project:
+    project, _ = await _reach_as(session, actor, project_id, least)
     return project
 
 
@@ -259,7 +267,8 @@ async def _open_request(session: AsyncSession, project_id: uuid.UUID) -> uuid.UU
 async def project_view(
     session: AsyncSession, actor: CurrentUser, project_id: uuid.UUID
 ) -> ProjectMatchView:
-    project = await _reach(session, actor, project_id, READ_MIN_ROLE)
+    project, role = await _reach_as(session, actor, project_id, READ_MIN_ROLE)
+    manages = _has_at_least(role, MANAGE_MIN_ROLE) and not actor.via_api_key
     registration = await live_registration(session)
     choice = await _choice(session, project_id, registration)
     active, fetched = (
@@ -272,7 +281,7 @@ async def project_view(
         active=bool(active) and engine_matches() and not demo_read_only(),
         etag=_etag(registration, choice),
         engine_supported=engine_matches(),
-        host=registration.host if registration is not None else None,
+        host=registration.host if registration is not None and manages else None,
         registration_enabled=registration is not None and registration.enabled,
         default_branch=configured,
         fetched_branch=fetched,

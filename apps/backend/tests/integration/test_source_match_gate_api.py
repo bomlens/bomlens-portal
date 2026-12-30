@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from core.security import create_access_token
@@ -54,19 +55,23 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[MatchWorl
     monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
     with sync_session_scope() as session:
         world = MatchWorld(session, tmp_path, "main")
-        session.add(
-            SourceMatchRegistration(
-                generation=1,
-                url="https://match.example.com",
-                host="match.example.com",
-                agreed_at=datetime.now(UTC),
-            )
-        )
-        session.commit()
+        register_service(session)
         switch(world, on=True)
         yield world
         session.rollback()
     remove_worlds()
+
+
+def register_service(session: Session) -> None:
+    session.add(
+        SourceMatchRegistration(
+            generation=1,
+            url="https://match.example.com",
+            host="match.example.com",
+            agreed_at=datetime.now(UTC),
+        )
+    )
+    session.commit()
 
 
 def switch(world: MatchWorld, *, on: bool) -> None:

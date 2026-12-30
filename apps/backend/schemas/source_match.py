@@ -117,7 +117,7 @@ class SourceMatchBranchEvidence(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    ref: str | None = Field(description="Null for the default branch.")
+    ref: str | None = Field(description="Null for a default branch whose name is not known.")
     origin: SourceMatchOrigin
     state: Literal["active", "release_pending"]
     scan_id: uuid.UUID = Field(description="It may have been deleted since.")

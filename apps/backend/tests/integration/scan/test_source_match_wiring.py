@@ -1,0 +1,229 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""The engine task and the switches of the source match, from the queue to the
+verdict. The containers and the service are played; everything else is real."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from sqlalchemy import select, update
+
+from core.crypto import encrypt_secret
+from core.db import sync_session_scope
+from models import Scan
+from models.source_match import SourceMatchEvidence, SourceMatchResult
+from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
+from services import source_match_pause
+from services.source_match_switch import follow_switch
+from tasks import source_match_run
+from tests._bomlens_engine import Behaviour, FakeBackend, plan_as_published, write_result
+from tests._source_match_settings import one_registration  # noqa: F401 - a fixture
+from tests.integration.scan.test_bomlens_engine_pipeline import (
+    _engine_env,
+    _install,
+    _migrate_once,
+    _project_id,
+)
+from tests.integration.scan.test_bomlens_result import _metadata, _seed_running_source_scan
+
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("one_registration")]
+__all__ = ["_engine_env", "_migrate_once"]  # fixtures of the other module
+
+KEY = "k3y-of-the-match-service"
+HOST = "match.example.com"
+
+
+@pytest.fixture
+def generation() -> Iterator[int]:
+    number = uuid.uuid4().int % 10**9
+    yield number
+    source_match_pause.record_success(number)
+
+
+@pytest.fixture(autouse=True)
+def checks(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    asked: list[str] = []
+    monkeypatch.setattr(source_match_run, "check_service", lambda url, _proxies: asked.append(url))
+    monkeypatch.setenv("TRUSTEDOSS_SCAN_BACKEND", "mock")
+    return asked
+
+
+def _register(generation: int) -> None:
+    with sync_session_scope() as session:
+        session.add(
+            SourceMatchRegistration(
+                generation=generation,
+                url=f"https://{HOST}",
+                host=HOST,
+                api_key_encrypted=encrypt_secret(KEY),
+                agreed_at=datetime.now(UTC),
+            )
+        )
+        session.commit()
+
+
+def _switch(project_id: uuid.UUID, generation: int, *, on: bool) -> None:
+    with sync_session_scope() as session:
+        row = session.scalars(
+            select(SourceMatchProject).where(SourceMatchProject.project_id == project_id)
+        ).one_or_none() or SourceMatchProject(project_id=project_id, generation=generation)
+        row.state = "enabled" if on else "excluded"
+        row.confirmed_branch = "main"
+        session.add(row)
+        session.flush()
+        for statement in follow_switch(project_id):
+            session.execute(statement)
+        session.commit()
+
+
+def _seed(project_id: uuid.UUID | None = None) -> uuid.UUID:
+    scan_id = _seed_running_source_scan()
+    if project_id is not None:
+        with sync_session_scope() as session:
+            session.execute(update(Scan).where(Scan.id == scan_id).values(project_id=project_id))
+            session.commit()
+    return scan_id
+
+
+def _run(
+    monkeypatch: pytest.MonkeyPatch,
+    scan_id: uuid.UUID,
+    case: str,
+    meanwhile: Callable[[], None] = lambda: None,
+) -> FakeBackend:
+    """Run the engine task. ``meanwhile`` happens after the scan has read the
+    switches and before the container that could send."""
+    from tasks.scan_source import scan_source_engine_task
+
+    write_plan = plan_as_published("node-ok")
+
+    def planned(*args: Any, **kwargs: Any) -> Any:
+        meanwhile()
+        return write_plan(*args, **kwargs)
+
+    backend = (
+        FakeBackend()
+        .behave("plan", Behaviour(effect=planned))
+        .behave("stage2", Behaviour(effect=write_result(case)))
+    )
+    _install(monkeypatch, backend)
+    result = scan_source_engine_task.apply(args=[str(scan_id)])
+    assert result.successful(), result.traceback
+    return backend
+
+
+def _stored(scan_id: uuid.UUID) -> SourceMatchResult | None:
+    with sync_session_scope() as session:
+        scan = session.get_one(Scan, scan_id)
+        assert scan.status == "succeeded", scan.error_message
+        row = session.get(SourceMatchResult, scan_id)
+        session.expunge_all()
+        return row
+
+
+def _networks(backend: FakeBackend) -> list[str]:
+    return [run.spec.network for run in backend.runs_of("stage2")]
+
+
+@pytest.mark.parametrize("registered", [False, True])
+def test_a_project_nobody_turned_on_is_scanned_as_before(
+    monkeypatch: pytest.MonkeyPatch,
+    sync_session: Any,
+    generation: int,
+    checks: list[str],
+    registered: bool,
+) -> None:
+    if registered:
+        _register(generation)
+    scan_id = _seed()
+    backend = _run(monkeypatch, scan_id, "source-ok")
+    assert _stored(scan_id) is None
+    assert (_networks(backend), checks) == (["none"], [])
+    assert "source_match" not in str(_metadata(sync_session, scan_id))
+    with sync_session_scope() as session:
+        rows = select(SourceMatchEvidence).where(
+            SourceMatchEvidence.project_id == _project_id(scan_id)
+        )
+        assert session.scalars(rows).all() == []
+
+
+def test_a_project_that_is_on_is_matched(
+    monkeypatch: pytest.MonkeyPatch, sync_session: Any, generation: int, checks: list[str]
+) -> None:
+    _register(generation)
+    scan_id = _seed()
+    _switch(_project_id(scan_id), generation, on=True)
+    backend = _run(monkeypatch, scan_id, "../bomlens-match/matched")
+    result = _stored(scan_id)
+    assert result is not None
+    assert (result.status, result.generation, result.host) == ("verified", generation, HOST)
+    assert checks == [f"https://{HOST}"]
+    assert _networks(backend) != ["none"]
+    record = str(_metadata(sync_session, scan_id))
+    assert KEY not in record and HOST not in record
+
+
+def test_a_match_turned_off_while_the_scan_runs_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch, generation: int, checks: list[str]
+) -> None:
+    _register(generation)
+    scan_id = _seed()
+    project_id = _project_id(scan_id)
+    _switch(project_id, generation, on=True)
+    backend = _run(
+        monkeypatch,
+        scan_id,
+        "../bomlens-match/no-source",
+        meanwhile=lambda: _switch(project_id, generation, on=False),
+    )
+    result = _stored(scan_id)
+    assert result is not None
+    assert (result.status, result.reason) == ("withdrawn", "project_disabled")
+    assert (_networks(backend), checks) == (["none"], [])
+
+
+@pytest.mark.parametrize(
+    ("how", "reason"),
+    [("project", "project_disabled"), ("service", "registration_disabled")],
+)
+def test_turning_it_off_and_scanning_again_does_not_clear_what_was_found(
+    monkeypatch: pytest.MonkeyPatch, generation: int, how: str, reason: str
+) -> None:
+    _register(generation)
+    first = _seed()
+    project_id = _project_id(first)
+    _switch(project_id, generation, on=True)
+    _run(monkeypatch, first, "../bomlens-match/matched")
+    with sync_session_scope() as session:
+        kept = session.scalars(
+            select(SourceMatchEvidence).where(SourceMatchEvidence.project_id == project_id)
+        ).one()
+        purls = [item["purl"] for item in kept.components]
+        assert purls
+    if how == "project":
+        _switch(project_id, generation, on=False)
+    else:
+        with sync_session_scope() as session:
+            session.execute(
+                update(SourceMatchRegistration)
+                .where(SourceMatchRegistration.generation == generation)
+                .values(enabled=False)
+            )
+            for statement in follow_switch():
+                session.execute(statement)
+            session.commit()
+
+    # As often as anybody likes.
+    for _ in range(2):
+        again = _seed(project_id)
+        backend = _run(monkeypatch, again, "source-ok")
+        result = _stored(again)
+        assert result is not None and result.evidence is not None
+        assert (result.status, result.reason, result.host) == ("withdrawn", reason, HOST)
+        assert [item["purl"] for item in result.evidence["components"]] == purls
+        assert _networks(backend) == ["none"]

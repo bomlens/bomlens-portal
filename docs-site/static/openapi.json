@@ -20680,6 +20680,18 @@
             "title": "Has Git Credential",
             "type": "boolean"
           },
+          "has_source_match": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when a scan of the project has a source match, or evidence of one is kept: `GET /v1/projects/{id}/source-match` has it. Only on GET /v1/projects/{id}, and absent otherwise.",
+            "title": "Has Source Match"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -20969,6 +20981,62 @@
           }
         },
         "title": "ProjectSeverityCounts",
+        "type": "object"
+      },
+      "ProjectSourceMatch": {
+        "description": "Source match of a project, as of one succeeded scan.",
+        "properties": {
+          "evidence": {
+            "description": "The project's evidence now, whatever `scan_id` is: the 50 newest branches.",
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchBranchEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "evidence_count": {
+            "minimum": 0.0,
+            "title": "Evidence Count",
+            "type": "integer"
+          },
+          "release_pending": {
+            "description": "Matching is off for the project now, and `evidence` waits to be released.",
+            "title": "Release Pending",
+            "type": "boolean"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceMatchScanResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when that scan was not matched and is judged on no earlier match."
+          },
+          "scan_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The scan `result` is of. Null when no scan has succeeded.",
+            "title": "Scan Id"
+          }
+        },
+        "required": [
+          "scan_id",
+          "result",
+          "release_pending",
+          "evidence_count",
+          "evidence"
+        ],
+        "title": "ProjectSourceMatch",
         "type": "object"
       },
       "ProjectUpdate": {
@@ -27608,6 +27676,398 @@
           "encoding"
         ],
         "title": "SourceFileResponse",
+        "type": "object"
+      },
+      "SourceMatchBranchEvidence": {
+        "description": "What the last confirmed match of one branch left.",
+        "properties": {
+          "library_count": {
+            "minimum": 0.0,
+            "title": "Library Count",
+            "type": "integer"
+          },
+          "origin": {
+            "enum": [
+              "branch",
+              "other_ref",
+              "upload",
+              "fallback",
+              "unreadable"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a default branch whose name is not known.",
+            "title": "Ref"
+          },
+          "scan_created_at": {
+            "format": "date-time",
+            "title": "Scan Created At",
+            "type": "string"
+          },
+          "scan_id": {
+            "description": "It may have been deleted since.",
+            "format": "uuid",
+            "title": "Scan Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "release_pending"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "origin",
+          "state",
+          "scan_id",
+          "scan_created_at",
+          "library_count"
+        ],
+        "title": "SourceMatchBranchEvidence",
+        "type": "object"
+      },
+      "SourceMatchDiffers": {
+        "description": "A declared package whose own licenses do not cover those the match gives.",
+        "properties": {
+          "declared_purl": {
+            "description": "Package URL of the declared package.",
+            "title": "Declared Purl",
+            "type": "string"
+          },
+          "licenses": {
+            "description": "The licenses the match gives.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Licenses",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "purl": {
+            "description": "Package URL the match gave.",
+            "title": "Purl",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purl",
+          "declared_purl",
+          "name",
+          "licenses"
+        ],
+        "title": "SourceMatchDiffers",
+        "type": "object"
+      },
+      "SourceMatchLeftOut": {
+        "description": "A library the match recognized and did not add, because a declared package\nhas its name.",
+        "properties": {
+          "licenses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Licenses",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "licenses"
+        ],
+        "title": "SourceMatchLeftOut",
+        "type": "object"
+      },
+      "SourceMatchLibrary": {
+        "description": "A library of an earlier match that the scan is judged on.",
+        "properties": {
+          "hidden_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "name_declared",
+                  "declared_otherwise"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when a later match found the library and did not count it: `name_declared`, a package of its name is declared; `declared_otherwise`, its package is declared with other licenses.",
+            "title": "Hidden By"
+          },
+          "licenses": {
+            "description": "Every license the match gave; all of them apply.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Licenses",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "purl": {
+            "description": "Package URL with the version the match gave.",
+            "title": "Purl",
+            "type": "string"
+          },
+          "scan_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Created At"
+          },
+          "scan_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The scan that found it. It may have been deleted since.",
+            "title": "Scan Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "purl",
+          "name",
+          "version",
+          "licenses",
+          "hidden_by",
+          "scan_id",
+          "scan_created_at"
+        ],
+        "title": "SourceMatchLibrary",
+        "type": "object"
+      },
+      "SourceMatchScanResult": {
+        "description": "The source match of one scan.",
+        "properties": {
+          "differs": {
+            "description": "The first 200.",
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchDiffers"
+            },
+            "title": "Differs",
+            "type": "array"
+          },
+          "differs_count": {
+            "minimum": 0.0,
+            "title": "Differs Count",
+            "type": "integer"
+          },
+          "evidence_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The branch the evidence is from. Null for the default branch, for a confirmed match and without evidence.",
+            "title": "Evidence Ref"
+          },
+          "evidence_scan_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Scan Created At"
+          },
+          "evidence_scan_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last scan whose match was confirmed, when this one's is not.",
+            "title": "Evidence Scan Id"
+          },
+          "evidence_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "release_pending",
+                  "released"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "State of `libraries`. `active`: the scan is judged on them. `release_pending`: the same, and matching is off now, so a group administrator can release them. `released`: the scan is not judged on them any more. Null without any evidence.",
+            "title": "Evidence State"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Host of the service that was asked. Present for a super admin only.",
+            "title": "Host"
+          },
+          "included_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Libraries the match added to the SBOM. Null unless confirmed.",
+            "title": "Included Count"
+          },
+          "left_out": {
+            "description": "The first 200.",
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchLeftOut"
+            },
+            "title": "Left Out",
+            "type": "array"
+          },
+          "left_out_count": {
+            "minimum": 0.0,
+            "title": "Left Out Count",
+            "type": "integer"
+          },
+          "libraries": {
+            "description": "The first 200 libraries of earlier matches the scan is judged on: all of the evidence when this match is not confirmed, and otherwise those it found again and did not count.",
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchLibrary"
+            },
+            "title": "Libraries",
+            "type": "array"
+          },
+          "library_count": {
+            "minimum": 0.0,
+            "title": "Library Count",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service_unavailable",
+                  "merge_failed",
+                  "no_result",
+                  "precheck_failed",
+                  "paused_after_failures",
+                  "timed_out",
+                  "carry_failed",
+                  "evidence_too_large",
+                  "no_time_left",
+                  "project_disabled",
+                  "registration_disabled",
+                  "registration_deleted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the match is not confirmed. Null when it is.",
+            "title": "Reason"
+          },
+          "review_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Identified items a person can review. Null when there is no review.",
+            "title": "Review Count"
+          },
+          "status": {
+            "description": "`verified`: the match is confirmed. `unverified`: it could not be confirmed. `withdrawn`: matching was off for this scan, and an earlier match had left evidence.",
+            "enum": [
+              "verified",
+              "unverified",
+              "withdrawn"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "included_count",
+          "review_count",
+          "evidence_state",
+          "evidence_ref",
+          "evidence_scan_id",
+          "evidence_scan_created_at",
+          "library_count",
+          "libraries",
+          "left_out_count",
+          "left_out",
+          "differs_count",
+          "differs"
+        ],
+        "title": "SourceMatchScanResult",
         "type": "object"
       },
       "SourceTreeEntry": {
@@ -57377,6 +57837,122 @@
         "summary": "Read one file from a scan's preserved source + per-line license matches",
         "tags": [
           "source-tree"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/source-match": {
+      "get": {
+        "operationId": "get_project_source_match_v1_projects__project_id__source_match_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional release-snapshot anchor. Read this surface as of ONE specific succeeded scan instead of the project's current state. Must belong to this project and be succeeded, else 404. Takes precedence over ``release``.",
+            "in": "query",
+            "name": "scan_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional release-snapshot anchor. Read this surface as of ONE specific succeeded scan instead of the project's current state. Must belong to this project and be succeeded, else 404. Takes precedence over ``release``.",
+              "title": "Scan Id"
+            }
+          },
+          {
+            "description": "Optional version anchor — read this surface as of the release carrying this label (e.g. '4.0'). Equivalent to looking the label up on ``/releases?release=`` and pinning the ``scan_id`` it returns, but as one permanent URL. Matched exactly, whitespace trimmed. Unknown label → 404, and so does a label in a project you cannot read. Ignored when ``scan_id`` is also given.",
+            "in": "query",
+            "name": "release",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional version anchor — read this surface as of the release carrying this label (e.g. '4.0'). Equivalent to looking the label up on ``/releases?release=`` and pinning the ``scan_id`` it returns, but as one permanent URL. Matched exactly, whitespace trimmed. Unknown label → 404, and so does a label in a project you cannot read. Ignored when ``scan_id`` is also given.",
+              "title": "Release"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSourceMatch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No such project or succeeded scan, or not yours to read"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Source match of a project's scan (role >= viewer)",
+        "tags": [
+          "source-match"
         ]
       }
     },

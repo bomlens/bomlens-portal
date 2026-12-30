@@ -126,6 +126,7 @@ from services.source_archive_service import (
 from services.source_archive_service import (
     _max_upload_bytes as _source_archive_max_upload_bytes,
 )
+from services.source_match_view import has_source_match
 from services.table_export_service import stream_components_csv, stream_projects_csv
 
 router = APIRouter(prefix="/v1/projects", tags=["projects"], route_class=UploadRoute)
@@ -590,6 +591,7 @@ async def get_project_endpoint(
         )
         for check_type, state in await project_pair_states(session, project.id)
     ]
+    body.has_source_match = await has_source_match(session, actor, project.id) or None
     return Response(
         content=body.model_dump_json(),
         status_code=status.HTTP_200_OK,
