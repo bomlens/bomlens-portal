@@ -280,7 +280,7 @@ async def test_a_release_also_ends_the_judgment_of_finished_scans(
     for scan_id in (other, last):
         result = world.result(scan_id)
         assert result is not None and result.evidence is not None
-        assert result.evidence["state"] == "released"
+        assert result.copy_released
         # What it had been judged on is still there to read.
         assert [c["purl"] for c in result.evidence["components"]] == [LODASH]
     assert _plan(world, running) is None
@@ -325,7 +325,7 @@ async def test_a_scan_that_is_finishing_and_a_release_wait_for_each_other(
     await asyncio.to_thread(thread.join)
     result = world.result(last)
     assert result is not None and result.evidence is not None
-    assert result.evidence["state"] == "released"
+    assert result.copy_released
 
 
 def test_a_scan_waits_for_a_change_of_the_registration(world: MatchWorld) -> None:

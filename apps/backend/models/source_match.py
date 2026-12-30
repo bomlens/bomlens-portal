@@ -23,6 +23,7 @@ from typing import Any, Final
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -127,11 +128,25 @@ class SourceMatchResult(Base):
         JSONB(none_as_null=True),  # type: ignore[no-untyped-call]
         nullable=True,
     )
+    #: Of the earlier evidence in ``evidence`` that the scan is judged on
+    #: (``services.source_match.copied``), written with it: it can be 2 MiB, and a
+    #: project is asked about all its scans at once. NULL without any.
+    copy_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    copy_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: Somebody released it, and the scan is not judged on it any more.
+    copy_released: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
 
     __table_args__ = (
+        CheckConstraint(
+            "(copy_sha256 IS NULL AND copy_count IS NULL AND NOT copy_released) OR"
+            " (copy_sha256 IS NOT NULL AND copy_count IS NOT NULL AND copy_count > 0)",
+            name="ck_source_match_results_copy",
+        ),
         CheckConstraint(
             f"status IN {sql_in_list(SOURCE_MATCH_STATUSES)}",
             name="ck_source_match_results_status",
