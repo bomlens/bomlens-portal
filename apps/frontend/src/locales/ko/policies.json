@@ -91,6 +91,18 @@
       "reason_label": "사유",
       "reason_placeholder": "이 라이선스를 허용하는 이유 (예: 법무 승인 TICKET-123)."
     },
+    "group_exceptions": {
+      "title": "상위 그룹의 예외",
+      "help": "팀에 자체 정책이 없는 동안 적용됩니다. 예외를 바꾸려면 예외가 속한 그룹에서 바꾸세요.",
+      "every_component": "모든 컴포넌트",
+      "expires": "만료일 {{date}}",
+      "not_in_force": {
+        "expired": "적용되지 않음: 만료되었습니다.",
+        "no_expiry": "적용되지 않음: 정책이 금지한 라이선스인데 만료일이 없습니다.",
+        "expiry_too_far": "적용되지 않음: 정책이 금지한 라이선스인데 만료일이 최대 기한을 넘습니다."
+      },
+      "load_error": "상위 그룹의 예외를 불러오지 못했습니다."
+    },
     "editor": {
       "team_title": "팀 정책 — {{team}}",
       "org_title": "조직 기본 정책",

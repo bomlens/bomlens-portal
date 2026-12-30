@@ -34,6 +34,7 @@ import { useAuthStore, type AuthUser } from "@/stores/authStore";
 import type {
   LicensePolicyListPage,
   LicensePolicyOut,
+  TeamLicensePolicyOut,
 } from "@/lib/licensePoliciesApi";
 
 // ---------------------------------------------------------------------------
@@ -49,6 +50,10 @@ vi.mock("@/lib/licensePoliciesApi", async () => {
     ...actual,
     listLicensePolicies: vi.fn(),
     getTeamPolicy: vi.fn(),
+    getTeamLicenseExceptions: vi.fn(async (teamId: string) => ({
+      team_id: teamId,
+      license_exceptions: [],
+    })),
     getOrgPolicy: vi.fn(),
     upsertTeamPolicy: vi.fn(),
     upsertOrgPolicy: vi.fn(),
@@ -103,7 +108,9 @@ const mockedProjects = vi.mocked(listProjects);
 const TEAM_ID = "11111111-1111-1111-1111-111111111111";
 const ORG_ID = "99999999-9999-9999-9999-999999999999";
 
-function policyFixture(over: Partial<LicensePolicyOut> = {}): LicensePolicyOut {
+function policyFixture(
+  over: Partial<TeamLicensePolicyOut> = {},
+): TeamLicensePolicyOut {
   return {
     id: "aaaaaaaa-0000-0000-0000-000000000001",
     organization_id: ORG_ID,
@@ -121,6 +128,8 @@ function policyFixture(over: Partial<LicensePolicyOut> = {}): LicensePolicyOut {
     created_by_user_id: null,
     created_at: "2026-05-24T00:00:00Z",
     updated_at: "2026-05-24T00:00:00Z",
+    applied_exceptions: [],
+    policy_in_effect: true,
     ...over,
   };
 }
@@ -428,6 +437,56 @@ describe("PoliciesPage + editor", () => {
     await waitFor(() => {
       expect(screen.getByTestId("policy-exceptions-empty")).toBeInTheDocument();
     });
+  });
+
+  it("saves the team's own exceptions, and none from above, without a policy", async () => {
+    const user = userEvent.setup();
+    const own = {
+      spdx_id: "GPL-3.0-only",
+      reason: "own",
+      expires_at: "2027-01-31T00:00:00+00:00",
+      component_purl: null,
+    };
+    const applied = {
+      ...own,
+      expires_at: "2027-01-31T00:00:00Z",
+      group_id: TEAM_ID,
+      source: "group" as const,
+      in_force: false,
+      not_in_force_reason: "expiry_too_far" as const,
+    };
+    mockedGetTeam.mockResolvedValue(
+      policyFixture({
+        policy_in_effect: false,
+        license_exceptions: [own],
+        applied_exceptions: [
+          applied,
+          { ...applied, reason: "above", group_id: "parent" },
+        ],
+      }),
+    );
+    mockedUpsertTeam.mockResolvedValue(policyFixture());
+    renderPage(`/policies?policy=team:${TEAM_ID}`);
+    await findSeededEditor();
+
+    // No policy yet: the panel says so, and there is nothing to reset.
+    expect(screen.getByTestId("policy-editor-no-policy")).toBeInTheDocument();
+    expect(screen.getByTestId("policy-reset")).toBeDisabled();
+    expect(screen.getAllByTestId("policy-exception-row")).toHaveLength(1);
+    expect(screen.getByTestId("exception-not-in-force")).toHaveTextContent(
+      "beyond the longest period allowed",
+    );
+    // Another date is another answer: the note is about what is stored.
+    fireEvent.change(screen.getByTestId("policy-exception-expiry"), {
+      target: { value: "2027-01-10" },
+    });
+    expect(screen.queryByTestId("exception-not-in-force")).toBeNull();
+
+    await user.click(screen.getByTestId("policy-save"));
+    await waitFor(() => expect(mockedUpsertTeam).toHaveBeenCalledTimes(1));
+    expect(mockedUpsertTeam.mock.calls[0][1].license_exceptions).toEqual([
+      { ...own, expires_at: "2027-01-10T00:00:00Z" },
+    ]);
   });
 
   it("surfaces the validation message when the save returns 422", async () => {

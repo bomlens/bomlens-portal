@@ -210,6 +210,7 @@ INVENTORY: dict[str, dict[str, Entry]] = {
         "malicious_exceptions": _WORK_TEXT,
         "created_by_user_id": _REFERENCE,
     },
+    "group_license_exceptions": {"reason": _WORK_TEXT, "created_by_user_id": _REFERENCE},
     "security_check_policies": {"created_by_user_id": _REFERENCE},
     "scan_schedules": {
         "created_by_user_id": _REFERENCE,

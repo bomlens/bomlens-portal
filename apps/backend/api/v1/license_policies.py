@@ -9,6 +9,7 @@ Endpoints (prefix ``/v1/license-policies``, tag ``license-policies``):
   DELETE /teams/{team_id}        Reset (delete) a team's policy (team_admin).
   PUT    /org/{organization_id}  Upsert the org-default policy (super_admin).
   GET    /org/{organization_id}  Read the org-default policy (super_admin).
+  GET, POST, DELETE /teams/{team_id}/exceptions  The license exceptions on a team.
 
 All 4xx / 5xx responses are RFC 7807 ``application/problem+json``.
 
@@ -30,6 +31,7 @@ from typing import Any
 
 import structlog
 from fastapi import APIRouter, Depends, Query, Request, Response, status
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.db import get_db
@@ -37,10 +39,12 @@ from core.errors import problem_response
 from core.pagination import PAGE_MAX
 from core.security import CurrentUser, require_role, require_super_admin_or_404
 from schemas.license_policy import (
+    AppliedLicenseExceptions,
     LicenseException,
     LicensePolicyListPage,
     LicensePolicyOut,
     LicensePolicyUpsertIn,
+    TeamLicensePolicyOut,
 )
 from services.license_policy_service import (
     LicensePolicyError,
@@ -48,6 +52,7 @@ from services.license_policy_service import (
     delete_team_policy,
     get_org_policy,
     get_policy,
+    list_license_exceptions,
     list_policies,
     remove_license_exception,
     upsert_org_policy,
@@ -74,7 +79,7 @@ def _problem_for_policy_error(request: Request, exc: LicensePolicyError) -> Resp
     )
 
 
-def _json(body: LicensePolicyOut | LicensePolicyListPage, status_code: int) -> Response:
+def _json(body: BaseModel, status_code: int) -> Response:
     return Response(
         content=body.model_dump_json(),
         status_code=status_code,
@@ -122,13 +127,25 @@ async def upsert_team_policy_endpoint(
 
 @router.post(
     "/teams/{team_id}/exceptions",
-    response_model=LicensePolicyOut,
-    summary="Add a license exception (a license_exceptions entry in the team policy)",
+    response_model=TeamLicensePolicyOut,
+    summary="Add a license exception to a team",
+    description=(
+        "A team with a license policy of its own has the exception in that policy. "
+        "A team without one stays under the policy above it; the exception applies "
+        "to the team and the groups below it. Returns the policy the team is under and "
+        "the exceptions on the team."
+    ),
     responses={
         200: {"description": "Exception added/updated (idempotent on spdx_id+purl)."},
         403: {"description": "Caller is not a team_admin of this team."},
         404: {"description": "Team not found (existence-hidden)."},
-        422: {"description": "Malformed exception, or too many exceptions."},
+        409: {"description": "The team's own license policy is disabled."},
+        422: {
+            "description": (
+                "Malformed exception, or no expiry within the limit for a license "
+                "that the policy the team is under forbids."
+            )
+        },
     },
 )
 async def add_team_exception_endpoint(
@@ -139,22 +156,25 @@ async def add_team_exception_endpoint(
     actor: CurrentUser = Depends(require_role("developer")),
 ) -> Response:
     try:
-        row = await add_license_exception(
-            session, actor, team_id=team_id, exception=payload
-        )
+        found = await add_license_exception(session, actor, team_id=team_id, exception=payload)
     except LicensePolicyError as exc:
         return _problem_for_policy_error(request, exc)
-    return _json(LicensePolicyOut.model_validate(row), status.HTTP_200_OK)
+    return _json(found, status.HTTP_200_OK)
 
 
 @router.delete(
     "/teams/{team_id}/exceptions",
-    response_model=LicensePolicyOut,
-    summary="Remove a license exception (a license_exceptions entry from the team policy)",
+    response_model=TeamLicensePolicyOut,
+    summary="Remove a license exception of a team",
+    description=(
+        "Removes the team's own exception. One of a group above, or of the "
+        "organization, is removed there. Returns the policy the team is under and the "
+        "exceptions on the team."
+    ),
     responses={
         200: {"description": "Exception removed (idempotent — no-op if absent)."},
         403: {"description": "Caller is not a team_admin of this team."},
-        404: {"description": "Team or policy not found."},
+        404: {"description": "Team not found (existence-hidden)."},
     },
 )
 async def remove_team_exception_endpoint(
@@ -166,7 +186,7 @@ async def remove_team_exception_endpoint(
     actor: CurrentUser = Depends(require_role("developer")),
 ) -> Response:
     try:
-        row = await remove_license_exception(
+        found = await remove_license_exception(
             session,
             actor,
             team_id=team_id,
@@ -175,7 +195,35 @@ async def remove_team_exception_endpoint(
         )
     except LicensePolicyError as exc:
         return _problem_for_policy_error(request, exc)
-    return _json(LicensePolicyOut.model_validate(row), status.HTTP_200_OK)
+    return _json(found, status.HTTP_200_OK)
+
+
+@router.get(
+    "/teams/{team_id}/exceptions",
+    response_model=AppliedLicenseExceptions,
+    summary="List the license exceptions on a team",
+    description=(
+        "The team's own exceptions and those of the groups above it, up to the "
+        "policy the team is under, with that policy's. Each says which group it "
+        "belongs to and whether it is in force."
+    ),
+    responses={
+        200: {"description": "The exceptions, the team's own first."},
+        403: {"description": "Caller is not a member of this team."},
+        404: {"description": "Team not found."},
+    },
+)
+async def list_team_exceptions_endpoint(
+    request: Request,
+    team_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role("viewer")),
+) -> Response:
+    try:
+        found = await list_license_exceptions(session, actor, team_id=team_id)
+    except LicensePolicyError as exc:
+        return _problem_for_policy_error(request, exc)
+    return _json(found, status.HTTP_200_OK)
 
 
 # ---------------------------------------------------------------------------
@@ -185,14 +233,15 @@ async def remove_team_exception_endpoint(
 
 @router.get(
     "/teams/{team_id}",
-    response_model=LicensePolicyOut,
+    response_model=TeamLicensePolicyOut,
     summary="Read the effective license policy for a team",
     responses={
         200: {"description": "The effective policy (team override, else org default)."},
         403: {"description": "Caller is not a member of this team."},
         404: {
             "description": (
-                "No enabled policy applies (the team falls back to the static catalog)."
+                "No enabled policy applies (the team falls back to the static catalog) "
+                "and the team has no exceptions of its own."
             )
         },
     },
@@ -204,10 +253,10 @@ async def get_team_policy_endpoint(
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response:
     try:
-        row = await get_policy(session, actor, team_id=team_id)
+        found = await get_policy(session, actor, team_id=team_id)
     except LicensePolicyError as exc:
         return _problem_for_policy_error(request, exc)
-    return _json(LicensePolicyOut.model_validate(row), status.HTTP_200_OK)
+    return _json(found, status.HTTP_200_OK)
 
 
 # ---------------------------------------------------------------------------

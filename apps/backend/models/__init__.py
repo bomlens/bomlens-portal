@@ -83,6 +83,7 @@ from .license_fetch_cache import (  # noqa: E402,F401  (imported for metadata si
     LicenseFetchCache,
 )
 from .license_policy import (  # noqa: E402,F401  (imported for metadata side effects)
+    GroupLicenseException,
     LicensePolicy,
 )
 from .malicious_sync_state import (  # noqa: E402,F401  (imported for metadata side effects)
@@ -271,6 +272,7 @@ __all__ = [
     "OrganizationComponentVerdict",
     "TransitionApproval",
     "UserAnonymisationRequest",
+    "GroupLicenseException",
     "LicensePolicy",
     "Membership",
     "NOTIFICATION_KIND_VALUES",

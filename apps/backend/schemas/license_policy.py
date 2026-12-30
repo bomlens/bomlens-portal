@@ -286,6 +286,55 @@ class LicensePolicyOut(BaseModel):
     updated_at: datetime
 
 
+class AppliedLicenseException(BaseModel):
+    """One license exception on a group, and where it comes from."""
+
+    spdx_id: str
+    reason: str
+    expires_at: datetime | None
+    component_purl: str | None
+    group_id: UUID | None = Field(
+        description="The group the exception belongs to; null for the organization's policy."
+    )
+    source: Literal["policy", "group"] = Field(
+        description="`policy`: an entry of a license policy. `group`: added to a group "
+        "that has no policy of its own."
+    )
+    in_force: bool = Field(
+        description="False when it has expired, or when the policy forbids the license "
+        "and the exception has no expiry within the limit for a forbidden one."
+    )
+    not_in_force_reason: Literal["expired", "no_expiry", "expiry_too_far"] | None = Field(
+        description="Why it is not in force; null when it is. `no_expiry` and "
+        "`expiry_too_far`: the policy forbids the license, which asks for an expiry "
+        "within the limit counted from when the exception was added."
+    )
+
+
+class AppliedLicenseExceptions(BaseModel):
+    """The license exceptions on a group, its own first."""
+
+    team_id: UUID
+    license_exceptions: list[AppliedLicenseException]
+
+
+class TeamLicensePolicyOut(LicensePolicyOut):
+    """The license policy a team is under, with the exceptions on the team."""
+
+    license_exceptions: list[dict[str, object]] = Field(
+        description="The exceptions stored in the policy and the team's own. Those of "
+        "the groups above are in `applied_exceptions` only."
+    )
+    applied_exceptions: list[AppliedLicenseException] = Field(
+        description="Every exception on the team, its own first, and where each comes from."
+    )
+    policy_in_effect: bool = Field(
+        description="False when no policy applies to the team. `id` is then the team's "
+        "id, the times are those of its exceptions, and the rest has the built-in "
+        "values."
+    )
+
+
 class LicensePolicyListPage(BaseModel):
     """Paginated list of license policies."""
 
@@ -296,6 +345,8 @@ class LicensePolicyListPage(BaseModel):
 
 
 __all__ = [
+    "AppliedLicenseException",
+    "AppliedLicenseExceptions",
     "CompoundOperator",
     "CompoundStrategy",
     "LicenseException",
@@ -303,4 +354,5 @@ __all__ = [
     "LicensePolicyOut",
     "LicensePolicyUpsertIn",
     "PolicyCategory",
+    "TeamLicensePolicyOut",
 ]
