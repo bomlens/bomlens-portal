@@ -222,6 +222,7 @@ def _osori_alias(canonical: str) -> str | None:
 # A list is longer than a name; this bounds it, and the number of its parts.
 _MAX_LIST_LEN = 4000
 _MAX_PARTS = 80
+_MAX_WRAPPED = 5
 # A name this long with two such sentences is the text of a license.
 _MIN_TEXT_LEN = 400
 
@@ -305,9 +306,11 @@ class LicenseNames(NamedTuple):
 
 
 def _unwrap(text: str) -> str:
-    """*text* without the brackets or quotes around all of it."""
+    """*text* without the brackets or quotes around all of it, a few deep."""
     text = text.strip()
-    while len(text) > 1 and _PAIRS.get(text[0]) == text[-1]:
+    for _ in range(_MAX_WRAPPED):
+        if len(text) < 2 or _PAIRS.get(text[0]) != text[-1]:
+            break
         inner = text[1:-1]
         depth = 0
         for ch in inner if text[0] != text[-1] else "":
@@ -384,12 +387,12 @@ def read_license_names(
     if not isinstance(raw, str):
         return alone
     # Blank runs must not push a license out of what is read.
-    text = _unwrap(
-        "\n".join(filter(None, (" ".join(line.split()) for line in raw.splitlines())))
-    )
+    text = "\n".join(filter(None, (" ".join(line.split()) for line in raw.splitlines())))
+    cut = len(text) > _MAX_LIST_LEN
+    text = _unwrap(text[:_MAX_LIST_LEN])
     if _CHOICE_RE.search(text):
         return alone
-    parts = _list_parts(text[:_MAX_LIST_LEN], categories, slash=not slash_is_choice)
+    parts = _list_parts(text, categories, slash=not slash_is_choice)
     if len(parts) < 2:
         return alone
 
@@ -399,7 +402,7 @@ def read_license_names(
     ids: list[str] = []
     sentences = 0
     # What lies beyond the bounds was not read either.
-    unread = len(text) > _MAX_LIST_LEN or len(parts) > _MAX_PARTS
+    unread = cut or len(parts) > _MAX_PARTS
     for part in parts[:_MAX_PARTS]:
         sentence = _TEXT_RE.search(part)
         if sentence:

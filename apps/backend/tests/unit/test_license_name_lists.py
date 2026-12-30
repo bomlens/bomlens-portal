@@ -9,11 +9,12 @@ commas, slashes and line breaks that are part of ONE name come from there too.
 from __future__ import annotations
 
 import random
+import time
 from typing import Any
 
 import pytest
 
-from services.license_normalize import normalize_license_name, read_license_names
+from services.license_normalize import _unwrap, normalize_license_name, read_license_names
 from tasks.scan_container import _license_ids
 from tasks.scan_source import _LICENSE_CATEGORY_DEFAULTS as CATALOG
 from tasks.scan_source import _classify_license_category, _extract_spdx_ids
@@ -156,6 +157,31 @@ def test_a_long_list_is_bounded() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "(" * 50_000 + "MIT, GPL-2.0-only" + ")" * 50_000,
+        "[(" * 25_000 + "MIT, GPL-2.0-only" + ")]" * 25_000,
+        "\"'" * 25_000 + "MIT, GPL-2.0-only" + "'\"" * 25_000,
+        "(" * 100_000,
+        ", ".join(["(" * 40 + "MIT" + ")" * 40] * 2_000),
+    ],
+    ids=["brackets", "mixed", "quotes", "open", "parts"],
+)
+def test_wrapping_does_not_take_long(raw: str) -> None:
+    start = time.process_time()
+    read = read_license_names(raw, CATALOG)
+    assert time.process_time() - start < 1
+    # Nothing allowed is made of what was cut off.
+    assert read.ids == [] and (read.unread or normalize_license_name(raw) is None)
+
+
+def test_a_few_brackets_and_quotes_are_taken_off() -> None:
+    assert _read("([\"('MIT, GPL-2.0-only')\"])", CATALOG) == ["MIT", "GPL-2.0-only"]
+    # No more than that: each layer reads the whole text again.
+    assert _unwrap("(" * 9 + "MIT" + ")" * 9) == "((((MIT))))"
+
+
 MIT_TEXT = """MIT License
 
 Copyright (c) 2026 Authors
@@ -215,6 +241,79 @@ def test_no_name_becomes_less_strict_than_it_was() -> None:
             read = read_license_names(name, CATALOG, slash_is_choice=cargo)
             assert _rank(read.ids) >= old, (name, before, read)
     assert strict > 5_000
+
+
+@pytest.mark.parametrize(
+    ("names", "others", "expected"),
+    [
+        # Nobody could read the name before, and the other entry decided alone.
+        (["MIT, 2-clause BSD"], ["GPL-3.0-only"], ["MIT", "BSD-2-Clause", "GPL-3.0-only"]),
+        (["LGPL/MIT"], ["GPL-3.0-only"], ["LGPL-2.1-or-later", "MIT", "GPL-3.0-only"]),
+        (["MIT, 2-clause BSD"], ["MPL-2.0"], ["MIT", "BSD-2-Clause", "MPL-2.0"]),
+        # The longer expression does not fit the column.
+        (
+            ["GPL-3.0-only, 2-clause BSD"],
+            ["GPL-2.0-only OR AGPL-3.0-only", "SSPL-1.0"],
+            ["GPL-3.0-only", "BSD-2-Clause", "GPL-2.0-only OR AGPL-3.0-only", "SSPL-1.0"],
+        ),
+    ],
+)
+def test_reading_a_name_does_not_lift_another_entry(
+    names: list[str], others: list[str], expected: list[str]
+) -> None:
+    entries = _entries(*names) + [{"license": {"id": other}} for other in others]
+    assert _ids("pkg:pypi/x@1", entries) == expected
+
+
+def test_a_name_read_as_before_is_not_lifted_by_one_read_newly() -> None:
+    entries = _entries("GNU General Public License v3.0", "MIT, 2-clause BSD")
+    assert _ids("pkg:pypi/x@1", entries) == ["GPL-3.0-only", "MIT", "BSD-2-Clause"]
+
+
+def test_a_stricter_reading_stays_a_choice() -> None:
+    """Of one license the name said Apache-2.0, and the component was allowed."""
+    entries = [*_entries("GPL-2.0-only, Apache-2.0"), {"license": {"id": "MPL-2.0"}}]
+    assert normalize_license_name("GPL-2.0-only, Apache-2.0") == "Apache-2.0"
+    assert _ids("pkg:pypi/x@1", entries) == ["(GPL-2.0-only AND Apache-2.0) OR MPL-2.0"]
+
+
+def test_no_component_becomes_less_strict_than_it_was() -> None:
+    """Random entries against the ``OR`` of one license per name, as before."""
+    names = [
+        "MIT, 2-clause BSD", "LGPL/MIT", "GPL-2.0-only, Apache-2.0", "GPL", "MIT License",
+        "GNU General Public License; MIT", "MPL 1.1/GPL 2.0/LGPL 2.1", "Apache-2.0, EUPL-1.2",
+        "CDDL + GPLv2 with classpath exception", "Acme EULA", "MIT", "(BSD; ISC)",
+        "GNU General Public License v3.0",
+    ]  # fmt: skip
+    ids = ["GPL-3.0-only", "MIT", "MPL-2.0", "AGPL-3.0-only OR MIT", "LGPL-2.1-only", "X-1"]
+    pick = random.Random(1041)
+    lifted = 0
+    for _ in range(20_000):
+        entries: list[dict[str, Any]] = []
+        single: list[str] = []
+        joined: list[str] = []
+        for _ in range(pick.randint(1, 4)):
+            if pick.random() < 0.6:
+                name = pick.choice(names)
+                entries += _entries(name)
+                one = normalize_license_name(name)
+                single += [one] if one else []
+                read = read_license_names(name, CATALOG).ids
+                joined += [f"({' AND '.join(read)})"] if read else []
+            else:
+                spdx_id = pick.choice(ids)
+                kind = pick.choice(["id", "expression"])
+                entries.append(
+                    {"license": {"id": spdx_id}} if kind == "id" else {"expression": spdx_id}
+                )
+                single.append(spdx_id)
+                joined.append(spdx_id)
+        before = " OR ".join(single)
+        old = _rank([before] if len(before) <= 64 else [])
+        assert _rank(_ids("pkg:pypi/x@1", entries)) >= old, entries
+        lifted += _rank([" OR ".join(joined)]) < old
+    # The rule was needed.
+    assert lifted > 200
 
 
 def _entries(*names: str) -> list[dict[str, Any]]:
