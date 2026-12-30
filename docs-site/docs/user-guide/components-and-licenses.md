@@ -347,6 +347,8 @@ A free-form name can hold several licenses, separated by a comma, a semicolon, a
 
 If a license in the list cannot be recognized, the conditional and forbidden ones are still recorded. When there are none, the component stays `unknown`.
 
+The BomLens engine can write one license for such a name in its own SBOM file. That file is kept as the engine wrote it, so it can name one license where the portal records each.
+
 When no license can be read from the scan result, the portal asks the package registry (unless `LICENSE_FETCH_ENABLED=false`). For a list with an unrecognized license, it uses the registry's answer only when that is conditional or forbidden.
 :::
 
