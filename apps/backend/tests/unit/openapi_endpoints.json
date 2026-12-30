@@ -307,7 +307,9 @@
     "project_id"
   ],
   "GET /v1/components/{component_id}": [
-    "component_id"
+    "component_id",
+    "project_id",
+    "scan_id"
   ],
   "GET /v1/dashboard/action-queue": [],
   "GET /v1/dashboard/devsecops": [

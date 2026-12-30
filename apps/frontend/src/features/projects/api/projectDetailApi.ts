@@ -321,6 +321,12 @@ export interface ComponentDetailResponse {
    */
   component_id: string;
   project_id: string;
+  /** Name of the project the values are of. */
+  project_name: string;
+  /** The scan the values were read from. */
+  scan_id: string;
+  /** Whether that scan is the one the project's current state is read from. */
+  is_current_scan: boolean;
   name: string;
   version: string;
   purl: string | null;
@@ -566,11 +572,23 @@ export async function exportProjectComponentsCsv(
   );
 }
 
+/**
+ * The project and the snapshot the reader is looking at. A component version is
+ * shared by every project that uses it, so without a project the server answers
+ * from the newest scan of any project the reader can open.
+ */
+export interface ComponentContext {
+  projectId?: string;
+  scanId?: string;
+}
+
 export async function getComponent(
   componentId: string,
+  { projectId, scanId }: ComponentContext = {},
 ): Promise<ComponentDetailResponse> {
   const { data } = await api.get<ComponentDetailResponse>(
     `/v1/components/${componentId}`,
+    { params: { project_id: projectId, scan_id: scanId } },
   );
   return data;
 }

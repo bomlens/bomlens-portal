@@ -31578,7 +31578,20 @@
               "host": [
                 "{{baseUrl}}"
               ],
-              "query": [],
+              "query": [
+                {
+                  "disabled": false,
+                  "key": "project_id",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "description": "Optional. Read the component as this project has it: from the project's current scan, or from its newest succeeded scan that holds the component when the current one does not. Without it the newest succeeded scan among all the projects you can open answers. A project you cannot open → 404."
+                },
+                {
+                  "disabled": false,
+                  "key": "scan_id",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "description": "Optional. Read the component from this succeeded scan only. A scan that is not ``project_id``'s, when that is given, or that does not hold the component → 404."
+                }
+              ],
               "variable": [
                 {
                   "disabled": false,
@@ -31620,7 +31633,16 @@
                   "host": [
                     "{{baseUrl}}"
                   ],
-                  "query": [],
+                  "query": [
+                    {
+                      "key": "project_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "scan_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    }
+                  ],
                   "variable": [
                     {
                       "disabled": false,
@@ -31648,7 +31670,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"component_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"project_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"name\": \"string\",\n  \"version\": \"string\",\n  \"license_category\": \"allowed\",\n  \"severity_max\": \"low\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"currency_latest\": \"string\",\n  \"currency_latest_release_date\": \"1986-01-01\",\n  \"currency_state\": \"outdated\",\n  \"dependency_scope\": \"optional\",\n  \"depth\": 5000,\n  \"direct\": false,\n  \"eol_cycle\": \"string\",\n  \"eol_date\": \"1986-01-01\",\n  \"eol_product\": \"string\",\n  \"eol_source\": \"string\",\n  \"eol_state\": \"supported\",\n  \"license\": \"string\",\n  \"malicious_id\": \"string\",\n  \"malicious_source\": \"string\",\n  \"malicious_state\": \"clear\",\n  \"obligations\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"kind\": \"string\",\n      \"text\": \"string\",\n      \"license\": \"string\",\n      \"link\": \"string\"\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"kind\": \"string\",\n      \"text\": \"string\",\n      \"license\": \"string\",\n      \"link\": \"string\"\n    }\n  ],\n  \"purl\": \"string\",\n  \"raw_data\": {\n    \"key_0\": 5000,\n    \"key_1\": 5000\n  },\n  \"vulnerabilities\": [\n    {\n      \"cve_id\": \"string\",\n      \"severity\": \"string\",\n      \"title\": \"string\",\n      \"cvss\": 5000,\n      \"description\": \"string\",\n      \"epss_percentile\": 0.5,\n      \"epss_score\": 0.5,\n      \"fixed_version\": \"string\"\n    },\n    {\n      \"cve_id\": \"string\",\n      \"severity\": \"string\",\n      \"title\": \"string\",\n      \"cvss\": 5000,\n      \"description\": \"string\",\n      \"epss_percentile\": 0.5,\n      \"epss_score\": 0.5,\n      \"fixed_version\": \"string\"\n    }\n  ]\n}",
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"component_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"project_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"project_name\": \"string\",\n  \"scan_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"is_current_scan\": false,\n  \"name\": \"string\",\n  \"version\": \"string\",\n  \"license_category\": \"allowed\",\n  \"severity_max\": \"low\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"currency_latest\": \"string\",\n  \"currency_latest_release_date\": \"1986-01-01\",\n  \"currency_state\": \"outdated\",\n  \"dependency_scope\": \"optional\",\n  \"depth\": 5000,\n  \"direct\": false,\n  \"eol_cycle\": \"string\",\n  \"eol_date\": \"1986-01-01\",\n  \"eol_product\": \"string\",\n  \"eol_source\": \"string\",\n  \"eol_state\": \"supported\",\n  \"license\": \"string\",\n  \"malicious_id\": \"string\",\n  \"malicious_source\": \"string\",\n  \"malicious_state\": \"clear\",\n  \"obligations\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"kind\": \"string\",\n      \"text\": \"string\",\n      \"license\": \"string\",\n      \"link\": \"string\"\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"kind\": \"string\",\n      \"text\": \"string\",\n      \"license\": \"string\",\n      \"link\": \"string\"\n    }\n  ],\n  \"purl\": \"string\",\n  \"raw_data\": {\n    \"key_0\": 5000,\n    \"key_1\": 5000\n  },\n  \"vulnerabilities\": [\n    {\n      \"cve_id\": \"string\",\n      \"severity\": \"string\",\n      \"title\": \"string\",\n      \"cvss\": 5000,\n      \"description\": \"string\",\n      \"epss_percentile\": 0.5,\n      \"epss_score\": 0.5,\n      \"fixed_version\": \"string\"\n    },\n    {\n      \"cve_id\": \"string\",\n      \"severity\": \"string\",\n      \"title\": \"string\",\n      \"cvss\": 5000,\n      \"description\": \"string\",\n      \"epss_percentile\": 0.5,\n      \"epss_score\": 0.5,\n      \"fixed_version\": \"string\"\n    }\n  ]\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
@@ -31665,7 +31687,16 @@
                   "host": [
                     "{{baseUrl}}"
                   ],
-                  "query": [],
+                  "query": [
+                    {
+                      "key": "project_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "scan_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    }
+                  ],
                   "variable": [
                     {
                       "disabled": false,
@@ -31710,7 +31741,16 @@
                   "host": [
                     "{{baseUrl}}"
                   ],
-                  "query": [],
+                  "query": [
+                    {
+                      "key": "project_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "scan_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    }
+                  ],
                   "variable": [
                     {
                       "disabled": false,
@@ -31755,7 +31795,16 @@
                   "host": [
                     "{{baseUrl}}"
                   ],
-                  "query": [],
+                  "query": [
+                    {
+                      "key": "project_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "scan_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    }
+                  ],
                   "variable": [
                     {
                       "disabled": false,
@@ -31800,7 +31849,16 @@
                   "host": [
                     "{{baseUrl}}"
                   ],
-                  "query": [],
+                  "query": [
+                    {
+                      "key": "project_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    },
+                    {
+                      "key": "scan_id",
+                      "value": "88888888-8888-8888-8888-888888888888"
+                    }
+                  ],
                   "variable": [
                     {
                       "disabled": false,

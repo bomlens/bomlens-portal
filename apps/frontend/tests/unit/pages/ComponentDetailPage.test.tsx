@@ -13,6 +13,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -36,6 +37,15 @@ vi.mock("@/features/projects/api/projectDetailApi", async () => {
     getComponent: vi.fn(),
   };
 });
+
+vi.mock("@/features/projects/api/useLatestRelease", async () => ({
+  ...(await vi.importActual<object>("@/features/projects/api/useLatestRelease")),
+  useLatestRelease: () => ({ data: { scan_id: "scan-now" } }),
+}));
+vi.mock("@/features/projects/api/useReleases", async () => ({
+  ...(await vi.importActual<object>("@/features/projects/api/useReleases")),
+  useReleases: () => ({ data: { items: [] } }),
+}));
 
 import { getComponent } from "@/features/projects/api/projectDetailApi";
 import { getProject } from "@/lib/projectsApi";
@@ -88,6 +98,9 @@ function makeComponent(
     id: COMPONENT_ID,
     component_id: "pkg-0000-0000-0000-000000000000",
     project_id: PROJECT_ID,
+    project_name: "Project One",
+    scan_id: "scan-now",
+    is_current_scan: true,
     name: "alpha",
     version: "1.0.0",
     purl: "pkg:npm/alpha@1.0.0",
@@ -126,6 +139,7 @@ function renderPage(options?: {
    * same project.
    */
   fromState?: string | null;
+  search?: string;
 }) {
   const componentId = options?.componentId ?? COMPONENT_ID;
   const client = new QueryClient({
@@ -143,7 +157,7 @@ function renderPage(options?: {
               ? undefined
               : { from: options.fromState },
         }
-      : `/projects/${PROJECT_ID}/components/${componentId}`;
+      : `/projects/${PROJECT_ID}/components/${componentId}${options?.search ?? ""}`;
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[initialEntry]}>
@@ -370,5 +384,57 @@ describe("ComponentDetailPage (W10-E)", () => {
     expect(
       screen.getByTestId("component-detail-page-title").textContent,
     ).toBe("Unavailable");
+  });
+
+  it("reads the project's current scan and shows no snapshot banner", async () => {
+    // The project's current scan can be older than its newest release.
+    mockedGetComponent.mockResolvedValueOnce(
+      makeComponent({ scan_id: "scan-main", is_current_scan: true }),
+    );
+    renderPage();
+    await screen.findByTestId("component-drawer-meta");
+    expect(mockedGetComponent).toHaveBeenCalledWith(COMPONENT_ID, {
+      projectId: PROJECT_ID,
+      scanId: undefined,
+    });
+    expect(screen.queryByTestId("snapshot-banner")).not.toBeInTheDocument();
+  });
+
+  it("shows a pinned snapshot's values under a banner, and leaves it", async () => {
+    mockedGetComponent.mockResolvedValue(
+      makeComponent({ scan_id: "scan-old", is_current_scan: false }),
+    );
+    renderPage({ search: "?scan=scan-old" });
+    const exit = await screen.findByTestId("snapshot-exit");
+    expect(mockedGetComponent).toHaveBeenLastCalledWith(COMPONENT_ID, {
+      projectId: PROJECT_ID,
+      scanId: "scan-old",
+    });
+    expect(
+      screen
+        .getByTestId("component-detail-page-back-link")
+        .getAttribute("href"),
+    ).toBe(`/projects/${PROJECT_ID}?tab=components&scan=scan-old`);
+
+    mockedGetComponent.mockResolvedValue(makeComponent());
+    await userEvent.click(exit);
+    await waitFor(() => {
+      expect(screen.queryByTestId("snapshot-banner")).not.toBeInTheDocument();
+    });
+    expect(mockedGetComponent).toHaveBeenLastCalledWith(COMPONENT_ID, {
+      projectId: PROJECT_ID,
+      scanId: undefined,
+    });
+  });
+
+  it("says so when only an older scan of the project holds the component", async () => {
+    mockedGetComponent.mockResolvedValueOnce(
+      makeComponent({ scan_id: "scan-old", is_current_scan: false }),
+    );
+    renderPage();
+    expect(
+      (await screen.findByTestId("snapshot-banner")).textContent,
+    ).toContain("scan-old");
+    expect(screen.queryByTestId("snapshot-exit")).not.toBeInTheDocument();
   });
 });

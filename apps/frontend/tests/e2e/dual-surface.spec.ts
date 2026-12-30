@@ -17,6 +17,7 @@
  * Scenarios (all `@dual-surface`):
  *   A — Vulnerability dual-surface round-trip (drawer → page → back)
  *   B — Vulnerability page direct entry (shareable deep link)
+ *   E - The component surfaces read the project and snapshot they came from
  *   C — Component dual-surface round-trip (no NEXT STEPS sidebar in W10-E)
  *   D — Narrow viewport fallback: NEXT STEPS stacks below body
  *
@@ -251,6 +252,60 @@ test.describe("@dual-surface dual-surface (drawer + page nav)", () => {
     const backUrl = new URL(page.url());
     expect(backUrl.pathname).toBe(`/projects/${projectId}`);
     expect(backUrl.searchParams.get("tab")).toBe("components");
+  });
+
+  test("E) component: the drawer and the page show the project and snapshot they were opened from", async ({
+    page,
+  }, testInfo) => {
+    const componentPrefix = makePrefix(testInfo.title);
+    // Both projects hold the same component versions, and the first one has an
+    // older snapshot too.
+    const seed = seedE2eUser({
+      projectNames: [
+        `${PROJECT_NAME_BASE}-${RUN_ID}-e1`,
+        `${PROJECT_NAME_BASE}-${RUN_ID}-e2`,
+      ],
+      withScan: true,
+      scanCount: 2,
+      componentCount: COMPONENT_COUNT,
+      componentPrefix,
+      shareComponents: true,
+    });
+    const [first, second] = seed.project_ids;
+    const oldScan = seed.scan_ids?.[0] as string;
+    const auth = new AuthHarness(page);
+    await auth.gotoLogin();
+    await auth.login(seed.email, seed.password);
+    const portal = new PortalPage(page);
+    const componentName = `${componentPrefix}-00000`;
+
+    for (const [projectId, scan, expectedScan] of [
+      [first, null, seed.second_scan_id],
+      [second, null, seed.scan_ids?.[1]],
+      [first, oldScan, oldScan],
+    ] as const) {
+      const detail = portal.waitForComponentDetail();
+      await portal.gotoProjectComponents(projectId, scan);
+      await portal.openComponentDrawerFromList(componentName);
+      expect(await detail).toMatchObject({
+        project_id: projectId,
+        scan_id: expectedScan,
+      });
+    }
+
+    // The last one was the old snapshot: the page keeps it and says so.
+    await portal.clickOpenInFullView();
+    expect(new URL(page.url()).searchParams.get("scan")).toBe(oldScan);
+    await expect(page.getByTestId("snapshot-banner")).toBeVisible();
+
+    const current = portal.waitForComponentDetail();
+    await page.getByTestId("snapshot-exit").click();
+    expect(await current).toMatchObject({
+      project_id: first,
+      scan_id: seed.second_scan_id,
+      is_current_scan: true,
+    });
+    await expect(page.getByTestId("snapshot-banner")).toHaveCount(0);
   });
 
   test("D) narrow viewport: NEXT STEPS sidebar stacks below body (W10-D fallback)", async ({

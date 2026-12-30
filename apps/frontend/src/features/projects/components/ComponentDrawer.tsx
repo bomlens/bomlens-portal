@@ -2,7 +2,7 @@
 // Copyright 2026 BomLens Portal contributors
 import { LinkExternalIcon } from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
@@ -46,16 +46,18 @@ export interface ComponentDrawerProps {
   componentId: string | null;
   onOpenChange: (open: boolean) => void;
   /**
-   * Project id powering the "Open in full view" affordance (W10-E). When
-   * supplied, the drawer header shows a button that closes the drawer and
+   * The project the values are read for. It also powers the "Open in full view"
+   * affordance (W10-E): when supplied, the drawer header shows a button that closes the drawer and
    * navigates to the dedicated detail page
    * (`/projects/:projectId/components/:componentId`). The current drawer URL
    * is passed as `location.state.from` so the page's "Back to Components"
    * link returns the user to the exact list view (filters / pagination) they
-   * came from. Omit to hide the affordance — historic call sites that don't
-   * have a project context still work.
+   * came from. Without it the newest scan among the reader's projects answers,
+   * the affordance is hidden and the drawer names the project it reads.
    */
   projectId?: string;
+  /** Pinned snapshot the list shows. Omit for the project's current scan. */
+  scanId?: string;
 }
 
 export function ComponentDrawer({
@@ -63,11 +65,15 @@ export function ComponentDrawer({
   componentId,
   onOpenChange,
   projectId,
+  scanId,
 }: ComponentDrawerProps) {
   const { t } = useTranslation("project_detail");
   const navigate = useNavigate();
   const location = useLocation();
-  const detail = useComponent(open ? componentId : null);
+  const detail = useComponent(open ? componentId : null, {
+    projectId,
+    scanId,
+  });
 
   // W10-E: drawer → page affordance. Only enabled when the caller supplied a
   // `projectId` AND the component id is known — otherwise the destination URL
@@ -87,7 +93,8 @@ export function ComponentDrawer({
     if (!canOpenFullView) return;
     const from = `${location.pathname}${location.search}`;
     onOpenChange(false);
-    navigate(`/projects/${projectId}/components/${componentId}`, {
+    const snapshot = scanId ? `?scan=${encodeURIComponent(scanId)}` : "";
+    navigate(`/projects/${projectId}/components/${componentId}${snapshot}`, {
       state: { from },
     });
   }
@@ -145,6 +152,21 @@ export function ComponentDrawer({
               {problemMessage(detail.error, t, { action: "drawer.error" })}
             </AlertDescription>
           </Alert>
+        ) : null}
+
+        {detail.data && !projectId ? (
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="component-drawer-source-project"
+          >
+            {t("drawer.source_project")}{" "}
+            <Link
+              to={`/projects/${detail.data.project_id}`}
+              className="text-brand underline-offset-4 hover:underline"
+            >
+              {detail.data.project_name}
+            </Link>
+          </p>
         ) : null}
 
         {/* Outside the body on purpose: the body renders without a query

@@ -26,6 +26,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   or set a proxy on `worker-engine` (`HTTPS_PROXY`, `HTTP_PROXY`) and, for yarn
   and pnpm, remove the setting from `.npmrc`.
 
+### Added
+
+- `GET /v1/components/{id}` takes an optional `project_id` and `scan_id` and reads the
+  component as that project or that scan has it. Without them it answers as before. The
+  answer gains `project_name`, `scan_id` and `is_current_scan`.
+
 ### Changed
 
 - The BomLens scan engine is updated from 1.19.0 to 1.19.2, and its cdxgen
@@ -52,6 +58,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- The component drawer and the full component page show the values of the project and the
+  snapshot you opened them from. They could show the vulnerabilities, license and
+  dependency depth of a newer scan of another project that uses the same version.
 - The component detail (`GET /v1/components/{id}`) shows the newest scan among the
   projects you can open. A component in your project no longer answers 404 when another
   group scanned the same version later.

@@ -13,6 +13,7 @@ import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
@@ -35,6 +36,7 @@ from models import (
     VulnerabilityFinding,
 )
 from services.api_key_service import issue_api_key
+from services.scan_resolution import latest_succeeded_scan_id
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -71,6 +73,8 @@ class _Seen:
     """One scan that holds the component, with values only it has."""
 
     project_id: uuid.UUID
+    project_name: str
+    scan_id: uuid.UUID
     mark: str
     cve: str
     license_id: str
@@ -154,7 +158,7 @@ class _World:
             ]
         )
         await self.session.commit()
-        return _Seen(project.id, mark, cve, f"LicenseRef-{mark}")
+        return _Seen(project.id, project.name, scan.id, mark, cve, f"LicenseRef-{mark}")
 
 
 @pytest.fixture
@@ -168,25 +172,44 @@ async def world(client: AsyncClient) -> AsyncIterator[_World]:
         yield await _World(session).setup()
 
 
-async def _get(client: AsyncClient, world: _World, user: User) -> Response:
+async def _get(
+    client: AsyncClient, world: _World, user: User, **context: uuid.UUID
+) -> Response:
     token = create_access_token(
         subject=str(user.id), role="super_admin" if user.is_superuser else None
     )
     return await client.get(
-        f"/v1/components/{world.component_id}", headers={"Authorization": f"Bearer {token}"}
+        f"/v1/components/{world.component_id}",
+        params={name: str(value) for name, value in context.items()},
+        headers={"Authorization": f"Bearer {token}"},
     )
 
 
-def _assert_from(response: Response, seen: _Seen, *hidden: _Seen) -> None:
+def _denied(logs: list[Any]) -> list[tuple[str, str]]:
+    return [
+        (e["actor_id"], e["target_team_id"])
+        for e in logs
+        if e["event"] == "authz.cross_team_attempt"
+    ]
+
+
+def _assert_from(
+    response: Response, seen: _Seen, *hidden: _Seen, current: bool = True
+) -> None:
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["project_id"] == str(seen.project_id)
+    assert body["project_name"] == seen.project_name
+    assert body["scan_id"] == str(seen.scan_id)
+    assert body["is_current_scan"] is current
     assert body["raw_data"] == {"mark": seen.mark}
     assert [v["cve_id"] for v in body["vulnerabilities"]] == [seen.cve]
     assert body["license"] == seen.license_id
     for other in hidden:
-        for value in (str(other.project_id), other.mark, other.cve):
+        for value in (str(other.scan_id), other.mark, other.cve):
             assert value not in response.text
+        if other.project_id != seen.project_id:
+            assert str(other.project_id) not in response.text
 
 
 @pytest.mark.parametrize("role", ["viewer", "developer", "group_admin"])
@@ -226,13 +249,12 @@ async def test_only_invisible_scans_answer_as_an_unknown_id_does(
     for caller in (user, loner):
         with capture_logs() as logs:
             response = await _get(client, world, caller)
-        denied = [e for e in logs if e["event"] == "authz.cross_team_attempt"]
-        assert [(e["actor_id"], e["target_team_id"]) for e in denied] == [
-            (str(caller.id), str(theirs.id))
-        ]
+        assert _denied(logs) == [(str(caller.id), str(theirs.id))]
         known = world.component_id
         world.component_id = uuid.uuid4()
-        unknown = await _get(client, world, caller)
+        with capture_logs() as logs:
+            unknown = await _get(client, world, caller)
+        assert _denied(logs) == []
         assert (response.status_code, unknown.status_code) == (404, 404)
         assert response.text.replace(str(known), "ID") == unknown.text.replace(
             str(world.component_id), "ID"
@@ -306,7 +328,7 @@ async def test_a_component_only_an_older_snapshot_holds_still_opens(
     )
     other = await world.seen(theirs, day=2)
 
-    _assert_from(await _get(client, world, user), own, other)
+    _assert_from(await _get(client, world, user), own, other, current=False)
 
 
 async def test_the_route_takes_no_api_key(client: AsyncClient, world: _World) -> None:
@@ -328,3 +350,147 @@ async def test_the_route_takes_no_api_key(client: AsyncClient, world: _World) ->
     assert response.status_code == 401
     # The key's owner opens it, so the 401 is about the key.
     _assert_from(await _get(client, world, user), own)
+
+
+async def test_an_answer_is_not_logged_as_a_denied_read(
+    client: AsyncClient, world: _World
+) -> None:
+    mine, theirs = await world.group(), await world.group()
+    user = await world.user(mine)
+    own = await world.seen(mine, day=1)
+    await world.seen(theirs, day=2)
+
+    contexts: list[dict[str, uuid.UUID]] = [
+        {},
+        {"project_id": own.project_id},
+        {"scan_id": own.scan_id},
+        {"project_id": own.project_id, "scan_id": own.scan_id},
+    ]
+    for context in contexts:
+        with capture_logs() as logs:
+            response = await _get(client, world, user, **context)
+        _assert_from(response, own)
+        assert _denied(logs) == []
+
+
+async def test_the_project_named_answers_and_not_the_newest_one(
+    client: AsyncClient, world: _World
+) -> None:
+    mine = await world.group()
+    user = await world.user(mine)
+    first = await world.seen(mine, day=1)
+    second = await world.seen(mine, day=2)
+
+    _assert_from(await _get(client, world, user), second, first)
+    _assert_from(await _get(client, world, user, project_id=first.project_id), first, second)
+    _assert_from(await _get(client, world, user, project_id=second.project_id), second, first)
+
+
+async def test_a_pinned_scan_shows_its_own_values(client: AsyncClient, world: _World) -> None:
+    mine = await world.group()
+    user = await world.user(mine)
+    project = await make_project(world.session, team=mine)
+    old = await world.seen(mine, day=1, superseded=True, project=project)
+    new = await world.seen(mine, day=2, project=project)
+
+    in_project = {"project_id": project.id}
+    _assert_from(await _get(client, world, user, **in_project), new, old)
+    _assert_from(await _get(client, world, user, scan_id=new.scan_id), new, old)
+    for context in ({**in_project, "scan_id": old.scan_id}, {"scan_id": old.scan_id}):
+        _assert_from(await _get(client, world, user, **context), old, new, current=False)
+
+
+async def test_the_main_line_answers_before_a_newer_scan_of_a_branch(
+    client: AsyncClient, world: _World
+) -> None:
+    mine = await world.group()
+    user = await world.user(mine)
+    project = await make_project(world.session, team=mine)
+    current = await world.seen(mine, day=1, project=project)
+    later = await world.seen(mine, day=2, project=project)
+    for seen, ref in ((current, "main"), (later, "feature")):
+        scan = await world.session.get(Scan, seen.scan_id)
+        assert scan is not None
+        scan.ref = ref
+    await world.session.commit()
+    assert await latest_succeeded_scan_id(world.session, project.id) == current.scan_id
+
+    _assert_from(await _get(client, world, user, project_id=project.id), current, later)
+    _assert_from(await _get(client, world, user), later, current, current=False)
+
+
+async def test_a_component_the_current_scan_dropped_opens_in_its_project(
+    client: AsyncClient, world: _World
+) -> None:
+    mine = await world.group()
+    user = await world.user(mine)
+    project = await make_project(world.session, team=mine)
+    old = await world.seen(mine, day=1, superseded=True, project=project)
+    now = await make_scan(
+        world.session, project=project, status="succeeded", created_at=_BASE + timedelta(days=3)
+    )
+    elsewhere = await world.seen(mine, day=2)
+
+    response = await _get(client, world, user, project_id=project.id)
+    _assert_from(response, old, elsewhere, current=False)
+    pinned = await _get(client, world, user, project_id=project.id, scan_id=now.id)
+    assert pinned.status_code == 404
+
+
+async def test_every_miss_is_the_same_404(client: AsyncClient, world: _World) -> None:
+    mine, theirs = await world.group(), await world.group()
+    user = await world.user(mine)
+    own = await world.seen(mine, day=1)
+    sibling = await world.seen(mine, day=2)
+    other = await world.seen(theirs, day=3)
+    failed = await world.seen(mine, day=4, status="failed")
+    empty_project = await make_project(world.session, team=mine)
+    empty = await make_scan(world.session, project=empty_project, status="succeeded")
+    their_attempt = [(str(user.id), str(theirs.id))]
+
+    misses: list[tuple[dict[str, uuid.UUID], list[tuple[str, str]]]] = [
+        ({"project_id": uuid.uuid4()}, []),
+        ({"scan_id": uuid.uuid4()}, []),
+        ({"project_id": own.project_id, "scan_id": uuid.uuid4()}, []),
+        ({"project_id": own.project_id, "scan_id": sibling.scan_id}, []),
+        ({"project_id": empty_project.id}, []),
+        ({"project_id": empty_project.id, "scan_id": empty.id}, []),
+        ({"scan_id": empty.id}, []),
+        ({"scan_id": failed.scan_id}, []),
+        ({"project_id": other.project_id}, their_attempt),
+        ({"scan_id": other.scan_id}, their_attempt),
+        ({"project_id": own.project_id, "scan_id": other.scan_id}, their_attempt),
+        ({"project_id": other.project_id, "scan_id": own.scan_id}, their_attempt),
+    ]
+    bodies = set()
+    for context, attempts in misses:
+        with capture_logs() as logs:
+            response = await _get(client, world, user, **context)
+        assert response.status_code == 404, context
+        assert response.headers["content-type"] == "application/problem+json"
+        assert _denied(logs) == attempts, context
+        bodies.add(response.text)
+    assert len(bodies) == 1
+    known, world.component_id = world.component_id, uuid.uuid4()
+    unknown = await _get(client, world, user)
+    assert unknown.text.replace(str(world.component_id), str(known)) == bodies.pop()
+    world.component_id = known
+
+
+async def test_a_role_only_super_admin_gets_the_same_404(
+    client: AsyncClient, world: _World
+) -> None:
+    from core.security import CurrentUser
+    from services.project_detail_service import ComponentNotFound, get_component_detail
+
+    theirs = await world.group()
+    other = await world.seen(theirs, day=1)
+    user = await world.user()
+    actor = principal_for(user, team_ids=[], role="super_admin")
+    assert isinstance(actor, CurrentUser) and not actor.is_superuser
+    contexts: list[dict[str, uuid.UUID]] = [{}, {"project_id": other.project_id}]
+    for context in contexts:
+        with pytest.raises(ComponentNotFound):
+            await get_component_detail(
+                world.session, component_version_id=world.component_id, actor=actor, **context
+            )

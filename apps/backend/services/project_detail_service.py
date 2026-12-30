@@ -51,7 +51,7 @@ import uuid
 from typing import Any
 
 import structlog
-from sqlalchemy import String, case, cast, func, literal, or_, select
+from sqlalchemy import ColumnElement, Select, String, case, cast, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import dependency_scope_excluded_enabled
@@ -80,7 +80,7 @@ from services.project_service import (
     ProjectForbidden,
     ProjectNotFound,
 )
-from services.scan_resolution import resolve_snapshot_scan_id
+from services.scan_resolution import latest_succeeded_scan_id, resolve_snapshot_scan_id
 
 log = structlog.get_logger("project_detail.service")
 
@@ -1097,11 +1097,19 @@ async def get_component_detail(
     *,
     component_version_id: uuid.UUID,
     actor: CurrentUser,
+    project_id: uuid.UUID | None = None,
+    scan_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """
     Return the drawer payload for a single component_version.
 
-    The component_version is anchored on the *latest scan* among the projects
+    ``scan_id`` reads that succeeded scan and no other. ``project_id`` keeps to
+    one project: its current scan, which the project's list shows, or the newest
+    one that holds the component when the current scan does not. A project the
+    actor cannot read, a scan that is not the project's and a component that is
+    not in the scan are all the same :class:`ComponentNotFound`.
+
+    With neither, the component_version is anchored on the *latest scan* among the projects
     the actor can access. The access filter is part of that choice, not a check
     on its result: the catalogue row is shared, so the newest scan of all may
     be another group's. If no such scan exists (the
@@ -1114,6 +1122,17 @@ async def get_component_detail(
     # the overview / components-list / vuln-list, which all anchor on the latest
     # succeeded scan rather than ``project.latest_scan_id`` (the last *attempted*
     # scan, which may have failed). See ``services.scan_resolution``.
+    context: list[ColumnElement[bool]] = []
+    current_first: list[ColumnElement[Any]] = []
+    current: uuid.UUID | None = None
+    if project_id is not None:
+        context.append(Project.id == project_id)
+    if scan_id is not None:
+        context.append(Scan.id == scan_id)
+    elif project_id is not None:
+        current = await latest_succeeded_scan_id(session, project_id)
+        if current is not None:
+            current_first.append((Scan.id == current).desc())
     cv_stmt = (
         select(
             ComponentVersion.id,
@@ -1137,6 +1156,7 @@ async def get_component_detail(
             Component.id.label("component_id"),
             Component.name.label("component_name"),
             Project.id.label("project_id"),
+            Project.name.label("project_name"),
             Scan.id.label("scan_id"),
             ScanComponent.raw_data.label("raw_data"),
             ScanComponent.depth.label("depth"),
@@ -1157,6 +1177,7 @@ async def get_component_detail(
         # most recent one containing this cv is the project's current view of it.
         .where(cast(Scan.status, String) == "succeeded")
         .where(team_scope_filter(actor))
+        .where(*context)
         # Deliberately no current_result_candidate(): this is "the latest scan
         # that observed the component" (superseded scans included), so a
         # component seen only in a pin of an older commit still opens.
@@ -1167,6 +1188,7 @@ async def get_component_detail(
         # ``scan_id`` tiebreak keeps selection deterministic across two scans
         # sharing a ``created_at``.
         .order_by(
+            *current_first,
             Scan.created_at.desc(),
             Scan.id.desc(),
             ScanComponent.depth.asc().nulls_last(),
@@ -1181,9 +1203,20 @@ async def get_component_detail(
             return ComponentNotFound(f"component {component_version_id} not found")
 
         # Hide existence: 404 rather than 403, the same as for an unknown id.
-        # Another group's component is still logged, as every denied read is.
-        owner = (
-            await session.execute(
+        # Another group's project, scan or component is still logged, as every
+        # denied read is. A user whose role alone says super_admin passes this
+        # check: team_scope_filter is narrower, and the 404 stands.
+        owners: list[Select[tuple[uuid.UUID]]] = []
+        if project_id is not None:
+            owners.append(select(Project.team_id).where(Project.id == project_id))
+        if scan_id is not None:
+            owners.append(
+                select(Project.team_id)
+                .join(Scan, Scan.project_id == Project.id)
+                .where(Scan.id == scan_id)
+            )
+        if not owners:
+            owners.append(
                 select(Project.team_id)
                 .join(Scan, Scan.project_id == Project.id)
                 .join(ScanComponent, ScanComponent.scan_id == Scan.id)
@@ -1192,18 +1225,22 @@ async def get_component_detail(
                 .order_by(Scan.created_at.desc(), Scan.id.desc())
                 .limit(1)
             )
-        ).scalar_one_or_none()
-        if owner is not None:
-            await assert_team_access(
-                session,
-                actor,
-                owner,
-                log=log,
-                resource="component_detail",
-                resource_id=str(component_version_id),
-                deny=hidden,
-            )
+        for stmt in owners:
+            owner = (await session.execute(stmt)).scalar_one_or_none()
+            if owner is not None:
+                await assert_team_access(
+                    session,
+                    actor,
+                    owner,
+                    log=log,
+                    resource="component_detail",
+                    resource_id=str(component_version_id),
+                    deny=hidden,
+                )
         raise hidden()
+
+    if project_id is None or scan_id is not None:
+        current = await latest_succeeded_scan_id(session, row.project_id)
 
     usage = row.dependency_scope if row.dependency_scope in ("required", "optional") else None
     if row.dependency_scope == EXCLUDED_SCOPE and dependency_scope_excluded_enabled():
@@ -1367,6 +1404,9 @@ async def get_component_detail(
         # be able to ask what was decided about the thing itself.
         "component_id": row.component_id,
         "project_id": row.project_id,
+        "project_name": row.project_name,
+        "scan_id": row.scan_id,
+        "is_current_scan": row.scan_id == current,
         "name": row.component_name,
         "version": row.version,
         "purl": row.purl_with_version,

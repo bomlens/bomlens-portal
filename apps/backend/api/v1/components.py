@@ -9,10 +9,12 @@ Single endpoint:
 
 The id is a ``component_versions.id`` because that is the identity the UI
 list endpoint (`GET /v1/projects/{id}/components`) emits in each row's `id`
-field. The service reads the newest succeeded scan holding the component among
-the projects the caller can access, never another group's. Components only
-visible inside teams the actor cannot read return 404 (existence-hiding) —
-see `services.project_detail_service.get_component_detail` for the rationale.
+field. ``project_id`` and ``scan_id`` name the project and the snapshot the
+caller is looking at. Without them the service reads the newest succeeded scan
+holding the component among the projects the caller can access, never another
+group's. Components only visible inside teams the actor cannot read return 404
+(existence-hiding), see
+`services.project_detail_service.get_component_detail` for the rationale.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from __future__ import annotations
 import uuid
 
 import structlog
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.db import get_db
@@ -51,6 +53,24 @@ def _problem_for_project_error(request: Request, exc: ProjectError) -> Response:
 async def get_component_detail_endpoint(
     request: Request,
     component_id: uuid.UUID,
+    project_id: uuid.UUID | None = Query(
+        default=None,
+        description=(
+            "Optional. Read the component as this project has it: from the "
+            "project's current scan, or from its newest succeeded scan that holds "
+            "the component when the current one does not. Without it the newest "
+            "succeeded scan among all the projects you can open answers. A project "
+            "you cannot open → 404."
+        ),
+    ),
+    scan_id: uuid.UUID | None = Query(
+        default=None,
+        description=(
+            "Optional. Read the component from this succeeded scan only. A scan "
+            "that is not ``project_id``'s, when that is given, or that does not "
+            "hold the component → 404."
+        ),
+    ),
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response:
@@ -59,6 +79,8 @@ async def get_component_detail_endpoint(
             session,
             component_version_id=component_id,
             actor=actor,
+            project_id=project_id,
+            scan_id=scan_id,
         )
     except ProjectError as exc:
         return _problem_for_project_error(request, exc)
@@ -67,6 +89,9 @@ async def get_component_detail_endpoint(
         id=payload["id"],
         component_id=payload["component_id"],
         project_id=payload["project_id"],
+        project_name=payload["project_name"],
+        scan_id=payload["scan_id"],
+        is_current_scan=payload["is_current_scan"],
         name=payload["name"],
         version=payload["version"],
         purl=payload["purl"],

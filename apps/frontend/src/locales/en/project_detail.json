@@ -477,6 +477,7 @@
     "loading_subtitle": "Fetching component details.",
     "subtitle": "Version {{version}}",
     "purl_label": "purl",
+    "source_project": "Project:",
     "dependency_type_label": "Type",
     "build_platforms": "Built for: {{platforms}}",
     "usage_label": "Usage",

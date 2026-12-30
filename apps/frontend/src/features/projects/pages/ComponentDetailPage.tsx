@@ -6,15 +6,17 @@ import {
 } from "@primer/octicons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 
 import { EmptyState } from "@/components/EmptyState";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { useComponent } from "@/features/projects/api/useComponent";
+import { useSnapshotLabel } from "@/features/projects/api/useSnapshotLabel";
 import { ComponentDetailBody } from "@/features/projects/components/ComponentDetailBody";
 import { InheritedVerdictNote } from "@/features/projects/components/InheritedVerdictNote";
+import { SnapshotBanner } from "@/features/projects/components/SnapshotBanner";
 import { projectErrorMessageKey } from "@/features/projects/lib/projectErrorMessage";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { getProject } from "@/lib/projectsApi";
@@ -50,9 +52,10 @@ import { ProblemError } from "@/lib/problem";
  *     touches the approvals service. We defer to a follow-up rather than
  *     introduce backend work mid-frontend phase.
  *
- * The component-detail page intentionally does NOT mount a snapshot-read-only
- * mode (the drawer surface doesn't carry a read-only path for components
- * either — it's a vulnerabilities-specific concern).
+ * `?scan=` pins a snapshot, as on the project page: the values are that scan's
+ * and a banner says so. The banner also appears without `?scan=` when only an
+ * older scan of the project holds the component. There is nothing to edit here,
+ * so there is no separate read-only mode.
  */
 
 export function ComponentDetailPage() {
@@ -62,6 +65,8 @@ export function ComponentDetailPage() {
     componentId: string;
   }>();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pinnedScanId = searchParams.get("scan") || undefined;
 
   // Header context — the project name surfaces in the breadcrumb. We use the
   // bare `/v1/projects/{id}` summary instead of the overview (cheaper, no
@@ -73,9 +78,25 @@ export function ComponentDetailPage() {
   });
 
   // Component detail — same hook the drawer uses, so the TanStack cache key
-  // is shared. Opening the drawer on the same component after visiting this
-  // page (or vice-versa) hits the warm cache.
-  const detail = useComponent(componentId);
+  // is shared. Opening the drawer on the same component and snapshot after
+  // visiting this page (or vice-versa) hits the warm cache.
+  const detail = useComponent(componentId, { projectId, scanId: pinnedScanId });
+  const snapshot = useSnapshotLabel(
+    projectId,
+    pinnedScanId ?? detail.data?.scan_id,
+    pinnedScanId ? undefined : detail.data?.is_current_scan === false,
+  );
+
+  function clearScan() {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("scan");
+        return next;
+      },
+      { state: location.state },
+    );
+  }
 
   // ---- Render guards --------------------------------------------------------
 
@@ -98,7 +119,9 @@ export function ComponentDetailPage() {
   // (e.g. user hand-edited the URL or navigated cross-project) silently
   // falls back to the default. We don't accept absolute URLs either, only
   // app-internal paths.
-  const defaultBackHref = `/projects/${projectId}?tab=components`;
+  const defaultBackHref = `/projects/${projectId}?tab=components${
+    pinnedScanId ? `&scan=${encodeURIComponent(pinnedScanId)}` : ""
+  }`;
   const fromState =
     location.state &&
     typeof (location.state as { from?: unknown }).from === "string"
@@ -139,6 +162,13 @@ export function ComponentDetailPage() {
         isDetailError={detail.isError}
         backToListHref={backToListHref}
       />
+
+      {snapshot.isHistorical ? (
+        <SnapshotBanner
+          label={snapshot.label}
+          onBackToLatest={pinnedScanId ? clearScan : undefined}
+        />
+      ) : null}
 
       <main
         // Single-column layout for now — no sidebar in this phase (see scope

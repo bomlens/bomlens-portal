@@ -37,6 +37,9 @@ function detail(
     id: "00000000-0000-0000-0000-alpha0000000",
     component_id: "pkg-0000-0000-0000-000000000000",
     project_id: "proj-1",
+    project_name: "Project One",
+    scan_id: "scan-now",
+    is_current_scan: true,
     name: "Alpha",
     version: "1.0.0",
     purl: "pkg:npm/alpha@1.0.0",
@@ -73,6 +76,7 @@ function renderDrawer(
   onOpenChange: (open: boolean) => void = () => {},
   options: {
     projectId?: string;
+    scanId?: string;
     /** Optional sink that captures the current location for navigation assertions. */
     locationRef?: { current: ReturnType<typeof useLocation> | null };
   } = {},
@@ -102,6 +106,7 @@ function renderDrawer(
                   componentId={componentId}
                   onOpenChange={onOpenChange}
                   projectId={options.projectId}
+                  scanId={options.scanId}
                 />
                 <LocationProbe />
               </>
@@ -456,5 +461,38 @@ describe("ComponentDrawer", () => {
     expect(
       screen.queryByTestId("component-drawer-open-full"),
     ).not.toBeInTheDocument();
+  });
+
+  it("reads and opens the project and snapshot it was given", async () => {
+    mockedGet.mockResolvedValueOnce(detail());
+    const locationRef: { current: ReturnType<typeof useLocation> | null } = {
+      current: null,
+    };
+    renderDrawer("alpha-id", true, () => {}, {
+      projectId: "proj-1",
+      scanId: "scan-old",
+      locationRef,
+    });
+    const button = await screen.findByTestId("component-drawer-open-full");
+    expect(mockedGet).toHaveBeenCalledWith("alpha-id", {
+      projectId: "proj-1",
+      scanId: "scan-old",
+    });
+    await screen.findByTestId("component-drawer-meta");
+    expect(
+      screen.queryByTestId("component-drawer-source-project"),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(button);
+    expect(locationRef.current?.search).toBe("?scan=scan-old");
+  });
+
+  it("names the project of the values when the caller has none", async () => {
+    mockedGet.mockResolvedValueOnce(
+      detail({ project_id: "proj-7", project_name: "Payments" }),
+    );
+    renderDrawer("alpha-id");
+    const link = await screen.findByRole("link", { name: "Payments" });
+    expect(link).toHaveAttribute("href", "/projects/proj-7");
   });
 });
