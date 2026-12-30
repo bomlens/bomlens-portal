@@ -448,8 +448,12 @@ async def portfolio(session: AsyncSession) -> Portfolio:
 
 
 def _verdict(result: GateResult) -> dict[str, Any]:
-    """The result without what differs between two runs of this file."""
-    return {k: v for k, v in dataclasses.asdict(result).items() if k not in IDENTITY}
+    """The result without what differs between two runs of this file, and
+    without the source match, which no scan here has
+    (``test_source_match_gate_api`` holds it)."""
+    assert (result.source_match, result.matched_eol_count) == (None, 0)
+    left_out = {*IDENTITY, "source_match", "matched_eol_count"}
+    return {k: v for k, v in dataclasses.asdict(result).items() if k not in left_out}
 
 
 def _recorded() -> dict[str, Any]:

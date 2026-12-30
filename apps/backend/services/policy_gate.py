@@ -73,6 +73,7 @@ git URL, which the team may consider sensitive.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
@@ -92,6 +93,7 @@ from sqlalchemy import (
     column,
     func,
     literal,
+    not_,
     or_,
     select,
 )
@@ -147,6 +149,18 @@ from services.license_policy_service import (
 from services.malicious import malicious_catalog
 from services.sca_verdict import verdict_view
 from services.scan_resolution import gate_fallback_scan_id, latest_succeeded_scan_id
+from services.source_match_gate import (
+    EvidenceVerdict,
+    LibraryFacts,
+    MatchRecord,
+    batches,
+    blocking_clause,
+    judge,
+    load_facts,
+    load_records,
+    matched_scans,
+    note,
+)
 
 log = structlog.get_logger("policy_gate.service")
 
@@ -295,6 +309,15 @@ class GateResult:
     #: because the engine marked them ``scope: excluded``. ``None`` while
     #: ``DEPENDENCY_SCOPE_EXCLUDED_ENABLED`` is off.
     excluded_component_count: int | None = None
+
+    #: The verdict on what an earlier source match found, for a scan whose own is
+    #: not confirmed or does not count one of those (``services.source_match_gate``).
+    #: None for every other scan. Not behind a setting of the gate: it is the
+    #: matching that is switched on.
+    source_match: EvidenceVerdict | None = None
+    #: Libraries only a source match found that are past end of life. They do not
+    #: block. Zero while the end-of-life axis is off.
+    matched_eol_count: int = 0
 
 
 # The latest-succeeded-scan resolver was PROMOTED to ``services.scan_resolution``
@@ -732,10 +755,14 @@ class _ComponentTallies:
     malicious_assessed: int = 0
     eol: int = 0
     eol_known: int = 0
+    #: Those past end of life that only a source match found; not in ``eol``.
+    eol_matched: int = 0
 
 
 async def _component_tallies(
-    session: AsyncSession, scan_ids: Collection[uuid.UUID]
+    session: AsyncSession,
+    scan_ids: Collection[uuid.UUID],
+    matched: Collection[uuid.UUID] = (),
 ) -> dict[uuid.UUID, _ComponentTallies]:
     """:class:`_ComponentTallies` per scan; a scan without components is not
     in the answer.
@@ -748,8 +775,23 @@ async def _component_tallies(
     predicate is the only reason the partial index exists, and hauling every
     component of a large scan into Python has a cost the axis does not need
     to pay.
+
+    ``matched`` are the scans with a source match. Nobody has reviewed what it
+    found, so those components do not count as past end of life there.
     """
     version = ComponentVersion
+    past = version.eol_state == "eol"
+    eol: list[ColumnElement[int]]
+    if matched:
+        # The cheap condition first: the JSON is read for few rows.
+        only_matched = and_(
+            past,
+            ScanComponent.scan_id == func.any(_ids(matched)),
+            func.coalesce(ScanComponent.raw_data["source"].astext, "") == "scanoss",
+        )
+        eol = [func.count().filter(past, not_(only_matched)), func.count().filter(only_matched)]
+    else:
+        eol = [func.count().filter(past), literal(0)]
     rows = await session.execute(
         select(
             ScanComponent.scan_id,
@@ -760,10 +802,11 @@ async def _component_tallies(
                     case((version.malicious_state.is_not(None), ScanComponent.component_version_id))
                 )
             ),
-            func.count().filter(version.eol_state == "eol"),
+            eol[0],
             func.count().filter(
                 version.eol_evaluated_at.isnot(None), version.eol_state.in_(("eol", "supported"))
             ),
+            eol[1],
         )
         .select_from(ScanComponent)
         .join(version, version.id == ScanComponent.component_version_id)
@@ -804,7 +847,7 @@ async def _static_forbidden_counts(
     return {scan_id: int(count) for scan_id, count in rows}
 
 
-def _active_malicious_waivers(policy: JudgingPolicy | None, now: datetime) -> frozenset[str]:
+def active_malicious_waivers(policy: JudgingPolicy | None, now: datetime) -> frozenset[str]:
     """Base purls waived by *policy* and not yet expired.
 
     An entry without a parseable ``expires_at`` is ignored rather than treated
@@ -1438,6 +1481,7 @@ def _build_reason(
     incomplete_scan_blocked: bool = False,
     incomplete_scan_outcome: str = AXIS_NOT_CONFIGURED,
     incomplete_scan_basis: str | None = None,
+    source_match: EvidenceVerdict | None = None,
 ) -> str | None:
     """Compose the human-readable ``reason`` field. ``None`` on pass.
 
@@ -1515,6 +1559,8 @@ def _build_reason(
             f"{'package' if malicious_component_count == 1 else 'packages'} "
             f"detected — remove and rotate exposed credentials",
         )
+    if source_match is not None and source_match.blocking:
+        parts.append(blocking_clause(source_match))
     if not parts:
         return None
     return "; ".join(parts)
@@ -1609,6 +1655,10 @@ class _ScanInputs:
     #: None while the incomplete-scan axis is off.
     completeness: sbom_completeness.Completeness | None
     component_outcome: str | None
+    source_match: EvidenceVerdict | None = None
+    #: Libraries past end of life that only a match found, in the scan or in
+    #: the evidence it is judged on.
+    matched_eol: int = 0
 
 
 @dataclass(frozen=True)
@@ -1616,6 +1666,91 @@ class _Evaluation:
     result: GateResult
     #: None when there was no scan to judge.
     inputs: _ScanInputs | None = None
+
+
+async def _source_matches(
+    session: AsyncSession,
+    stored_bytes: Mapping[uuid.UUID, int],
+    policies: Mapping[uuid.UUID, JudgingPolicy | None],
+    malicious_blocks: Collection[uuid.UUID],
+    now: datetime,
+) -> tuple[dict[uuid.UUID, EvidenceVerdict], dict[uuid.UUID, int]]:
+    """How each scan is judged on what an earlier source match found, and how many
+    of those libraries are past end of life.
+
+    ``stored_bytes`` are the scans to look at (``matched_scans``). They are judged
+    a batch at a time and their evidence is let go in between. No statement is run
+    for a portfolio in which every match was confirmed and counted."""
+    judged: dict[uuid.UUID, EvidenceVerdict] = {}
+    past: dict[uuid.UUID, int] = {}
+    for batch in batches(stored_bytes):
+        records = await load_records(session, batch)
+        facts = await load_facts(session, list(records.values()))
+        pairs, unjudged = await asyncio.to_thread(_license_pairs, records, policies)
+        stored = await stored_license_categories(session, unjudged)
+        # Off the event loop: thousands of license expressions can take a while.
+        verdicts, ended = await asyncio.to_thread(
+            _judge_matches, records, pairs, facts, stored, policies, malicious_blocks, now
+        )
+        judged.update(verdicts)
+        past.update(ended)
+    return judged, past
+
+
+def _license_pairs(
+    records: Mapping[uuid.UUID, MatchRecord], policies: Mapping[uuid.UUID, JudgingPolicy | None]
+) -> tuple[dict[uuid.UUID, set[tuple[str, str]]], set[str]]:
+    """The ``(license, purl)`` pairs of each scan, and the licenses whose stored
+    category is needed: no policy judges them, or only exceptions do."""
+    pairs = {scan_id: record.license_pairs for scan_id, record in records.items()}
+    return pairs, {
+        name
+        for scan_id, own in pairs.items()
+        if (policy := policies[scan_id]) is None or _without_policy(policy)
+        for name, _ in own
+    }
+
+
+def _judge_matches(
+    records: Mapping[uuid.UUID, MatchRecord],
+    pairs: Mapping[uuid.UUID, set[tuple[str, str]]],
+    facts: LibraryFacts,
+    stored: Mapping[str, str],
+    policies: Mapping[uuid.UUID, JudgingPolicy | None],
+    malicious_blocks: Collection[uuid.UUID],
+    now: datetime,
+) -> tuple[dict[uuid.UUID, EvidenceVerdict], dict[uuid.UUID, int]]:
+    """:func:`_source_matches` of one batch. No I/O."""
+    # Projects of one group share a policy, and mostly the libraries too. By the
+    # object, not its ``id``: groups under one stored policy have it in common, and
+    # each can have exceptions of its own beside it.
+    together: dict[int, tuple[JudgingPolicy | None, set[tuple[str, str]]]] = {}
+    for scan_id, own in pairs.items():
+        policy = policies[scan_id]
+        together.setdefault(id(policy), (policy, set()))[1].update(own)
+    forbidden = {
+        key: forbidden_pairs(own, policy, stored) for key, (policy, own) in together.items()
+    }
+
+    judged: dict[uuid.UUID, EvidenceVerdict] = {}
+    past: dict[uuid.UUID, int] = {}
+    for scan_id, record in records.items():
+        policy = policies[scan_id]
+        match = judge(
+            record,
+            facts,
+            forbidden=forbidden[id(policy)],
+            malicious_blocks=scan_id in malicious_blocks,
+            waived=active_malicious_waivers(policy, now) if facts.malicious else (),
+        )
+        if match is not None:
+            judged[scan_id] = match
+        # A declared component is not known by the match alone: the scan counts it.
+        past[scan_id] = sum(
+            item["purl"] in facts.end_of_life and not item.get("declared")
+            for item in record.components
+        )
+    return judged, past
 
 
 async def _load_inputs(
@@ -1644,10 +1779,16 @@ async def _load_inputs(
     policies = {scans[p]: by_project[p] for p in scans}
     forbidden = await _forbidden_license_counts(session, policies)
 
+    with_match, stored_bytes = await matched_scans(session, scan_ids)
     malicious = [scans[p] for p in scans if settings[p].malicious_gate_enabled]
+    matches, matched_eol = await _source_matches(
+        session, stored_bytes, policies, set(malicious), now
+    )
     components: dict[uuid.UUID, _ComponentTallies] = {}
     if malicious or axes.eol or axes.incomplete_scan:
-        components = await _component_tallies(session, scan_ids)
+        components = await _component_tallies(
+            session, scan_ids, matched=with_match if axes.eol else ()
+        )
     flagged = await load_flagged_purls_batch(session, malicious)
     records = await _scan_records(session, scan_ids)
     graphs = await _scans_with_a_graph(session, scan_ids) if axes.incomplete_scan else frozenset()
@@ -1680,7 +1821,7 @@ async def _load_inputs(
             components=tallies,
             flagged_purls=purls,
             waived_purls=(
-                _active_malicious_waivers(policies[scan_id], now) if purls else frozenset()
+                active_malicious_waivers(policies[scan_id], now) if purls else frozenset()
             ),
             left_out=None if left_out is None else len(left_out.get(scan_id, ())),
             completeness=(
@@ -1694,6 +1835,8 @@ async def _load_inputs(
                 else None
             ),
             component_outcome=_recorded_component_outcome(metadata),
+            source_match=matches.get(scan_id),
+            matched_eol=(tallies.eol_matched + matched_eol.get(scan_id, 0)) if axes.eol else 0,
         )
     return inputs
 
@@ -1816,17 +1959,29 @@ def _decide(
         and incomplete_scan_blocks(incomplete_scan_outcome, axes.incomplete_scan_on_unknown),
         incomplete_scan_outcome=incomplete_scan_outcome,
         incomplete_scan_basis=incomplete_scan_basis,
+        source_match=inputs.source_match,
     )
     gate: GateOutcome = "fail" if reason is not None else "pass"
 
     # Said on a pass too: that is where leaving something out changes the answer.
+    notes: list[str] = []
+    if inputs.source_match is not None and not inputs.source_match.blocking:
+        notes.append(note(inputs.source_match))
+    if inputs.matched_eol:
+        notes.append(
+            f"{inputs.matched_eol} "
+            f"{'library' if inputs.matched_eol == 1 else 'libraries'} found by source matching "
+            f"{'is' if inputs.matched_eol == 1 else 'are'} past end of life, which does not "
+            "block before a review"
+        )
     if inputs.left_out:
-        note = (
+        notes.append(
             f"{inputs.left_out} scope-excluded "
             f"{'component' if inputs.left_out == 1 else 'components'} "
             "left out of this verdict"
         )
-        reason = note if reason is None else f"{reason}; {note}"
+    if notes:
+        reason = "; ".join(([] if reason is None else [reason]) + notes)
 
     return GateResult(
         gate=gate,
@@ -1868,6 +2023,8 @@ def _decide(
         component_outcome=inputs.component_outcome,
         epss_outcome=epss_outcome,
         epss_on_missing_data=axes.epss_on_missing_data,
+        source_match=inputs.source_match,
+        matched_eol_count=inputs.matched_eol,
     )
 
 
@@ -1990,6 +2147,10 @@ def _log_evaluation(evaluation: _Evaluation) -> None:
         malicious_gate_enforced=result.malicious_gate_enforced,
         malicious_scan_assessed=result.malicious_scan_assessed,
         component_outcome=result.component_outcome,
+        source_match=None if result.source_match is None else result.source_match.reason,
+        source_match_blocking=(
+            0 if result.source_match is None else result.source_match.blocking_count
+        ),
         reason=result.reason,
     )
 
@@ -2051,6 +2212,7 @@ async def evaluate_gates(
 __all__ = [
     "GateOutcome",
     "GateResult",
+    "active_malicious_waivers",
     "critical_clause",
     "evaluate_gate",
     "evaluate_gates",

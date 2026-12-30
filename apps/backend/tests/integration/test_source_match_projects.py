@@ -318,17 +318,21 @@ async def test_the_project_settings_wait_for_a_scan_that_is_finishing(db_factory
     async with db_factory() as session, db_factory() as holder:
         people = await People.make(session)
         boss = await people.actor("group_admin")
-        for held in (
-            lock_registration(exclusive=True),
-            lock_project(people.project_id, exclusive=False),
+        for branch, held in (
+            ("main", lock_registration(exclusive=True)),
+            ("develop", lock_project(people.project_id, exclusive=False)),
         ):
             await holder.execute(held)
             await _save(session, boss, people, description="needs no lock")
-            waiting = asyncio.create_task(_save(session, boss, people, default_branch="main"))
+            waiting = asyncio.create_task(_save(session, boss, people, default_branch=branch))
             done, _ = await asyncio.wait({waiting}, timeout=1)
             assert not done
             await holder.rollback()
             await asyncio.wait_for(waiting, 20)
+            # The form sends the stored branch with every save: nothing to wait for.
+            await holder.execute(held)
+            await _save(session, boss, people, default_branch=branch, description=branch)
+            await holder.rollback()
 
 
 async def test_a_branch_without_a_find_keeps_its_evidence_while_matched(db_factory: Any) -> None:
@@ -457,6 +461,22 @@ async def test_what_blocks_is_named_first(db_factory: Any) -> None:
         assert said["components"][2]["forbidden_licenses"] == []
         assert len(said["components"][2]["critical_cves"]) == 20
         assert said["components"][2]["critical_cve_count"] == 30
+
+
+async def test_every_blocking_library_is_counted(db_factory: Any) -> None:
+    def crowd(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            {**items[0], "purl": f"pkg:github/a/{n:03}@1", "critical_cves": ["CVE-2026-1000"]}
+            for n in range(60)
+        ]
+
+    async with db_factory() as session:
+        people, boss, _ = await _with_evidence(session, "all")
+        _set_components(people.project_id, crowd)
+        asked = await release_evidence(session, boss, people.project_id, justification="x")
+        assert asked.change_request is not None
+        said = asked.change_request.payload
+        assert (said["blocking_count"], len(said["components"])) == (60, 50)
 
 
 async def test_what_blocks_follows_the_policy_in_force(db_factory: Any) -> None:

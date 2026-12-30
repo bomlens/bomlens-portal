@@ -11,7 +11,11 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GateResultResponse } from "@/features/projects/api/projectDetailApi";
+import type {
+  GateBlockingLibrary,
+  GateResultResponse,
+  GateSourceMatch,
+} from "@/features/projects/api/projectDetailApi";
 import { GateResultCard } from "@/features/projects/components/GateResultCard";
 import { ProblemError } from "@/lib/problem";
 
@@ -595,4 +599,129 @@ describe("GateResultCard", () => {
       expect(screen.queryByTestId("gate-exceptions")).not.toBeInTheDocument();
     },
   );
+});
+
+function library(overrides: Partial<GateBlockingLibrary> = {}): GateBlockingLibrary {
+  return {
+    purl: "pkg:github/acme/matched@1.2",
+    name: "matched",
+    version: "1.2",
+    licenses: ["MIT"],
+    forbidden_licenses: [],
+    critical_cves: [],
+    malicious: false,
+    scan_id: null,
+    scan_created_at: null,
+    hidden_by: null,
+    ...overrides,
+  };
+}
+
+function sourceMatch(overrides: Partial<GateSourceMatch> = {}): GateSourceMatch {
+  return {
+    state: "unconfirmed",
+    reason: "service_unavailable",
+    evidence_ref: null,
+    evidence_scan_id: "33333333-3333-3333-3333-333333333333",
+    evidence_scan_created_at: "2026-05-20T00:00:00Z",
+    blocking_count: 0,
+    blocking: [],
+    how_to_resolve: null,
+    ...overrides,
+  };
+}
+
+describe("GateResultCard, source match not confirmed", () => {
+  beforeEach(() => {
+    mockedGet.mockReset();
+  });
+
+  it("names the libraries that block, why, and what resolves it", async () => {
+    const blocking = [
+      library({ forbidden_licenses: ["AGPL-3.0-only"], critical_cves: ["CVE-2099-1"] }),
+      library({ purl: "pkg:github/acme/bad", name: "bad", version: null, malicious: true }),
+    ];
+    mockedGet.mockResolvedValueOnce(
+      gate({ gate: "fail", source_match: sourceMatch({ blocking, blocking_count: 2 }) }),
+    );
+    renderCard();
+    const reason = await screen.findByTestId("gate-reason");
+    expect(reason).toHaveAttribute("data-reason-clauses", "1");
+    expect(reason).toHaveTextContent("2 libraries of an earlier source match");
+    const note = screen.getByTestId("gate-source-match");
+    expect(within(note).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "matched 1.2: forbidden license AGPL-3.0-only, CVE-2099-1",
+      "bad: known-malicious package",
+    ]);
+    expect(within(note).getByTestId("gate-source-match-resolve")).toHaveTextContent(
+      "scan again once the match service answers",
+    );
+    // A pause of matching can outlast the service's outage.
+    expect(within(note).getByTestId("gate-source-match-resolve")).toHaveTextContent(
+      "pause for up to a day",
+    );
+    expect(within(note).queryByTestId("gate-source-match-more")).toBeNull();
+  });
+
+  it("counts the ones it does not name", async () => {
+    const blocking = Array.from({ length: 12 }, (_, i) =>
+      library({ purl: `pkg:github/acme/l${i}`, malicious: true }),
+    );
+    mockedGet.mockResolvedValueOnce(
+      gate({ gate: "fail", source_match: sourceMatch({ blocking, blocking_count: 60 }) }),
+    );
+    renderCard();
+    const note = await screen.findByTestId("gate-source-match");
+    expect(within(note).getAllByRole("listitem")).toHaveLength(10);
+    expect(within(note).getByTestId("gate-source-match-more")).toHaveTextContent("50 more");
+  });
+
+  it.each([
+    [sourceMatch(), "judged on what the last confirmed match found"],
+    [sourceMatch({ evidence_scan_id: null }), "no earlier match to judge it on"],
+    [sourceMatch({ state: "release_pending" }), "waiting to be released"],
+  ])("says on a pass that the match is not confirmed", async (match, said) => {
+    mockedGet.mockResolvedValueOnce(gate({ source_match: match }));
+    renderCard();
+    const note = await screen.findByTestId("gate-source-match");
+    expect(note).toHaveTextContent(said);
+    expect(within(note).queryByRole("listitem")).toBeNull();
+    expect(within(note).queryByTestId("gate-source-match-resolve")).toBeNull();
+    expect(screen.getByTestId("gate-card")).toHaveAttribute("data-gate", "pass");
+  });
+
+  it("asks for a release while matching is off", async () => {
+    const blocking = [library({ malicious: true })];
+    const match = sourceMatch({ state: "release_pending", blocking, blocking_count: 1 });
+    mockedGet.mockResolvedValueOnce(gate({ gate: "fail", source_match: match }));
+    renderCard();
+    expect(await screen.findByTestId("gate-source-match-resolve")).toHaveTextContent(
+      "ask a group administrator to release the evidence",
+    );
+  });
+
+  it("says that a declaration hides a library, and how to resolve it", async () => {
+    const blocking = [library({ malicious: true, hidden_by: "name_declared" })];
+    const match = sourceMatch({
+      state: "hidden_by_declaration",
+      reason: null,
+      evidence_scan_id: null,
+      blocking,
+      blocking_count: 1,
+    });
+    mockedGet.mockResolvedValueOnce(gate({ gate: "fail", source_match: match }));
+    renderCard();
+    const note = await screen.findByTestId("gate-source-match");
+    expect(note).toHaveTextContent("because a package is declared with its name");
+    expect(within(note).getByTestId("gate-source-match-resolve")).toHaveTextContent(
+      "remove the copy from the source",
+    );
+  });
+
+  it("says nothing for any other scan", async () => {
+    mockedGet.mockResolvedValueOnce(gate());
+    renderCard();
+    await screen.findByTestId("gate-card");
+    expect(screen.queryByTestId("gate-source-match")).toBeNull();
+  });
 });
