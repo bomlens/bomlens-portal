@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Final
 
 import structlog
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -70,8 +70,8 @@ _LOG_LINES: Final[dict[str, str]] = {
 
 _OUT_OF_MEMORY: Final = "the engine ran out of memory with it"
 _PLACE_PAUSED: Final = (
-    "the last matches of this branch or change request ran out of time or memory, "
-    "and it is left out for a day"
+    "the last matches of this branch or change request, or of several others of the "
+    "project, ran out of time or memory, and it is left out for up to a day"
 )
 
 #: A group uses matching when a scan of it was matched in this many days.
@@ -96,15 +96,28 @@ def _seconds_left(scan_uuid: uuid.UUID) -> Callable[[], float]:
     return lambda: end - time.monotonic()
 
 
-def _place(scan_uuid: uuid.UUID) -> str | None:
+def _place(scan_uuid: uuid.UUID) -> tuple[str | None, uuid.UUID | None]:
+    """``place`` and ``other_ref_of`` of the scan's :class:`SourceMatchRun`."""
     try:
         with sync_session_scope() as session:
             scan = session.get(Scan, scan_uuid)
             if scan is not None:
-                return source_match_pause.place_of(scan.project_id, *evidence_key(scan))
+                ref, origin = evidence_key(scan)
+                default = on_default_branch(origin, ref, _default_branch(session, scan.project_id))
+                return (
+                    source_match_pause.place_of(scan.project_id, ref, origin),
+                    None if default else scan.project_id,
+                )
     except SQLAlchemyError:
         log.warning("source_match_place_unreadable", exc_info=True)
-    return None
+    return None, None
+
+
+def _default_branch(session: Session, project_id: uuid.UUID) -> str:
+    return default_branch_name(
+        session.scalar(select(Project.default_branch).where(Project.id == project_id)),
+        session.scalar(select(last_fetched_branch(project_id))),
+    )
 
 
 def _expected_seconds(scan_uuid: uuid.UUID) -> float | None:
@@ -122,12 +135,7 @@ def _expected_seconds(scan_uuid: uuid.UUID) -> float | None:
                 for key, seconds in _last_times(session, scan.project_id, ref):
                     if key == (ref, origin):
                         return seconds
-            name = default_branch_name(
-                session.scalar(
-                    select(Project.default_branch).where(Project.id == scan.project_id)
-                ),
-                session.scalar(select(last_fetched_branch(scan.project_id))),
-            )
+            name = _default_branch(session, scan.project_id)
             for (other, its_origin), seconds in _last_times(session, scan.project_id, name):
                 if on_default_branch(its_origin, other, name):
                     return seconds
@@ -140,12 +148,14 @@ def _last_times(
     session: Session, project_id: uuid.UUID, ref: str | None
 ) -> Iterator[tuple[tuple[str | None, str], float]]:
     """The evidence key and the time of stage 2 of the last scans that can be of
-    ``ref``, the newest first. A scan that asked for no ref can be of any branch."""
+    ``ref``, the newest first. A scan that asked for no ref can be of any branch,
+    and so can one whose ref could not be stored. Each kind is looked for by
+    itself: many of one do not hide the others."""
     record = Scan.scan_metadata["scan_engine_run"]
+    asked = Scan.scan_metadata["ref"].astext
     query = (
         select(Scan)
         .where(
-            or_(Scan.ref == ref, Scan.ref.is_(None)),
             Scan.project_id == project_id,
             Scan.kind == "source",
             Scan.status == "succeeded",
@@ -158,7 +168,12 @@ def _last_times(
         .order_by(Scan.created_at.desc(), Scan.id.desc())
         .limit(_LAST_SCANS)
     )
-    for scan in session.scalars(query):
+    no_ref = Scan.ref.is_(None)
+    kinds = [and_(no_ref, asked.is_(None)), and_(no_ref, asked.is_not(None))]
+    if ref is not None:
+        kinds.append(Scan.ref == ref)
+    scans = [scan for kind in kinds for scan in session.scalars(query.where(kind))]
+    for scan in sorted(scans, key=lambda scan: (scan.created_at, scan.id), reverse=True):
         seconds = scan.scan_metadata["scan_engine_run"]["stage2_seconds"]
         if 0 <= seconds <= _MAX_STAGE2_SECONDS:
             yield evidence_key(scan), float(seconds)
@@ -214,7 +229,7 @@ def prepare(
         if source_match_pause.is_paused(target.generation):
             return _PAUSED
         if run.place is not None and source_match_pause.is_place_paused(
-            target.generation, run.place
+            target.generation, run.place, other_ref_of=run.other_ref_of
         ):
             run.problem = _PLACE_PAUSED
             return _PAUSED
@@ -226,12 +241,14 @@ def prepare(
             return PRECHECK_FAILED
         return None
 
+    place, other_ref_of = _place(scan_uuid)
     run = SourceMatchRun(
         target=target,
         refusal=refusal,
         seconds_left=_seconds_left(scan_uuid),
         expected_seconds=_expected_seconds(scan_uuid),
-        place=_place(scan_uuid),
+        place=place,
+        other_ref_of=other_ref_of,
     )
     return run
 
@@ -259,7 +276,9 @@ def judge(run: SourceMatchRun, project_id: uuid.UUID) -> SourceMatchJudge:
     ) -> SourceMatchOutcome:
         if run.reason is not None:
             if run.ran_out_of is not None and run.place is not None:
-                source_match_pause.record_exhausted(target.generation, run.place)
+                source_match_pause.record_exhausted(
+                    target.generation, run.place, other_ref_of=run.other_ref_of
+                )
             # One that had too little time says nothing about the service.
             if run.ran_out_of == "time" and run.fair_time:
                 _record_failure(target.generation, project_id)

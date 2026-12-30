@@ -10,12 +10,15 @@
   memory of stage 2. Each costs a second run of the scan. A place is a ref and
   origin of a project (``services.source_match.evidence_key``), so that a change
   request from outside does not turn the match off for the default branch.
+* Everywhere in a project but on its default branch, for a day: more than ten
+  such matches in a day. Each place counts by itself, so new ones could go on
+  for ever. The default branch is neither counted here nor paused.
 
 A pause starts with the count cleared, so the next one takes as many failures
 again, and what ends during one is not counted. A confirmed match clears the
 first, and a match that ended within its time and memory the count of its place,
-whatever it said. Counted for each generation of the registration, so a new one
-starts clean.
+whatever it said. Nothing clears the count of a day. Counted for each generation
+of the registration, so a new one starts clean.
 
 Kept in Redis and nowhere else. When Redis cannot be read nothing is paused: the
 check before each match still keeps a dead service from holding a scan up.
@@ -42,6 +45,9 @@ SCANS_BEFORE_PLACE_PAUSE: Final = 3
 PLACE_PAUSE_SECONDS: Final = 24 * 3600
 #: Long enough for a branch that is scanned once a week.
 _PLACE_COUNT_SECONDS: Final = 30 * 24 * 3600
+OTHER_REFS_A_DAY: Final = 10
+OTHER_REFS_PAUSE_SECONDS: Final = 24 * 3600
+_OTHER_REFS_COUNT_SECONDS: Final = 24 * 3600
 _TIMEOUT_SECONDS: Final = 2.0
 
 
@@ -68,10 +74,15 @@ def _place_keys(generation: int, place: str) -> tuple[str, str]:
     return f"{base}:exhausted", f"{base}:paused"
 
 
-def _is_there(key: str) -> bool:
+def _other_refs_keys(generation: int, project_id: uuid.UUID) -> tuple[str, str]:
+    base = f"source_match:{generation}:other_refs:{project_id}"
+    return f"{base}:exhausted", f"{base}:paused"
+
+
+def _is_there(*keys: str) -> bool:
     try:
         with _client() as client:
-            return bool(client.exists(key))
+            return bool(client.exists(*keys))
     except redis.RedisError:
         log.warning("source_match_pause_unreadable")
         return False
@@ -81,8 +92,12 @@ def is_paused(generation: int) -> bool:
     return _is_there(_keys(generation)[1])
 
 
-def is_place_paused(generation: int, place: str) -> bool:
-    return _is_there(_place_keys(generation, place)[1])
+def is_place_paused(generation: int, place: str, *, other_ref_of: uuid.UUID | None) -> bool:
+    """``other_ref_of`` is the project of a place that is not its default branch."""
+    keys = [_place_keys(generation, place)[1]]
+    if other_ref_of is not None:
+        keys.append(_other_refs_keys(generation, other_ref_of)[1])
+    return _is_there(*keys)
 
 
 def record_failure(
@@ -115,8 +130,40 @@ def record_failure(
         log.warning("source_match_pause_not_recorded")
 
 
-def record_exhausted(generation: int, place: str) -> None:
-    """A match of the place used up the time or the memory of stage 2."""
+def record_exhausted(generation: int, place: str, *, other_ref_of: uuid.UUID | None) -> None:
+    """A match of the place used up the time or the memory of stage 2.
+    ``other_ref_of`` is the project of a place that is not its default branch."""
+    _record_exhausted_place(generation, place)
+    if other_ref_of is not None:
+        _record_exhausted_other_ref(generation, other_ref_of)
+
+
+def _record_exhausted_other_ref(generation: int, project_id: uuid.UUID) -> None:
+    exhausted, paused = _other_refs_keys(generation, project_id)
+    try:
+        with _client() as client:
+            if client.exists(paused):
+                # Of a scan that was already under way.
+                return
+            with client.pipeline() as pipe:
+                # The day starts with the first one and does not move on with each.
+                pipe.set(exhausted, 0, ex=_OTHER_REFS_COUNT_SECONDS, nx=True)
+                pipe.incr(exhausted)
+                count = int(pipe.execute()[1])
+            if count > OTHER_REFS_A_DAY and client.set(
+                paused, "1", ex=OTHER_REFS_PAUSE_SECONDS, nx=True
+            ):
+                client.delete(exhausted)
+                log.warning(
+                    "source_match_other_refs_paused",
+                    generation=generation,
+                    project_id=str(project_id),
+                )
+    except redis.RedisError:
+        log.warning("source_match_pause_not_recorded")
+
+
+def _record_exhausted_place(generation: int, place: str) -> None:
     exhausted, paused = _place_keys(generation, place)
     try:
         with _client() as client:
@@ -155,6 +202,8 @@ def _forget(*keys: str) -> None:
 
 
 __all__ = [
+    "OTHER_REFS_A_DAY",
+    "OTHER_REFS_PAUSE_SECONDS",
     "PAUSE_SECONDS",
     "PLACE_PAUSE_SECONDS",
     "PROJECTS_BEFORE_PAUSE",

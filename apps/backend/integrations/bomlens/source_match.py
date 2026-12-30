@@ -23,6 +23,7 @@ import os
 import re
 import threading
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -262,6 +263,8 @@ class SourceMatchRun:
     #: What running out of time or memory counts for (``services.source_match_pause``).
     #: ``None`` when that could not be read.
     place: str | None = None
+    #: The project, when the place is not its default branch.
+    other_ref_of: uuid.UUID | None = None
     #: Why the result says nothing about a match; ``None`` when stage 2 matched.
     reason: str | None = None
     #: Whether a container was given the service's address.

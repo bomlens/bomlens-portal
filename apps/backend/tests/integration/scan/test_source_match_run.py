@@ -84,7 +84,8 @@ def _scan(
     )
     _install(monkeypatch, backend)
     scan_id = _seed_running_source_scan()
-    moved = {"project_id": project_id, "ref": ref}
+    asked = {"ref": ref} if ref else None
+    moved = {"project_id": project_id, "ref": ref, "scan_metadata": asked}
     if values := {name: value for name, value in moved.items() if value is not None}:
         with sync_session_scope() as session:
             session.execute(update(Scan).where(Scan.id == scan_id).values(**values))
@@ -286,8 +287,8 @@ def test_a_project_whose_matches_run_out_goes_on_without_for_a_day(
         "memory": "the engine ran out of memory with it",
     }[out_of]
     paused = (
-        "the last matches of this branch or change request ran out of time or memory, "
-        "and it is left out for a day"
+        "the last matches of this branch or change request, or of several others of the "
+        "project, ran out of time or memory, and it is left out for up to a day"
     )
     assert lines == [f"Source match left out: {text}." for text in (why, why, why, paused)]
     # Another project is matched, and another branch of this one.
@@ -393,6 +394,12 @@ UPLOAD, UPLOAD_OF_MAIN = {"source_type": "upload"}, {"source_type": "upload", "r
 UNREADABLE = {"ref": "a..b"}
 
 
+def _asked(ref: str | dict[str, str] | None) -> tuple[str | None, dict[str, str]]:
+    """``scans.ref`` and the metadata of a scan that asked for ``ref``."""
+    metadata = ref if isinstance(ref, dict) else {"ref": ref} if ref else {}
+    return None if metadata == UNREADABLE else metadata.get("ref"), dict(metadata)
+
+
 @pytest.mark.parametrize(
     ("ref", "scans", "expected"),
     [
@@ -412,6 +419,11 @@ UNREADABLE = {"ref": "a..b"}
         (UNREADABLE, [("main", 100), (UNREADABLE, 200)], 100),
         # However many there are.
         ("main", [("main", 100), *[(PULL, 200)] * 25], 100),
+        ("main", [("main", 100), *[(UNREADABLE, 200)] * 25], 100),
+        (PULL, [(None, 100), *[(UNREADABLE, 200)] * 25], 100),
+        # The newest of them, whether it named the branch or not.
+        (PULL, [(None, 100), ("main", 200)], 200),
+        (PULL, [("main", 100), (None, 200)], 200),
     ],
 )
 def test_only_the_same_ref_and_the_default_branch_say_what_stage_2_takes(
@@ -423,14 +435,9 @@ def test_only_the_same_ref_and_the_default_branch_say_what_stage_2_takes(
     now = _seed_running_source_scan()
     scan = sync_session.get_one(Scan, now)
 
-    def asked(ref: str | dict[str, str] | None) -> tuple[str | None, dict[str, str]]:
-        """``scans.ref`` and the metadata of a scan that asked for ``ref``."""
-        metadata = ref if isinstance(ref, dict) else {"ref": ref} if ref else {}
-        return None if metadata == UNREADABLE else metadata.get("ref"), dict(metadata)
-
-    scan.ref, scan.scan_metadata = asked(ref)
+    scan.ref, scan.scan_metadata = _asked(ref)
     for minute, (other, seconds) in enumerate(scans, start=1):
-        its_ref, metadata = asked(other)
+        its_ref, metadata = _asked(other)
         sync_session.add(
             Scan(
                 project_id=scan.project_id,
@@ -631,6 +638,101 @@ def test_one_group_does_not_turn_the_match_off_for_the_others(generation: int) -
     assert source_match_pause.is_paused(generation)
 
 
+def _paused(generation: int, place: str, other_ref_of: uuid.UUID | None = None) -> bool:
+    return source_match_pause.is_place_paused(generation, place, other_ref_of=other_ref_of)
+
+
+def test_many_other_refs_of_a_project_pause_together(generation: int) -> None:
+    project = uuid.uuid4()
+
+    def exhaust(times: int) -> None:
+        for _ in range(times):
+            place = source_match_pause.place_of(project, f"refs/pull/{uuid.uuid4()}", "other_ref")
+            source_match_pause.record_exhausted(generation, place, other_ref_of=project)
+            # One that ends in between does not start the count again.
+            source_match_pause.record_ended(generation, place)
+            source_match_pause.record_success(generation)
+
+    main = source_match_pause.place_of(project, "main", "branch")
+    for _ in range(2):
+        source_match_pause.record_exhausted(generation, main, other_ref_of=None)
+    base = f"source_match:{generation}:other_refs:{project}"
+    with source_match_pause._client() as client:
+        exhaust(1)
+        assert 86_000 < int(client.ttl(f"{base}:exhausted")) <= 86_400
+        # The day ends when it does, however many there are.
+        client.expire(f"{base}:exhausted", 100)
+        exhaust(9)
+        assert 0 < int(client.ttl(f"{base}:exhausted")) <= 100
+        assert not _paused(generation, "new", project)
+        exhaust(1)
+        assert _paused(generation, "new", project)
+        assert 86_000 < int(client.ttl(f"{base}:paused")) <= 86_400
+        # Neither the default branch, nor another project, nor a new registration.
+        assert not _paused(generation, main)
+        assert not _paused(generation, "new", uuid.uuid4())
+        assert not _paused(generation + 1, "new", project)
+        # Those of scans already under way neither extend it nor count.
+        client.expire(f"{base}:paused", 100)
+        exhaust(11)
+        assert 0 < int(client.ttl(f"{base}:paused")) <= 100
+        client.delete(f"{base}:paused")
+        exhaust(10)
+        assert not _paused(generation, "new", project)
+
+
+@pytest.mark.parametrize(
+    ("ref", "default", "other"),
+    [
+        (None, None, False),
+        ("main", None, False),
+        ("trunk", "trunk", False),
+        ("main", "trunk", True),
+        ("feature", None, True),
+        (PULL, None, True),
+        ("refs/tags/v1", None, True),
+        (UPLOAD_OF_MAIN, None, True),
+        (UNREADABLE, None, True),
+    ],
+)
+def test_all_but_the_default_branch_share_the_count_of_the_day(
+    sync_session: Session, ref: str | dict[str, str] | None, default: str | None, other: bool
+) -> None:
+    scan_id = _seed_running_source_scan()
+    scan = sync_session.get_one(Scan, scan_id)
+    scan.ref, scan.scan_metadata = _asked(ref)
+    sync_session.get_one(Project, scan.project_id).default_branch = default
+    sync_session.commit()
+    place, other_ref_of = source_match_run._place(scan_id)
+    assert place is not None
+    assert other_ref_of == (scan.project_id if other else None)
+
+
+def test_the_count_of_the_day_leaves_the_match_out_but_on_the_default_branch(
+    monkeypatch: pytest.MonkeyPatch,
+    _engine_env: Path,
+    sync_session: Session,
+    generation: int,
+    checks: list[str],
+) -> None:
+    def scan(outcome: Behaviour | None, **values: Any) -> tuple[uuid.UUID, str | None]:
+        runs = [outcome] if outcome else []
+        scan_id, _ = _scan(
+            monkeypatch, _engine_env, generation, *runs, _case("no-source"), **values
+        )
+        return _project_id(scan_id), _said(sync_session, scan_id)[2]
+
+    out_of_memory = Behaviour(exit_code=137, oom=True)
+    monkeypatch.setattr(source_match_pause, "OTHER_REFS_A_DAY", 1)
+    project_id, reason = scan(out_of_memory, ref="refs/pull/1/head")
+    assert reason == "no_result"
+    assert scan(out_of_memory, ref="refs/pull/2/head", project_id=project_id)[1] == "no_result"
+    paused = scan(None, ref="refs/pull/3/head", project_id=project_id)[1]
+    assert paused == "paused_after_failures"
+    for _ in range(2):
+        assert scan(out_of_memory, ref="main", project_id=project_id)[1] == "no_result"
+
+
 def test_a_place_pauses_by_itself(generation: int) -> None:
     project = uuid.uuid4()
     place = source_match_pause.place_of(project, "main", "branch")
@@ -646,8 +748,8 @@ def test_a_place_pauses_by_itself(generation: int) -> None:
 
     def exhaust(times: int) -> bool:
         for _ in range(times):
-            source_match_pause.record_exhausted(generation, place)
-        return source_match_pause.is_place_paused(generation, place)
+            source_match_pause.record_exhausted(generation, place, other_ref_of=None)
+        return _paused(generation, place)
 
     assert not exhaust(2)
     # A match in between starts the count again, of its own place only.
@@ -657,8 +759,8 @@ def test_a_place_pauses_by_itself(generation: int) -> None:
         source_match_pause.record_ended(generation, other)
     source_match_pause.record_success(generation)
     assert exhaust(1)
-    assert not any(source_match_pause.is_place_paused(generation, other) for other in others)
-    assert not source_match_pause.is_place_paused(generation + 1, place)
+    assert not any(_paused(generation, other) for other in others)
+    assert not _paused(generation + 1, place)
     assert not source_match_pause.is_paused(generation)
     base = f"source_match:{generation}:place:{place}"
     with source_match_pause._client() as client:
@@ -725,7 +827,7 @@ def test_a_database_that_does_not_answer_does_not_fail_the_scan(
     assert source_match_run._expected_seconds(uuid.uuid4()) is None
     # Without knowing the time that is left, no match is started.
     assert source_match_run._seconds_left(uuid.uuid4())() == 0
-    assert source_match_run._place(uuid.uuid4()) is None
+    assert source_match_run._place(uuid.uuid4()) == (None, None)
 
 
 @pytest.mark.parametrize("value", ["soon", "12", True, -1, None, [1], {"a": 1}, 604_801, 10**400])
@@ -751,8 +853,8 @@ def test_a_redis_that_does_not_answer_pauses_nothing(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(source_match_pause, "_client", closed)
     _fail(1, uuid.uuid4(), uuid.uuid4())
-    source_match_pause.record_exhausted(1, "place")
+    source_match_pause.record_exhausted(1, "place", other_ref_of=uuid.uuid4())
     source_match_pause.record_ended(1, "place")
     source_match_pause.record_success(1)
     assert source_match_pause.is_paused(1) is False
-    assert source_match_pause.is_place_paused(1, "place") is False
+    assert _paused(1, "place", uuid.uuid4()) is False
