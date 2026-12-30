@@ -85,6 +85,10 @@ class SourceMatchAdminOut(BaseModel):
     projects_without_branch: ProjectsWithoutBranchOut = Field(
         description="Projects left out under `apply_to: all` because no default branch is set."
     )
+    projects_matched_without_branch: ProjectsWithoutBranchOut = Field(
+        description="Projects where matching was turned on and that have no default branch any "
+        "more. They are still matched."
+    )
     last_match: LastSourceMatch | None
 
 

@@ -113,7 +113,8 @@ those who can turn it on.
 
 The default branch matters: a branch without a match of its own is judged on what was
 found there. The settings warn when it changed after matching was turned on, or differs
-from what the code host last gave.
+from what the code host last gave. If it is removed, matching goes on: the settings and the
+**Source matching** page of the administration say so until one is set.
 
 ## When the service does not answer {#unavailable}
 

@@ -33,11 +33,13 @@ from services.source_match_pause import read_paused
 from services.source_match_probe import try_registration
 from services.source_match_registration import (
     KEEP,
+    ProjectsWithoutBranch,
     RegistrationInput,
     delete_registration,
     engine_matches,
     get_registration,
     last_match,
+    projects_matched_without_branch,
     projects_without_branch,
     registration_etag,
     save_registration,
@@ -51,9 +53,17 @@ PROBE_RATE_LIMIT = "6/minute"
 _NOT_FOUND = {"description": "The caller is not a super admin signed in as themselves."}
 
 
+def _named(found: ProjectsWithoutBranch) -> ProjectsWithoutBranchOut:
+    return ProjectsWithoutBranchOut(
+        count=found.count,
+        projects=[NamedProject(id=id_, name=name) for id_, name in found.named],
+    )
+
+
 async def _view(session: AsyncSession, actor: CurrentUser) -> SourceMatchAdminOut:
     row = await get_registration(session, actor)
     left_out = await projects_without_branch(session, actor)
+    unnamed = await projects_matched_without_branch(session, actor)
     last = await last_match(session, actor)
     paused: bool | None = False
     if row is not None:
@@ -78,10 +88,8 @@ async def _view(session: AsyncSession, actor: CurrentUser) -> SourceMatchAdminOu
         engine_supported=engine_matches(),
         uses_kubernetes_secret=scan_engine_backend() == "kubernetes",
         paused=paused,
-        projects_without_branch=ProjectsWithoutBranchOut(
-            count=left_out.count,
-            projects=[NamedProject(id=id_, name=name) for id_, name in left_out.named],
-        ),
+        projects_without_branch=_named(left_out),
+        projects_matched_without_branch=_named(unnamed),
         last_match=None if last is None else LastSourceMatch.model_validate(last),
     )
 

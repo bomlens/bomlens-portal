@@ -28193,6 +28193,10 @@
             "description": "Matching is paused after failures. Null when that could not be read.",
             "title": "Paused"
           },
+          "projects_matched_without_branch": {
+            "$ref": "#/components/schemas/ProjectsWithoutBranchOut",
+            "description": "Projects where matching was turned on and that have no default branch any more. They are still matched."
+          },
           "projects_without_branch": {
             "$ref": "#/components/schemas/ProjectsWithoutBranchOut",
             "description": "Projects left out under `apply_to: all` because no default branch is set."
@@ -28220,6 +28224,7 @@
           "uses_kubernetes_secret",
           "paused",
           "projects_without_branch",
+          "projects_matched_without_branch",
           "last_match"
         ],
         "title": "SourceMatchAdminOut",

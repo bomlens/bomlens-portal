@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 import structlog
 from bomlens_runner.masking import MAX_VALUE_LENGTH
-from sqlalchemy import distinct, exists, func, select
+from sqlalchemy import ColumnElement, distinct, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.authz import is_super_admin
@@ -38,6 +38,7 @@ from models import Project, Scan
 from models.source_match import SourceMatchEvidence, SourceMatchResult
 from models.source_match_registration import (
     APPLY_TO_ALL,
+    PROJECT_ENABLED,
     SOURCE_MATCH_SCOPES,
     SourceMatchProject,
     SourceMatchRegistration,
@@ -120,7 +121,7 @@ async def live_registration(session: AsyncSession) -> SourceMatchRegistration | 
 
 @dataclass(frozen=True)
 class ProjectsWithoutBranch:
-    """Projects ``all`` would match if they had a default branch."""
+    """Projects that have no default branch."""
 
     count: int
     #: The first ones by name: id and name.
@@ -136,16 +137,41 @@ async def projects_without_branch(
     row = await live_registration(session)
     if row is None or row.apply_to != APPLY_TO_ALL:
         return ProjectsWithoutBranch(0, ())
+    return await _without_branch(session, ~_chosen(row.generation))
+
+
+async def projects_matched_without_branch(
+    session: AsyncSession, actor: CurrentUser
+) -> ProjectsWithoutBranch:
+    """Those turned on by themselves whose default branch was taken away since.
+    They go on being matched."""
+    _assert_super_admin(actor)
+    row = await live_registration(session)
+    if row is None:
+        return ProjectsWithoutBranch(0, ())
+    return await _without_branch(
+        session, _chosen(row.generation, SourceMatchProject.state == PROJECT_ENABLED)
+    )
+
+
+def _chosen(generation: int, *conditions: ColumnElement[bool]) -> ColumnElement[bool]:
+    return exists().where(
+        SourceMatchProject.project_id == Project.id,
+        SourceMatchProject.generation == generation,
+        *conditions,
+    )
+
+
+async def _without_branch(
+    session: AsyncSession, condition: ColumnElement[bool]
+) -> ProjectsWithoutBranch:
     rows = (
         await session.execute(
             select(Project.id, Project.name, func.count().over())
             .where(
                 Project.archived_at.is_(None),
                 func.btrim(func.coalesce(Project.default_branch, "")) == "",
-                ~exists().where(
-                    SourceMatchProject.project_id == Project.id,
-                    SourceMatchProject.generation == row.generation,
-                ),
+                condition,
             )
             .order_by(Project.name, Project.id)
             .limit(MAX_NAMED_PROJECTS)
@@ -431,6 +457,7 @@ __all__ = [
     "get_registration",
     "last_match",
     "live_registration",
+    "projects_matched_without_branch",
     "projects_without_branch",
     "refuse_in_demo",
     "registration_etag",

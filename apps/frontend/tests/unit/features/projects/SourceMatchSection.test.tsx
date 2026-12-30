@@ -233,6 +233,23 @@ describe("SourceMatchSection", () => {
       "now main and was old",
     );
     expect(screen.getByTestId("source-match-branch-differs")).toHaveTextContent("gave trunk");
+    expect(screen.queryByTestId("source-match-branch-missing")).toBeNull();
+  });
+
+  it.each([
+    ["main", false],
+    ["trunk", true],
+  ])("warns when the default branch is gone (it was %s)", async (confirmed, changed) => {
+    show({
+      active: true,
+      default_branch: null,
+      confirmed_branch: confirmed,
+      default_branch_changed: changed,
+    });
+    expect(await screen.findByTestId("source-match-branch-missing")).toHaveTextContent(
+      "still matched",
+    );
+    expect(screen.queryByTestId("source-match-branch-changed")).toBeNull();
   });
 });
 

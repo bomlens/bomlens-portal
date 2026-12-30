@@ -161,6 +161,7 @@ async def test_the_registration_from_first_to_last(api: Api) -> None:
         "uses_kubernetes_secret": False,
         "paused": False,
         "projects_without_branch": {"count": 0, "projects": []},
+        "projects_matched_without_branch": {"count": 0, "projects": []},
         "last_match": None,
     }
     made = await api.register()

@@ -1441,6 +1441,7 @@
         "no_service": "Off: no match service is in use in this installation.",
         "unsupported": "Off: source scans of this installation cannot be matched."
       },
+      "branch_missing": "This project has no default branch any more. It is still matched, and the branch the code host last gave, or main, is taken for the default one. Set the default branch.",
       "branch_changed": "The default branch is now {{now}} and was {{before}} when matching was turned on. Until {{now}} has been matched, scans are judged on what {{before}} held.",
       "branch_differs": "The default branch here is {{here}}, but the code host last gave {{there}}. Check which one is right.",
       "left": "The build gate still judges this project on what an earlier match found.",

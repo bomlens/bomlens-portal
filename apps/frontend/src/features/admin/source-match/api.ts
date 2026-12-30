@@ -40,6 +40,11 @@ export interface SourceMatchRegistration {
   updated_at: string;
 }
 
+export interface NamedProjects {
+  count: number;
+  projects: { id: string; name: string }[];
+}
+
 export interface SourceMatchAdmin {
   etag: string;
   registration: SourceMatchRegistration | null;
@@ -47,10 +52,8 @@ export interface SourceMatchAdmin {
   uses_kubernetes_secret: boolean;
   /** Null when it could not be read. */
   paused: boolean | null;
-  projects_without_branch: {
-    count: number;
-    projects: { id: string; name: string }[];
-  };
+  projects_without_branch: NamedProjects;
+  projects_matched_without_branch: NamedProjects;
   last_match: {
     project_id: string;
     project_name: string;

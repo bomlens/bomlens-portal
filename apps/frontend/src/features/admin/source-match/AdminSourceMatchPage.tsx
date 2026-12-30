@@ -29,6 +29,7 @@ import {
   deleteRegistration,
   getSourceMatchAdmin,
   testRegistration,
+  type NamedProjects,
   type ProbeOutcome,
   type SourceMatchAdmin,
   type SourceMatchRegistration,
@@ -132,7 +133,7 @@ function Registered({
   onOpen: (what: "edit" | "delete") => void;
 }) {
   const { t } = useTranslation("admin");
-  const { last_match: last, projects_without_branch: leftOut } = data;
+  const last = data.last_match;
   return (
     <>
       <section className="rounded-md border bg-card" data-testid="source-match-registration">
@@ -214,36 +215,8 @@ function Registered({
         )}
       </section>
 
-      {leftOut.count > 0 ? (
-        <section
-          className="space-y-2 rounded-md border bg-card px-4 py-3 text-sm"
-          data-testid="source-match-left-out"
-        >
-          <h2 className="font-semibold">
-            {t("admin.source_match.left_out.title", { count: leftOut.count })}
-          </h2>
-          <p className="text-muted-foreground">{t("admin.source_match.left_out.help")}</p>
-          <ul className="ml-4 list-disc space-y-0.5">
-            {leftOut.projects.map((project) => (
-              <li key={project.id}>
-                <Link
-                  to={`/projects/${project.id}?tab=settings`}
-                  className="text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {project.name}
-                </Link>
-              </li>
-            ))}
-          </ul>
-          {leftOut.count > leftOut.projects.length ? (
-            <p>
-              {t("admin.source_match.left_out.more", {
-                count: leftOut.count - leftOut.projects.length,
-              })}
-            </p>
-          ) : null}
-        </section>
-      ) : null}
+      <ProjectList what="unnamed" found={data.projects_matched_without_branch} />
+      <ProjectList what="left_out" found={data.projects_without_branch} />
       <p className="text-xs text-muted-foreground">{t("admin.source_match.note")}</p>
     </>
   );
@@ -366,5 +339,39 @@ function DeleteDialog({
         </div>
       </div>
     </PrimerDialog>
+  );
+}
+
+/** Projects without a default branch: matched all the same, or left out. */
+function ProjectList({ what, found }: { what: "unnamed" | "left_out"; found: NamedProjects }) {
+  const { t } = useTranslation("admin");
+  if (found.count === 0) return null;
+  return (
+    <section
+      className="space-y-2 rounded-md border bg-card px-4 py-3 text-sm"
+      data-testid={what === "unnamed" ? "source-match-unnamed" : "source-match-left-out"}
+    >
+      <h2 className="font-semibold">
+        {t(`admin.source_match.${what}.title`, { count: found.count })}
+      </h2>
+      <p className="text-muted-foreground">{t(`admin.source_match.${what}.help`)}</p>
+      <ul className="ml-4 list-disc space-y-0.5">
+        {found.projects.map((project) => (
+          <li key={project.id}>
+            <Link
+              to={`/projects/${project.id}?tab=settings`}
+              className="text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {project.name}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {found.count > found.projects.length ? (
+        <p>
+          {t("admin.source_match.left_out.more", { count: found.count - found.projects.length })}
+        </p>
+      ) : null}
+    </section>
   );
 }

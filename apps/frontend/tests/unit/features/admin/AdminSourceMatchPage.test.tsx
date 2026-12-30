@@ -43,6 +43,7 @@ function admin(values: Partial<SourceMatchAdmin> = {}): SourceMatchAdmin {
     uses_kubernetes_secret: false,
     paused: false,
     projects_without_branch: { count: 0, projects: [] },
+    projects_matched_without_branch: { count: 0, projects: [] },
     last_match: null,
     ...values,
   };
@@ -258,6 +259,20 @@ describe("AdminSourceMatchPage", () => {
       "/projects/p-2?tab=settings",
     );
     expect(leftOut.getByText("4 more")).toBeInTheDocument();
+    expect(screen.queryByTestId("source-match-unnamed")).toBeNull();
+  });
+
+  it("names the projects that are matched without a default branch", async () => {
+    show({
+      projects_matched_without_branch: { count: 1, projects: [{ id: "p-3", name: "Gamma" }] },
+    });
+    const unnamed = within(await screen.findByTestId("source-match-unnamed"));
+    expect(unnamed.getByText(/still matched/)).toBeInTheDocument();
+    expect(unnamed.getByRole("link", { name: "Gamma" })).toHaveAttribute(
+      "href",
+      "/projects/p-3?tab=settings",
+    );
+    expect(screen.queryByTestId("source-match-left-out")).toBeNull();
   });
 
   it("does not take an unread pause for none", async () => {

@@ -169,6 +169,7 @@ export class SourceMatchHarness extends PortalPage {
       uses_kubernetes_secret: false,
       paused: false,
       projects_without_branch: { count: 0, projects: [] },
+      projects_matched_without_branch: { count: 0, projects: [] },
       last_match: null,
     };
   }

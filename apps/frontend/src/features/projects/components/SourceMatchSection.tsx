@@ -95,7 +95,12 @@ function Section({ projectId }: { projectId: string }) {
       <p className="text-sm" data-testid="source-match-state" data-active={data.active}>
         {t(state(data))}
       </p>
-      {data.active && data.default_branch_changed ? (
+      {data.active && data.default_branch === null ? (
+        <Notice tone="warning" data-testid="source-match-branch-missing">
+          {t("settings.source_match.branch_missing")}
+        </Notice>
+      ) : null}
+      {data.active && data.default_branch !== null && data.default_branch_changed ? (
         <Notice tone="warning" data-testid="source-match-branch-changed">
           {t("settings.source_match.branch_changed", {
             now: data.default_branch ?? "",

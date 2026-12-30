@@ -1681,6 +1681,10 @@
         "unverified": "Not confirmed",
         "withdrawn": "Matching was off"
       },
+      "unnamed": {
+        "title": "Matched projects without a default branch: {{count}}",
+        "help": "Matching was turned on in these, and their default branch was removed later. They are still matched. Set the default branch in the project's settings."
+      },
       "left_out": {
         "title": "Projects without a default branch: {{count}}",
         "help": "These are not matched. Set the default branch in the project's settings.",
