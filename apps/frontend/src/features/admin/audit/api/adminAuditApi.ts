@@ -43,6 +43,7 @@ export const AUDIT_TARGET_TABLES = [
   "gate_verdicts",
   "github_app_credentials",
   "github_app_installations",
+  "group_license_exceptions",
   "groups",
   "kev_catalog_entries",
   "kev_sync_state",

@@ -33,7 +33,7 @@ the gate. Dynamic per-policy thresholds are v2.2; today this is env-only.
 Dynamic license policy (opt-in per team/org, v2.2 Track C — c2)
 --------------------------------------------------------------
 When the project's owning team has an EFFECTIVE, ENABLED license policy
-(``services.license_policy_service.get_effective_policy``: team > org-default >
+(``services.license_policy_service.get_applied_policies``: team > org-default >
 none), the forbidden-license count is computed DYNAMICALLY: each component's
 license expression is re-classified through the policy
 (overrides / exceptions / compound-operator strategy / unknown posture) by the
@@ -106,7 +106,6 @@ from models import (
     ComponentVersion,
     KevSyncState,
     LicenseFinding,
-    LicensePolicy,
     Project,
     Scan,
     ScanComponent,
@@ -138,7 +137,13 @@ from services.gate_axis_outcome import (
 )
 from services.gate_policy_service import resolve_for_projects
 from services.license_expression import evaluate_expression
-from services.license_policy_service import effective_category, get_effective_policies
+from services.license_policy_service import (
+    AppliedPolicy,
+    JudgingPolicy,
+    effective_category,
+    get_applied_policies,
+    has_exception,
+)
 from services.malicious import malicious_catalog
 from services.sca_verdict import verdict_view
 from services.scan_resolution import gate_fallback_scan_id, latest_succeeded_scan_id
@@ -799,7 +804,7 @@ async def _static_forbidden_counts(
     return {scan_id: int(count) for scan_id, count in rows}
 
 
-def _active_malicious_waivers(policy: LicensePolicy | None, now: datetime) -> frozenset[str]:
+def _active_malicious_waivers(policy: JudgingPolicy | None, now: datetime) -> frozenset[str]:
     """Base purls waived by *policy* and not yet expired.
 
     An entry without a parseable ``expires_at`` is ignored rather than treated
@@ -868,7 +873,7 @@ def _static_default_for(spdx_id: str) -> str:
 
 
 def _make_policy_resolver(
-    policy: LicensePolicy, component_purl: str | None = None
+    policy: JudgingPolicy, component_purl: str | None = None
 ) -> Callable[[str], str]:
     """Build a single-id resolver that applies *policy* then the static catalog.
 
@@ -956,7 +961,7 @@ CATEGORY_RANK: dict[str, int] = {
 
 def _categorize_license_rows[K: Hashable](
     rows: list[tuple[K, str | None, str | None]],
-    policy: LicensePolicy,
+    policy: JudgingPolicy,
 ) -> dict[K, ComponentPolicyVerdict]:
     """Resolve already-loaded ``(component_version_id, spdx_id, purl)`` rows.
 
@@ -1016,7 +1021,7 @@ async def stored_license_categories(
 
 def forbidden_pairs(
     pairs: Collection[tuple[str, str]],
-    policy: LicensePolicy | None,
+    policy: JudgingPolicy | None,
     stored: Mapping[str, str],
 ) -> frozenset[tuple[str, str]]:
     """Those of the ``(license, purl)`` pairs that are forbidden now, by the rule
@@ -1024,14 +1029,89 @@ def forbidden_pairs(
     :func:`stored_license_categories`."""
     if policy is None:
         return frozenset(pair for pair in pairs if stored[pair[0]] == "forbidden")
-    verdicts = _categorize_license_rows([(pair, *pair) for pair in pairs], policy)
+    if _without_policy(policy):
+        rows = [(pair, *pair, stored[pair[0]]) for pair in pairs]
+        verdicts = _categorize_stored_rows(rows, policy)
+    else:
+        verdicts = _categorize_license_rows([(pair, *pair) for pair in pairs], policy)
     return frozenset(pair for pair, v in verdicts.items() if v.category == "forbidden")
+
+
+def _without_policy(policy: JudgingPolicy) -> bool:
+    """Whether *policy* is only exceptions: the group is under no policy."""
+    return isinstance(policy, AppliedPolicy) and not policy.has_policy
+
+
+#: component_version_id, spdx_id, purl, the stored category
+type _StoredRow[K: Hashable] = tuple[K, str | None, str | None, str]
+
+
+async def _load_stored_rows(
+    session: AsyncSession, scan_ids: Collection[uuid.UUID], *conditions: ColumnElement[bool]
+) -> dict[uuid.UUID, list[_StoredRow[uuid.UUID]]]:
+    """The license rows of each scan with ``licenses.category``."""
+    grouped: dict[uuid.UUID, list[_StoredRow[uuid.UUID]]] = {}
+    if not scan_ids:
+        return grouped
+    for scan_id, cv_id, spdx_id, purl, category in await session.execute(
+        select(
+            LicenseFinding.scan_id,
+            LicenseFinding.component_version_id,
+            LicenseModel.spdx_id,
+            ComponentVersion.purl_with_version,
+            cast(LicenseModel.category, String),
+        )
+        .select_from(LicenseFinding)
+        .join(LicenseModel, LicenseModel.id == LicenseFinding.license_id)
+        .join(ComponentVersion, ComponentVersion.id == LicenseFinding.component_version_id)
+        .where(LicenseFinding.scan_id == func.any(_ids(scan_ids)))
+        .where(*conditions)
+        .distinct()
+    ):
+        grouped.setdefault(scan_id, []).append((cv_id, spdx_id, purl, str(category)))
+    return grouped
+
+
+def _categorize_stored_rows[K: Hashable](
+    rows: Iterable[_StoredRow[K]], policy: JudgingPolicy
+) -> dict[K, ComponentPolicyVerdict]:
+    """The worst verdict per component where only exceptions apply.
+
+    A license keeps its stored category unless one of its parts has an exception.
+    Then the expression is read again with that part allowed, and the result
+    counts only when it is less strict: an exception never adds a finding.
+    """
+    verdicts: dict[K, ComponentPolicyVerdict] = {}
+    for key, expression, purl, stored in rows:
+        category = stored
+        excepted = False
+
+        def resolve(spdx_id: str, purl: str | None = purl) -> str:
+            nonlocal excepted
+            if has_exception(spdx_id, policy, purl):
+                excepted = True
+                return "allowed"
+            return _static_default_for(spdx_id)
+
+        if expression is not None:
+            read = evaluate_expression(
+                expression,
+                resolve_id=resolve,
+                strategy=dict(policy.compound_operator_strategy),
+                unknown_category="unknown",
+            ).category
+            if excepted and CATEGORY_RANK.get(read, 0) < CATEGORY_RANK.get(stored, 0):
+                category = read
+        prior = verdicts.get(key)
+        if prior is None or CATEGORY_RANK.get(category, 0) > CATEGORY_RANK.get(prior.category, 0):
+            verdicts[key] = ComponentPolicyVerdict(category=category, spdx_id=expression)
+    return verdicts
 
 
 async def compute_component_policy_categories(
     session: AsyncSession,
     scan_id: uuid.UUID,
-    policy: LicensePolicy,
+    policy: JudgingPolicy,
 ) -> dict[uuid.UUID, ComponentPolicyVerdict]:
     """Resolve every scan component's license to its policy category.
 
@@ -1053,6 +1133,9 @@ async def compute_component_policy_categories(
     directly instead of calling this once per scan, which is the N+1 that
     function replaced.
     """
+    if _without_policy(policy):
+        stored = await _load_stored_rows(session, [scan_id])
+        return _categorize_stored_rows(stored.get(scan_id, []), policy)
     rows = await _load_scan_license_rows(session, scan_id)
     return _categorize_license_rows(rows, policy)
 
@@ -1134,14 +1217,14 @@ async def load_flagged_purls_batch(
 
 async def _license_policies(
     session: AsyncSession, project_ids: Collection[uuid.UUID]
-) -> dict[uuid.UUID, LicensePolicy | None]:
+) -> dict[uuid.UUID, JudgingPolicy | None]:
     """The EFFECTIVE, ENABLED license policy of each project (team >
     org-default > none), None for a project that is gone."""
     rows = await session.execute(
         select(Project.id, Project.team_id).where(Project.id == func.any(_ids(project_ids)))
     )
     teams = {project_id: team_id for project_id, team_id in rows}
-    policies = await get_effective_policies(session, set(teams.values()))
+    policies = await get_applied_policies(session, set(teams.values()))
     return {
         project_id: policies[teams[project_id]] if project_id in teams else None
         for project_id in project_ids
@@ -1149,7 +1232,7 @@ async def _license_policies(
 
 
 async def _forbidden_license_counts(
-    session: AsyncSession, policies: Mapping[uuid.UUID, LicensePolicy | None]
+    session: AsyncSession, policies: Mapping[uuid.UUID, JudgingPolicy | None]
 ) -> dict[uuid.UUID, int]:
     """Forbidden-license count per scan, dynamic under the scan's effective
     policy, else static.
@@ -1160,7 +1243,19 @@ async def _forbidden_license_counts(
     counts = await _static_forbidden_counts(
         session, [scan_id for scan_id, policy in policies.items() if policy is None]
     )
-    ruled = {scan_id: policy for scan_id, policy in policies.items() if policy is not None}
+    judged = {scan_id: policy for scan_id, policy in policies.items() if policy is not None}
+    excepted = {scan_id: policy for scan_id, policy in judged.items() if _without_policy(policy)}
+    # Only a forbidden license can count: an exception makes none.
+    stored = await _load_stored_rows(
+        session,
+        list(excepted),
+        cast(LicenseModel.category, String) == "forbidden",
+        *not_excluded(LicenseFinding.scan_id, LicenseFinding.component_version_id),
+    )
+    for scan_id, policy in excepted.items():
+        verdicts = _categorize_stored_rows(stored.get(scan_id, []), policy)
+        counts[scan_id] = sum(1 for v in verdicts.values() if v.category == "forbidden")
+    ruled = {scan_id: policy for scan_id, policy in judged.items() if scan_id not in excepted}
     rows = await load_scan_license_rows_batch(session, list(ruled))
     for scan_id, policy in ruled.items():
         verdicts = _categorize_license_rows(rows.get(scan_id, []), policy)
@@ -1200,7 +1295,7 @@ async def _left_out_by_scan(
     *,
     judged_with: Mapping[uuid.UUID, tuple[float | None, bool]],
     kev: bool,
-    policies: Mapping[uuid.UUID, LicensePolicy | None],
+    policies: Mapping[uuid.UUID, JudgingPolicy | None],
     criticals: bool,
 ) -> dict[uuid.UUID, set[uuid.UUID]]:
     """Per scan, the ``excluded`` components the exclusion actually took
@@ -1261,7 +1356,18 @@ async def _left_out_by_scan(
                 .distinct()
             )
         )
-    ruled = [scan_id for scan_id in excluded if policies[scan_id] is not None]
+    judged_by = {scan_id: policy for scan_id, policy in policies.items() if policy is not None}
+    excepted = [s for s in excluded if s in judged_by and _without_policy(judged_by[s])]
+    stored = await _load_stored_rows(
+        session,
+        excepted,
+        cast(LicenseModel.category, String) == "forbidden",
+        LicenseFinding.component_version_id == func.any(components),
+    )
+    for scan_id in excepted:
+        found = _categorize_stored_rows(stored.get(scan_id, []), judged_by[scan_id])
+        keep((scan_id, cv_id) for cv_id, v in found.items() if v.category == "forbidden")
+    ruled = [s for s in excluded if s in judged_by and s not in excepted]
     if ruled:
         by_scan: dict[uuid.UUID, list[tuple[uuid.UUID, str | None, str | None]]] = {}
         for scan_id, *row in await session.execute(
@@ -1280,9 +1386,7 @@ async def _left_out_by_scan(
         ):
             by_scan.setdefault(scan_id, []).append((row[0], row[1], row[2]))
         for scan_id in ruled:
-            policy = policies[scan_id]
-            assert policy is not None  # noqa: S101 - narrows for mypy
-            verdicts = _categorize_license_rows(by_scan.get(scan_id, []), policy)
+            verdicts = _categorize_license_rows(by_scan.get(scan_id, []), judged_by[scan_id])
             keep((scan_id, cv_id) for cv_id, v in verdicts.items() if v.category == "forbidden")
     return left_out
 

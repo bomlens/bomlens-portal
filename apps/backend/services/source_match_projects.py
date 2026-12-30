@@ -53,7 +53,7 @@ from services import approval_core
 from services import change_request_service as crs
 from services.baseline_scan import main_line_ref
 from services.check_policy_service import CheckPolicyRequestsDisabled
-from services.license_policy_service import get_effective_policy
+from services.license_policy_service import get_applied_policy
 from services.policy_change_gate import (
     lock_organization,
     needs_request,
@@ -378,7 +378,7 @@ async def _describe(
             licenses[purl].update(item["licenses"])
             cves[purl].update(item["critical_cves"])
     pairs = {(name, purl) for purl, names in licenses.items() for name in names}
-    policy = await get_effective_policy(session, team_id=project.team_id)
+    policy = await get_applied_policy(session, project.team_id)
     stored = await stored_license_categories(session, {name for name, _ in pairs})
     forbidden: dict[str, list[str]] = defaultdict(list)
     for name, purl in sorted(forbidden_pairs(pairs, policy, stored)):
