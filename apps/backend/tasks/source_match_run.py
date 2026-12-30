@@ -52,7 +52,7 @@ from services.source_match import (
     last_fetched_branch,
     on_default_branch,
 )
-from services.source_match_plan import MatchLeftOut, plan_match
+from services.source_match_plan import KEY_CHANGED, MatchLeftOut, plan_match
 from tasks._progress import publish_log
 from tasks.bomlens_result import SourceMatchJudge
 from tasks.source_match_result import MatchedLibraries, judge_source_match
@@ -73,6 +73,8 @@ _LOG_LINES: Final[dict[str, str]] = {
 
 
 _OUT_OF_MEMORY: Final = "the engine ran out of memory with it"
+_KEY_CHANGED: Final = "its key or Secret was changed after the scan started"
+_SWITCH_UNREADABLE: Final = "BomLens Portal could not read whether it is still turned on"
 _PLACE_PAUSED: Final = (
     "the last matches of this branch or change request, or of several others of the "
     "project, ran out of time or memory, and it is left out for up to a day"
@@ -245,12 +247,26 @@ def prepare(
     """The match of ``scan_uuid`` under ``target``.
 
     ``withdrawn`` reads the registration and the project again, and returns one
-    of ``WITHDRAWN_REASONS`` when they no longer say what they did when the scan
-    started.
+    of ``WITHDRAWN_REASONS`` or ``KEY_CHANGED`` when they no longer say what they
+    did when the scan started.
     """
 
+    def turned_off() -> str | None:
+        """``withdrawn`` as a reason to store. Nothing is sent when it cannot be
+        read, and that is no failure of the service."""
+        try:
+            reason = withdrawn()
+        except SQLAlchemyError:
+            log.warning("source_match_switch_unreadable", exc_info=True)
+            run.problem = _SWITCH_UNREADABLE
+            return PRECHECK_FAILED
+        if reason == KEY_CHANGED:
+            run.problem = _KEY_CHANGED
+            return PRECHECK_FAILED
+        return reason
+
     def refusal(proxies: Mapping[str, str]) -> str | None:
-        reason = withdrawn()
+        reason = turned_off()
         if reason is not None:
             return reason
         if source_match_pause.is_paused(target.generation):
@@ -266,13 +282,15 @@ def prepare(
             log.warning("source_match_precheck_failed", problem=str(exc))
             _record_failure(target.generation, project_id)
             return PRECHECK_FAILED
-        return None
+        # The check can take ten seconds.
+        return turned_off()
 
     place, other_ref_of = _place(scan_uuid)
     run = SourceMatchRun(
         target=target,
         refusal=refusal,
         seconds_left=_seconds_left(scan_uuid),
+        withdrawn=turned_off,
         expected_seconds=_expected_seconds(scan_uuid),
         place=place,
         other_ref_of=other_ref_of,

@@ -3,8 +3,8 @@
 """Whether and where one scan's source is matched, for the engine worker.
 
 :func:`plan_match` when the scan starts, :func:`withdrawn_reason` again right
-before the container that would send. A scan that is not to be matched reads no
-key and looks no name up.
+before the container that sends and for as long as it runs. A scan that is not to
+be matched reads no key and looks no name up.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Final
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -23,7 +24,10 @@ from integrations.bomlens.source_match import MatchTarget
 from models import Scan
 from models.source_match import SourceMatchEvidence
 from models.source_match_registration import SourceMatchRegistration
-from services.source_match_switch import matching_on
+from services.source_match_switch import live_registration, matching_on, why_off
+
+#: The registration is the same one, with another key or Secret than the scan has.
+KEY_CHANGED: Final = "key_changed"
 
 
 @dataclass(frozen=True)
@@ -37,32 +41,23 @@ class MatchLeftOut:
     host: str
 
 
-def _live(session: Session) -> SourceMatchRegistration | None:
-    return session.scalars(
-        select(SourceMatchRegistration)
-        .where(SourceMatchRegistration.deleted_at.is_(None))
-        .execution_options(populate_existing=True)
-    ).one_or_none()
+def _login(row: SourceMatchRegistration) -> tuple[str | None, str | None, bool]:
+    """What a scan identifies itself with, as it is stored."""
+    return row.api_key_encrypted, row.secret_name, row.secret_has_key
 
 
-def _why_off(session: Session, project_id: uuid.UUID, generation: int) -> str | None:
-    """Why ``project_id`` is not matched under ``generation``, if it is not."""
-    live = _live(session)
-    if live is None or live.generation != generation:
-        return "registration_deleted"
-    if not live.enabled:
-        return "registration_disabled"
-    if not session.scalar(select(matching_on(project_id))):
-        return "project_disabled"
-    return None
-
-
-def withdrawn_reason(project_id: uuid.UUID, generation: int) -> str | None:
-    """Read the switches again, in a session of its own."""
+def withdrawn_reason(project_id: uuid.UUID, target: MatchTarget) -> str | None:
+    """Read the switches again, in a session of its own: one of
+    ``WITHDRAWN_REASONS``, :data:`KEY_CHANGED`, or ``None`` when the scan may go on
+    under ``target``."""
     if demo_read_only():
         return "registration_disabled"
     with sync_session_scope() as session:
-        return _why_off(session, project_id, generation)
+        reason = why_off(session, project_id, target.generation)
+        if reason is not None:
+            return reason
+        live = live_registration(session)
+        return None if live is not None and _login(live) == target.login else KEY_CHANGED
 
 
 def _key_reader(registration_id: uuid.UUID) -> Callable[[], str]:
@@ -87,7 +82,7 @@ def plan_match(session: Session, scan: Scan) -> MatchTarget | MatchLeftOut | Non
     the scan has nothing to do with matching."""
     if scan.kind != "source" or scan_engine() != "bomlens":
         return None
-    live = _live(session)
+    live = live_registration(session)
     if (
         live is not None
         and not demo_read_only()
@@ -99,6 +94,7 @@ def plan_match(session: Session, scan: Scan) -> MatchTarget | MatchLeftOut | Non
             read_key=None if live.api_key_encrypted is None else _key_reader(live.id),
             secret_name=live.secret_name,
             secret_has_key=live.secret_has_key,
+            login=_login(live),
         )
     left = session.scalar(
         select(SourceMatchEvidence.generation)
@@ -112,10 +108,10 @@ def plan_match(session: Session, scan: Scan) -> MatchTarget | MatchLeftOut | Non
         select(SourceMatchRegistration.host).where(SourceMatchRegistration.generation == left)
     )
     return MatchLeftOut(
-        reason=_why_off(session, scan.project_id, left) or "registration_disabled",
+        reason=why_off(session, scan.project_id, left) or "registration_disabled",
         generation=left,
         host=host or "",
     )
 
 
-__all__ = ["MatchLeftOut", "plan_match", "withdrawn_reason"]
+__all__ = ["KEY_CHANGED", "MatchLeftOut", "plan_match", "withdrawn_reason"]

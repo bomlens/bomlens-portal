@@ -591,6 +591,38 @@ def test_a_match_turned_off_meanwhile_is_not_made(
     assert checks == [] and _failures(generation) == 0
 
 
+@pytest.mark.parametrize("when", ["before the check", "after the check"])
+@pytest.mark.parametrize("off", [True, False])
+def test_the_switch_is_read_on_both_sides_of_the_check(
+    monkeypatch: pytest.MonkeyPatch,
+    _engine_env: Path,
+    sync_session: Session,
+    generation: int,
+    checks: list[str],
+    when: str,
+    off: bool,
+) -> None:
+    """Turned off or not to be read, nothing is sent and the scan succeeds."""
+    calls: list[int] = []
+
+    def withdrawn() -> str | None:
+        calls.append(1)
+        if when == "after the check" and len(calls) == 1:
+            return None
+        if off:
+            return "project_disabled"
+        raise OperationalError("select", {}, Exception("closed"))
+
+    scan_id, backend = _scan(
+        monkeypatch, _engine_env, generation, _case("no-source"), withdrawn=withdrawn
+    )
+    said = ("withdrawn", "project_disabled") if off else ("unverified", "precheck_failed")
+    assert _said(sync_session, scan_id) == ("succeeded", *said)
+    assert [r.spec.network for r in backend.runs_of("stage2")] == ["none"]
+    assert checks == ([URL] if when == "after the check" else [])
+    assert _failures(generation) == 0
+
+
 def test_failed_checks_in_three_projects_pause_the_match(
     monkeypatch: pytest.MonkeyPatch,
     _engine_env: Path,
