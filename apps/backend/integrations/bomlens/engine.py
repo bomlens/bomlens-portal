@@ -94,7 +94,7 @@ from core.config import (
     scan_engine_backend,
     workspace_root,
 )
-from integrations.bomlens import contract, registry_env, registry_files
+from integrations.bomlens import contract, registry_env, registry_files, source_match
 from integrations.bomlens.engine_util import (
     ERROR_TAIL_LINE_CHARS,
     ERROR_TAIL_LINES,
@@ -355,7 +355,12 @@ def _volumes(
 
 
 def build_policy(
-    *, deep_license: bool, include_non_shipped: bool, registry_settings: bool = False
+    *,
+    deep_license: bool,
+    include_non_shipped: bool,
+    registry_settings: bool = False,
+    match: source_match.SourceMatchRun | None = None,
+    match_ca: Path | None = None,
 ) -> tuple[RunnerPolicy, DockerOptions | KubernetesOptions]:
     """The package's policy and backend options from BomLens Portal's settings, read per call.
 
@@ -363,6 +368,9 @@ def build_policy(
     hands them to stage 1. Only a source scan asks for it: an image scan has no
     stage 1, so a wrong address there must not fail it. ``GOPROXY`` is in the
     policy of both, as before, and a login the runner finds in it fails both.
+
+    ``match`` gives stage 2 the network and the match service. ``match_ca`` is a
+    CA bundle in the scan's folder for the containers that reach the network.
     """
     prefix = stage1_image_prefix(bomlens_stage1_image_prefix())
     getuid, getgid = getattr(os, "getuid", None), getattr(os, "getgid", None)
@@ -380,6 +388,12 @@ def build_policy(
         stage2_env["BOMLENS_INCLUDE_NON_SHIPPED"] = "true"
     image_env = _worker_env(frozenset(_PROXY_ENV), secret_store)
     image_env["BOMLENS_TRIVY_DB_MAX_AGE_DAYS"] = str(trivy_db_max_age_days())
+    if match is not None:
+        stage2_env.update(
+            match.env(_worker_env(_PROXY_ENV, secret_store), on_kubernetes=on_kubernetes)
+        )
+        if isinstance(options, DockerOptions):
+            options = replace(options, secrets=match.resolver(_resolve_secret))
     try:
         images = Images.parse(
             bomlens_image(), bomlens_deep_license_image() if deep_license else None
@@ -406,6 +420,9 @@ def build_policy(
             # reaper's listing to this installation.
             labels=instance_labels() if on_kubernetes else {},
             deep_license=deep_license,
+            stage2_network=match is not None,
+            log_mask_values=match.mask_values() if match is not None else (),
+            extra_ca_file=match_ca,
         )
     except PackageError as exc:
         raise BomLensEngineError(_message(exc)) from None
@@ -627,6 +644,8 @@ class _RecordingBackend:
         self._egress_network = egress_network
         #: Whether a stage that needs the registries must be given a network by name.
         self._named = named
+        #: The scan's source match, which decides how stage 2 runs.
+        self.match: source_match.SourceMatchRun | None = None
         self.stages: dict[str, _Stage] = {}
 
     @property
@@ -665,6 +684,19 @@ class _RecordingBackend:
         return bool(self._inner.remove_engine_container(name))
 
     def run(self, spec: Any, on_line: Callable[[str], None], cancelled: Callable[[], bool]) -> Any:
+        if self.match is None:
+            return self._run(spec, on_line, cancelled)
+        given = spec
+        spec = self.match.admit(given)
+        outcome = self._run(spec, on_line, cancelled)
+        if outcome.start_error and source_match.URL_ENV in spec.env:
+            # Nothing has run, so it can start again as it is. On Kubernetes a
+            # Secret that is gone, or has no such key, looks like this.
+            self.match.reason = source_match.NO_RESULT
+            outcome = self._run(self.match.without(given), on_line, cancelled)
+        return outcome
+
+    def _run(self, spec: Any, on_line: Callable[[str], None], cancelled: Callable[[], bool]) -> Any:
         if spec.network == "egress" and self._named and not self._egress_network:
             # Refused before the container exists, as the stage that needs the
             # package registries must not be put on a network BomLens Portal did not choose.
@@ -785,6 +817,7 @@ def run_source(
     line_sink: Callable[[str], Callable[[str, str], None]] | None = None,
     is_cancelled: Callable[[], bool] | None = None,
     on_finish: Callable[[RunRecord], None] | None = None,
+    match: source_match.SourceMatchRun | None = None,
 ) -> EngineRun:
     """Run the engine on a source tree. Every container is gone when this returns.
 
@@ -793,11 +826,23 @@ def run_source(
     only when there are any. It has no default: a caller has to decide.
     ``on_stage`` is told ``prep``, ``cdxgen`` and ``scancode`` before each step.
     ``on_finish`` is called once, also when the run raised.
+    ``match`` is the scan's source match. A stage 2 that uses up its time with it
+    is followed by one run of the whole scan without it.
     """
+    usable = match
+    if match is not None:
+        match.begin()
+        try:
+            match.read_secrets()
+        except Exception as exc:  # noqa: BLE001 - a scan goes on without its match
+            log.warning("source_match_secrets_unreadable", problem=type(exc).__name__)
+            match.reason, usable = source_match.PRECHECK_FAILED, None
     policy, options = build_policy(
         deep_license=deep_license,
         include_non_shipped=include_non_shipped,
         registry_settings=True,
+        match=usable,
+        match_ca=source_match.copy_ca(scan_dir) if usable is not None else None,
     )
     output = _Output(line_sink, mask=registry_env.output_mask(policy.stage1_env))
     image = policy.stage2_image
@@ -808,14 +853,10 @@ def run_source(
     still_running = False
     try:
         backend = _recording_backend(options)
-        try:
-            # Copied last, so nothing between here and the removal below can
-            # leave a copy behind but a killed worker (the reaper's case).
-            if registry_files.present_files():
-                withheld = withhold_login()
-                if withheld is None:
-                    mounts = registry_files.copy_for_scan(scan_dir, _engine_gid(options))
-            result = run_source_scan(
+        backend.match = usable
+
+        def scan() -> Any:
+            return run_source_scan(
                 replace(policy, caller_mounts=mounts),
                 backend,
                 scan_id=scan_uuid.hex,
@@ -828,6 +869,24 @@ def run_source(
                 on_log=output,
                 cancel=_cancel_poll(is_cancelled),
             )
+
+        try:
+            # Copied last, so nothing between here and the removal below can
+            # leave a copy behind but a killed worker (the reaper's case).
+            if registry_files.present_files():
+                withheld = withhold_login()
+                if withheld is None:
+                    mounts = registry_files.copy_for_scan(scan_dir, _engine_gid(options))
+            try:
+                result = scan()
+            except PackageWroteNoResult:
+                stage2 = backend.stages.get("stage2")
+                if usable is None or usable.reason or stage2 is None or not stage2.timed_out:
+                    raise
+                # With a reason set, the backend leaves the match out.
+                usable.reason = source_match.TIMED_OUT
+                log.warning("source_match_timed_out_scanning_again")
+                result = scan()
         except PackageError as exc:
             still_running = isinstance(exc, ContainerStillRunning)
             raise _failure(exc, output) from None
@@ -846,6 +905,7 @@ def run_source(
                 "registry_env": registry_env.passed_names(policy.stage1_env),
                 "registry_files": sorted(mounts),
                 "registry_files_withheld": withheld,
+                **({"source_match": match.record()} if match is not None else {}),
             }
         _check_stage1(backend.stages)
         return EngineRun(

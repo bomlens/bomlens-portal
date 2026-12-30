@@ -608,13 +608,22 @@ class ObligationRef(BaseModel):
 
 
 class ComponentDetailResponse(BaseModel):
-    """Drawer payload for a single component in a project's latest scan."""
+    """Drawer payload for a single component, as one scan of one project has it."""
 
     id: uuid.UUID
     #: The package this is a version of. Organization rulings are about the
     #: package, so a screen showing one version needs both ids.
     component_id: uuid.UUID
     project_id: uuid.UUID
+    project_name: str = Field(description="Name of the project the values are of.")
+    scan_id: uuid.UUID = Field(description="The scan the values were read from.")
+    is_current_scan: bool = Field(
+        description="True when that scan is the one the project's current state is read from."
+    )
+    scan_created_at: datetime = Field(description="When that scan was created.")
+    scan_release: str | None = Field(
+        default=None, description="The release name that scan carries, if it has one."
+    )
     name: str
     version: str
     purl: str | None = None

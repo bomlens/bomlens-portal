@@ -25,9 +25,8 @@ import {
   OBLIGATIONS_SEARCH_PARAM,
   VULNERABILITIES_SEARCH_PARAM,
 } from "@/features/projects/components/tabSearchParam";
-import { useLatestRelease } from "@/features/projects/api/useLatestRelease";
 import { useProjectOverview } from "@/features/projects/api/useProjectOverview";
-import { useReleases } from "@/features/projects/api/useReleases";
+import { useSnapshotLabel } from "@/features/projects/api/useSnapshotLabel";
 import { ComplianceTab } from "@/features/projects/components/ComplianceTab";
 import { ComponentsTab } from "@/features/projects/components/ComponentsTab";
 import { OverviewTab } from "@/features/projects/components/OverviewTab";
@@ -47,7 +46,6 @@ import {
 } from "@/features/projects/devsecops/gateFilter";
 import { OverviewMaturityBand } from "@/features/projects/devsecops/MaturityBand";
 import { projectErrorMessageKey } from "@/features/projects/lib/projectErrorMessage";
-import { releaseLabel } from "@/features/projects/lib/releaseLabel";
 import { SbomIngestDialog } from "@/features/scan/SbomIngestDialog";
 import { ScanProgress } from "@/features/scan/ScanProgress";
 import { SourceSelectDialog } from "@/features/scan/SourceSelectDialog";
@@ -125,7 +123,7 @@ function redirectLegacyTab(
 }
 
 export function ProjectDetailPage() {
-  const { t, i18n } = useTranslation("project_detail");
+  const { t } = useTranslation("project_detail");
   const { id: projectId } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -187,32 +185,13 @@ export function ProjectDetailPage() {
   // scan threads in so the header gauge matches the snapshot being viewed.
   const overview = useProjectOverview(projectId, pinnedScanId);
 
-  // Resolve the latest succeeded scan (newest-first releases list, size 1) so
-  // we can tell whether the pinned `?scan=` is the latest (normal view) or an
-  // older snapshot (historical, read-only). Loading → not historical yet, so
-  // the banner only appears once we can confirm it's an older scan.
-  const latestRelease = useLatestRelease(projectId);
-  const latestScanId = latestRelease.data?.scan_id ?? null;
-  const isHistorical =
-    pinnedScanId != null &&
-    latestScanId != null &&
-    pinnedScanId !== latestScanId;
-
-  // Resolve a human label for the pinned snapshot for the banner: look it up in
-  // the releases list (shares the ReleasesTab query key, so it's deduped when
-  // that tab is open). Falls back to the scan id until the list resolves.
-  const i18nLocale = i18n.language;
-  const releasesLookup = useReleases(isHistorical ? projectId : undefined, {
-    page: 1,
-    size: 50,
-  });
-  const snapshotLabel = (() => {
-    const match = releasesLookup.data?.items.find(
-      (item) => item.scan_id === pinnedScanId,
-    );
-    if (match) return releaseLabel(match, i18nLocale);
-    return pinnedScanId ?? "";
-  })();
+  // Whether the pinned `?scan=` is the latest (normal view) or an older
+  // snapshot (historical, read-only), and the banner's name for it.
+  const {
+    latestScanId,
+    isHistorical,
+    label: snapshotLabel,
+  } = useSnapshotLabel(projectId, pinnedScanId);
 
   // Scan trigger lives here too (not only on the project list): users land on
   // the detail page right after creating a project, so a "Scan" button in the

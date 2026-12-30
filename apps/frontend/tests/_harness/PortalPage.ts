@@ -2580,6 +2580,29 @@ export class PortalPage {
       .waitFor({ state: "visible", timeout: 10_000 });
   }
 
+  /** Open a project's Components tab, at a pinned snapshot when one is given. */
+  async gotoProjectComponents(
+    projectId: string,
+    scanId: string | null = null,
+  ): Promise<void> {
+    const scan = scanId ? `&scan=${scanId}` : "";
+    await this.page.goto(
+      `${this.baseUrl}/projects/${projectId}?tab=components${scan}`,
+    );
+    await this.expectComponentsTabReady();
+  }
+
+  /** The body of the next `GET /v1/components/{id}` answer. Call it first. */
+  async waitForComponentDetail(): Promise<Record<string, unknown>> {
+    const response = await this.page.waitForResponse(
+      (r) =>
+        /\/v1\/components\/[^/]+$/.test(new URL(r.url()).pathname) &&
+        r.request().method() === "GET",
+    );
+    expect(response.status()).toBe(200);
+    return (await response.json()) as Record<string, unknown>;
+  }
+
   /**
    * Click the drawer's "Open in full view" affordance. Disambiguates between
    * the vulnerability drawer and the component drawer by checking which

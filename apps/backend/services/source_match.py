@@ -208,7 +208,10 @@ def evidence_key(scan: Scan) -> tuple[str | None, str]:
     about the scan's age, and only a ref's current result leaves evidence. One
     that asked for no ref is of the branch git gave it, when that is known.
     """
-    metadata = scan.scan_metadata or {}
+    metadata = dict(scan.scan_metadata or {})
+    if scan.sha_source is not None:
+        # What the last run recorded with the commit. The note can be an earlier run's.
+        metadata.pop("ref_fallback", None)
     asked = metadata.get("ref")
     ref = scan.ref
     if asked is not None and ref is None:
@@ -239,6 +242,12 @@ def evidence_key(scan: Scan) -> tuple[str | None, str]:
     if not names_its_branch:
         return ref, ORIGIN_OTHER_REF
     return ref or scan.fetched_branch, ORIGIN_BRANCH
+
+
+def _branch_scanned(ref: str | None, fetched: str | None, asked: Any) -> str | None:
+    """The branch the scan behind a nameless row was of, or ``None`` when git could
+    not say: the one it got, or the one it asked for by name."""
+    return fetched or ref or _raw_ref_key(asked)
 
 
 def last_fetched_branch(project_id: Any) -> ScalarSelect[str | None]:
@@ -574,17 +583,31 @@ def _replace_evidence(
 ) -> bool:
     """Whether the evidence of the scan's key is now this scan's.
 
-    A scan that asked for no ref also leaves it under the key without one: that
+    A scan of the default branch also leaves it under the key without a ref: that
     row says what the default branch held, whatever it is called, and outlives
-    the scans that know the name.
+    the scans that know the name. A scan that names the branch counts when the
+    project or an earlier scan says it is the default one; ``main`` as a guess is
+    not enough, as the row may be of another branch.
     """
     ref, origin = evidence_key(scan)
     replaced = _write_evidence(session, scan, ref, origin, generation, components)
-    if ref is not None and origin == ORIGIN_BRANCH and scan.ref is None:
-        _write_evidence(session, scan, None, origin, generation, components)
+    if ref is not None and _is_the_default_branch(session, scan, ref, origin):
+        _write_evidence(session, scan, None, ORIGIN_BRANCH, generation, components)
     if not replaced:
         log.info("source_match_evidence_kept_newer", scan_id=str(scan.id))
     return replaced
+
+
+def _is_the_default_branch(session: Session, scan: Scan, ref: str, origin: str) -> bool:
+    if origin == ORIGIN_BRANCH and scan.ref is None:
+        return True
+    configured, fetched = session.execute(
+        select(Project.default_branch, last_fetched_branch(scan.project_id)).where(
+            Project.id == scan.project_id
+        )
+    ).one()
+    known = bool((configured or "").strip(REF_WHITESPACE) or fetched)
+    return known and on_default_branch(origin, ref, default_branch_name(configured, fetched))
 
 
 def _write_evidence(
@@ -655,8 +678,8 @@ def evidence_for(session: Session, scan: Scan) -> SourceMatchEvidence | None:
       not known (``unreadable`` without a ref) has none of its own.
 
     The default branch's evidence is that of its name. The row without a name
-    counts beside it only while its scan is there and got that branch, or one git
-    could not name. It counts alone when the name has no evidence: the default
+    counts beside it only while its scan is there and was of that branch, or of one
+    git could not name. It counts alone when the name has no evidence: the default
     branch was renamed, or set to one never matched.
 
     An upload falls back on the default branch too. ``services.baseline_scan`` only
@@ -679,7 +702,9 @@ def evidence_for(session: Session, scan: Scan) -> SourceMatchEvidence | None:
             SourceMatchEvidence.ref,
             SourceMatchEvidence.origin,
             Scan.id.label("left_scan_id"),
+            Scan.ref.label("scan_ref"),
             Scan.fetched_branch,
+            Scan.scan_metadata["ref"].astext.label("asked"),
         )
         .outerjoin(Scan, Scan.id == SourceMatchEvidence.scan_id)
         .where(SourceMatchEvidence.project_id == scan.project_id)
@@ -695,7 +720,10 @@ def evidence_for(session: Session, scan: Scan) -> SourceMatchEvidence | None:
             row
             for row in of_default
             if row.ref is not None
-            or (row.left_scan_id is not None and row.fetched_branch in (None, name))
+            or (
+                row.left_scan_id is not None
+                and _branch_scanned(row.scan_ref, row.fetched_branch, row.asked) in (None, name)
+            )
         ]
     ref, origin = evidence_key(scan)
     known = ref is not None or origin != ORIGIN_UNREADABLE

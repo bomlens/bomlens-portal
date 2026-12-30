@@ -419,7 +419,7 @@ GET    /v1/scans/{id}
 POST   /v1/scans/{id}/post-pr-comment
 POST   /v1/scans/{id}/cancel                 그 스캔을 가진 팀의 developer 이상
 
-GET    /v1/components/{component_id}
+GET    /v1/components/{component_id}         선택: ?project_id=, ?scan_id=
 
 GET    /v1/license_findings/{finding_id}
 

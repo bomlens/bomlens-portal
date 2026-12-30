@@ -32,6 +32,11 @@ function detail(
     id: "00000000-0000-0000-0000-alpha0000000",
     component_id: "pkg-0000-0000-0000-000000000000",
     project_id: "proj-1",
+    project_name: "Project One",
+    scan_id: "scan-now",
+    is_current_scan: true,
+    scan_created_at: "2026-05-01T00:00:00Z",
+    scan_release: null,
     name: "Alpha",
     version: "1.0.0",
     purl: "pkg:npm/alpha@1.0.0",
@@ -144,6 +149,31 @@ describe("ComponentDetailBody (W10-E)", () => {
       "/projects/proj-1?tab=vulnerabilities&search=CVE-2024-1234",
     );
     expect(link.textContent).toBe("CVE-2024-1234");
+  });
+
+  it("keeps the snapshot in the CVE link when the values are not the current scan's", () => {
+    renderBody(
+      detail({
+        scan_id: "scan-old",
+        is_current_scan: false,
+        vulnerabilities: [
+          {
+            cve_id: "CVE-2024-1234",
+            severity: "critical",
+            cvss: null,
+            epss_score: null,
+            epss_percentile: null,
+            title: "RCE in alpha",
+            description: null,
+            fixed_version: null,
+          },
+        ],
+      }),
+    );
+    expect(screen.getByTestId("component-drawer-vuln-link")).toHaveAttribute(
+      "href",
+      "/projects/proj-1?tab=vulnerabilities&search=CVE-2024-1234&scan=scan-old",
+    );
   });
 
   it("renders Type + Usage rows from depth + scope fields", () => {

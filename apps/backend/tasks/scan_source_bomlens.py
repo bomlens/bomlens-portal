@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import shutil
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 
@@ -39,9 +40,11 @@ from core.config import (
 )
 from core.db import sync_session_scope
 from integrations.bomlens import engine as bomlens_engine
+from integrations.bomlens.source_match import MatchTarget
 from models import Project, Scan
 from services import engine_login, scan_outcome
 from tasks import scan_source as pipeline
+from tasks import source_match_run
 from tasks._progress import make_line_callback, publish_log
 from tasks._scan_pipeline import is_cancelled, set_stage
 from tasks.bomlens_result import (
@@ -190,8 +193,14 @@ def run_bomlens_pipeline(
     source_dir: Path,
     project_root: Path,
     manifest_inventory: dict[str, Any] | None,
+    match_target: MatchTarget | None = None,
+    match_withdrawn: Callable[[], str | None] = lambda: None,
 ) -> None:
     """Run the BomLens engine on ``project_root`` and finish the scan.
+
+    ``match_target`` is the match service the scan was started with, and
+    ``match_withdrawn`` whether it may still be asked (``tasks.source_match_run``).
+    Without a target no source match happens and nothing about one is stored.
 
     Raises a :class:`~integrations.bomlens.contract.BomLensError` when the
     engine cannot be run or its result cannot become a succeeded scan; the
@@ -205,6 +214,21 @@ def run_bomlens_pipeline(
         )
     name, version = _project_identity(scan_uuid, project_id)
     log.info("bomlens_engine_start", stage="prep", deep_license=scancode_enabled())
+    match = (
+        None
+        if match_target is None
+        else source_match_run.prepare(scan_uuid, match_target, match_withdrawn)
+    )
+    reached: set[str] = set()
+
+    def on_stage(stage: str) -> None:
+        # A scan that starts over without its match does not move back.
+        if stage in reached:
+            _require_running(scan_uuid)
+            return
+        reached.add(stage)
+        _advance(scan_uuid, stage)
+
     try:
         run = bomlens_engine.run_source(
             scan_uuid=scan_uuid,
@@ -218,10 +242,11 @@ def run_bomlens_pipeline(
                 scan_scope_filter_enabled() and scan_scope_filter_non_deployable_enabled()
             ),
             withhold_login=lambda: _withhold_login(scan_uuid, project_root),
-            on_stage=lambda stage: _advance(scan_uuid, stage),
+            on_stage=on_stage,
             line_sink=lambda stage: make_line_callback(scan_uuid, stage=stage),
             is_cancelled=lambda: is_cancelled(scan_uuid),
             on_finish=lambda record: _record_engine_run(scan_uuid, record),
+            match=match,
         )
     except bomlens_engine.EngineWroteNoResult:
         # A run that left no result says why (its exit and last output lines);
@@ -239,7 +264,10 @@ def run_bomlens_pipeline(
         source_dir=project_root,
         artifact_dir=run.verified_dir,
         stage1_window=run.stage1_window,
+        judge_source_match=source_match_run.judge(match) if match is not None else None,
     )
+    if match is not None and match.reason is not None:
+        source_match_run.tell(scan_uuid, match.reason)
 
     # Signing follows generation, as in the in-process pipeline; its percent
     # (30) is below stage 2's, so the row keeps the percent it has.
