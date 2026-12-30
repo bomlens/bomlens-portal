@@ -559,7 +559,7 @@ def test_markdown_counts_the_libraries_it_does_not_name() -> None:
     lines = _match_section(EvidenceVerdict("no_result", True, blocking=libraries))
     assert lines[0] == "### Source match evidence waiting to be released"
     assert len([line for line in lines if line.startswith("- `")]) == 10
-    assert "- 3 more" in lines
+    assert "- and 3 more" in lines
     assert lines[-1] == TEXT["en"]["source_match_resolve_release_pending"]
 
 

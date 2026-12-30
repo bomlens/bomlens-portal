@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 import re
 import time
@@ -40,7 +39,7 @@ from schemas.action_queue import GateBlocker
 from schemas.policy_gate import GateCheck
 from services import gate_checks
 from services import gate_verdict_posting as posting
-from services.gate_checks import CheckResult, SeverityCounts, sca_blockers, verdict_of
+from services.gate_checks import CheckResult, SeverityCounts, verdict_of
 from services.gate_verdict_posting import (
     DELIVERY_REASONS,
     HOST_STATES,
@@ -1013,7 +1012,7 @@ def test_a_failing_sca_gate_does_not_say_it_as_the_reason_to_pass() -> None:
 def test_every_reason_code_the_checks_give_has_a_label(language: str) -> None:
     """The codes of ``CheckResult.reason_codes`` and the verdict page's labels."""
     codes = {v for k, v in vars(gate_checks).items() if k.startswith("REASON_")}
-    codes |= set(re.findall(r'blockers\.append\("(\w+)"\)', inspect.getsource(sca_blockers)))
+    codes |= set(get_args(GateBlocker)) - {"critical"}
     path = ROOT / "apps/frontend/src/locales" / language / "devsecops.json"
     labels = json.loads(path.read_text(encoding="utf-8"))["verdicts"]["reason"]
     assert codes == set(labels)

@@ -405,7 +405,8 @@ pipeline {
                               echo "" >&2
                             fi
                             # What Groovy prints below: the reason on one line,
-                            # and only numbers as counts. `gate` alone decides.
+                            # and only numbers as counts. `gate` alone decides. The
+                            # libraries are printed above.
                             reason=$(one_line "$(printf '%s\\n' "$json_body" | jq -r '.reason // ""')")
                             printf '%s\\n' "$json_body" | jq -c --arg reason "$reason" '
                                 def count: if . == null or type == "number" then . else "unknown" end;
@@ -413,7 +414,8 @@ pipeline {
                                 | if has("critical_cve_count") then .critical_cve_count |= count else . end
                                 | if has("forbidden_license_count") then .forbidden_license_count |= count else . end
                                 | if has("component_outcome") then .component_outcome |=
-                                    (if type == "string" then gsub("[^a-z_]"; "") else null end) else . end'
+                                    (if type == "string" then gsub("[^a-z_]"; "") else null end) else . end
+                                | del(.source_match)'
                         '''
                     ).trim()
 

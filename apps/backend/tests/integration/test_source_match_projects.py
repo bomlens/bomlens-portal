@@ -463,6 +463,22 @@ async def test_what_blocks_is_named_first(db_factory: Any) -> None:
         assert said["components"][2]["critical_cve_count"] == 30
 
 
+async def test_every_blocking_library_is_counted(db_factory: Any) -> None:
+    def crowd(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            {**items[0], "purl": f"pkg:github/a/{n:03}@1", "critical_cves": ["CVE-2026-1000"]}
+            for n in range(60)
+        ]
+
+    async with db_factory() as session:
+        people, boss, _ = await _with_evidence(session, "all")
+        _set_components(people.project_id, crowd)
+        asked = await release_evidence(session, boss, people.project_id, justification="x")
+        assert asked.change_request is not None
+        said = asked.change_request.payload
+        assert (said["blocking_count"], len(said["components"])) == (60, 50)
+
+
 async def test_what_blocks_follows_the_policy_in_force(db_factory: Any) -> None:
     async with db_factory() as session:
         people, boss, _ = await _with_evidence(session, "all")

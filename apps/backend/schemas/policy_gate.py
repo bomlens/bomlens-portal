@@ -228,7 +228,8 @@ class GateCheck(_SwitchedPriorityFields):
             "Why the state is what it is, as codes: `commit_unknown`, "
             "`runs_failed`, `evidence_truncated`, and for SCA the legacy "
             "blockers other than the severity count (`forbidden_license`, "
-            "`epss`, `kev`, `eol`, `incomplete_scan`, `malicious`), and "
+            "`epss`, `kev`, `eol`, `incomplete_scan`, `malicious`, "
+            "`source_match_unverified`), and "
             "`scope_excluded` (see `excluded_component_count`)."
         )
         + REASON_CODES_PRIORITY

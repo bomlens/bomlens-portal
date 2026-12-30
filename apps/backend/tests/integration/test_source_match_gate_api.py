@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,7 @@ from models.auth import AuditLog
 from models.source_match import SourceMatchResult
 from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
 from services.sca_identity_link import link_scan_findings
-from services.source_match import LeftOut, MatchedComponent, SourceMatchOutcome
+from services.source_match import AlsoDeclared, LeftOut, MatchedComponent, SourceMatchOutcome
 from services.source_match_projects import release_evidence
 from services.source_match_switch import follow_switch
 from tasks._scan_pipeline import mark_succeeded
@@ -34,6 +35,7 @@ from tests._db_required import migrate_to_head
 from tests._helpers import make_membership, make_user, principal_for
 from tests._source_match_settings import one_registration  # noqa: F401 - a fixture
 from tests._source_match_world import LODASH, MatchWorld, remove_worlds, unverified, verified
+from tests.integration._sca_verdict_world import StatementCounter
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("one_registration")]
 
@@ -224,7 +226,7 @@ async def test_a_new_branch_during_an_outage_is_judged_on_the_default_one(
     world.scan(verified(LODASH))
     branch = world.scan(unverified(), "feature/x", hour=1)
     body = await api.gate(branch)
-    assert (body["gate"], body["source_match"]["evidence_ref"]) == ("fail", None)
+    assert (body["gate"], body["source_match"]["evidence_ref"]) == ("fail", "main")
 
 
 async def test_a_container_scan_has_no_source_match(world: MatchWorld, api: Api) -> None:
@@ -279,6 +281,50 @@ async def _release(world: MatchWorld, api: Api) -> None:
     assert done.change_request is None and world.evidence_rows() == {}
 
 
+async def test_the_release_asks_for_the_commit_status_again(
+    world: MatchWorld, api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import gate_verdict_triggers
+
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
+    sent: list[dict[str, Any]] = []
+    world.scan(verified(LODASH))
+    world.scan(unverified(), hour=1)
+    switch(world, on=False)
+    monkeypatch.setattr(gate_verdict_triggers, "_send", sent.append)
+    await _release(world, api)
+    assert [(s["project_ids"], s["cause"]) for s in sent] == [
+        ([str(world.project_id)], "source_match_evidence_write")
+    ]
+
+
+async def test_a_portfolio_takes_as_many_statements_as_one_project(
+    world: MatchWorld, api: Api, tmp_path: Path
+) -> None:
+    from core.db import _ensure_state
+    from main import app
+    from services.policy_gate import evaluate_gates
+
+    scans: dict[uuid.UUID, uuid.UUID] = {}
+    for n in range(3):
+        one = world if n == 0 else MatchWorld(world.s, tmp_path, "main")
+        switch(one, on=n != 1)
+        one.scan(verified(LODASH))
+        scans[one.project_id] = one.scan(hidden() if n == 2 else unverified(), hour=1)
+    counts = []
+    async with _ensure_state(app)() as session:
+        for chosen in (dict(list(scans.items())[:1]), scans):
+            with StatementCounter().watching(session.bind.sync_engine) as counter:
+                results = await evaluate_gates(session, chosen)
+            counts.append(counter.count)
+    assert [r.source_match and r.source_match.state for r in results.values()] == [
+        "unconfirmed",
+        "release_pending",
+        "hidden_by_declaration",
+    ]
+    assert counts[0] == counts[1] > 0, counts
+
+
 # ---------------------------------------------------------------------------
 # A confirmed match with a library that a declaration hides
 # ---------------------------------------------------------------------------
@@ -329,6 +375,18 @@ async def test_a_hidden_library_blocks_until_its_evidence_is_released(
     body = await api.gate(again)
     assert (body["gate"], "source_match" in body) == ("pass", False)
     assert set(map(tuple, world.evidence_rows().values())) == {()}
+
+
+async def test_a_library_declared_with_another_license_blocks_too(
+    world: MatchWorld, api: Api
+) -> None:
+    first = world.scan(verified(LODASH))
+    declared = AlsoDeclared(purl=LODASH, name="lodash", licenses=(GPL,), declared_purl=LODASH)
+    body = await api.gate(world.scan(replace(hidden(), left_out=(), also_declared=(declared,))))
+    assert body["gate"] == "fail"
+    assert body["source_match"]["state"] == "hidden_by_declaration"
+    (library,) = body["source_match"]["blocking"]
+    assert (library["scan_id"], library["hidden_by"]) == (str(first), "declared_otherwise")
 
 
 async def test_the_release_says_how_many_scans_it_reached(world: MatchWorld, api: Api) -> None:
