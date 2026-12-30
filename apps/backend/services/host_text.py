@@ -60,6 +60,7 @@ TEXT: dict[str, dict[str, str]] = {
             "To resolve: scan again once the match service answers, or add an exception for "
             "the license or package, or record a verdict on the CVE. An exception needs no "
             "new scan."
+            " Matching can pause for up to a day after repeated failures."
         ),
         "source_match_resolve_hidden_by_declaration": (
             "To resolve: remove the copy from the source and scan again, or add an exception "
@@ -155,6 +156,7 @@ TEXT: dict[str, dict[str, str]] = {
         "source_match_resolve_unconfirmed": (
             "해결 방법: 매칭 서비스가 복구된 뒤 다시 스캔하거나, 라이선스나 패키지에 예외를 "
             "추가하거나, CVE의 판정을 기록하세요. 예외는 다시 스캔하지 않아도 적용됩니다."
+            " 실패가 반복되면 매칭을 최대 하루까지 쉴 수 있습니다."
         ),
         "source_match_resolve_hidden_by_declaration": (
             "해결 방법: 소스에서 사본을 지우고 다시 스캔하거나, 라이선스나 패키지에 예외를 "

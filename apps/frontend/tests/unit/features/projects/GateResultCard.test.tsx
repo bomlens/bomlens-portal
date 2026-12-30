@@ -656,6 +656,10 @@ describe("GateResultCard, source match not confirmed", () => {
     expect(within(note).getByTestId("gate-source-match-resolve")).toHaveTextContent(
       "scan again once the match service answers",
     );
+    // A pause of matching can outlast the service's outage.
+    expect(within(note).getByTestId("gate-source-match-resolve")).toHaveTextContent(
+      "pause for up to a day",
+    );
     expect(within(note).queryByTestId("gate-source-match-more")).toBeNull();
   });
 
