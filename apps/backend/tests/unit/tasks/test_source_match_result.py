@@ -109,6 +109,7 @@ def with_status(*values: Any) -> Change:
         ("no-match", "verified", None, 0, 1),
         ("same-purl", "verified", None, 1, 1),
         ("same-name", "verified", None, 0, 1),
+        ("joined-name", "verified", None, 2, 2),
         ("refused", "unverified", "service_unavailable", 0, None),
         ("gone", "unverified", "service_unavailable", 0, None),
         ("unreadable", "unverified", "service_unavailable", 0, None),
@@ -373,7 +374,16 @@ def test_a_library_with_the_name_of_a_declared_package_is_named() -> None:
     assert outcome.left_out == (LeftOut("Lodash", ("GPL-3.0-only",)),)
 
 
-@pytest.mark.parametrize("case", ["matched", "no-match", "same-purl"])
+def test_a_name_that_lists_several_licences_counts_with_each() -> None:
+    """The engine puts one of them into the SBOM; its list has the name."""
+    found = {c.name: c.licenses for c in judge(MATCH / "joined-name").components}
+    assert found == {
+        "joined": ("Apache-2.0", "GPL-2.0-only"),
+        "joinedtwo": ("Apache-2.0", "GPL-2.0-only"),
+    }
+
+
+@pytest.mark.parametrize("case", ["matched", "no-match", "same-purl", "joined-name"])
 def test_nothing_else_reads_as_left_out(case: str) -> None:
     assert judge(MATCH / case).left_out == ()
 
@@ -631,6 +641,71 @@ def test_a_licence_lost_on_the_way_to_the_sbom_is_not_confirmed(
 
     outcome = judge(changed(tmp_path, "matched", rewritten("sbom.cyclonedx", edit)))
     assert outcome.status == status
+
+
+def test_the_licences_of_the_list_go_to_the_library_they_are_of() -> None:
+    def item(name: str, licence: str, purl: str = "pkg:github/a/b") -> dict[str, Any]:
+        licences = [{"license": {"name": licence}}]
+        return {"name": name, "version": "1", "purl": purl, "licenses": licences}
+
+    names = "GPL-2.0-only, Apache-2.0"
+    listed = [
+        item("b", "MIT"),
+        item("B2", names),
+        item("b3", "ISC"),
+        item("c", names, "pkg:github/a/c"),
+    ]
+    _, libraries = split_matched(
+        _sbom(
+            item("b", "MIT"),
+            item("b2", "Apache-2.0"),
+            item("b3", "ISC"),
+            item("c", "Apache-2.0", "pkg:github/a/c"),
+        )
+    )
+    one, two = complete_libraries(libraries, listed, {}, {}, [])
+    assert one.licenses == ("MIT",)
+    assert one.also == (
+        SameAddress("b2", "1", ("Apache-2.0", "GPL-2.0-only")),
+        SameAddress("b3", "1", ("ISC",)),
+    )
+    assert two.licenses == ("Apache-2.0", "GPL-2.0-only")
+
+
+UNREAD = "Some licence of ours"
+
+
+@pytest.mark.parametrize(
+    ("declared", "matched", "differs"),
+    [
+        (f"GPL-2.0-only, {UNREAD}", f"GPL-2.0-only, {UNREAD}", False),
+        (f"GPL-2.0-only, {UNREAD}", "GPL-2.0-only", False),
+        ("GPL-2.0-only", f"GPL-2.0-only, {UNREAD}", True),
+        (f"GPL-2.0-only, {UNREAD}", f"GPL-2.0-only, {UNREAD} too", True),
+        (f"GPL-2.0-only, {UNREAD}", "GPL-3.0-only", True),
+    ],
+)
+def test_a_name_nobody_could_read_is_compared_on_both_sides(
+    declared: str, matched: str, differs: bool
+) -> None:
+    held = {"name": "b", "version": "1", "purl": "pkg:npm/b"}
+    key = "name" if UNREAD in declared else "id"
+    _, (library,) = split_matched(
+        _sbom(
+            {**held, "licenses": [{"license": {"name": matched}}]},
+            declared=(
+                {**held, "purl": "pkg:npm/b@1", "licenses": [{"license": {key: declared}}]},
+            ),
+        )
+    )
+    assert library.declared_licenses == ("GPL-2.0-only",)
+    assert library.differs_from_declared is differs
+    folder = MATCH / "no-match"
+    (item,) = judge_source_match(
+        load_manifest(folder), folder, _found(library), generation=1, host="h.example"
+    ).also_declared
+    assert item.declared_unread == library.declared_unread
+    assert bool(item.declared_unread) is (UNREAD in declared)
 
 
 MIT = [{"license": {"id": "MIT"}}]

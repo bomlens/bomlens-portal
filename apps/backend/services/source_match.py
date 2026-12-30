@@ -151,6 +151,9 @@ class AlsoDeclared:
     #: Whether the match's licences count for it, because it was declared without
     #: any. Otherwise they are only compared with its own.
     counts: bool = False
+    #: The names it was declared with that nobody could read. They are not stored,
+    #: and the match can have the same ones.
+    declared_unread: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -347,6 +350,7 @@ def record_result(
                             "purl": storable_text(item.purl),
                             "declared_purl": storable_text(item.declared_purl),
                             "counts": item.counts,
+                            "unread": [storable_text(name) for name in item.declared_unread],
                             **_library(item),
                         }
                         for item in outcome.also_declared
@@ -488,7 +492,8 @@ def licenses_cover(stored: Iterable[str], matched: Iterable[str]) -> bool:
 def _with_stored_licenses(
     session: Session, scan_id: uuid.UUID, also_declared: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Each with the licences (``stored``) its declared component has.
+    """Each with the licences (``stored``) its declared component has, and the
+    names it was declared with that could not be stored.
 
     Read from what the scan stored: a registry can have answered since with
     other licences than the SBOM had.
@@ -507,7 +512,10 @@ def _with_stored_licenses(
     )
     for purl, spdx_id in rows:
         stored[purl].add(spdx_id or "")
-    return [{**item, "stored": stored[item["declared_purl"]]} for item in also_declared]
+    return [
+        {**item, "stored": stored[item["declared_purl"]] | set(item.get("unread") or ())}
+        for item in also_declared
+    ]
 
 
 def _carried(

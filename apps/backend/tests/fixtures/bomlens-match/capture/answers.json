@@ -500,5 +500,91 @@
         "pkg:github/example/lodash"
       ]
     }
+  ],
+  "src/joined/a.c": [
+    {
+      "id": "file",
+      "component": "joined",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only, Apache-2.0"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/joined"
+      ]
+    }
+  ],
+  "src/joinedtwo/a.c": [
+    {
+      "id": "file",
+      "component": "joinedtwo",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only, Apache-2.0"
+        },
+        {
+          "name": "Apache-2.0"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/joinedtwo"
+      ]
+    }
+  ],
+  "src/joined/b.c": [
+    {
+      "id": "file",
+      "component": "joined",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only, Apache-2.0"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/joined"
+      ]
+    }
+  ],
+  "src/joinedtwo/b.c": [
+    {
+      "id": "file",
+      "component": "joinedtwo",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only, Apache-2.0"
+        },
+        {
+          "name": "Apache-2.0"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/joinedtwo"
+      ]
+    }
   ]
 }
