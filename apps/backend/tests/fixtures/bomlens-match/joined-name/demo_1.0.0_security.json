@@ -1,0 +1,28 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.75.0"
+  },
+  "ReportID": "01a2c5f6-3352-7188-b6b9-a35d06cae2f9",
+  "CreatedAt": "2026-12-30T07:59:36.27410464Z",
+  "ArtifactName": "demo_1.0.0_bom.json",
+  "ArtifactType": "cyclonedx",
+  "Results": [],
+  "UncheckedComponents": {
+    "Count": 2,
+    "Components": [
+      {
+        "Name": "joined",
+        "Version": "1.0.0",
+        "PURL": "pkg:github/example/joined",
+        "Reason": "repository-purl"
+      },
+      {
+        "Name": "joinedtwo",
+        "Version": "1.0.0",
+        "PURL": "pkg:github/example/joinedtwo",
+        "Reason": "repository-purl"
+      }
+    ]
+  }
+}

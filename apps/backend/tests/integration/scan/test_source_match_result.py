@@ -239,7 +239,11 @@ def _lodash(**changes: Any) -> dict[str, Callable[[dict[str, Any]], None]]:
             elif component.get("purl") == "pkg:npm/lodash" and licence:
                 component["licenses"] = [{"license": {"name": licence}}]
 
-    return {"sbom.cyclonedx": edit}
+    edits: dict[str, Callable[[dict[str, Any]], None]] = {"sbom.cyclonedx": edit}
+    # The match's own list has no declared component.
+    if licence:
+        edits["vendored.cyclonedx"] = edit
+    return edits
 
 
 def test_a_declared_library_without_a_licence_gets_the_matchs(world: MatchWorld) -> None:
@@ -316,6 +320,37 @@ def _without_matches(
         ]
 
     return both
+
+
+def test_each_licence_of_a_name_that_lists_several_blocks_and_is_evidence(
+    world: MatchWorld,
+) -> None:
+    scan_id = _scan(world, case="joined-name")
+
+    for name in ("joined", "joinedtwo"):
+        assert _licenses(scan_id, f"pkg:github/example/{name}@1.0.0") == {
+            ("Apache-2.0", "detected", "scanoss"),
+            ("GPL-2.0-only", "detected", "scanoss"),
+        }
+    assert _forbidden(scan_id) == {"joined", "joinedtwo"}
+    result = world.result(scan_id)
+    assert result is not None and (result.status, result.reason) == ("verified", None)
+    for item in world.evidence()["main"].components:
+        assert set(item["licenses"]) == {"Apache-2.0", "GPL-2.0-only"}
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_a_name_nobody_could_read_differs_only_from_another(world: MatchWorld, same: bool) -> None:
+    name = "GPL-2.0-only, Some licence of ours"
+    declared = [{"license": {"name": name} if same else {"id": "GPL-2.0-only"}}]
+    scan_id = _scan(world, edits=_lodash(licenses=declared, match=name))
+
+    assert {spdx_id for spdx_id, _, _ in _licenses(scan_id, LODASH)} == {"GPL-2.0-only"}
+    result = world.result(scan_id)
+    assert result is not None
+    # Nothing is noted when they are the same.
+    differs = (result.evidence or {}).get("differs", [])
+    assert [item["purl"] for item in differs] == ([] if same else [LODASH])
 
 
 def test_a_library_lost_to_its_package_url_blocks_and_is_evidence(world: MatchWorld) -> None:

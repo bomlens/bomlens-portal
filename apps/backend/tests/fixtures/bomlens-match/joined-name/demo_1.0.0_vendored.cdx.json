@@ -1,0 +1,99 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-30T07:59:32Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "scanoss"
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "bomlens:scanoss:status",
+        "value": "matched"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "joined",
+      "version": "1.0.0",
+      "purl": "pkg:github/example/joined",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2.0-only, Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/joined"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "joinedtwo",
+      "version": "1.0.0",
+      "purl": "pkg:github/example/joinedtwo",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        },
+        {
+          "license": {
+            "name": "GPL-2.0-only, Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/joinedtwo"
+        }
+      ]
+    }
+  ]
+}
