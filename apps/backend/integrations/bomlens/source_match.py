@@ -1,0 +1,362 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""The source match of a BomLens run: where it asks, and when it is left out.
+
+Stage 2 sends file paths, names and hashes of the scanned tree to a match
+service. It is the only step of stage 2 that needs a network, so a run without a
+:class:`MatchTarget` builds the policy it always did and touches nothing here.
+
+The address and the key reach the engine as references only. On Docker the
+runner asks for their values when it creates the container
+(:meth:`SourceMatchRun.resolver`); on Kubernetes the Pod names a Secret an
+operator made, which neither the worker nor BomLens Portal can read.
+
+Whether to match is decided right before the container that would send
+(:meth:`SourceMatchRun.admit`), not when the scan starts: stage 1 can take half
+an hour, and by then the registration may be gone or the service down.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Final
+from urllib.parse import urlsplit
+
+import structlog
+from bomlens_runner import SecretRef
+from bomlens_runner.backend import LABEL_NETWORK, NETWORK_NONE, ContainerSpec
+from bomlens_runner.masking import MAX_VALUE_LENGTH, MIN_VALUE_LENGTH, url_host_forms
+from bomlens_runner.orchestrator import EXTRA_CA_TARGET
+
+from core.config import app_env
+from core.url_guard import UrlValidationError, screen_code_host, screen_code_host_name
+from integrations.bomlens.engine_util import BomLensEngineError, is_loopback_proxy
+from integrations.vcs.pinning import environment_proxy_for, pinned_client, proxied_client
+
+log = structlog.get_logger("integrations.bomlens.source_match")
+
+#: The secret store name the values of one scan's match answer to (Docker).
+SECRET_STORE: Final = "source-match"  # noqa: S105 - a name, not a secret
+URL_ENV: Final = "SCANOSS_API_URL"
+KEY_ENV: Final = "SCANOSS_API_KEY"
+#: How the runner names the private CA bundle it mounted.
+CA_ENV: Final = "BOMLENS_EXTRA_CA_CERTS"
+
+#: What stage 2 gets on top when it matches. With a network it would also ask
+#: the CocoaPods trunk about every pod. An address nobody answers at keeps that
+#: lookup as it is without a network (a time budget of 0 still sends one name).
+SWITCHES: Final = {
+    "IDENTIFY_VENDORED": "true",
+    "BOMLENS_KEEP_MATCHES": "true",
+    "COCOAPODS_CDN_URL": "https://127.0.0.1:1",
+}
+#: The tools of the image ask their makers for a newer version when there is a
+#: network. The runner has no setting for it, so it is turned off in the
+#: container's environment.
+NO_UPDATE_CHECKS: Final = {
+    "SYFT_CHECK_FOR_APP_UPDATE": "false",
+    "TRIVY_SKIP_VERSION_CHECK": "true",
+}
+
+#: Everything the check before the match may take, name lookup included.
+CHECK_SECONDS: Final = 10.0
+#: The path the engine's client posts to, whatever path it was given.
+SCAN_PATH: Final = "/scan/direct"
+
+#: Kept free after stage 2 for storing the result.
+PERSIST_SECONDS: Final = 300
+#: A match with less time than this is not started.
+MIN_MATCH_SECONDS: Final = 60
+
+#: The largest private CA file handed to the engine's containers.
+_CA_MAX_BYTES: Final = 8 * 1024 * 1024
+
+# Reasons of ``models.source_match.UNVERIFIED_REASONS``.
+PRECHECK_FAILED: Final = "precheck_failed"
+TIMED_OUT: Final = "timed_out"
+NO_RESULT: Final = "no_result"
+
+
+class MatchAddressRefused(ValueError):
+    """The address is not one a match service may have. The text names no part of it."""
+
+
+class MatchServiceUnreachable(Exception):
+    """The service did not answer the check. The text names no part of the address."""
+
+
+def match_origin(url: str) -> str:
+    """``scheme://host[:port]`` of a match service address, or refuse it.
+
+    The engine's client keeps no more than that, so another path is refused
+    rather than dropped in silence.
+    """
+    text = (url or "").strip()
+    if not text or len(text) > 1024 or re.search(r"[\s\x00-\x1f\x7f\\]", text):
+        raise MatchAddressRefused("the match service address is not a plain URL")
+    try:
+        parts = urlsplit(text)
+        host, port = parts.hostname or "", parts.port
+        if not host.isascii():
+            host = host.encode("idna").decode("ascii")
+    except ValueError:
+        raise MatchAddressRefused("the match service address is not a valid URL") from None
+    if parts.scheme != "https" and not (parts.scheme == "http" and app_env() == "dev"):
+        raise MatchAddressRefused("the match service address must start with https://")
+    if "@" in parts.netloc:
+        raise MatchAddressRefused("the match service address must not hold a login")
+    if "?" in text or "#" in text or parts.path.rstrip("/") not in ("", SCAN_PATH):
+        raise MatchAddressRefused("the match service address must be a host and a port only")
+    host = host.rstrip(".").lower()
+    if not host:
+        raise MatchAddressRefused("the match service address names no host")
+    shown = f"[{host}]" if ":" in host else host
+    default = {"https": 443, "http": 80}[parts.scheme]
+    return f"{parts.scheme}://{shown}" + (f":{port}" if port not in (None, default) else "")
+
+
+@dataclass(frozen=True)
+class MatchTarget:
+    """The registration a scan is matched under, fixed when the scan starts.
+
+    One of the two: ``read_key`` (Docker, ``None`` for a service without a key)
+    or ``secret_name`` (Kubernetes), a Secret holding :data:`URL_ENV` and, with
+    ``secret_has_key``, :data:`KEY_ENV`. ``url`` is the address people agreed
+    to; on Kubernetes nothing here can tell whether the Secret holds another.
+    """
+
+    generation: int
+    url: str = field(repr=False)
+    read_key: Callable[[], str] | None = field(default=None, repr=False)
+    secret_name: str | None = None
+    secret_has_key: bool = False
+
+    @property
+    def host(self) -> str:
+        """What is shown and stored: the host, with a port that is not the scheme's."""
+        return urlsplit(match_origin(self.url)).netloc
+
+
+def _check(origin: str) -> None:
+    parts = urlsplit(origin)
+    host = parts.hostname or ""
+    proxy = environment_proxy_for(origin)
+    if proxy is not None and is_loopback_proxy(proxy):
+        # The engine's containers do not get such a proxy; they dial themselves.
+        proxy = None
+    if proxy is not None:
+        screen_code_host_name(host, what="match service")
+        client = proxied_client(proxy=proxy, timeout=CHECK_SECONDS)
+    else:
+        address = screen_code_host(host, what="match service")
+        client = pinned_client(host=host, address=address, timeout=CHECK_SECONDS)
+
+    async def ask() -> int:
+        async with client, client.stream("GET", origin + SCAN_PATH) as answer:
+            return int(answer.status_code)
+
+    status = asyncio.run(ask())
+    if 300 <= status < 400:
+        # The engine would follow it, with the hashes, to a host nobody agreed to.
+        raise MatchServiceUnreachable("the match service answers with a redirect")
+    if status in (502, 503, 504):
+        raise MatchServiceUnreachable(f"the match service answers HTTP {status}")
+
+
+def check_service(url: str) -> None:
+    """Refuse an address that may not be asked, and a service that does not answer.
+
+    Sends one request without a key and without anything about the scan. Any
+    other answer will do: what the service thinks of the request is not asked.
+    """
+    failure: list[Exception] = []
+
+    def run() -> None:
+        try:
+            _check(match_origin(url))
+        except Exception as exc:  # noqa: BLE001 - handed to the caller below
+            failure.append(exc)
+
+    # In a thread because a name lookup has no time limit of its own.
+    thread = threading.Thread(target=run, name="source-match-check", daemon=True)
+    thread.start()
+    thread.join(CHECK_SECONDS)
+    if thread.is_alive():
+        raise MatchServiceUnreachable("the match service did not answer in time")
+    if not failure:
+        return
+    if isinstance(failure[0], MatchServiceUnreachable | MatchAddressRefused):
+        raise failure[0]
+    if isinstance(failure[0], UrlValidationError):
+        # Its text names the host.
+        raise MatchAddressRefused("the match service address is not allowed or not known") from None
+    raise MatchServiceUnreachable(
+        f"the match service could not be reached ({type(failure[0]).__name__})"
+    ) from None
+
+
+@dataclass
+class SourceMatchRun:
+    """One scan's match, from the policy to what came of it."""
+
+    target: MatchTarget
+    #: Asked right before stage 2: a reason to leave the match out, or ``None``.
+    refusal: Callable[[], str | None]
+    #: Seconds until the scan task is stopped.
+    seconds_left: Callable[[], float]
+    #: Why the result says nothing about a match; ``None`` when stage 2 matched.
+    reason: str | None = None
+    #: Whether a container was given the service's address.
+    attempted: bool = False
+    _values: dict[str, str] = field(default_factory=dict, repr=False)
+    _added: frozenset[str] = frozenset()
+    _started: float = 0.0
+
+    def begin(self) -> None:
+        self._started = time.monotonic()
+
+    def read_secrets(self) -> None:
+        """Read the key once. One that cannot be read leaves the match out."""
+        values = {URL_ENV: match_origin(self.target.url)}
+        if self.target.secret_name is None and self.target.read_key is not None:
+            key = self.target.read_key()
+            if not key or len(key) > MAX_VALUE_LENGTH or any(c in key for c in "\0\n\r"):
+                raise MatchAddressRefused("the match service key is not a plain string")
+            values[KEY_ENV] = key
+        self._values = values
+
+    def env(self, proxies: dict[str, object], *, on_kubernetes: bool) -> dict[str, object]:
+        """What stage 2 gets on top of its own settings."""
+        if on_kubernetes != (self.target.secret_name is not None):
+            raise BomLensEngineError(
+                "the match service is registered for another container platform than the engine's"
+            )
+        store = self.target.secret_name or SECRET_STORE
+        names = [URL_ENV]
+        if KEY_ENV in self._values or self.target.secret_has_key:
+            names.append(KEY_ENV)
+        env = {**proxies, **SWITCHES, **{name: SecretRef(store, name) for name in names}}
+        self._added = frozenset(env)
+        return env
+
+    def resolver(self, others: Callable[[SecretRef], str]) -> Callable[[SecretRef], str]:
+        """Answers for this scan's address and key; ``others`` for the rest."""
+
+        def resolve(ref: SecretRef) -> str:
+            if ref.name != SECRET_STORE:
+                return others(ref)
+            try:
+                return self._values[ref.key]
+            except KeyError:
+                raise BomLensEngineError(
+                    "the source match has no value for one of its settings"
+                ) from None
+
+        return resolve
+
+    def mask_values(self) -> tuple[str, ...]:
+        """What no container's output may show."""
+        origin = self._values[URL_ENV]
+        found = [*self._values.values(), *url_host_forms(origin)]
+        return tuple(dict.fromkeys(v for v in found if len(v) >= MIN_VALUE_LENGTH))
+
+    def admit(self, spec: ContainerSpec) -> ContainerSpec:
+        """Stage 2 as it is to run: with the match and a time limit, or without.
+        The other stages run as they do in a scan without a match."""
+        if URL_ENV not in spec.env:
+            return _without_ca(spec)
+        reason = self.reason or self.refusal()
+        limit = spec.timeout
+        if reason is None:
+            # A match that uses up its time is followed by the same scan without
+            # it, which must still fit: everything so far, and a full stage 2.
+            again = (time.monotonic() - self._started) + spec.timeout + PERSIST_SECONDS
+            limit = min(limit, int(self.seconds_left() - again))
+            if limit < MIN_MATCH_SECONDS:
+                log.warning("source_match_no_time_left", stage="stage2")
+                reason = TIMED_OUT
+        if reason is not None:
+            self.reason = reason
+            return self.without(spec)
+        self.attempted = True
+        return replace(spec, timeout=limit, env={**spec.env, **NO_UPDATE_CHECKS})
+
+    def without(self, spec: ContainerSpec) -> ContainerSpec:
+        """``spec`` as a scan that does not match runs it."""
+        return replace(
+            _without_ca(spec),
+            env={
+                name: value
+                for name, value in spec.env.items()
+                if name not in self._added and name != CA_ENV
+            },
+            network=NETWORK_NONE,
+            labels={**spec.labels, LABEL_NETWORK: NETWORK_NONE},
+        )
+
+    def record(self) -> dict[str, object]:
+        """For the scan's run record. Not the host: the match result has it."""
+        return {"attempted": self.attempted, "reason": self.reason}
+
+
+def _without_ca(spec: ContainerSpec) -> ContainerSpec:
+    if CA_ENV not in spec.env:
+        return spec
+    return replace(
+        spec,
+        env={name: value for name, value in spec.env.items() if name != CA_ENV},
+        mounts=tuple(mount for mount in spec.mounts if mount.target != EXTRA_CA_TARGET),
+    )
+
+
+def copy_ca(scan_dir: Path) -> Path | None:
+    """The worker's own CA bundle (``SSL_CERT_FILE``) where the runner can mount it.
+
+    The engine adds it to the roots its image has. ``None`` without one.
+    """
+    source = os.environ.get("SSL_CERT_FILE")
+    if not source:
+        return None
+    try:
+        with open(source, "rb") as handle:
+            data = handle.read(_CA_MAX_BYTES + 1)
+        if len(data) > _CA_MAX_BYTES or b"-----BEGIN CERTIFICATE-----" not in data:
+            log.warning("source_match_ca_not_passed", reason="not a PEM bundle of 8 MiB or less")
+            return None
+        path = scan_dir / "bomlens-ca.pem"
+        path.unlink(missing_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        path.chmod(0o644)
+    except OSError as exc:
+        log.warning("source_match_ca_not_passed", reason=type(exc).__name__)
+        return None
+    return path
+
+
+__all__ = [
+    "CHECK_SECONDS",
+    "KEY_ENV",
+    "MIN_MATCH_SECONDS",
+    "NO_RESULT",
+    "PERSIST_SECONDS",
+    "PRECHECK_FAILED",
+    "SECRET_STORE",
+    "TIMED_OUT",
+    "URL_ENV",
+    "MatchAddressRefused",
+    "MatchServiceUnreachable",
+    "MatchTarget",
+    "SourceMatchRun",
+    "check_service",
+    "copy_ca",
+    "match_origin",
+]
