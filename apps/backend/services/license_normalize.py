@@ -60,6 +60,48 @@ _SEP_RE = re.compile(r"[ ,._/-]+")
 # guess a single SPDX id" — the caller treats it exactly like no match (skip).
 _COMPOUND = object()
 
+
+def _only(words: str) -> str:
+    """Matches at the start of a name with no other words than these and numbers, on
+    any of its lines."""
+    return rf"(?s)^(?!.*\b(?!(?:v?\d+|{words})\b)\w)"
+
+
+_LATER = "(?:later|newer|greater|above|higher)"
+_GNU_WORDS = (
+    rf"gnu|the|general|public|licen[sc]es?|v|ver|version|or|any|{_LATER}|only|at|your|option"
+    r"|osi|approved|with|exceptions?|as|published|by|of|free|software|foundation|june|february"
+)
+# The Lesser or Library GPL, alone or beside licenses that are not forbidden. Beside
+# any other word the name goes on to the GPL rules: it can hold a forbidden license. So
+# it does with a second GNU license, which can be called "GNU License v2" or "GNU v2".
+_LGPL = _only(
+    rf"{_GNU_WORDS}|lesser|library|lgpl(?:v?\d)?|static|linking|and|mit|expat|x11|apache|bsd"
+    r"|clause|isc|zlib|libpng|mozilla|mpl|eclipse|epl|artistic|domain"
+) + (
+    r"(?!.*(?:(?<!lesser )(?<!library )general\W+public"
+    r"|gnu\W+(?:public|licen|v(?:er|ersion)?\b|v?\d)))"
+)
+_V2 = r"(?<!\d)2\b"
+_V3 = r"(?<!\d)3\b"
+
+# A name that is one license, the GPL with the Classpath exception. Not read in a
+# list, which often offers a choice ("CDDL + GPLv2 with classpath exception").
+_CLASSPATH = (
+    _only(rf"{_GNU_WORDS}|gpl(?:v?\d)?|classpath")
+    + r"(?!.* or (?!(?:any )?" + _LATER + r"|\(?at your option))(?=.*classpath exception)"
+    + r".*(?:general public|\bgpl).*"
+)
+_CLASSPATH_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(_CLASSPATH + pat), f"GPL-{version} WITH Classpath-exception-2.0")
+    for pat, version in (
+        (_V3 + r"(?=.*classpath).*" + _LATER, "3.0-or-later"),
+        (_V3 + r".*classpath", "3.0-only"),
+        (_V2 + r"(?=.*classpath).*" + _LATER, "2.0-or-later"),
+        (_V2 + r".*classpath", "2.0-only"),
+    )
+)
+
 # Ordered (pattern, target) rules. Order matters: version-specific and
 # "or later" copyleft rules come first, then the compound guard, then the
 # permissive / weak-copyleft aliases with their own internal ordering
@@ -76,6 +118,13 @@ _RULES: tuple[tuple[re.Pattern[str], object], ...] = tuple(
         (r"(lesser|library) general public.*2 1", "LGPL-2.1-only"),
         (r"(lesser|library) general public.*3.*later", "LGPL-3.0-or-later"),
         (r"(lesser|library) general public.*3", "LGPL-3.0-only"),
+        # A bare "v2" is another license under each title: the Library GPL was
+        # version 2.0, the Lesser GPL began at 2.1. The PyPI classifier "GNU
+        # Lesser General Public License v2 or later (LGPLv2+)" says Lesser.
+        (_LGPL + r".*library general public.*" + _V2 + ".*" + _LATER, "LGPL-2.0-or-later"),
+        (_LGPL + r".*library general public.*" + _V2, "LGPL-2.0-only"),
+        (_LGPL + r".*lesser general public.*" + _V2 + ".*" + _LATER, "LGPL-2.1-or-later"),
+        (_LGPL + r".*lesser general public.*" + _V2, "LGPL-2.1-only"),
         # --- GPL ---
         (r"general public.*2.*later", "GPL-2.0-or-later"),
         (r"general public.*2 0|general public.*v2", "GPL-2.0-only"),
@@ -149,6 +198,11 @@ _RULES: tuple[tuple[re.Pattern[str], object], ...] = tuple(
 )
 
 
+_LGPL_RE = re.compile(_LGPL)
+_LGPL_TITLE_RE = re.compile(r"(?:lesser|library)\W+general\W+public")
+_RULES_WITHOUT_LGPL_V2 = tuple(r for r in _RULES if not r[0].pattern.startswith(_LGPL))
+
+
 def _canon(raw: str) -> str:
     return _SEP_RE.sub(" ", raw[:_MAX_LEN].lower()).strip()
 
@@ -163,9 +217,21 @@ def normalize_license_name(raw: str | None) -> str | None:
     if not isinstance(raw, str) or not raw:
         return None
     n = _canon(raw)
+    for pattern, spdx_id in _CLASSPATH_RULES:
+        if pattern.search(n):
+            return spdx_id
+    return _by_rules(n, _is_lgpl(raw))
+
+
+def _is_lgpl(name: str) -> bool:
+    """Whether *name* can hold the LGPL version 2 and no forbidden license."""
+    return len(name) <= _MAX_LEN and _LGPL_RE.search(_canon(name)) is not None
+
+
+def _by_rules(n: str, lgpl_v2: bool) -> str | None:
     if not n:
         return None
-    for pattern, target in _RULES:
+    for pattern, target in _RULES if lgpl_v2 else _RULES_WITHOUT_LGPL_V2:
         if pattern.search(n):
             return None if target is _COMPOUND else target  # type: ignore[return-value]
 
@@ -190,6 +256,10 @@ def license_ids_in_name(raw: str) -> frozenset[str]:
     """
     n = _canon(raw)
     ids = {target for pattern, target in _RULES if pattern.search(n)}
+    if len(_LGPL_TITLE_RE.findall(n)) > 1:
+        # The rules here do not read a version 2 beside every other license. With
+        # one title only, the engine read that one.
+        ids |= {f"LGPL-{v}-{suffix}" for v in ("2.0", "2.1") for suffix in ("only", "or-later")}
     return frozenset(i for i in (*ids, _osori_alias(n)) if isinstance(i, str))
 
 
@@ -334,9 +404,10 @@ def _unwrap(text: str) -> str:
     return text
 
 
-def _read_part(part: str, categories: Mapping[str, str]) -> str | None:
+def _read_part(part: str, categories: Mapping[str, str], lgpl_v2: bool = False) -> str | None:
     """The id of one license of a list. Short names count here, because a part
-    nobody reads would leave only the others."""
+    nobody reads would leave only the others. ``lgpl_v2`` is :func:`_is_lgpl` of the
+    whole list."""
     name = _canon(part)
     gnu = _GNU_RE.match(_GNU_SHORT_RE.sub("", name))
     # "Public License" alone is anybody's; only the GNU one goes without "general".
@@ -346,6 +417,9 @@ def _read_part(part: str, categories: Mapping[str, str]) -> str | None:
         if major is None:
             return _GNU_WITHOUT_VERSION[family]
         version = f"{major}.{minor or 0}"
+        if gnu[2] == "lesser " and version == "2.0":
+            # There was none (see the rules above).
+            version = "2.1"
         if version in _GNU_VERSIONS[family]:
             suffix = "or-later" if later and later != " only" else "only"
             return f"{family.upper()}-{version}-{suffix}"
@@ -359,7 +433,7 @@ def _read_part(part: str, categories: Mapping[str, str]) -> str | None:
     for spdx_id in categories:
         if _canon(spdx_id) in (name, bare):
             return spdx_id
-    return normalize_license_name(part)
+    return _by_rules(name, lgpl_v2)
 
 
 def _list_parts(text: str, categories: Mapping[str, str], *, slash: bool) -> list[str]:
@@ -407,9 +481,14 @@ def read_license_names(
     if len(parts) < 2:
         return alone
 
-    def rank(ids: list[str]) -> int:
-        return max((_RANK.get(categories.get(i, ""), 0) for i in ids), default=0)
+    def category(spdx_id: str) -> str | None:
+        # An exception does not change the tier of its license.
+        return categories.get(spdx_id.partition(" WITH ")[0])
 
+    def rank(ids: list[str]) -> int:
+        return max((_RANK.get(category(i) or "", 0) for i in ids), default=0)
+
+    lgpl_v2 = _is_lgpl(text)
     ids: list[str] = []
     sentences = 0
     # What lies beyond the bounds was not read either.
@@ -420,7 +499,7 @@ def read_license_names(
             # "GPL-2.0 (Copyright 2020 A)" names its license before the notice.
             sentences += 1
             part = part[: sentence.start()].rstrip("( ")
-        spdx_id = _read_part(part, categories)
+        spdx_id = _read_part(part, categories, lgpl_v2)
         if spdx_id is None:
             unread |= (
                 not sentence
@@ -432,7 +511,7 @@ def read_license_names(
     if sentences > 1 and len(text) > _MIN_TEXT_LEN and (rank(alone.ids) or not rank(ids)):
         # The text of one license, whose sentences are no list.
         return alone
-    unread |= any(spdx_id not in categories for spdx_id in ids)
+    unread |= any(category(spdx_id) is None for spdx_id in ids)
     if rank(alone.ids) > rank(ids):
         return LicenseNames(alone.ids, unread)
     if not ids or (len(ids) == 1 and not unread):
