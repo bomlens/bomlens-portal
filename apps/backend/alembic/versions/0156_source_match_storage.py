@@ -11,8 +11,9 @@ Forward-only: yes
 
 What:
   - ``source_match_results``: one row per scan with a source match.
-  - ``source_match_evidence``: per project and ref, the components of the last
-    confirmed match. Scans without a ref share one row (NULLS NOT DISTINCT).
+  - ``source_match_evidence``: per project, ref and origin (a branch, an upload
+    and so on), the components of the last confirmed match. Scans of one origin
+    without a ref share a row (NULLS NOT DISTINCT).
   - ``source_match_reviews``: the engine files kept for a review.
   - GRANT SELECT, INSERT, UPDATE, DELETE on them to ``trustedoss_app``. 0014's
     default privileges give SELECT and INSERT only.
@@ -35,6 +36,9 @@ revision: str = "0156"
 down_revision: str | None = "0155"
 branch_labels: str | None = None
 depends_on: str | None = None
+
+
+_ORIGINS = "origin IN ('branch', 'other_ref', 'upload', 'fallback', 'unreadable')"
 
 
 def upgrade() -> None:
@@ -78,22 +82,22 @@ def upgrade() -> None:
             "project_id", key, sa.ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
         ),
         sa.Column("ref", sa.String(255), nullable=True),
+        sa.Column("origin", sa.String(16), nullable=False),
         sa.Column("components", postgresql.JSONB(), nullable=False),
         sa.Column("scan_id", key, nullable=False),
         sa.Column("scan_created_at", moment, nullable=False),
-        sa.Column("scan_kind", sa.String(16), nullable=False),
-        sa.Column("scan_request", postgresql.JSONB(), nullable=False),
         sa.Column("generation", sa.Integer(), nullable=False),
         sa.Column("state", sa.String(16), nullable=False, server_default=sa.text("'active'")),
         sa.Column("updated_at", moment, nullable=False, server_default=now),
         sa.CheckConstraint(
             "state IN ('active', 'release_pending')", name="ck_source_match_evidence_state"
         ),
+        sa.CheckConstraint(_ORIGINS, name="ck_source_match_evidence_origin"),
     )
     op.create_index(
-        "uq_source_match_evidence_project_ref",
+        "uq_source_match_evidence_project_ref_origin",
         "source_match_evidence",
-        ["project_id", "ref"],
+        ["project_id", "ref", "origin"],
         unique=True,
         postgresql_nulls_not_distinct=True,
     )
@@ -106,6 +110,7 @@ def upgrade() -> None:
         ),
         sa.Column("scan_id", key, sa.ForeignKey("scans.id", ondelete="SET NULL"), nullable=True),
         sa.Column("ref", sa.String(255), nullable=True),
+        sa.Column("origin", sa.String(16), nullable=False),
         sa.Column("commit_sha", sa.String(64), nullable=True),
         sa.Column("engine_version", sa.String(200), nullable=True),
         sa.Column("files", postgresql.JSONB(), nullable=False),
@@ -113,6 +118,7 @@ def upgrade() -> None:
         sa.Column("created_at", moment, nullable=False, server_default=now),
         sa.Column("expires_at", moment, nullable=True),
         sa.Column("files_deleted_at", moment, nullable=True),
+        sa.CheckConstraint(_ORIGINS, name="ck_source_match_reviews_origin"),
     )
     op.create_index(
         "uq_source_match_reviews_scan_id", "source_match_reviews", ["scan_id"], unique=True

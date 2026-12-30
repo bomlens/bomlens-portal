@@ -96,7 +96,19 @@ def _copy(source_dir: Path, name: str, target_dir: Path, *, limit: int) -> tuple
                 raise ReviewInputRefused("a review input is too large")
             digest.update(chunk)
             writer.write(chunk)
+        writer.flush()
+        os.fsync(writer.fileno())
     return digest.hexdigest(), size
+
+
+def _sync_folder(path: Path) -> None:
+    """Make the names in a folder last through a crash, as the row that is
+    committed after them does."""
+    folder = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
 
 def keep_review_inputs(
@@ -128,9 +140,13 @@ def keep_review_inputs(
             files[output.path] = {"role": role, "sha256": sha256, "bytes": size}
         sha256, size = _copy(output_dir, MANIFEST_NAME, temporary, limit=MAX_MANIFEST_BYTES)
         files[MANIFEST_NAME] = {"role": MANIFEST_ROLE, "sha256": sha256, "bytes": size}
+        _sync_folder(temporary)
         os.rename(temporary, place)
+        for folder in (place.parent, reviews_root(), reviews_root().parent):
+            _sync_folder(folder)
     except (OSError, ReviewInputRefused) as exc:
-        shutil.rmtree(temporary, ignore_errors=True)
+        for folder in (temporary, place):
+            shutil.rmtree(folder, ignore_errors=True)
         log.warning(
             "source_match_review_inputs_not_kept",
             project_id=str(project_id),
@@ -142,11 +158,15 @@ def keep_review_inputs(
 
 def remove_folder(path: Path) -> bool:
     """Whether ``path`` is gone. A link is dropped, not followed."""
-    if path.is_symlink():
-        path.unlink(missing_ok=True)
-    else:
-        shutil.rmtree(path, ignore_errors=True)
-    return not os.path.lexists(path)
+    try:
+        if path.is_symlink():
+            path.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(path, ignore_errors=True)
+        return not os.path.lexists(path)
+    except OSError as exc:
+        log.warning("source_match_folder_not_removed", error=type(exc).__name__)
+        return False
 
 
 __all__ = [
