@@ -122,9 +122,16 @@ judged on what the last confirmed match of its branch found, or that of the defa
 branch. So an outage neither blocks a clean build nor lets a blocked one through. With no
 earlier match there is nothing to judge it on, and the build gate says so.
 
-After repeated failures matching pauses for 30 minutes, and
-[super admins get an alert](./alerting.md#operator-alerts) once the pause has lasted. Scans
-go on without the match meanwhile.
+Matching pauses after repeated failures, and scans go on without it meanwhile:
+
+- **For all projects, for 30 minutes**, when the service failed in three projects with no
+  answer in between. If more than one group uses matching, the failures have to come from
+  at least two. [Super admins get an alert](./alerting.md#operator-alerts) once the pause
+  has lasted.
+- **For one project, for a day**, when its match used up the time or the memory of the
+  scan three times in a row. The reason is on the project's Identification tab.
+
+A scan that starts during a pause is not matched, so scanning again helps only after it.
 
 ## Turn it off and release the evidence {#off}
 

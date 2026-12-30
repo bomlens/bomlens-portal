@@ -30,8 +30,13 @@ from core.url_guard import (
     screen_code_host,
     screen_code_host_name,
 )
-from integrations.bomlens.source_match import SCAN_PATH, MatchAddressRefused, match_origin
-from integrations.vcs.pinning import environment_proxy_for, pinned_client, proxied_client
+from integrations.bomlens.source_match import (
+    SCAN_PATH,
+    MatchAddressRefused,
+    match_origin,
+    match_proxy,
+)
+from integrations.vcs.pinning import pinned_client, proxied_client
 from schemas.source_match_settings import ProbeOutcome
 from services.source_match_access import SourceMatchConflict
 from services.source_match_registration import get_registration, refuse_in_demo
@@ -54,7 +59,7 @@ class ProbeResult:
 
 async def _client(origin: str) -> httpx.AsyncClient:
     host = urlsplit(origin).hostname or ""
-    proxy = environment_proxy_for(origin)
+    proxy = match_proxy(origin)
     if proxy is not None:
         screen_code_host_name(host, what="match service")
         return proxied_client(proxy=proxy, timeout=PROBE_SECONDS)

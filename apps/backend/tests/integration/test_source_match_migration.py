@@ -155,12 +155,11 @@ def test_the_tables_can_be_used_and_go_with_what_they_belong_to(upgraded: sa.Eng
         for ref, origin in ((None, "branch"), (None, "upload"), ("main", "branch")):
             conn.execute(sa.insert(SourceMatchEvidence).values(ref=ref, origin=origin, **evidence))
     # Scans of one origin without a ref share one row.
-    with upgraded.connect() as conn, pytest.raises(
-        sa.exc.IntegrityError, match="uq_source_match_evidence_project_ref_origin"
+    with (
+        upgraded.connect() as conn,
+        pytest.raises(sa.exc.IntegrityError, match="uq_source_match_evidence_project_ref_origin"),
     ):
-        conn.execute(
-            sa.insert(SourceMatchEvidence).values(ref=None, origin="branch", **evidence)
-        )
+        conn.execute(sa.insert(SourceMatchEvidence).values(ref=None, origin="branch", **evidence))
 
     with upgraded.begin() as conn:
         conn.execute(sa.text("DELETE FROM scans"))

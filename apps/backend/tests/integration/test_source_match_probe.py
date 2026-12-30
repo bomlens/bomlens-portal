@@ -141,7 +141,8 @@ async def test_a_larger_answer_is_not_read_to_the_end(service: Service) -> None:
 async def test_a_proxy_is_not_asked_for_an_address_that_is_refused(
     service: Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{service.port}")
+    proxy = f"http://127.0.0.1:{service.port}"
+    monkeypatch.setattr(probe, "match_proxy", lambda _: proxy)
     for host in ("metadata.google.internal", "localhost", "169.254.169.254"):
         assert await probe.ask_service(f"http://{host}", KEY) == probe.ProbeResult(
             "address_refused"

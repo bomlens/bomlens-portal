@@ -322,7 +322,7 @@
         "forbidden": "forbidden license {{name}}",
         "malicious": "known-malicious package",
         "more": "{{count}} more",
-        "resolve_unconfirmed": "To resolve this, scan again once the match service answers, add an exception for the license or package, or record a verdict on a CVE that the Vulnerabilities tab lists. An exception needs no new scan.",
+        "resolve_unconfirmed": "To resolve this, scan again once the match service answers, add an exception for the license or package, or record a verdict on a CVE that the Vulnerabilities tab lists. An exception needs no new scan. Matching can pause for up to a day after repeated failures.",
         "resolve_hidden_by_declaration": "To resolve this, remove the copy from the source and scan again, add an exception for the license or package, or record a verdict on a CVE that the Vulnerabilities tab lists. An exception needs no new scan.",
         "resolve_release_pending": "To resolve this, ask a group administrator to release the evidence, add an exception for the license or package, or record a verdict on a CVE that the Vulnerabilities tab lists. None of them needs a new scan.",
         "exceptions": "Add an exception for a license"
@@ -1830,7 +1830,7 @@
       "merge_failed": "The matched libraries could not be added to the SBOM.",
       "no_result": "The match wrote no result that can be read.",
       "precheck_failed": "The match service could not be reached before the match.",
-      "paused_after_failures": "Matching is paused after repeated failures of the match service.",
+      "paused_after_failures": "Matching is paused, either because the match service kept failing or because the match of this project kept running out of time or memory. The pause ends within a day.",
       "timed_out": "The match did not finish in time.",
       "carry_failed": "The result could not be compared with the earlier match.",
       "evidence_too_large": "The match found more libraries than can be kept.",

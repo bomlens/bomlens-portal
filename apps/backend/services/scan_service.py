@@ -987,6 +987,8 @@ async def trigger_scan(
     # own record, never the caller's word.
     for key in ENGINE_LOGIN_KEYS:
         safe_metadata.pop(key, None)
+    # The worker's record of the engine's run, which later scans go by.
+    safe_metadata.pop("scan_engine_run", None)
 
     scan = Scan(
         project_id=project_id_value,

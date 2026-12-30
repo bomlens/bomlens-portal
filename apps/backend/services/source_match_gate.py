@@ -66,6 +66,7 @@ RESOLVE_UNCONFIRMED: Final = (
     "Scan again once the match service answers, or add an exception for the license or "
     "package, or record a verdict on a CVE that the project's vulnerabilities list. An "
     "exception needs no new scan."
+    " Matching can pause for up to a day after repeated failures."
 )
 RESOLVE_RELEASE_PENDING: Final = (
     "Ask a group administrator to release the evidence of the earlier match, or add an "

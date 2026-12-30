@@ -71,7 +71,7 @@ the CI output and the pull request comment name those libraries, the reason and 
 
 | Situation | Without a new scan | With a new scan |
 |---|---|---|
-| The match could not be confirmed | Add an exception on the gate card: a forbidden license for at most 90 days, a malicious package for at most 30 | Scan again once the service answers |
+| The match could not be confirmed | Add an exception on the gate card: a forbidden license for at most 90 days, a malicious package for at most 30 | Scan again once the service answers and matching is not [paused](../admin-guide/source-matching.md#unavailable), which can take up to a day |
 | A declared package has the name of a library that was found before | The same exceptions | Remove the copy and scan again |
 | Matching is off | The same exceptions, or a group administrator releases the evidence in the project's settings | Not needed |
 
