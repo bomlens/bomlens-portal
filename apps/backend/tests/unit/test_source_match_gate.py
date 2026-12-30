@@ -179,6 +179,7 @@ def test_only_the_first_libraries_are_named_and_all_are_counted() -> None:
         ([BATCH_BYTES, 1, 1], [1, 2]),
         # One that is too large by itself is still judged.
         ([1, 3 * BATCH_BYTES, 1], [1, 1, 1]),
+        ([3 * BATCH_BYTES, 1], [1, 1]),
         ([BATCH_BYTES // 2, BATCH_BYTES // 2, 1], [2, 1]),
     ],
 )
