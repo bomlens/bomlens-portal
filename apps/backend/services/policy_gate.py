@@ -1677,12 +1677,13 @@ async def _source_matches(
 def _license_pairs(
     records: Mapping[uuid.UUID, MatchRecord], policies: Mapping[uuid.UUID, JudgingPolicy | None]
 ) -> tuple[dict[uuid.UUID, set[tuple[str, str]]], set[str]]:
-    """The ``(license, purl)`` pairs of each scan, and the licenses no policy judges."""
+    """The ``(license, purl)`` pairs of each scan, and the licenses whose stored
+    category is needed: no policy judges them, or only exceptions do."""
     pairs = {scan_id: record.license_pairs for scan_id, record in records.items()}
     return pairs, {
         name
         for scan_id, own in pairs.items()
-        if policies[scan_id] is None
+        if (policy := policies[scan_id]) is None or _without_policy(policy)
         for name, _ in own
     }
 
@@ -1697,15 +1698,16 @@ def _judge_matches(
     now: datetime,
 ) -> tuple[dict[uuid.UUID, EvidenceVerdict], dict[uuid.UUID, int]]:
     """:func:`_source_matches` of one batch. No I/O."""
-    # Projects of one group share a policy, and mostly the libraries too.
-    together: dict[uuid.UUID | None, set[tuple[str, str]]] = {}
-    by_id: dict[uuid.UUID | None, JudgingPolicy | None] = {}
+    # Projects of one group share a policy, and mostly the libraries too. By the
+    # object, not its ``id``: groups under one stored policy have it in common, and
+    # each can have exceptions of its own beside it.
+    together: dict[int, tuple[JudgingPolicy | None, set[tuple[str, str]]]] = {}
     for scan_id, own in pairs.items():
         policy = policies[scan_id]
-        key = None if policy is None else policy.id
-        by_id[key] = policy
-        together.setdefault(key, set()).update(own)
-    forbidden = {key: forbidden_pairs(own, by_id[key], stored) for key, own in together.items()}
+        together.setdefault(id(policy), (policy, set()))[1].update(own)
+    forbidden = {
+        key: forbidden_pairs(own, policy, stored) for key, (policy, own) in together.items()
+    }
 
     judged: dict[uuid.UUID, EvidenceVerdict] = {}
     past: dict[uuid.UUID, int] = {}
@@ -1714,7 +1716,7 @@ def _judge_matches(
         match = judge(
             record,
             facts,
-            forbidden=forbidden[None if policy is None else policy.id],
+            forbidden=forbidden[id(policy)],
             malicious_blocks=scan_id in malicious_blocks,
             waived=active_malicious_waivers(policy, now) if facts.malicious else (),
         )
