@@ -114,12 +114,16 @@ class MatchedLibrary:
     name: str
     version: str | None
     licenses: tuple[str, ...]
+    #: How many entries they were in, those of ``also`` included.
+    license_entries: int = 0
     matched_files: int | None = None
     #: The package URL of the same library as the package manager declared it.
     #: The match then added nothing: it is noted on the declared component.
     declared_purl: str | None = None
     #: Its licences as stored. Without any, those of the match count for it.
     declared_licenses: tuple[str, ...] = ()
+    #: The names it was declared with that nobody could read. Not stored.
+    declared_unread: tuple[str, ...] = ()
     #: Other libraries the match gave the same package URL. The SBOM keeps one.
     also: tuple[SameAddress, ...] = ()
     #: Why neither the SBOM nor the match's list has it. ``None`` for one it has.
@@ -140,7 +144,7 @@ class MatchedLibrary:
     def differs_from_declared(self) -> bool:
         """Whether the match names a licence that the declared ones do not say applies."""
         return not self.licenses_count and not licenses_cover(
-            self.declared_licenses, self.all_licenses
+            (*self.declared_licenses, *self.declared_unread), self.all_licenses
         )
 
     @property
@@ -210,38 +214,52 @@ def _license_keys(text: str) -> tuple[str, ...]:
     return tuple(keys)
 
 
-def _licenses(component: dict[str, Any]) -> tuple[str, ...]:
+def _license_entries(component: dict[str, Any]) -> list[tuple[tuple[str, ...], tuple[str, ...]]]:
+    """The licences of each entry that names any, as they are stored, and of them
+    the name that holds one nobody could read."""
     entries = component.get("licenses")
-    found: dict[str, None] = {}
+    found: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
     for entry in entries if isinstance(entries, list) else ():
         if not isinstance(entry, dict):
             continue
         held = entry.get("license")
         held = held if isinstance(held, dict) else {}
         name = held.get("name")
-        names: list[Any] = []
-        if isinstance(name, str):
-            read = _read_license_name(name, component.get("purl"))
-            # The name itself stays where it holds a license nobody could read.
-            names = [*read.ids, name] if read.unread or not read.ids else read.ids
-        for values in ([held.get("id")], names, [entry.get("expression")]):
-            texts = [storable_text(value) for value in values if isinstance(value, str)]
-            if any(texts):
-                for text in filter(None, texts):
-                    found.update(dict.fromkeys(_license_keys(text)))
+        read = _read_license_name(name, component.get("purl")) if isinstance(name, str) else None
+        ids = read.ids if read is not None else []
+        unread = [name] if read is not None and (read.unread or not ids) else []
+        for values, open_names in (
+            ([held.get("id")], []),
+            ([*ids, *unread], unread),
+            ([entry.get("expression")], []),
+        ):
+            keys = _keys_of(values)
+            if keys:
+                found.append((keys, _keys_of(open_names)))
                 break
-    return tuple(found)
+    return found
+
+
+def _keys_of(values: Iterable[Any]) -> tuple[str, ...]:
+    texts = [storable_text(value) for value in values if isinstance(value, str)]
+    return tuple(key for text in texts if text for key in _license_keys(text))
+
+
+def _unique(groups: Iterable[Iterable[str]]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(text for group in groups for text in group))
 
 
 def _library(component: dict[str, Any]) -> MatchedLibrary:
     name = _text(component.get("name"), _NAME_MAX) or "unknown"
+    entries = _license_entries(component)
     version = _text(component.get("version"), _VERSION_MAX)
     files = str(next(iter(_properties(component, _FILES_PROPERTY)), ""))
     return MatchedLibrary(
         purl=_purl(component.get("purl"), name),
         name=name,
         version=None if version.lower() in ("", _NO_VERSION) else version,
-        licenses=_licenses(component),
+        licenses=_unique(keys for keys, _ in entries),
+        license_entries=len(entries),
         matched_files=int(files) if re.fullmatch(r"[0-9]{1,9}", files) else None,
     )
 
@@ -254,11 +272,14 @@ class _Declared:
     purls: dict[tuple[str, str], str]
     #: The licences the scan stores for each package URL that has any.
     licenses: dict[str, tuple[str, ...]]
+    #: The names of licences it cannot store, read as those of a match are.
+    unread: dict[str, tuple[str, ...]]
 
     @classmethod
     def of(cls, sbom: dict[str, Any]) -> _Declared:
         purls: dict[tuple[str, str], str] = {}
         licenses: dict[str, tuple[str, ...]] = {}
+        unread: dict[str, tuple[str, ...]] = {}
         components = sbom.get("components")
         for component in sbom_component_walk.iter_components(
             components if isinstance(components, list) else []
@@ -270,7 +291,9 @@ class _Declared:
                 purls.setdefault(key, purl)
                 stored = tuple(spdx_id for spdx_id, _ in _extract_spdx_ids(component))
                 licenses[purl] = (*licenses.get(purl, ()), *stored)
-        return cls(purls, licenses)
+                names = (names for _, names in _license_entries(component))
+                unread[purl] = _unique([unread.get(purl, ()), *names])
+        return cls(purls, licenses, unread)
 
     def matching(self, library: MatchedLibrary) -> MatchedLibrary:
         """``library`` with the declared component that is the same one, if any."""
@@ -280,7 +303,10 @@ class _Declared:
         if purl is None:
             return library
         return replace(
-            library, declared_purl=purl, declared_licenses=self.licenses.get(purl, ())
+            library,
+            declared_purl=purl,
+            declared_licenses=self.licenses.get(purl, ()),
+            declared_unread=self.unread.get(purl, ()),
         )
 
 
@@ -296,7 +322,7 @@ def split_matched(sbom: dict[str, Any]) -> tuple[dict[str, Any], tuple[MatchedLi
     for library in map(_library, filter(is_matched, components)):
         same = libraries.get(library.purl_with_version)
         if same is not None:
-            library = replace(same, also=(*same.also, _same_address(library)))
+            library = _joined(same, library)
         else:
             library = declared.matching(library)
         libraries[library.purl_with_version] = library
@@ -318,10 +344,14 @@ def _with_dropped(
     """
     found = {library.purl_with_version: library for library in libraries}
     place = {_identity_key(library.purl): key for key, library in found.items()}
-    known = {name for library in found.values() for name in library.names}
+    known = {name: key for key, library in found.items() for name in library.names}
     for library in map(_library, listed):
+        same = known.get(name_key(library.name))
+        if same is not None:
+            found[same] = _with_licenses_of(found[same], library)
+            continue
         key = place.get(_identity_key(library.purl))
-        if key is None or name_key(library.name) in known:
+        if key is None:
             continue
         if library.version is not None and found[key].version is not None:
             key = library.purl_with_version
@@ -334,8 +364,31 @@ def _add(found: dict[str, MatchedLibrary], key: str, library: MatchedLibrary) ->
     found[key] = (
         library
         if other is None
-        else replace(other, also=(*other.also, _same_address(library)))
+        else _joined(other, library)
     )
+
+
+def _joined(library: MatchedLibrary, other: MatchedLibrary) -> MatchedLibrary:
+    return replace(
+        library,
+        also=(*library.also, _same_address(other)),
+        license_entries=library.license_entries + other.license_entries,
+    )
+
+
+def _with_licenses_of(library: MatchedLibrary, listed: MatchedLibrary) -> MatchedLibrary:
+    """``library`` with the licences the match's list has for it too. The engine
+    puts one licence into the SBOM for a name that lists several."""
+    key = name_key(listed.name)
+    if name_key(library.name) == key:
+        return replace(library, licenses=_unique([library.licenses, listed.licenses]))
+    also = (
+        replace(other, licenses=_unique([other.licenses, listed.licenses]))
+        if name_key(other.name) == key
+        else other
+        for other in library.also
+    )
+    return replace(library, also=tuple(also))
 
 
 def recognised_libraries(result: EngineResult, output_dir: Path) -> list[dict[str, Any]]:
@@ -696,19 +749,21 @@ def _review_count(result: EngineResult, output_dir: Path) -> int | None:
     return sum(1 for item in items if isinstance(item, dict) and item.get("tier") == "decide")
 
 
-def _lost(listed: Iterable[dict[str, Any]], libraries: Iterable[MatchedLibrary]) -> bool:
+def _lost(listed: Iterable[dict[str, Any]], libraries: tuple[MatchedLibrary, ...]) -> bool:
     """Whether something the match listed did not get into the SBOM: a library of
-    which there is not even another with its package URL, or a licence of one."""
-    licenses: dict[str, tuple[str, ...]] = {}
-    for library in libraries:
-        licenses[name_key(library.name)] = library.licenses
-        licenses.update((name_key(other.name), other.licenses) for other in library.also)
+    which there is not even another with its package URL, or a licence entry."""
+    place = {
+        name: number
+        for number, library in enumerate(libraries)
+        for name in library.names
+    }
+    entries = {number: library.license_entries for number, library in enumerate(libraries)}
     for item in map(_library, listed):
-        kept = licenses.get(name_key(item.name))
-        # Fewer, and not only written in another way.
-        if kept is None or (len(kept) < len(item.licenses) and set(item.licenses) - set(kept)):
+        number = place.get(name_key(item.name))
+        if number is None:
             return True
-    return False
+        entries[number] -= item.license_entries
+    return any(left < 0 for left in entries.values())
 
 
 def judge_source_match(
@@ -766,6 +821,7 @@ def judge_source_match(
                 library.all_licenses,
                 library.declared_purl,
                 counts=library.licenses_count and bool(library.all_licenses),
+                declared_unread=library.declared_unread,
             )
             for library in libraries
             if library.declared_purl is not None and library.absent is None
