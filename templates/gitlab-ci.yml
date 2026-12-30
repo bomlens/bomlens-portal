@@ -444,6 +444,8 @@
             while IFS= read -r library; do
               echo "  - $(one_line "$library")"
             done
+          more=$(echo "$json_body" | jq -r '(.source_match.blocking_count | numbers) - 10 | if . > 0 then floor else empty end')
+          [ -z "$more" ] || echo "  - and $more more"
           one_line "$resolve"
           echo ""
         fi

@@ -73,6 +73,7 @@ git URL, which the team may consider sensitive.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
@@ -145,11 +146,14 @@ from services.sca_verdict import verdict_view
 from services.scan_resolution import gate_fallback_scan_id, latest_succeeded_scan_id
 from services.source_match_gate import (
     EvidenceVerdict,
+    LibraryFacts,
     MatchRecord,
+    batches,
     blocking_clause,
     judge,
     load_facts,
     load_records,
+    matched_scans,
     note,
 )
 
@@ -838,7 +842,7 @@ async def _static_forbidden_counts(
     return {scan_id: int(count) for scan_id, count in rows}
 
 
-def _active_malicious_waivers(policy: LicensePolicy | None, now: datetime) -> frozenset[str]:
+def active_malicious_waivers(policy: LicensePolicy | None, now: datetime) -> frozenset[str]:
     """Base purls waived by *policy* and not yet expired.
 
     An entry without a parseable ``expires_at`` is ignored rather than treated
@@ -1539,27 +1543,53 @@ class _Evaluation:
 
 async def _source_matches(
     session: AsyncSession,
-    records: Mapping[uuid.UUID, MatchRecord],
+    stored_bytes: Mapping[uuid.UUID, int],
     policies: Mapping[uuid.UUID, LicensePolicy | None],
     malicious_blocks: Collection[uuid.UUID],
     now: datetime,
 ) -> tuple[dict[uuid.UUID, EvidenceVerdict], dict[uuid.UUID, int]]:
     """How each scan is judged on what an earlier source match found, and how many
-    of those libraries are past end of life. No statement is run for a portfolio
-    in which every match was confirmed and counted."""
-    asked = {
-        scan_id: record
-        for scan_id, record in records.items()
-        if record.reason is not None or record.components
+    of those libraries are past end of life.
+
+    ``stored_bytes`` are the scans to look at (``matched_scans``). They are judged
+    a batch at a time and their evidence is let go in between. No statement is run
+    for a portfolio in which every match was confirmed and counted."""
+    judged: dict[uuid.UUID, EvidenceVerdict] = {}
+    past: dict[uuid.UUID, int] = {}
+    for batch in batches(stored_bytes):
+        records = await load_records(session, batch)
+        facts = await load_facts(session, list(records.values()))
+        pairs, unjudged = await asyncio.to_thread(_license_pairs, records, policies)
+        stored = await stored_license_categories(session, unjudged)
+        # Off the event loop: thousands of license expressions can take a while.
+        verdicts, ended = await asyncio.to_thread(
+            _judge_matches, records, pairs, facts, stored, policies, malicious_blocks, now
+        )
+        judged.update(verdicts)
+        past.update(ended)
+    return judged, past
+
+
+def _license_pairs(
+    records: Mapping[uuid.UUID, MatchRecord], policies: Mapping[uuid.UUID, LicensePolicy | None]
+) -> tuple[dict[uuid.UUID, set[tuple[str, str]]], set[str]]:
+    """The ``(license, purl)`` pairs of each scan, and the licenses no policy judges."""
+    pairs = {scan_id: record.license_pairs for scan_id, record in records.items()}
+    return pairs, {
+        name for scan_id, own in pairs.items() if policies[scan_id] is None for name, _ in own
     }
-    if not asked:
-        return {}, {}
-    facts = await load_facts(session, list(asked.values()))
-    pairs = {scan_id: record.license_pairs for scan_id, record in asked.items()}
-    stored = await stored_license_categories(
-        session,
-        {name for scan_id, own in pairs.items() if policies[scan_id] is None for name, _ in own},
-    )
+
+
+def _judge_matches(
+    records: Mapping[uuid.UUID, MatchRecord],
+    pairs: Mapping[uuid.UUID, set[tuple[str, str]]],
+    facts: LibraryFacts,
+    stored: Mapping[str, str],
+    policies: Mapping[uuid.UUID, LicensePolicy | None],
+    malicious_blocks: Collection[uuid.UUID],
+    now: datetime,
+) -> tuple[dict[uuid.UUID, EvidenceVerdict], dict[uuid.UUID, int]]:
+    """:func:`_source_matches` of one batch. No I/O."""
     # Projects of one group share a policy, and mostly the libraries too.
     together: dict[uuid.UUID | None, set[tuple[str, str]]] = {}
     by_id: dict[uuid.UUID | None, LicensePolicy | None] = {}
@@ -1572,14 +1602,14 @@ async def _source_matches(
 
     judged: dict[uuid.UUID, EvidenceVerdict] = {}
     past: dict[uuid.UUID, int] = {}
-    for scan_id, record in asked.items():
+    for scan_id, record in records.items():
         policy = policies[scan_id]
         match = judge(
             record,
             facts,
             forbidden=forbidden[None if policy is None else policy.id],
             malicious_blocks=scan_id in malicious_blocks,
-            waived=_active_malicious_waivers(policy, now) if facts.malicious else (),
+            waived=active_malicious_waivers(policy, now) if facts.malicious else (),
         )
         if match is not None:
             judged[scan_id] = match
@@ -1617,15 +1647,15 @@ async def _load_inputs(
     policies = {scans[p]: by_project[p] for p in scans}
     forbidden = await _forbidden_license_counts(session, policies)
 
-    records_of_match = await load_records(session, scan_ids)
+    with_match, stored_bytes = await matched_scans(session, scan_ids)
     malicious = [scans[p] for p in scans if settings[p].malicious_gate_enabled]
     matches, matched_eol = await _source_matches(
-        session, records_of_match, policies, set(malicious), now
+        session, stored_bytes, policies, set(malicious), now
     )
     components: dict[uuid.UUID, _ComponentTallies] = {}
     if malicious or axes.eol or axes.incomplete_scan:
         components = await _component_tallies(
-            session, scan_ids, matched=records_of_match if axes.eol else ()
+            session, scan_ids, matched=with_match if axes.eol else ()
         )
     flagged = await load_flagged_purls_batch(session, malicious)
     records = await _scan_records(session, scan_ids)
@@ -1659,7 +1689,7 @@ async def _load_inputs(
             components=tallies,
             flagged_purls=purls,
             waived_purls=(
-                _active_malicious_waivers(policies[scan_id], now) if purls else frozenset()
+                active_malicious_waivers(policies[scan_id], now) if purls else frozenset()
             ),
             left_out=None if left_out is None else len(left_out.get(scan_id, ())),
             completeness=(
@@ -1987,7 +2017,7 @@ def _log_evaluation(evaluation: _Evaluation) -> None:
         component_outcome=result.component_outcome,
         source_match=None if result.source_match is None else result.source_match.reason,
         source_match_blocking=(
-            0 if result.source_match is None else len(result.source_match.blocking)
+            0 if result.source_match is None else result.source_match.blocking_count
         ),
         reason=result.reason,
     )
@@ -2050,6 +2080,7 @@ async def evaluate_gates(
 __all__ = [
     "GateOutcome",
     "GateResult",
+    "active_malicious_waivers",
     "critical_clause",
     "evaluate_gate",
     "evaluate_gates",

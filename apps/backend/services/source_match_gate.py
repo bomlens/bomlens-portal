@@ -22,14 +22,17 @@ there is no exception to release it with, so it is only counted.
 
 from __future__ import annotations
 
+import asyncio
+import heapq
+import json
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Literal
 
 import structlog
-from sqlalchemy import ARRAY, String, and_, case, cast, func, null, or_, select
+from sqlalchemy import ARRAY, String, Text, and_, case, cast, func, null, or_, select
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,6 +53,13 @@ _MATCHED_KIND: Final = "source"
 _CLOSED: Final = ("not_affected", "false_positive")
 #: Closes it on a scan of the default branch only, where the fix was seen.
 _FIXED: Final = "fixed"
+
+#: Blocking libraries a verdict names. It counts them all.
+MAX_NAMED_LIBRARIES: Final = 50
+#: Scans whose evidence is held at once, and as how many stored (compressed)
+#: bytes: one can have 2 MiB of it, and a portfolio a thousand scans.
+BATCH_SCANS: Final = 50
+BATCH_BYTES: Final = 1024 * 1024
 
 #: What to do about a build this blocks, in English like the gate's ``reason``.
 RESOLVE_UNCONFIRMED: Final = (
@@ -109,7 +119,13 @@ class EvidenceVerdict:
     evidence_ref: str | None = None
     evidence_scan_id: uuid.UUID | None = None
     evidence_scan_created_at: datetime | None = None
+    #: The first of them by name, and how many there are besides.
     blocking: tuple[BlockingLibrary, ...] = ()
+    unnamed: int = 0
+
+    @property
+    def blocking_count(self) -> int:
+        return len(self.blocking) + self.unnamed
 
     @property
     def state(self) -> VerdictState:
@@ -161,6 +177,47 @@ def _array(values: Collection[Any], kind: Any) -> Any:
     return cast(list(values), ARRAY(kind))
 
 
+async def matched_scans(
+    session: AsyncSession, scan_ids: Collection[uuid.UUID]
+) -> tuple[frozenset[uuid.UUID], dict[uuid.UUID, int]]:
+    """Those of the scans that have a source match, and for the ones that may be
+    judged on earlier evidence how many bytes are stored of it. The evidence
+    itself is not read."""
+    row = SourceMatchResult
+    rows = await session.execute(
+        select(
+            row.scan_id,
+            or_(row.status != MATCH_VERIFIED, row.evidence.has_key("carried")),
+            func.coalesce(func.pg_column_size(row.evidence), 0),
+        )
+        .join(Scan, Scan.id == row.scan_id)
+        .where(
+            row.scan_id == func.any(_array(scan_ids, PG_UUID(as_uuid=True))),
+            cast(Scan.kind, String) == _MATCHED_KIND,
+        )
+        .order_by(row.scan_id)
+    )
+    found = rows.all()
+    return (
+        frozenset(scan_id for scan_id, _, _ in found),
+        {scan_id: stored for scan_id, asked, stored in found if asked},
+    )
+
+
+def batches(stored: Mapping[uuid.UUID, int]) -> Iterator[list[uuid.UUID]]:
+    """The scans of :func:`matched_scans`, as many at a time as may be held."""
+    batch: list[uuid.UUID] = []
+    held = 0
+    for scan_id, size in stored.items():
+        if batch and (len(batch) == BATCH_SCANS or held + size > BATCH_BYTES):
+            yield batch
+            batch, held = [], 0
+        batch.append(scan_id)
+        held += size
+    if batch:
+        yield batch
+
+
 async def load_records(
     session: AsyncSession, scan_ids: Collection[uuid.UUID]
 ) -> dict[uuid.UUID, MatchRecord]:
@@ -192,7 +249,8 @@ async def load_records(
                 default_branch=Project.default_branch,
                 pins=Scan,
             ),
-            judged_on,
+            # As text: a thread makes objects of it, not the event loop.
+            cast(judged_on, Text),
         )
         .join(Scan, Scan.id == row.scan_id)
         .join(Project, Project.id == Scan.project_id)
@@ -201,7 +259,15 @@ async def load_records(
             cast(Scan.kind, String) == _MATCHED_KIND,
         )
     )
-    return {scan_id: MatchRecord(*values) for scan_id, *values in rows}
+    found = rows.all()
+    return await asyncio.to_thread(
+        lambda: {
+            scan_id: MatchRecord(
+                project_id, reason, on, on_default, None if text is None else json.loads(text)
+            )
+            for scan_id, project_id, reason, on, on_default, text in found
+        }
+    )
 
 
 async def load_facts(session: AsyncSession, records: Collection[MatchRecord]) -> LibraryFacts:
@@ -306,12 +372,15 @@ def judge(
     nothing left to be judged on."""
     pending = not record.matching_on
     evidence = record.evidence
+    if pending and not record.components:
+        # Nothing is left to release, nor to judge.
+        return None
     if evidence is None:
-        if pending or record.reason is None:
+        if record.reason is None:
             return None
         return EvidenceVerdict(record.reason, release_pending=False)
     settled = facts.closed | facts.fixed if record.on_default_branch else facts.closed
-    blocking: list[BlockingLibrary] = []
+    blocking: list[tuple[dict[str, Any], tuple[str, ...], tuple[str, ...], bool]] = []
     for item in record.components:
         purl = item["purl"]
         licenses = tuple(name for name in item["licenses"] if (name, purl) in forbidden)
@@ -325,38 +394,46 @@ def judge(
         )
         if not (licenses or cves or malicious):
             continue
+        blocking.append((item, licenses, cves, malicious))
+
+    def named(
+        item: dict[str, Any], licenses: tuple[str, ...], cves: tuple[str, ...], malicious: bool
+    ) -> BlockingLibrary:
         carried = item.get("carried") or {}
         found = carried or evidence
-        blocking.append(
-            BlockingLibrary(
-                purl=purl,
-                name=item["name"],
-                version=item["version"],
-                licenses=tuple(item["licenses"]),
-                forbidden_licenses=licenses,
-                critical_cves=cves,
-                malicious=malicious,
-                scan_id=_scan(found.get("scan_id")),
-                scan_created_at=_when(found.get("scan_created_at")),
-                hidden_by=carried.get("why"),
-            )
+        return BlockingLibrary(
+            purl=item["purl"],
+            name=item["name"],
+            version=item["version"],
+            licenses=tuple(item["licenses"]),
+            forbidden_licenses=licenses,
+            critical_cves=cves,
+            malicious=malicious,
+            scan_id=_scan(found.get("scan_id")),
+            scan_created_at=_when(found.get("scan_created_at")),
+            hidden_by=carried.get("why"),
         )
+
     if record.reason is None and not blocking:
         return None
+    first = heapq.nsmallest(
+        MAX_NAMED_LIBRARIES, blocking, key=lambda b: (b[0]["name"], b[0]["purl"])
+    )
     return EvidenceVerdict(
         reason=record.reason,
         release_pending=pending,
         evidence_ref=evidence.get("ref"),
         evidence_scan_id=_scan(evidence.get("scan_id")),
         evidence_scan_created_at=_when(evidence.get("scan_created_at")),
-        blocking=tuple(sorted(blocking, key=lambda b: (b.name, b.purl))),
+        blocking=tuple(named(*library) for library in first),
+        unnamed=len(blocking) - len(first),
     )
 
 
 def blocking_clause(match: EvidenceVerdict) -> str:
     """The gate's ``reason`` for a blocked build. It counts and does not name:
     the names come from the match service."""
-    count = len(match.blocking)
+    count = match.blocking_count
     libraries = "1 library" if count == 1 else f"{count} libraries"
     blocks = "blocks" if count == 1 else "block"
     if match.release_pending:
@@ -388,9 +465,11 @@ __all__ = [
     "LibraryFacts",
     "MatchRecord",
     "EvidenceVerdict",
+    "batches",
     "blocking_clause",
     "judge",
     "load_facts",
     "load_records",
+    "matched_scans",
     "note",
 ]

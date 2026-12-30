@@ -444,7 +444,7 @@ def _source_match_lines(match: EvidenceVerdict, t: dict[str, str]) -> list[str]:
             f" ({t['source_match_from'].format(date=when.date().isoformat())})" if when else ""
         )
         lines.append(f"- `{clean(shown)}` `{clean(library.purl)}`: {', '.join(why)}{found}")
-    left = len(match.blocking) - _MAX_LIBRARIES
+    left = match.blocking_count - _MAX_LIBRARIES
     if left > 0:
         lines.append(f"- {t['remaining'].format(count=left)}")
     return [*lines, "", t[f"source_match_resolve_{match.state}"]]

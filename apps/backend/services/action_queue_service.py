@@ -195,7 +195,7 @@ async def _blocked_projects(
                 kev_gate_count=result.kev_gate_count,
                 eol_gate_count=result.eol_gate_count,
                 source_match_blocking_count=(
-                    0 if result.source_match is None else len(result.source_match.blocking)
+                    0 if result.source_match is None else result.source_match.blocking_count
                 ),
                 blocked_by=_blockers(result),
                 reason=result.reason,

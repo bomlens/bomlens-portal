@@ -48,6 +48,8 @@ export interface GovernanceGate {
   incomplete_scan_basis?: string | null;
   incomplete_scan_on_unknown?: "allow" | "block";
   malicious_component_count: number;
+  /** Absent unless libraries of an earlier source match block the build. */
+  source_match_blocking_count?: number;
   scan_id: string | null;
 }
 

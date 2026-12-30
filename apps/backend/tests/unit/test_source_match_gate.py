@@ -11,14 +11,22 @@ from typing import Any, get_args
 import pytest
 
 from models.source_match import UNVERIFIED_REASONS, WITHDRAWN_REASONS
-from schemas.policy_gate import GateBlockingLibrary, GateSourceMatch, SourceMatchReason
+from schemas.policy_gate import (
+    MAX_BLOCKING_LIBRARIES,
+    GateBlockingLibrary,
+    GateSourceMatch,
+    SourceMatchReason,
+)
 from services.host_text import TEXT
 from services.source_match import CARRIED_DECLARED_OTHERWISE, CARRIED_NAME_DECLARED
 from services.source_match_gate import (
+    BATCH_BYTES,
+    MAX_NAMED_LIBRARIES,
     EvidenceVerdict,
     LibraryFacts,
     MatchRecord,
     VerdictState,
+    batches,
     blocking_clause,
     judge,
     note,
@@ -152,6 +160,39 @@ def test_the_evidence_blocks_whether_or_not_matching_is_on(matching_on: bool) ->
     assert match.release_pending is not matching_on
     assert len(match.blocking) == 1
     assert ("release the evidence" in match.how_to_resolve) is not matching_on
+
+
+def test_only_the_first_libraries_are_named_and_all_are_counted() -> None:
+    items = [_item(f"pkg:github/acme/l{n:03}@1", name=f"l{n:03}") for n in range(60)]
+    match = _judge(_record(*reversed(items)))
+    assert (len(match.blocking), match.blocking_count) == (MAX_NAMED_LIBRARIES, 60)
+    assert [library.name for library in match.blocking] == [f"l{n:03}" for n in range(50)]
+    assert "60 libraries" in blocking_clause(match)
+    assert MAX_NAMED_LIBRARIES == MAX_BLOCKING_LIBRARIES
+
+
+@pytest.mark.parametrize(
+    ("sizes", "expected"),
+    [
+        ([], []),
+        ([0] * 120, [50, 50, 20]),
+        ([BATCH_BYTES, 1, 1], [1, 2]),
+        # One that is too large by itself is still judged.
+        ([1, 3 * BATCH_BYTES, 1], [1, 1, 1]),
+        ([BATCH_BYTES // 2, BATCH_BYTES // 2, 1], [2, 1]),
+    ],
+)
+def test_no_more_evidence_is_held_than_a_batch(sizes: list[int], expected: list[int]) -> None:
+    stored = {uuid.uuid4(): size for size in sizes}
+    found = list(batches(stored))
+    assert [len(batch) for batch in found] == expected
+    assert [scan_id for batch in found for scan_id in batch] == list(stored)
+
+
+@pytest.mark.parametrize("evidence", [None, {"components": [], "scan_id": SCAN}])
+def test_nothing_is_waiting_to_be_released_without_a_library(evidence: Any) -> None:
+    assert _judge(_record(matching_on=False, evidence=evidence)) is None
+    assert _judge(_record(matching_on=True, evidence=evidence)) is not None
 
 
 def test_what_is_said_of_a_scan_without_evidence() -> None:

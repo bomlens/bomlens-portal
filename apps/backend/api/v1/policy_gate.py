@@ -262,7 +262,7 @@ def _source_match(match: EvidenceVerdict | None) -> GateSourceMatch | None:
         evidence_ref=match.evidence_ref,
         evidence_scan_id=match.evidence_scan_id,
         evidence_scan_created_at=match.evidence_scan_created_at,
-        blocking_count=len(match.blocking),
+        blocking_count=match.blocking_count,
         blocking=[
             GateBlockingLibrary.model_validate(library)
             for library in match.blocking[:MAX_BLOCKING_LIBRARIES]

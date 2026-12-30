@@ -67,7 +67,7 @@ export interface ActionQueue {
   gate_blocked: GateBlockedProject[];
   gate_blocked_count: number;
   /** Of all of those, how many each blocker fails; one project can be in two. */
-  gate_blocked_by?: Record<GateBlocker, number>;
+  gate_blocked_by?: Partial<Record<GateBlocker, number>>;
   /** Projects that pass only because of an approved exception. Absent while
    *  the gate counts excepted findings. */
   gate_released_count?: number;
