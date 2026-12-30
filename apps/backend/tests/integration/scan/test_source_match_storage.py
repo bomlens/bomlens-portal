@@ -381,17 +381,19 @@ def test_the_evidence_fallen_back_on_is_that_of_the_baseline_scan(
     renamed_to: str | None,
 ) -> None:
     """The same scan the archive clean-up keeps for the default branch, which
-    asks ``services.baseline_scan`` in SQL."""
+    asks ``services.baseline_scan`` in SQL. Renamed to a branch nobody scanned,
+    it has none, and what the former one left is used."""
     here = MatchWorld(sync_session, tmp_path, default_branch)
     for hour, ref in enumerate(refs):
-        here.scan(verified(OPENSSL), ref, hour=hour)
+        last = here.scan(verified(OPENSSL), ref, hour=hour)
     here.rename_default_branch(renamed_to)
 
     result = here.result(here.scan(unverified(), "new-branch", hour=8))
     assert result is not None
     with sync_session_scope() as session:
         expected = _default_branch_scan_id(session, here.project_id)
-    assert (result.evidence or {}).get("scan_id") == expected
+    judged_on = str(last) if renamed_to == "trunk" else expected
+    assert (result.evidence or {}).get("scan_id") == judged_on
     # Both ways: a scan is found when the default branch has one.
     assert (expected is None) == (refs == ["feature/x"] or renamed_to == "trunk")
 
@@ -603,6 +605,79 @@ def test_a_scan_without_a_ref_leaves_evidence_of_the_branch_it_got(world: MatchW
     for hour, ref in enumerate(("master", None, "new-branch"), 1):
         got = None if ref else "master"
         assert world.judged_on(world.scan(unverified(), ref, hour=hour, got=got)) == [OPENSSL]
+
+
+@pytest.mark.parametrize("ref", ["master", "한글"])
+@pytest.mark.parametrize("configured", [True, False])
+def test_a_scan_of_the_default_branch_by_name_outlives_the_name(
+    world: MatchWorld, ref: str, configured: bool
+) -> None:
+    """The scan that knew the name goes, and what the later one found stays."""
+    got = "master" if ref == "master" else None
+    if got is None and not configured:
+        pytest.skip("git gives no such name to the scan row")
+    first = world.scan(verified(ZLIB), None, got=got)
+    world.rename_default_branch(ref if configured else None)
+    world.scan(verified(OPENSSL), ref, hour=1)
+    assert world.evidence_rows()[(None, "branch")] == [OPENSSL]
+    with sync_session_scope() as session:
+        session.execute(delete(Scan).where(Scan.id == first))
+        session.commit()
+    world.rename_default_branch(None)
+    assert world.judged_on(world.scan(unverified(), "new-branch", hour=2)) == [OPENSSL]
+
+
+def test_what_git_gave_counts_though_another_branch_is_set_as_default(world: MatchWorld) -> None:
+    """The one set has never been matched."""
+    world.rename_default_branch("develop")
+    world.scan(verified(OPENSSL), None, got="master")
+    assert world.evidence_rows() == {("master", "branch"): [OPENSSL], (None, "branch"): [OPENSSL]}
+    assert world.judged_on(world.scan(unverified(), "new-branch", hour=1)) == [OPENSSL]
+
+
+def test_the_branch_a_scan_was_of() -> None:
+    branch = source_match._branch_scanned
+    assert branch(None, "master", None) == "master"
+    assert branch("main", None, None) == "main"
+    assert branch(None, None, "refs/heads/한글") == "한글"
+    assert branch(None, None, None) is None
+
+
+def test_a_branch_that_is_only_guessed_to_be_the_default_is_not_kept_as_it(
+    world: MatchWorld,
+) -> None:
+    """Git could not name the default branch, and ``main`` need not be it."""
+    world.rename_default_branch(None)
+    world.scan(verified(OPENSSL), None)
+    world.scan(verified(), "main", hour=1)
+    world.scan(verified(), "feature", hour=2)
+    assert world.evidence_rows()[(None, "branch")] == [OPENSSL]
+
+
+@pytest.mark.parametrize("former", ["main", "한글"])
+def test_a_former_default_branch_scanned_by_name_does_not_speak_for_the_new_one(
+    world: MatchWorld, former: str
+) -> None:
+    world.scan(verified(OPENSSL), "develop")
+    world.rename_default_branch(former)
+    world.scan(verified(), former, hour=1)
+    assert world.evidence_rows()[(None, "branch")] == []
+    world.rename_default_branch("develop")
+    for hour, ref in enumerate(("develop", "new-branch"), 2):
+        assert world.judged_on(world.scan(unverified(), ref, hour=hour)) == [OPENSSL]
+
+
+@pytest.mark.parametrize("sha_source", ["ref_head", "pinned"])
+def test_the_note_of_an_earlier_run_does_not_make_a_fallback(
+    world: MatchWorld, sha_source: str
+) -> None:
+    world.scan(verified(OPENSSL), "feature", sha_source=sha_source, **FELL_BACK)
+    assert world.evidence_rows() == {("feature", "branch"): [OPENSSL]}
+
+
+def test_the_note_counts_when_the_run_recorded_no_commit(world: MatchWorld) -> None:
+    world.scan(verified(OPENSSL), "feature", **FELL_BACK)
+    assert world.evidence_rows() == {("feature", "fallback"): [OPENSSL]}
 
 
 def test_a_rematch_updates_both_rows_of_a_scan(world: MatchWorld) -> None:
