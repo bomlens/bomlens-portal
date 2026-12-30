@@ -11,11 +11,14 @@ from typing import Any, get_args
 import pytest
 
 from models.source_match import UNVERIFIED_REASONS, WITHDRAWN_REASONS
-from schemas.policy_gate import SourceMatchReason
+from schemas.policy_gate import GateBlockingLibrary, GateSourceMatch, SourceMatchReason
+from services.host_text import TEXT
+from services.source_match import CARRIED_DECLARED_OTHERWISE, CARRIED_NAME_DECLARED
 from services.source_match_gate import (
+    EvidenceVerdict,
     LibraryFacts,
     MatchRecord,
-    UnconfirmedMatch,
+    VerdictState,
     blocking_clause,
     judge,
     note,
@@ -62,8 +65,19 @@ def _judge(record: MatchRecord, facts: LibraryFacts | None = None, **rules: Any)
     return judge(record, facts or LibraryFacts(), **{**defaults, **rules})
 
 
-def test_every_reason_of_the_model_is_in_the_answer() -> None:
+def test_the_answer_has_the_words_of_the_model() -> None:
     assert set(get_args(SourceMatchReason)) == {*UNVERIFIED_REASONS, *WITHDRAWN_REASONS}
+    hidden_by = GateBlockingLibrary.model_fields["hidden_by"].annotation
+    assert set(get_args(get_args(hidden_by)[0])) == {
+        CARRIED_NAME_DECLARED,
+        CARRIED_DECLARED_OTHERWISE,
+    }
+    states = GateSourceMatch.model_fields["state"].annotation
+    assert get_args(states) == get_args(VerdictState)
+    for text in TEXT.values():
+        for state in get_args(VerdictState):
+            for key in ("", "title_", "resolve_"):
+                assert text[f"source_match_{key}{state}"]
 
 
 def test_a_library_blocks_for_each_reason_of_its_own() -> None:
@@ -143,9 +157,28 @@ def test_the_evidence_blocks_whether_or_not_matching_is_on(matching_on: bool) ->
 def test_what_is_said_of_a_scan_without_evidence() -> None:
     assert _judge(_record(reason=None)) is None
     without = _judge(_record(evidence=None))
-    assert without == UnconfirmedMatch("service_unavailable", release_pending=False)
+    assert without == EvidenceVerdict("service_unavailable", release_pending=False)
     # Off, and nothing left to release: the scan is as any other.
     assert _judge(_record(evidence=None, matching_on=False)) is None
+
+
+def test_a_confirmed_match_is_judged_on_what_a_declaration_hides() -> None:
+    carried = {
+        "scan_id": OLDER,
+        "scan_created_at": "2026-04-01T00:00:00+00:00",
+        "why": "name_declared",
+    }
+    hidden = {"components": [_item(carried=carried)]}
+    match = _judge(_record(reason=None, evidence=hidden))
+    assert (match.state, match.reason) == ("hidden_by_declaration", None)
+    assert (str(match.blocking[0].scan_id), match.blocking[0].hidden_by) == (OLDER, "name_declared")
+    assert "hidden by a declared package" in blocking_clause(match)
+    assert "Remove the copy" in match.how_to_resolve
+    off = _judge(_record(reason=None, evidence=hidden, matching_on=False))
+    assert off.state == "release_pending"
+    # Nothing to say of a confirmed match when none of them blocks.
+    closed = LibraryFacts(closed=frozenset({(PROJECT, PURL, CVE)}))
+    assert _judge(_record(reason=None, evidence=hidden), closed) is None
 
 
 def test_damaged_evidence_does_not_fail_the_gate_call() -> None:

@@ -128,7 +128,7 @@ from services.scan_resolution import (
     resolve_snapshot_scan_id,
 )
 from services.scan_service import normalize_ref
-from services.source_match_gate import UnconfirmedMatch
+from services.source_match_gate import EvidenceVerdict
 from services.stated_gate import StatedVerdict, reads_exceptions, stated_verdict, verdict_snapshot
 from services.upgrade_recommendation import (
     FindingSignal,
@@ -253,11 +253,11 @@ async def _load_project_for_gate(
     return project
 
 
-def _source_match(match: UnconfirmedMatch | None) -> GateSourceMatch | None:
+def _source_match(match: EvidenceVerdict | None) -> GateSourceMatch | None:
     if match is None:
         return None
     return GateSourceMatch(
-        state="release_pending" if match.release_pending else "unconfirmed",
+        state=match.state,
         reason=match.reason,  # type: ignore[arg-type]
         evidence_ref=match.evidence_ref,
         evidence_scan_id=match.evidence_scan_id,

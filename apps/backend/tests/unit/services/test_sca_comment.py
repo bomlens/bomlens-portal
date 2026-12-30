@@ -30,7 +30,7 @@ from services.sca_comment import (
     build_pr_comment_markdown,
     post_pr_comment,
 )
-from services.source_match_gate import BlockingLibrary, UnconfirmedMatch
+from services.source_match_gate import BlockingLibrary, EvidenceVerdict
 
 
 def _make_gate_result(
@@ -520,18 +520,17 @@ def _library(name: str = "matched", **values: Any) -> BlockingLibrary:
     )
 
 
-def _match_section(match: UnconfirmedMatch, language: str = "en") -> list[str]:
+def _match_section(match: EvidenceVerdict, language: str = "en") -> list[str]:
     body = build_pr_comment_markdown(
         gate_result=replace(_make_gate_result(), source_match=match),
-        summary=_make_summary(),
-        language=language,
+        summary=_make_summary(language=language),
     )
     start = body.index("### ")
     return body[start : body.index("\n**", start)].strip().splitlines()
 
 
 def test_markdown_names_the_libraries_an_unconfirmed_match_is_blocked_by() -> None:
-    match = UnconfirmedMatch(
+    match = EvidenceVerdict(
         "service_unavailable",
         release_pending=False,
         evidence_scan_id=uuid.uuid4(),
@@ -551,34 +550,41 @@ def test_markdown_names_the_libraries_an_unconfirmed_match_is_blocked_by() -> No
         "critical `CVE-2099-1, CVE-2099-2` (scan of 2026-05-01)"
     )
     assert lines[4].startswith("- `bad'<img> # x` `pkg:github/acme/bad'<img> # x@1.2`: known-mal")
-    assert lines[5:] == ["", TEXT["en"]["source_match_resolve"]]
-    assert _match_section(match, "ko")[-1] == TEXT["ko"]["source_match_resolve"]
+    assert lines[5:] == ["", TEXT["en"]["source_match_resolve_unconfirmed"]]
+    assert _match_section(match, "ko")[-1] == TEXT["ko"]["source_match_resolve_unconfirmed"]
 
 
 def test_markdown_counts_the_libraries_it_does_not_name() -> None:
     libraries = tuple(_library(f"l{i}", malicious=True) for i in range(13))
-    lines = _match_section(UnconfirmedMatch("no_result", True, blocking=libraries))
+    lines = _match_section(EvidenceVerdict("no_result", True, blocking=libraries))
     assert lines[0] == "### Source match evidence waiting to be released"
     assert len([line for line in lines if line.startswith("- `")]) == 10
     assert "- 3 more" in lines
-    assert lines[-1] == TEXT["en"]["source_match_resolve_pending"]
+    assert lines[-1] == TEXT["en"]["source_match_resolve_release_pending"]
 
 
 @pytest.mark.parametrize(
     ("match", "said"),
     [
-        (UnconfirmedMatch("no_result", False), "source_match_no_evidence"),
-        (UnconfirmedMatch("no_result", True), "source_match_nothing"),
+        (EvidenceVerdict("no_result", False), "source_match_no_evidence"),
+        (EvidenceVerdict("no_result", True), "source_match_nothing"),
         (
-            UnconfirmedMatch("no_result", False, evidence_scan_id=uuid.uuid4()),
+            EvidenceVerdict("no_result", False, evidence_scan_id=uuid.uuid4()),
             "source_match_nothing",
         ),
     ],
 )
-def test_markdown_says_that_a_match_is_not_confirmed(match: UnconfirmedMatch, said: str) -> None:
+def test_markdown_says_that_a_match_is_not_confirmed(match: EvidenceVerdict, said: str) -> None:
     assert _match_section(match)[1:] == [TEXT["en"][said]]
 
 
 def test_markdown_has_no_match_section_for_another_scan() -> None:
     body = build_pr_comment_markdown(gate_result=_make_gate_result(), summary=_make_summary())
     assert "ource match" not in body
+
+
+def test_markdown_says_that_a_declaration_hides_a_library() -> None:
+    match = EvidenceVerdict(None, False, blocking=(_library(malicious=True),))
+    lines = _match_section(match)
+    assert lines[0] == "### Matched libraries hidden by a declared package"
+    assert lines[-1] == TEXT["en"]["source_match_resolve_hidden_by_declaration"]

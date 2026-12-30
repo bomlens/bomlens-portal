@@ -305,9 +305,8 @@ class StatusPlan:
 
 
 def _blocker_words(check: CheckResult, code: str, t: dict[str, str]) -> str:
-    match = check.gate_result.source_match if check.gate_result is not None else None
-    if code == SOURCE_MATCH_UNVERIFIED and match is not None and match.release_pending:
-        return t["source_match_release_pending"]
+    if code == SOURCE_MATCH_UNVERIFIED and check.source_match_state is not None:
+        return t[f"source_match_{check.source_match_state}"]
     return t.get(f"blocker_{code}", code)
 
 

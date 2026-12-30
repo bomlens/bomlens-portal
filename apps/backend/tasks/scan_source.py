@@ -5547,8 +5547,12 @@ def _persist_vendored_licenses(
     scan_uuid: uuid.UUID,
     component_version_id: uuid.UUID,
     licenses: list[str],
+    found_as: tuple[str, str | None] | None = None,
 ) -> None:
     """Emit ``detected`` LicenseFindings for a vendored component's licenses.
+
+    ``found_as`` is the name and version of another library with the component's
+    package URL, when that is where the licenses come from.
 
     SCANOSS reports SPDX-ish license names; we upsert each into ``licenses``
     and attach a ``kind='detected'`` finding with ``source_path=None`` and
@@ -5570,7 +5574,10 @@ def _persist_vendored_licenses(
                 license_id=license_row.id,
                 kind="detected",
                 source_path=None,
-                raw_data={"source": _SCANOSS_SOURCE},
+                raw_data={
+                    "source": _SCANOSS_SOURCE,
+                    **({"name": found_as[0], "version": found_as[1]} if found_as else {}),
+                },
             )
         )
 

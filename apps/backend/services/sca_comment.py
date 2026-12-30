@@ -53,7 +53,7 @@ from services.gate_checks import Violation
 from services.gate_verdict_service import repository_key
 from services.host_text import clean, violation_lines, words
 from services.policy_gate import GateResult
-from services.source_match_gate import UnconfirmedMatch
+from services.source_match_gate import EvidenceVerdict
 
 _USER_AGENT = user_agent("sca-comment")
 
@@ -419,12 +419,11 @@ def _component_outcome_advisory(gate_result: GateResult, language: str = "en") -
 _MAX_LIBRARIES = 10
 
 
-def _source_match_lines(match: UnconfirmedMatch, t: dict[str, str]) -> list[str]:
-    """What a build without a confirmed source match is judged on, and how to
-    resolve it. The names come from the match service, so each is cleaned and in
+def _source_match_lines(match: EvidenceVerdict, t: dict[str, str]) -> list[str]:
+    """The libraries of an earlier source match that the build is judged on, and how
+    to resolve it. The names come from the match service, so each is cleaned and in
     a code span."""
-    pending = "_pending" if match.release_pending else ""
-    lines = [f"### {t[f'source_match_title{pending}']}"]
+    lines = [f"### {t[f'source_match_title_{match.state}']}"]
     if not match.blocking:
         none = match.evidence_scan_id is None and not match.release_pending
         return [*lines, t["source_match_no_evidence" if none else "source_match_nothing"]]
@@ -448,7 +447,7 @@ def _source_match_lines(match: UnconfirmedMatch, t: dict[str, str]) -> list[str]
     left = len(match.blocking) - _MAX_LIBRARIES
     if left > 0:
         lines.append(f"- {t['remaining'].format(count=left)}")
-    return [*lines, "", t[f"source_match_resolve{pending}"]]
+    return [*lines, "", t[f"source_match_resolve_{match.state}"]]
 
 
 def build_pr_comment_markdown(

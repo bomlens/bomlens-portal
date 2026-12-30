@@ -675,7 +675,7 @@ export interface GateResultResponse {
    * released them. Absent while the organization's gate counts them.
    */
   released_by_exception?: number;
-  /** Absent unless the source match of the judged scan is not confirmed. */
+  /** Absent unless the judged scan answers for an earlier source match. */
   source_match?: GateSourceMatch;
   /** Libraries only a source match found that are past end of life. Not blocking. */
   matched_eol_count?: number;
@@ -694,13 +694,20 @@ export interface GateBlockingLibrary {
   malicious: boolean;
   scan_id: string | null;
   scan_created_at: string | null;
+  /** Set when a later match found it and did not count it. */
+  hidden_by: "name_declared" | "declared_otherwise" | null;
 }
 
-/** What a scan whose source match is not confirmed is judged on instead. */
+/** The verdict on the libraries an earlier source match found. */
 export interface GateSourceMatch {
-  /** `release_pending`: matching is off, its evidence is not released yet. */
-  state: "unconfirmed" | "release_pending";
-  reason: string;
+  /**
+   * `unconfirmed`: this scan's match is not confirmed.
+   * `hidden_by_declaration`: it is, and a declared package hides a library.
+   * `release_pending`: matching is off, its evidence is not released yet.
+   */
+  state: "unconfirmed" | "hidden_by_declaration" | "release_pending";
+  /** Why the match is not confirmed; null when it is. */
+  reason: string | null;
   evidence_ref: string | null;
   evidence_scan_id: string | null;
   evidence_scan_created_at: string | null;

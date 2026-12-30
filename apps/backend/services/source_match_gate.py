@@ -1,13 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""What the build gate makes of a scan whose source match is not confirmed.
+"""What the build gate makes of the libraries a source match found earlier.
 
-Such a scan does not contain the libraries a match would have found, so what it
-does contain looks cleaner than it is. It is judged on the copy of the evidence
-it was given when it finished (:mod:`services.source_match`), and blocks while
-any library in it still would. That is decided on every read, with the license
-policy, the exceptions, the malicious-package list and the CVE verdicts of the
-moment: an exception releases the build without a scan, and its end blocks it.
+Two kinds of scan look cleaner than their source is, and are judged on such
+libraries as well (:mod:`services.source_match` leaves them with the scan):
+
+* one whose match is not confirmed, on the last confirmed match;
+* one with a confirmed match that found a library again and did not count it, as
+  a package is declared with its name or address, on that library.
+
+The build is blocked while any of them still would. That is decided on every read,
+with the license policy, the exceptions, the malicious-package list and the CVE
+verdicts of the moment: an exception releases the build without a scan, and its
+end blocks it.
 
 End of life never blocks here. A match gives an estimate of the version and
 there is no exception to release it with, so it is only counted.
@@ -21,7 +26,7 @@ import uuid
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import structlog
 from sqlalchemy import ARRAY, String, and_, case, cast, func, null, or_, select
@@ -56,6 +61,18 @@ RESOLVE_RELEASE_PENDING: Final = (
     "exception for the license or package, or record a verdict on the CVE. None of them "
     "needs a new scan."
 )
+RESOLVE_HIDDEN: Final = (
+    "Remove the copy from the source and scan again, or add an exception for the license "
+    "or package, or record a verdict on the CVE. An exception needs no new scan."
+)
+
+
+VerdictState = Literal["unconfirmed", "hidden_by_declaration", "release_pending"]
+_RESOLVE: Final[Mapping[VerdictState, str]] = {
+    "unconfirmed": RESOLVE_UNCONFIRMED,
+    "hidden_by_declaration": RESOLVE_HIDDEN,
+    "release_pending": RESOLVE_RELEASE_PENDING,
+}
 
 
 @dataclass(frozen=True)
@@ -73,14 +90,19 @@ class BlockingLibrary:
     #: a later match found it but could not judge it.
     scan_id: uuid.UUID | None
     scan_created_at: datetime | None
+    #: Set when a later match found it and did not count it: a package of its
+    #: name is declared, or its package with other licenses
+    #: (``services.source_match.CARRIED_*``).
+    hidden_by: str | None = None
 
 
 @dataclass(frozen=True)
-class UnconfirmedMatch:
-    """What a scan without a confirmed match is judged on instead."""
+class EvidenceVerdict:
+    """The verdict on the libraries an earlier match found."""
 
-    #: ``source_match_results.reason``.
-    reason: str
+    #: ``source_match_results.reason``: why the match is not confirmed. None for
+    #: a confirmed one with a library that a declaration hides.
+    reason: str | None
     #: Matching is off now, and its evidence waits to be released.
     release_pending: bool
     #: Where the evidence comes from; all None when there is none.
@@ -90,8 +112,14 @@ class UnconfirmedMatch:
     blocking: tuple[BlockingLibrary, ...] = ()
 
     @property
+    def state(self) -> VerdictState:
+        if self.release_pending:
+            return "release_pending"
+        return "hidden_by_declaration" if self.reason is None else "unconfirmed"
+
+    @property
     def how_to_resolve(self) -> str:
-        return RESOLVE_RELEASE_PENDING if self.release_pending else RESOLVE_UNCONFIRMED
+        return _RESOLVE[self.state]
 
 
 @dataclass(frozen=True)
@@ -103,7 +131,8 @@ class MatchRecord:
     reason: str | None
     matching_on: bool
     on_default_branch: bool
-    #: None without evidence, and once it was released.
+    #: What the scan is judged on, under ``components``. None without anything,
+    #: and once it was released.
     evidence: Mapping[str, Any] | None
 
     @property
@@ -137,10 +166,18 @@ async def load_records(
 ) -> dict[uuid.UUID, MatchRecord]:
     """The source match of each scan that has one, in one statement."""
     row = SourceMatchResult
-    judged_on = and_(
-        row.status != MATCH_VERIFIED,
-        # Without a state it still counts: only a release lets it go.
-        func.coalesce(row.evidence["state"].astext, "") != EVIDENCE_RELEASED,
+    # Without a state it still counts: only a release lets it go.
+    kept = func.coalesce(row.evidence["state"].astext, "") != EVIDENCE_RELEASED
+    judged_on = case(
+        (
+            and_(kept, row.status != MATCH_VERIFIED, row.evidence.has_key("components")),
+            row.evidence,
+        ),
+        (
+            and_(kept, row.status == MATCH_VERIFIED, row.evidence.has_key("carried")),
+            func.jsonb_build_object("components", row.evidence["carried"]),
+        ),
+        else_=null(),
     )
     rows = await session.execute(
         select(
@@ -155,7 +192,7 @@ async def load_records(
                 default_branch=Project.default_branch,
                 pins=Scan,
             ),
-            case((judged_on, row.evidence), else_=null()),
+            judged_on,
         )
         .join(Scan, Scan.id == row.scan_id)
         .join(Project, Project.id == Scan.project_id)
@@ -263,15 +300,16 @@ def judge(
     forbidden: Collection[tuple[str, str]],
     malicious_blocks: bool,
     waived: Collection[str],
-) -> UnconfirmedMatch | None:
-    """The verdict on one scan's evidence. None for a confirmed match, and for a
-    project that is off and has nothing left to be judged on."""
-    if record.reason is None:
-        return None
+) -> EvidenceVerdict | None:
+    """The verdict on one scan's evidence. None when there is nothing to say: a
+    confirmed match without a blocking library, and a project that is off and has
+    nothing left to be judged on."""
     pending = not record.matching_on
     evidence = record.evidence
     if evidence is None:
-        return None if pending else UnconfirmedMatch(record.reason, release_pending=False)
+        if pending or record.reason is None:
+            return None
+        return EvidenceVerdict(record.reason, release_pending=False)
     settled = facts.closed | facts.fixed if record.on_default_branch else facts.closed
     blocking: list[BlockingLibrary] = []
     for item in record.components:
@@ -287,7 +325,8 @@ def judge(
         )
         if not (licenses or cves or malicious):
             continue
-        found = item.get("carried") or evidence
+        carried = item.get("carried") or {}
+        found = carried or evidence
         blocking.append(
             BlockingLibrary(
                 purl=purl,
@@ -299,9 +338,12 @@ def judge(
                 malicious=malicious,
                 scan_id=_scan(found.get("scan_id")),
                 scan_created_at=_when(found.get("scan_created_at")),
+                hidden_by=carried.get("why"),
             )
         )
-    return UnconfirmedMatch(
+    if record.reason is None and not blocking:
+        return None
+    return EvidenceVerdict(
         reason=record.reason,
         release_pending=pending,
         evidence_ref=evidence.get("ref"),
@@ -311,7 +353,7 @@ def judge(
     )
 
 
-def blocking_clause(match: UnconfirmedMatch) -> str:
+def blocking_clause(match: EvidenceVerdict) -> str:
     """The gate's ``reason`` for a blocked build. It counts and does not name:
     the names come from the match service."""
     count = len(match.blocking)
@@ -322,14 +364,19 @@ def blocking_clause(match: UnconfirmedMatch) -> str:
             f"source matching is off, and {libraries} an earlier match found still {blocks} "
             "this build until the evidence is released"
         )
+    if match.reason is None:
+        return (
+            f"{libraries} source matching found again {'is' if count == 1 else 'are'} hidden by "
+            f"a declared package and still {blocks} this build"
+        )
     return (
         "the source match of this scan could not be confirmed, and "
         f"{libraries} of the last confirmed match still {blocks} this build"
     )
 
 
-def note(match: UnconfirmedMatch) -> str:
-    """Said of a scan nothing in the evidence blocks, on a pass too."""
+def note(match: EvidenceVerdict) -> str:
+    """Said of an unconfirmed scan nothing in the evidence blocks, on a pass too."""
     if match.release_pending:
         return "source matching is off and the evidence of an earlier match is not released yet"
     return "the source match of this scan could not be confirmed"
@@ -340,7 +387,7 @@ __all__ = [
     "BlockingLibrary",
     "LibraryFacts",
     "MatchRecord",
-    "UnconfirmedMatch",
+    "EvidenceVerdict",
     "blocking_clause",
     "judge",
     "load_facts",

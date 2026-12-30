@@ -787,13 +787,13 @@ runs:
 
         echo "TrustedOSS gate=${gate} critical=${critical} forbidden=${forbidden} malicious=${malicious} components=${outcome:-unknown}"
 
-        # A scan whose source match is not confirmed is judged on what an earlier
-        # one found. Those libraries are in no list of this scan, so name them.
-        resolve=$(echo "$json_body" | jq -r '.source_match.how_to_resolve // ""')
+        # A scan can be judged on libraries an earlier source match found. They are
+        # in no list of this scan, so name them.
+        resolve=$(echo "$json_body" | jq -r '(.source_match | objects | .how_to_resolve) // ""')
         if [ -n "$resolve" ]; then
           echo "Libraries of an earlier source match that block this build:"
           echo "$json_body" | jq -r '
-            (.source_match.blocking // [])[:10][]
+            (.source_match | objects | .blocking // [])[:10][]
             | .name + " " + (.version // "") + ": " + ((.forbidden_licenses + .critical_cves
                 + (if .malicious then ["known-malicious package"] else [] end)) | join(", "))
             | gsub("[[:cntrl:]]"; " ")' |

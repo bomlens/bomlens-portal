@@ -612,6 +612,7 @@ function library(overrides: Partial<GateBlockingLibrary> = {}): GateBlockingLibr
     malicious: false,
     scan_id: null,
     scan_created_at: null,
+    hidden_by: null,
     ...overrides,
   };
 }
@@ -692,6 +693,24 @@ describe("GateResultCard, source match not confirmed", () => {
     renderCard();
     expect(await screen.findByTestId("gate-source-match-resolve")).toHaveTextContent(
       "ask a group administrator to release the evidence",
+    );
+  });
+
+  it("says that a declaration hides a library, and how to resolve it", async () => {
+    const blocking = [library({ malicious: true, hidden_by: "name_declared" })];
+    const match = sourceMatch({
+      state: "hidden_by_declaration",
+      reason: null,
+      evidence_scan_id: null,
+      blocking,
+      blocking_count: 1,
+    });
+    mockedGet.mockResolvedValueOnce(gate({ gate: "fail", source_match: match }));
+    renderCard();
+    const note = await screen.findByTestId("gate-source-match");
+    expect(note).toHaveTextContent("because a package is declared with its name");
+    expect(within(note).getByTestId("gate-source-match-resolve")).toHaveTextContent(
+      "remove the copy from the source",
     );
   });
 

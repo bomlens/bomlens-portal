@@ -60,7 +60,7 @@
       "epss": "EPSS {{projects}}",
       "eol": "end of life {{projects}}",
       "incomplete_scan": "incomplete scan {{projects}}",
-      "source_match_unverified": "source match not confirmed {{projects}}"
+      "source_match_unverified": "libraries of an earlier source match {{projects}}"
     },
     "stale": "Not scanned lately",
     "stale_hint": "No successful scan in 14 days",

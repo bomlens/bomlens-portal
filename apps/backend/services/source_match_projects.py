@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 import structlog
-from sqlalchemy import Text, cast, func, literal_column, select, update
+from sqlalchemy import Text, and_, cast, func, literal_column, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import bind_audit_team, get_audit_context
@@ -446,8 +446,14 @@ async def _release(
         update(SourceMatchResult)
         .where(
             SourceMatchResult.scan_id.in_(select(Scan.id).where(Scan.project_id == project.id)),
-            SourceMatchResult.status != MATCH_VERIFIED,
-            SourceMatchResult.evidence.is_not(None),
+            or_(
+                and_(
+                    SourceMatchResult.status != MATCH_VERIFIED,
+                    SourceMatchResult.evidence.has_key("components"),
+                ),
+                # What a confirmed match kept from the evidence before it.
+                SourceMatchResult.evidence.has_key("carried"),
+            ),
         )
         .values(
             evidence=func.jsonb_set(

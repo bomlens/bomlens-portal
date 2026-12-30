@@ -144,8 +144,8 @@ from services.malicious import malicious_catalog
 from services.sca_verdict import verdict_view
 from services.scan_resolution import gate_fallback_scan_id, latest_succeeded_scan_id
 from services.source_match_gate import (
+    EvidenceVerdict,
     MatchRecord,
-    UnconfirmedMatch,
     blocking_clause,
     judge,
     load_facts,
@@ -301,10 +301,11 @@ class GateResult:
     #: ``DEPENDENCY_SCOPE_EXCLUDED_ENABLED`` is off.
     excluded_component_count: int | None = None
 
-    #: What a scan whose source match is not confirmed is judged on instead
-    #: (``services.source_match_gate``). None for every other scan. Not behind a
-    #: setting of the gate: it is the matching that is switched on.
-    source_match: UnconfirmedMatch | None = None
+    #: The verdict on what an earlier source match found, for a scan whose own is
+    #: not confirmed or does not count one of those (``services.source_match_gate``).
+    #: None for every other scan. Not behind a setting of the gate: it is the
+    #: matching that is switched on.
+    source_match: EvidenceVerdict | None = None
     #: Libraries only a source match found that are past end of life. They do not
     #: block. Zero while the end-of-life axis is off.
     matched_eol_count: int = 0
@@ -1349,7 +1350,7 @@ def _build_reason(
     incomplete_scan_blocked: bool = False,
     incomplete_scan_outcome: str = AXIS_NOT_CONFIGURED,
     incomplete_scan_basis: str | None = None,
-    source_match: UnconfirmedMatch | None = None,
+    source_match: EvidenceVerdict | None = None,
 ) -> str | None:
     """Compose the human-readable ``reason`` field. ``None`` on pass.
 
@@ -1523,7 +1524,7 @@ class _ScanInputs:
     #: None while the incomplete-scan axis is off.
     completeness: sbom_completeness.Completeness | None
     component_outcome: str | None
-    source_match: UnconfirmedMatch | None = None
+    source_match: EvidenceVerdict | None = None
     #: Libraries past end of life that only a match found, in the scan or in
     #: the evidence it is judged on.
     matched_eol: int = 0
@@ -1542,15 +1543,19 @@ async def _source_matches(
     policies: Mapping[uuid.UUID, LicensePolicy | None],
     malicious_blocks: Collection[uuid.UUID],
     now: datetime,
-) -> tuple[dict[uuid.UUID, UnconfirmedMatch], dict[uuid.UUID, int]]:
-    """How each scan without a confirmed source match is judged, and how many of
-    the libraries it is judged on are past end of life. No statement is run for
-    a portfolio in which every match was confirmed."""
-    unconfirmed = {scan_id: r for scan_id, r in records.items() if r.reason is not None}
-    if not unconfirmed:
+) -> tuple[dict[uuid.UUID, EvidenceVerdict], dict[uuid.UUID, int]]:
+    """How each scan is judged on what an earlier source match found, and how many
+    of those libraries are past end of life. No statement is run for a portfolio
+    in which every match was confirmed and counted."""
+    asked = {
+        scan_id: record
+        for scan_id, record in records.items()
+        if record.reason is not None or record.components
+    }
+    if not asked:
         return {}, {}
-    facts = await load_facts(session, list(unconfirmed.values()))
-    pairs = {scan_id: record.license_pairs for scan_id, record in unconfirmed.items()}
+    facts = await load_facts(session, list(asked.values()))
+    pairs = {scan_id: record.license_pairs for scan_id, record in asked.items()}
     stored = await stored_license_categories(
         session,
         {name for scan_id, own in pairs.items() if policies[scan_id] is None for name, _ in own},
@@ -1565,9 +1570,9 @@ async def _source_matches(
         together.setdefault(key, set()).update(own)
     forbidden = {key: forbidden_pairs(own, by_id[key], stored) for key, own in together.items()}
 
-    judged: dict[uuid.UUID, UnconfirmedMatch] = {}
+    judged: dict[uuid.UUID, EvidenceVerdict] = {}
     past: dict[uuid.UUID, int] = {}
-    for scan_id, record in unconfirmed.items():
+    for scan_id, record in asked.items():
         policy = policies[scan_id]
         match = judge(
             record,
@@ -1578,7 +1583,11 @@ async def _source_matches(
         )
         if match is not None:
             judged[scan_id] = match
-            past[scan_id] = sum(item["purl"] in facts.end_of_life for item in record.components)
+        # A declared component is not known by the match alone: the scan counts it.
+        past[scan_id] = sum(
+            item["purl"] in facts.end_of_life and not item.get("declared")
+            for item in record.components
+        )
     return judged, past
 
 

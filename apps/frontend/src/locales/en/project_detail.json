@@ -316,11 +316,13 @@
       "source_match": {
         "unconfirmed": "The source match of this scan could not be confirmed. It is judged on what the last confirmed match found.",
         "unconfirmed_without_evidence": "The source match of this scan could not be confirmed, and there is no earlier match to judge it on.",
+        "hidden_by_declaration": "The source match found a library again and does not count it, because a package is declared with its name or address.",
         "release_pending": "Source matching is off, and the evidence of an earlier match is waiting to be released.",
         "forbidden": "forbidden license {{name}}",
         "malicious": "known-malicious package",
         "more": "{{count}} more",
         "resolve_unconfirmed": "To resolve this, scan again once the match service answers, add an exception for the license or package, or record a verdict on the CVE. An exception needs no new scan.",
+        "resolve_hidden_by_declaration": "To resolve this, remove the copy from the source and scan again, add an exception for the license or package, or record a verdict on the CVE. An exception needs no new scan.",
         "resolve_release_pending": "To resolve this, ask a group administrator to release the evidence, add an exception for the license or package, or record a verdict on the CVE. None of them needs a new scan."
       },
       "subtitle": "Build-blocking verdict from the latest successful scan.",

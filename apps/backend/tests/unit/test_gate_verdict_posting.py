@@ -58,7 +58,7 @@ from services.gate_verdict_posting import (
 from services.gate_verdict_service import HEAD_LOCK_TIMEOUT_SECONDS
 from services.host_text import TEXT
 from services.security_check_policy import ResolvedCheckPolicy
-from services.source_match_gate import UnconfirmedMatch
+from services.source_match_gate import EvidenceVerdict
 from services.vcs_connection_service import (
     PublisherTarget,
     PublisherUnavailable,
@@ -186,15 +186,21 @@ def test_an_exception_that_released_every_finding_leaves_the_other_blocker() -> 
     assert "at or above" not in plan.description
 
 
-@pytest.mark.parametrize("pending", [False, True])
-def test_a_blocked_source_match_says_what_it_waits_for(pending: bool) -> None:
-    result = SimpleNamespace(source_match=UnconfirmedMatch("no_result", release_pending=pending))
+@pytest.mark.parametrize(
+    ("reason", "pending", "said"),
+    [
+        ("no_result", False, "source match not confirmed"),
+        (None, False, "matched library hidden by a declared package"),
+        (None, True, "source match evidence waiting to be released"),
+        ("no_result", True, "source match evidence waiting to be released"),
+    ],
+)
+def test_a_blocked_source_match_says_why(reason: str | None, pending: bool, said: str) -> None:
+    result = SimpleNamespace(source_match=EvidenceVerdict(reason, release_pending=pending))
     check = replace(
         gate(state="violation", blocked_by=("source_match_unverified",)),
         gate_result=cast(Any, result),
     )
-    waiting = "source match evidence waiting to be released"
-    said = waiting if pending else "source match not confirmed"
     assert plan_status([check]).description == f"Blocked: sca {said}"
 
 

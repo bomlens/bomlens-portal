@@ -156,7 +156,7 @@ from services.security_finding_read_service import (
     gate_occurrence_released,
     gate_occurrence_releasing_ids,
 )
-from services.source_match_gate import SOURCE_MATCH_UNVERIFIED
+from services.source_match_gate import SOURCE_MATCH_UNVERIFIED, VerdictState
 
 log = structlog.get_logger("services.gate_checks")
 
@@ -400,6 +400,12 @@ class CheckResult:
         if self.excluded_component_count:
             codes.append(REASON_SCOPE_EXCLUDED)
         return codes
+
+    @property
+    def source_match_state(self) -> VerdictState | None:
+        """SCA: which libraries of an earlier source match were judged, and why."""
+        match = None if self.gate_result is None else self.gate_result.source_match
+        return None if match is None else match.state
 
     @property
     def excepted_count(self) -> int:

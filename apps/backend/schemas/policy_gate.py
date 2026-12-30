@@ -265,19 +265,32 @@ class GateBlockingLibrary(BaseModel):
         default=None, description="The scan that found it. It may have been deleted since."
     )
     scan_created_at: datetime | None = None
+    hidden_by: Literal["name_declared", "declared_otherwise"] | None = Field(
+        default=None,
+        description="Set when a later match found the library and did not count it: "
+        "`name_declared`, a package of its name is declared; `declared_otherwise`, its "
+        "package is declared with other licenses.",
+    )
 
 
 class GateSourceMatch(BaseModel):
-    """What a scan whose source match is not confirmed is judged on instead."""
+    """The verdict on the libraries an earlier source match found."""
 
-    state: Literal["unconfirmed", "release_pending"] = Field(
+    state: Literal["unconfirmed", "hidden_by_declaration", "release_pending"] = Field(
         description=(
-            "`unconfirmed`: the match could not be confirmed on this scan. "
+            "`unconfirmed`: the match could not be confirmed on this scan, which is judged "
+            "on the last confirmed one. "
+            "`hidden_by_declaration`: the match is confirmed and found a library again that "
+            "it does not count, as a package is declared with its name or address; "
+            "`hidden_by` says which. "
             "`release_pending`: source matching is off now, and what an earlier match "
             "found counts until a group administrator releases it."
         )
     )
-    reason: SourceMatchReason = Field(description="Why this scan has no confirmed match.")
+    reason: SourceMatchReason | None = Field(
+        default=None,
+        description="Why this scan has no confirmed match. Null when it has one.",
+    )
     evidence_ref: str | None = Field(
         default=None,
         description="The branch the evidence is from. Null for the default branch, and "
@@ -335,7 +348,8 @@ class GateResultResponse(BaseModel):
         default=None,
         # Only a project that uses source matching sees it.
         exclude_if=lambda value: value is None,
-        description="Present when the source match of the evaluated scan is not confirmed. "
+        description="Present when the source match of the evaluated scan is not confirmed, or "
+        "hides a library that blocks. "
         "``gate`` fails while its ``blocking_count`` is above 0; otherwise ``reason`` says "
         "so on a pass too.",
     )

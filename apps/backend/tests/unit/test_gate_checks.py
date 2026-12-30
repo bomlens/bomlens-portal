@@ -39,7 +39,7 @@ from services.gate_checks import (
     verdict_of,
 )
 from services.policy_gate import GateResult, incomplete_scan_blocks
-from services.source_match_gate import BlockingLibrary, UnconfirmedMatch
+from services.source_match_gate import BlockingLibrary, EvidenceVerdict
 
 T0 = datetime(2026, 12, 19, tzinfo=UTC)
 
@@ -250,7 +250,8 @@ LIBRARY = BlockingLibrary(
     scan_created_at=None,
 )
 SOURCE_MATCHES = [
-    UnconfirmedMatch("no_result", release_pending=pending, blocking=blocking)
+    EvidenceVerdict(reason, release_pending=pending, blocking=blocking)
+    for reason in ("no_result", None)
     for pending in (False, True)
     for blocking in ((), (LIBRARY,))
 ]

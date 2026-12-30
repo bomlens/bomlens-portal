@@ -1,0 +1,548 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""The build gate of a scan judged on what an earlier source match found,
+through the real save, success and API steps.
+
+The scans are those of ``tests/_source_match_world``; the match of a scan is
+given to the save step, so no service is asked.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete, select, update
+
+from core.db import sync_session_scope
+from core.security import create_access_token
+from models import ComponentVersion, Organization, Project, Scan
+from models.auth import AuditLog
+from models.source_match import SourceMatchResult
+from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
+from services.sca_identity_link import link_scan_findings
+from services.source_match import LeftOut, MatchedComponent, SourceMatchOutcome
+from services.source_match_projects import release_evidence
+from services.source_match_switch import follow_switch
+from tasks._scan_pipeline import mark_succeeded
+from tests._db_required import migrate_to_head
+from tests._helpers import make_membership, make_user, principal_for
+from tests._source_match_settings import one_registration  # noqa: F401 - a fixture
+from tests._source_match_world import LODASH, MatchWorld, remove_worlds, unverified, verified
+
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("one_registration")]
+
+GPL = "GPL-2.0-only"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _migrate_once() -> None:
+    migrate_to_head()
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[MatchWorld]:
+    monkeypatch.setenv("LICENSE_FETCH_ENABLED", "false")
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
+    with sync_session_scope() as session:
+        world = MatchWorld(session, tmp_path, "main")
+        session.add(
+            SourceMatchRegistration(
+                generation=1,
+                url="https://match.example.com",
+                host="match.example.com",
+                agreed_at=datetime.now(UTC),
+            )
+        )
+        session.commit()
+        switch(world, on=True)
+        yield world
+        session.rollback()
+    remove_worlds()
+
+
+def switch(world: MatchWorld, *, on: bool) -> None:
+    with sync_session_scope() as session:
+        row = session.scalars(
+            select(SourceMatchProject).where(SourceMatchProject.project_id == world.project_id)
+        ).one_or_none() or SourceMatchProject(project_id=world.project_id, generation=1)
+        row.state = "enabled" if on else "excluded"
+        row.confirmed_branch = "main"
+        session.add(row)
+        session.flush()
+        for statement in follow_switch(world.project_id):
+            session.execute(statement)
+        session.commit()
+
+
+class Api:
+    """The API as a person of the project's group sees it."""
+
+    def __init__(self, client: AsyncClient, project_id: uuid.UUID, team_id: uuid.UUID) -> None:
+        self.http, self.project_id, self.team_id = client, project_id, team_id
+        self.users: dict[str, Any] = {}
+
+    def headers(self, role: str = "developer") -> dict[str, str]:
+        token = create_access_token(subject=str(self.users[role].id), role=None)
+        return {"Authorization": f"Bearer {token}"}
+
+    async def gate(self, scan_id: uuid.UUID | None = None) -> dict[str, Any]:
+        response = await self.http.get(
+            f"/v1/projects/{self.project_id}/gate-result",
+            headers=self.headers(),
+            params={"scan_id": str(scan_id), "view": "snapshot"} if scan_id else {},
+        )
+        assert response.status_code == 200, response.text
+        body: dict[str, Any] = response.json()
+        assert "match.example.com" not in response.text
+        return body
+
+    async def policy(self, **values: Any) -> None:
+        response = await self.http.put(
+            f"/v1/license-policies/teams/{self.team_id}",
+            headers=self.headers("group_admin"),
+            json=values,
+        )
+        assert response.status_code in (200, 201), response.text
+
+
+@pytest.fixture
+async def api(world: MatchWorld) -> AsyncIterator[Api]:
+    from core.db import _ensure_state
+    from main import app
+
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    with sync_session_scope() as session:
+        team_id = session.scalars(
+            select(Project.group_id).where(Project.id == world.project_id)
+        ).one()
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        api = Api(client, world.project_id, team_id)
+        async with _ensure_state(app)() as session:
+            from models import Team
+
+            team = await session.get(Team, team_id)
+            assert team is not None
+            organization = await session.get(Organization, team.organization_id)
+            assert organization is not None
+            organization.policy_change_approval = "off"
+            for role in ("developer", "group_admin"):
+                api.users[role] = await make_user(session)
+                await make_membership(session, user=api.users[role], team=team, role=role)
+        yield api
+
+
+def clean() -> SourceMatchOutcome:
+    """A confirmed match that found nothing."""
+    return verified()
+
+
+def found(*licenses: str, purl: str = LODASH) -> SourceMatchOutcome:
+    return SourceMatchOutcome(
+        status="verified",
+        generation=1,
+        host="match.example.com",
+        components=(
+            MatchedComponent(purl=purl, name="lodash", version="4.17.21", licenses=licenses),
+        ),
+        review_count=0,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Every state a scan can be judged in
+# ---------------------------------------------------------------------------
+
+
+async def test_a_project_that_never_matched_answers_as_before(world: MatchWorld, api: Api) -> None:
+    switch(world, on=False)
+    world.scan(None)
+    body = await api.gate()
+    assert (body["gate"], body["reason"]) == ("pass", None)
+    assert "source_match" not in body and "matched_eol_count" not in body
+
+
+async def test_without_evidence_the_scan_passes_and_says_so(world: MatchWorld, api: Api) -> None:
+    world.scan(unverified())
+    body = await api.gate()
+    assert body["gate"] == "pass"
+    assert body["reason"] == "the source match of this scan could not be confirmed"
+    assert body["source_match"] == {
+        "state": "unconfirmed",
+        "reason": "service_unavailable",
+        "evidence_ref": None,
+        "evidence_scan_id": None,
+        "evidence_scan_created_at": None,
+        "blocking_count": 0,
+        "blocking": [],
+        "how_to_resolve": None,
+    }
+
+
+async def test_evidence_that_blocks_nothing_passes_and_says_so(world: MatchWorld, api: Api) -> None:
+    first = world.scan(found("MIT"))
+    world.scan(unverified(), hour=1)
+    body = await api.gate()
+    assert (body["gate"], body["source_match"]["blocking_count"]) == ("pass", 0)
+    assert body["source_match"]["evidence_scan_id"] == str(first)
+    assert "could not be confirmed" in body["reason"]
+
+
+async def test_evidence_that_blocks_is_named_through_every_outage(
+    world: MatchWorld, api: Api
+) -> None:
+    first = world.scan(verified(LODASH))
+    for hour in (1, 2):
+        scan = world.scan(unverified(), hour=hour)
+        body = await api.gate()
+        assert (body["gate"], body["scan_id"]) == ("fail", str(scan))
+        # The scan itself does not have it.
+        assert body["forbidden_license_count"] == 0
+        assert "1 library of the last confirmed match still blocks" in body["reason"]
+        match = body["source_match"]
+        assert (match["state"], match["blocking_count"]) == ("unconfirmed", 1)
+        (library,) = match["blocking"]
+        assert (library["purl"], library["name"]) == (LODASH, "lodash")
+        assert library["forbidden_licenses"] == [GPL]
+        assert library["scan_id"] == match["evidence_scan_id"] == str(first)
+        assert library["scan_created_at"] is not None and library["hidden_by"] is None
+        assert "Scan again" in match["how_to_resolve"]
+    # The service is back and the library is gone.
+    world.scan(clean(), hour=3)
+    body = await api.gate()
+    assert (body["gate"], "source_match" in body) == ("pass", False)
+
+
+async def test_a_new_branch_during_an_outage_is_judged_on_the_default_one(
+    world: MatchWorld, api: Api
+) -> None:
+    world.scan(verified(LODASH))
+    branch = world.scan(unverified(), "feature/x", hour=1)
+    body = await api.gate(branch)
+    assert (body["gate"], body["source_match"]["evidence_ref"]) == ("fail", None)
+
+
+async def test_a_container_scan_has_no_source_match(world: MatchWorld, api: Api) -> None:
+    world.scan(verified(LODASH))
+    judged = world.result(world.scan(unverified(), hour=1))
+    assert judged is not None and judged.evidence is not None
+    for hour, kind in ((2, "source"), (3, "container"), (4, "sbom")):
+        scan = world.start_scan("main", hour=hour)
+        with sync_session_scope() as session:
+            session.add(
+                SourceMatchResult(
+                    scan_id=scan,
+                    status=judged.status,
+                    reason=judged.reason,
+                    generation=1,
+                    host=judged.host,
+                    evidence=judged.evidence,
+                )
+            )
+            session.execute(
+                update(Scan).where(Scan.id == scan).values(kind=kind, status="succeeded")
+            )
+            session.commit()
+        assert ("source_match" in await api.gate(scan)) is (kind == "source")
+
+
+async def test_off_and_released(world: MatchWorld, api: Api) -> None:
+    world.scan(verified(LODASH))
+    scan = world.scan(unverified(), hour=1)
+    switch(world, on=False)
+    body = await api.gate()
+    assert (body["gate"], body["source_match"]["state"]) == ("fail", "release_pending")
+    assert "source matching is off" in body["reason"]
+    assert "release the evidence" in body["source_match"]["how_to_resolve"]
+    await _release(world, api)
+    body = await api.gate(scan)
+    assert (body["gate"], body["reason"]) == ("pass", None)
+    assert "source_match" not in body
+
+
+async def _release(world: MatchWorld, api: Api) -> None:
+    from core.db import _ensure_state
+    from main import app
+
+    async with _ensure_state(app)() as session:
+        actor = principal_for(
+            api.users["group_admin"],
+            team_ids=[api.team_id],
+            team_roles={api.team_id: "group_admin"},
+        )
+        done = await release_evidence(session, actor, world.project_id, justification="checked")
+    assert done.change_request is None and world.evidence_rows() == {}
+
+
+# ---------------------------------------------------------------------------
+# A confirmed match with a library that a declaration hides
+# ---------------------------------------------------------------------------
+
+
+def hidden() -> SourceMatchOutcome:
+    """The service recognised lodash again, and the engine kept it out as a
+    package of that name is declared."""
+    return SourceMatchOutcome(
+        status="verified",
+        generation=1,
+        host="match.example.com",
+        review_count=0,
+        left_out=(LeftOut(name="lodash", licenses=(GPL,)),),
+    )
+
+
+async def test_a_hidden_library_blocks_until_its_evidence_is_released(
+    world: MatchWorld, api: Api
+) -> None:
+    first = world.scan(verified(LODASH))
+    # Found again under the default branch's name and without one: both rows.
+    for hour, ref in ((1, "main"), (2, None)):
+        scan = world.scan(hidden(), ref, hour=hour)
+        body = await api.gate(scan)
+        assert body["gate"] == "fail"
+        match = body["source_match"]
+        assert (match["state"], match["reason"]) == ("hidden_by_declaration", None)
+        (library,) = match["blocking"]
+        assert (library["purl"], library["hidden_by"]) == (LODASH, "name_declared")
+        assert library["scan_id"] == str(first)
+        assert "hidden by a declared package" in body["reason"]
+    await api.policy(license_exceptions=[_exception()])
+    body = await api.gate(scan)
+    assert (body["gate"], "source_match" in body) == ("pass", False)
+    await api.policy()
+    assert (await api.gate(scan))["gate"] == "fail"
+
+    switch(world, on=False)
+    assert (await api.gate(scan))["source_match"]["state"] == "release_pending"
+    await _release(world, api)
+    for judged in _scans(world):
+        body = await api.gate(judged)
+        assert "source_match" not in body, judged
+    # On again: what was released is not carried on from anywhere.
+    switch(world, on=True)
+    again = world.scan(hidden(), hour=3)
+    body = await api.gate(again)
+    assert (body["gate"], "source_match" in body) == ("pass", False)
+    assert set(map(tuple, world.evidence_rows().values())) == {()}
+
+
+async def test_the_release_says_how_many_scans_it_reached(world: MatchWorld, api: Api) -> None:
+    world.scan(verified(LODASH))
+    world.scan(hidden(), hour=1)
+    world.scan(unverified(), hour=2)
+    switch(world, on=False)
+    await _release(world, api)
+    with sync_session_scope() as session:
+        row = session.scalars(
+            select(AuditLog).where(
+                AuditLog.action == "source_match.evidence_released",
+                AuditLog.target_id == str(world.project_id),
+            )
+        ).one()
+        assert row.diff is not None and row.diff["scans_with_a_copy"] == 2
+
+
+def _scans(world: MatchWorld) -> list[uuid.UUID]:
+    """Without the first, which has the library itself."""
+    with sync_session_scope() as session:
+        return list(
+            session.scalars(
+                select(SourceMatchResult.scan_id)
+                .join(Scan, Scan.id == SourceMatchResult.scan_id)
+                .where(Scan.project_id == world.project_id)
+                .order_by(Scan.created_at)
+            )
+        )[1:]
+
+
+# ---------------------------------------------------------------------------
+# What releases a blocked build without a scan
+# ---------------------------------------------------------------------------
+
+
+def _exception(purl: str = LODASH) -> dict[str, Any]:
+    ends = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+    return {"spdx_id": GPL, "reason": "agreed", "component_purl": purl, "expires_at": ends}
+
+
+async def test_a_license_exception_releases_it_and_its_end_blocks_again(
+    world: MatchWorld, api: Api
+) -> None:
+    world.scan(verified(LODASH))
+    world.scan(unverified(), hour=1)
+    assert (await api.gate())["gate"] == "fail"
+    url = f"/v1/license-policies/teams/{api.team_id}/exceptions"
+    # The route the "add an exception" button uses.
+    response = await api.http.post(url, headers=api.headers("group_admin"), json=_exception())
+    assert response.status_code == 200, response.text
+    body = await api.gate()
+    assert (body["gate"], body["source_match"]["blocking_count"]) == ("pass", 0)
+    _end_exceptions(api)
+    assert (await api.gate())["gate"] == "fail"
+
+
+def _end_exceptions(api: Api) -> None:
+    from models import LicensePolicy
+
+    with sync_session_scope() as session:
+        policy = session.scalars(
+            select(LicensePolicy).where(LicensePolicy.group_id == api.team_id)
+        ).one()
+        past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        for name in ("license_exceptions", "malicious_exceptions"):
+            setattr(policy, name, [{**e, "expires_at": past} for e in getattr(policy, name)])
+        session.commit()
+
+
+@pytest.mark.parametrize("purl", ["pkg:npm/lodash@4.17.20", "pkg:npm/other@4.17.21"])
+async def test_an_exception_for_another_component_does_not(
+    world: MatchWorld, api: Api, purl: str
+) -> None:
+    world.scan(verified(LODASH))
+    world.scan(unverified(), hour=1)
+    await api.policy(license_exceptions=[_exception(purl)])
+    assert (await api.gate())["gate"] == "fail"
+
+
+async def test_a_policy_made_stricter_during_the_outage_blocks(world: MatchWorld, api: Api) -> None:
+    world.scan(found("Zlib"))
+    world.scan(unverified(), hour=1)
+    assert (await api.gate())["gate"] == "pass"
+    await api.policy(category_overrides={"Zlib": "forbidden"})
+    body = await api.gate()
+    assert body["gate"] == "fail"
+    assert body["source_match"]["blocking"][0]["forbidden_licenses"] == ["Zlib"]
+
+
+@pytest.mark.parametrize("branch", ["main", "feature/x"])
+async def test_a_verdict_on_the_cve_releases_it(world: MatchWorld, api: Api, branch: str) -> None:
+    first = world.start_scan("main")
+    world.save(first, found("MIT"))
+    cve = world.critical_cve(first)
+    with sync_session_scope() as session:
+        link_scan_findings(session, scan_uuid=first)
+        session.commit()
+    mark_succeeded(first)
+    scan = world.scan(unverified(), branch, hour=1)
+    body = await api.gate(scan)
+    assert body["gate"] == "fail"
+    assert body["source_match"]["blocking"][0]["critical_cves"] == [cve]
+
+    finding = await _finding(api, first, cve)
+    for status in ("analyzing", "not_affected"):
+        response = await api.http.patch(
+            f"/v1/vulnerability_findings/{finding}/status",
+            headers=api.headers(),
+            json={"status": status, "justification": "code_not_reachable: not called"},
+        )
+        assert response.status_code == 200, response.text
+    assert (await api.gate(scan))["gate"] == "pass"
+
+
+async def _finding(api: Api, scan_id: uuid.UUID, cve: str) -> str:
+    response = await api.http.get(
+        f"/v1/projects/{api.project_id}/vulnerabilities",
+        headers=api.headers(),
+        params={"scan_id": str(scan_id), "search": cve},
+    )
+    assert response.status_code == 200, response.text
+    (item,) = [i for i in response.json()["items"] if i["cve_id"] == cve]
+    return str(item["id"])
+
+
+@pytest.fixture
+def flagged() -> Iterator[None]:
+    """Puts the flags of lodash back: other tests share the row."""
+    names = ("malicious_state", "eol_state", "eol_evaluated_at")
+    columns = [getattr(ComponentVersion, name) for name in names]
+    where = ComponentVersion.purl_with_version == LODASH
+    with sync_session_scope() as session:
+        before = session.execute(select(*columns).where(where)).one_or_none()
+    yield
+    if before is not None:
+        with sync_session_scope() as session:
+            session.execute(
+                update(ComponentVersion).where(where).values(dict(zip(names, before, strict=True)))
+            )
+            session.commit()
+
+
+def _flag(**values: Any) -> None:
+    with sync_session_scope() as session:
+        session.execute(
+            update(ComponentVersion)
+            .where(ComponentVersion.purl_with_version == LODASH)
+            .values(**values)
+        )
+        session.commit()
+
+
+async def test_a_malicious_package_and_its_waiver(
+    world: MatchWorld, api: Api, flagged: None
+) -> None:
+    world.scan(found("MIT"))
+    _without_lodash(world.scan(unverified(), hour=1))
+    _flag(malicious_state="flagged")
+    body = await api.gate()
+    assert body["malicious_component_count"] == 0
+    assert (body["gate"], body["source_match"]["blocking"][0]["malicious"]) == ("fail", True)
+    ends = (datetime.now(UTC) + timedelta(days=2)).isoformat()
+    waiver = {"component_purl": "pkg:npm/lodash", "reason": "mistake", "expires_at": ends}
+    await api.policy(malicious_exceptions=[waiver])
+    assert (await api.gate())["gate"] == "pass"
+    _end_exceptions(api)
+    assert (await api.gate())["gate"] == "fail"
+
+
+async def test_end_of_life_warns_and_does_not_block(
+    world: MatchWorld, api: Api, flagged: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GATE_EOL_ENABLED", "true")
+    first = world.scan(found("MIT"))
+    second = world.scan(unverified(), hour=1)
+    _without_lodash(second)
+    _flag(eol_state="eol", eol_evaluated_at=datetime.now(UTC))
+    body = await api.gate(second)
+    assert (body["gate"], body["matched_eol_count"], body["eol_gate_count"]) == ("pass", 1, 0)
+    assert "1 library found by source matching is past end of life" in body["reason"]
+    # The scan that has it: the same library blocks only when a manifest names it.
+    for source, expected in (("scanoss", ("pass", 1, 0)), ("npm", ("fail", 0, 1))):
+        _source_of(first, source)
+        body = await api.gate(first)
+        assert (body["gate"], body.get("matched_eol_count", 0), body["eol_gate_count"]) == expected
+
+
+def _without_lodash(scan_id: uuid.UUID) -> None:
+    """The recorded engine output declares it. A scan whose match is not
+    confirmed does not have what only a match would find."""
+    from models import ScanComponent
+
+    with sync_session_scope() as session:
+        of_lodash = select(ComponentVersion.id).where(ComponentVersion.purl_with_version == LODASH)
+        session.execute(
+            delete(ScanComponent).where(
+                ScanComponent.scan_id == scan_id,
+                ScanComponent.component_version_id.in_(of_lodash),
+            )
+        )
+        session.commit()
+
+
+def _source_of(scan_id: uuid.UUID, source: str) -> None:
+    from models import ScanComponent
+
+    with sync_session_scope() as session:
+        rows = session.scalars(
+            select(ScanComponent)
+            .join(ComponentVersion, ComponentVersion.id == ScanComponent.component_version_id)
+            .where(ScanComponent.scan_id == scan_id, ComponentVersion.purl_with_version == LODASH)
+        ).all()
+        assert rows
+        for row in rows:
+            row.raw_data = {**(row.raw_data or {}), "source": source}
+        session.commit()
