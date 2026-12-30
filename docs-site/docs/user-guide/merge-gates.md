@@ -65,13 +65,14 @@ Component approvals do not feed any of these conditions; see [Component approval
 ### Blocked by an earlier source match {#source-match}
 
 Libraries found by [source matching](./components-and-licenses.md#source-match) count for
-conditions 1 to 3 like any other. When a scan's match could not be confirmed, or matching
+conditions 1 to 3 like any other, although the vulnerabilities of most of them are
+[not checked](../admin-guide/source-matching.md#limits). When a scan's match could not be confirmed, or matching
 was turned off, the gate judges it on what the last confirmed match found. The gate card,
 the CI output and the pull request comment name those libraries, the reason and what to do:
 
 | Situation | Without a new scan | With a new scan |
 |---|---|---|
-| The match could not be confirmed | Add an exception on the gate card: a forbidden license for at most 90 days, a malicious package for at most 30 | Scan again once the service answers and matching is not [paused](../admin-guide/source-matching.md#unavailable), which can take up to a day |
+| The match could not be confirmed | Add an exception on the gate card: a forbidden license for at most 90 days (`LICENSE_WAIVE_MAX_DAYS`), a malicious package for at most 30 (`MALICIOUS_WAIVE_MAX_DAYS`), unless your installation sets other limits | Scan again once the service answers and matching is not [paused](../admin-guide/source-matching.md#unavailable), which can take up to a day |
 | A declared package has the name of a library that was found before | The same exceptions | Remove the copy and scan again |
 | Matching is off | The same exceptions, or a group administrator releases the evidence in the project's settings | Not needed |
 

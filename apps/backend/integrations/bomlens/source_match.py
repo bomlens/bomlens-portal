@@ -39,6 +39,7 @@ from bomlens_runner.backend import LABEL_NETWORK, NETWORK_NONE, ContainerSpec
 from bomlens_runner.errors import BomLensError as PackageError
 from bomlens_runner.masking import MAX_VALUE_LENGTH, MIN_VALUE_LENGTH, url_host_forms
 from bomlens_runner.orchestrator import EXTRA_CA_TARGET
+from celery.exceptions import SoftTimeLimitExceeded
 
 from core.config import app_env
 from core.url_guard import UrlValidationError, screen_code_host, screen_code_host_name
@@ -393,6 +394,8 @@ class SourceMatchRun:
                 return True
             try:
                 over, reason = _in_time(ask, WATCH_SECONDS)
+            except SoftTimeLimitExceeded:
+                raise
             except Exception as exc:  # noqa: BLE001 - whatever it is, stop sending
                 log.warning("source_match_switch_unreadable", problem=type(exc).__name__)
                 over, reason = False, PRECHECK_FAILED

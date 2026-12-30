@@ -40,7 +40,8 @@ export function AdminSourceMatchPage() {
   const { t } = useTranslation("admin");
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [open, setOpen] = useState<"edit" | "delete" | null>(null);
+  // The tag is the one of what the window was opened on.
+  const [open, setOpen] = useState<{ what: "edit" | "delete"; etag: string } | null>(null);
   const query = useQuery({ queryKey: adminSourceMatchKey, queryFn: getSourceMatchAdmin });
   const data = query.data;
 
@@ -80,7 +81,7 @@ export function AdminSourceMatchPage() {
             description={t("admin.source_match.empty")}
             action={
               data.engine_supported ? (
-                <Button onClick={() => setOpen("edit")} data-testid="source-match-register">
+                <Button onClick={() => setOpen({ what: "edit", etag: data.etag })} data-testid="source-match-register">
                   {t("admin.source_match.action.register")}
                 </Button>
               ) : undefined
@@ -89,10 +90,10 @@ export function AdminSourceMatchPage() {
           />
         ) : null}
         {data?.registration ? (
-          <Registered data={data} registration={data.registration} onOpen={setOpen} />
+          <Registered data={data} registration={data.registration} onOpen={(what) => setOpen({ what, etag: data.etag })} />
         ) : null}
       </div>
-      {data && open === "edit" ? (
+      {data && open?.what === "edit" ? (
         <RegistrationDialog
           current={data}
           onClose={() => {
@@ -103,9 +104,9 @@ export function AdminSourceMatchPage() {
           onDone={() => done(t("admin.source_match.saved"))}
         />
       ) : null}
-      {data && open === "delete" ? (
+      {open?.what === "delete" ? (
         <DeleteDialog
-          etag={data.etag}
+          etag={open.etag}
           onClose={() => {
             setOpen(null);
             void queryClient.invalidateQueries({ queryKey: adminSourceMatchKey });

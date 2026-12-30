@@ -5,7 +5,8 @@
 The request has the form the engine's client uses, and the key goes to the
 registered address only. It is sent from this process, not from the engine's
 container: the two can be in different networks and behind different proxies, so
-the answer is a hint, and nothing is stored or refused because of it.
+the answer is a hint, and nothing is refused because of it. The audit log keeps
+who asked and what came of it.
 
 On Kubernetes the key is in a Secret nobody here can read, so there is no test.
 """
@@ -23,6 +24,7 @@ import httpx
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.audit import get_audit_context
 from core.crypto import SecretDecryptionError, SecretEncryptionError, decrypt_secret
 from core.security import CurrentUser
 from core.url_guard import (
@@ -37,6 +39,8 @@ from integrations.bomlens.source_match import (
     match_proxy,
 )
 from integrations.vcs.pinning import pinned_client, proxied_client
+from models.auth import AuditLog
+from models.source_match_registration import SourceMatchRegistration
 from schemas.source_match_settings import ProbeOutcome
 from services.source_match_access import SourceMatchConflict
 from services.source_match_registration import get_registration, refuse_in_demo
@@ -84,7 +88,10 @@ def _judge(status: int, body: bytes | None) -> ProbeOutcome:
 
 async def _ask(url: str, key: str | None) -> ProbeResult:
     origin = match_origin(url)
-    headers = {} if key is None else {"X-Session": key, "x-api-key": key}
+    # Not compressed: a small answer could unpack to one of any size.
+    headers = {"Accept-Encoding": "identity"}
+    if key is not None:
+        headers |= {"X-Session": key, "x-api-key": key}
     async with (
         await _client(origin) as client,
         client.stream(
@@ -95,11 +102,14 @@ async def _ask(url: str, key: str | None) -> ProbeResult:
             files={"file": ("test.wfp", FINGERPRINT.encode())},
         ) as answer,
     ):
+        unread = ProbeResult(_judge(answer.status_code, None), answer.status_code)
+        if answer.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
+            return unread
         body = bytearray()
-        async for chunk in answer.aiter_bytes():
+        async for chunk in answer.aiter_raw():
             body += chunk
             if len(body) > MAX_ANSWER_BYTES:
-                return ProbeResult(_judge(answer.status_code, None), answer.status_code)
+                return unread
         return ProbeResult(_judge(answer.status_code, bytes(body)), answer.status_code)
 
 
@@ -142,7 +152,7 @@ async def try_registration(session: AsyncSession, actor: CurrentUser) -> ProbeRe
         raise SourceMatchConflict(
             "key_unreadable", "the stored key cannot be read; enter it again"
         ) from None
-    url, generation = row.url, row.generation
+    url, generation, row_id = row.url, row.generation, row.id
     # No connection is held while the service takes its time.
     await session.rollback()
     result = await ask_service(url, key)
@@ -152,6 +162,20 @@ async def try_registration(session: AsyncSession, actor: CurrentUser) -> ProbeRe
         outcome=result.outcome,
         http_status=result.http_status,
     )
+    context = get_audit_context()
+    session.add(
+        AuditLog(
+            actor_user_id=actor.id,
+            action="source_match.connection_tested",
+            target_table=SourceMatchRegistration.__tablename__,
+            target_id=str(row_id),
+            request_id=context.get("request_id"),
+            ip=context.get("ip"),
+            user_agent=context.get("user_agent"),
+            diff={"generation": generation, "outcome": result.outcome},
+        )
+    )
+    await session.commit()
     return result
 
 

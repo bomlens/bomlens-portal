@@ -7,24 +7,29 @@ screening refuses; the test of that is the last one."""
 
 from __future__ import annotations
 
+import gzip
 import json
 import ssl
 import threading
 import time
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from sqlalchemy import select
 from structlog.testing import capture_logs
 
 from core.db import sync_session_scope
+from models.auth import AuditLog
 from models.source_match_registration import SourceMatchRegistration
 from services import source_match_probe as probe
 from services.source_match_access import SourceMatchConflict, SourceMatchForbidden
@@ -133,6 +138,26 @@ async def test_what_an_answer_means(
     assert await probe.ask_service(service.url, KEY) == probe.ProbeResult(outcome, status)
 
 
+@pytest.mark.parametrize("coding", ["gzip", "br", "GZIP, identity"])
+async def test_a_compressed_answer_is_not_unpacked(
+    service: Service, monkeypatch: pytest.MonkeyPatch, coding: str
+) -> None:
+    service.body = gzip.compress(service.body)
+    service.headers = {"Content-Encoding": coding}
+    monkeypatch.setattr(
+        httpx.Response, "aiter_raw", lambda *_, **__: pytest.fail("the answer was read")
+    )
+    assert await probe.ask_service(service.url, KEY) == probe.ProbeResult("unexpected_answer", 200)
+    assert service.asked[0][1]["accept-encoding"] == "identity"
+    service.status = 401
+    assert (await probe.ask_service(service.url, KEY)).outcome == "key_refused"
+
+
+async def test_an_answer_that_says_it_is_not_compressed_is_read(service: Service) -> None:
+    service.headers = {"Content-Encoding": "Identity"}
+    assert (await probe.ask_service(service.url, KEY)).outcome == "ok"
+
+
 async def test_a_larger_answer_is_not_read_to_the_end(service: Service) -> None:
     service.body += b" " * probe.MAX_ANSWER_BYTES
     assert await probe.ask_service(service.url, KEY) == probe.ProbeResult("unexpected_answer", 200)
@@ -215,12 +240,19 @@ async def test_it_asks_the_registered_address_with_its_key(
         with pytest.raises(SourceMatchConflict) as refused:
             await probe.try_registration(session, admin)
         assert refused.value.reason == "not_registered"
-        await register(session, admin, service.url, api_key=KEY, enabled=False)
+        row_id = (await register(session, admin, service.url, api_key=KEY, enabled=False)).id
         with capture_logs() as logs:
             assert (await probe.try_registration(session, admin)).outcome == "ok"
         assert service.asked[0][1]["x-api-key"] == KEY
         assert [entry["outcome"] for entry in logs if "outcome" in entry] == ["ok"]
         assert KEY not in str(logs) and "match.example.com" not in str(logs)
+        service.status = 401
+        await probe.try_registration(session, admin)
+        # Read by somebody else: it was committed.
+        assert _tests_of(row_id) == [
+            (admin.id, {"generation": 1, "outcome": "ok"}),
+            (admin.id, {"generation": 1, "outcome": "key_refused"}),
+        ]
         # A stored key that this deployment cannot read any more.
         with sync_session_scope() as other:
             row = other.query(SourceMatchRegistration).one()
@@ -229,7 +261,22 @@ async def test_it_asks_the_registered_address_with_its_key(
         with pytest.raises(SourceMatchConflict) as refused:
             await probe.try_registration(session, admin)
         assert refused.value.reason == "key_unreadable"
-        assert len(service.asked) == 1
+        assert len(service.asked) == 2
+        assert len(_tests_of(row_id)) == 2, "nothing was asked"
+
+
+def _tests_of(row_id: uuid.UUID) -> list[tuple[uuid.UUID | None, Any]]:
+    with sync_session_scope() as session:
+        rows = session.execute(
+            select(AuditLog.actor_user_id, AuditLog.diff)
+            .where(
+                AuditLog.action == "source_match.connection_tested",
+                AuditLog.target_table == "source_match_registrations",
+                AuditLog.target_id == str(row_id),
+            )
+            .order_by(AuditLog.created_at)
+        )
+        return [(actor, diff) for actor, diff in rows]
 
 
 async def test_no_transaction_is_open_while_the_service_takes_its_time(

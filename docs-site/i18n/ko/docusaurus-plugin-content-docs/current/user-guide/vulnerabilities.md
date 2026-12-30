@@ -27,7 +27,7 @@ sidebar_label: 취약점
 
 0건은 스캔이 취약점을 찾지 못했다는 뜻입니다. 새로 설치한 직후라 Trivy DB가 아직 없는 경우처럼 취약점 대조를 실행할 수 없으면 스캔이 실패하고 원인이 표시되며, 빈 목록으로 끝나지 않습니다. 엔진별 동작은 [데이터베이스가 없거나 너무 오래되었을 때](../admin-guide/vulnerability-data.md#db-missing)에 있습니다. 디스크의 DB를 확인하는 명령은 [동작 확인](../admin-guide/vulnerability-data.md#verify-it-worked)에 있습니다.
 
-[소스 매칭](./components-and-licenses.md#source-match)으로 찾은 라이브러리는 예외입니다. 이 라이브러리들의 취약점은 확인하지 않으며, 스캔에 몇 개가 있는지 탭에 표시합니다.
+[소스 매칭](./components-and-licenses.md#source-match)으로 찾은 라이브러리는 예외입니다. 이 라이브러리들은 대부분 취약점을 확인하지 못하며, 스캔에 몇 개가 있는지 탭에 표시합니다.
 
 <span id="결과-테이블"></span>
 

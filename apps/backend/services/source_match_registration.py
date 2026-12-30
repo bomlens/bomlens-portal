@@ -7,8 +7,10 @@ there is nothing here (404). Then the state (409), the version (412) and the
 input (422) are looked at, in that order.
 
 A row's address never changes. Saving another address closes the row, with its
-key, and opens the next generation: the key has to be entered again, what is
-sent has to be agreed to again, and every project starts turned off.
+key, and opens the next generation: the key has to be entered again, and what is
+sent has to be agreed to again. Projects that were turned on have to be turned on
+again; those that were turned off stay off, also under ``all`` and after a
+deletion.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from urllib.parse import urlsplit
 
 import structlog
 from bomlens_runner.masking import MAX_VALUE_LENGTH
-from sqlalchemy import ColumnElement, distinct, exists, func, select
+from sqlalchemy import ColumnElement, distinct, exists, func, insert, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.authz import is_super_admin
@@ -39,6 +41,7 @@ from models.source_match import SourceMatchEvidence, SourceMatchResult
 from models.source_match_registration import (
     APPLY_TO_ALL,
     PROJECT_ENABLED,
+    PROJECT_EXCLUDED,
     SOURCE_MATCH_SCOPES,
     SourceMatchProject,
     SourceMatchRegistration,
@@ -341,6 +344,25 @@ def _close(row: SourceMatchRegistration) -> None:
     row.revision += 1
 
 
+async def _keep_excluded(session: AsyncSession, before: int, now: int) -> None:
+    """Carry the projects that were turned off over to the next generation. A
+    choice not to send anything holds for any address, one to send does not."""
+    choice = SourceMatchProject
+    kept = select(
+        choice.project_id,
+        literal(now),
+        choice.state,
+        choice.changed_by_user_id,
+    ).where(choice.generation == before, choice.state == PROJECT_EXCLUDED)
+    await session.execute(
+        insert(choice).from_select(
+            ["project_id", "generation", "state", "changed_by_user_id"],
+            kept,
+            include_defaults=False,
+        )
+    )
+
+
 async def _follow(session: AsyncSession) -> None:
     await session.flush()
     for statement in follow_switch():
@@ -390,10 +412,11 @@ async def save_registration(
             _close(row)
             # Out of the one-live index before the next generation goes in.
             await session.flush()
+        before: int | None = None
         if row is None or new_address:
-            newest = await session.scalar(select(func.max(SourceMatchRegistration.generation)))
+            before = await session.scalar(select(func.max(SourceMatchRegistration.generation)))
             row = SourceMatchRegistration(
-                generation=(newest or 0) + 1,
+                generation=(before or 0) + 1,
                 revision=1,
                 url=origin,
                 host=urlsplit(origin).netloc,
@@ -413,6 +436,9 @@ async def save_registration(
         elif data.api_key is not KEEP:
             key = _clean_key(data.api_key)
             row.api_key_encrypted = None if key is None else _encrypt(key)
+        if before is not None:
+            await session.flush()
+            await _keep_excluded(session, before, row.generation)
         await _follow(session)
         await session.commit()
     await session.refresh(row)

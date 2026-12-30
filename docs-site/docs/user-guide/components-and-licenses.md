@@ -519,15 +519,16 @@ Like scancode, the stage is **best-effort**: if SCANOSS is off, the tool is miss
 ## Copied open source (source matching) {#source-match}
 
 On the BomLens engine, a super admin can register a match service that recognizes
-open-source files copied into a repository, and a group administrator turns it on in the
-project's **Settings** ([what is sent and how to set it up](../admin-guide/source-matching.md)).
+open-source files copied into a repository. A group administrator turns it on in the
+project's **Settings**, unless the service is registered for every project with a default
+branch ([what is sent and how to set it up](../admin-guide/source-matching.md)).
 
 - The libraries it finds are on the **Components** tab with the others, and their
   licenses count for the build gate.
 - The **Compliance** tab, the license drawer and the NOTICE file mark a license that only
   the match gives as identified by source matching and not reviewed. It is the service's
   estimate, so check it before you publish the NOTICE.
-- Their vulnerabilities are not checked. The **Vulnerabilities** tab says so.
+- The vulnerabilities of most of them are not checked. The **Vulnerabilities** tab says so.
 - The **Identification** tab says whether the match of a scan was confirmed. If it was
   not, the scan is judged on what the last confirmed match found, and the tab lists it.
   Items the service could not decide are only counted there.

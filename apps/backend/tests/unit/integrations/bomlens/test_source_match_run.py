@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 from bomlens_runner import SecretRef
+from celery.exceptions import SoftTimeLimitExceeded
 
 from core.logging import configure_logging
 from core.url_guard import CodeHostValidationError, screen_code_host
@@ -747,6 +748,34 @@ def test_a_match_nobody_can_ask_about_is_stopped_in_time(
     assert [r.spec.network for r in backend.runs_of("stage2")] == ["egress", "none"]
     assert metadata["source_match"] == {"attempted": True, "reason": "precheck_failed"}
     assert match.problem == source_match.SWITCH_UNREADABLE
+
+
+@pytest.mark.parametrize("asked", ["scan_ended", "withdrawn"])
+def test_the_time_limit_of_the_task_is_not_taken_for_a_switch_nobody_can_read(
+    asked: str,
+) -> None:
+    """The worker raises it wherever the task is, here while it waits."""
+    match = _match()
+
+    def out_of_time() -> None:
+        raise SoftTimeLimitExceeded
+
+    setattr(match, asked, out_of_time)
+    with pytest.raises(SoftTimeLimitExceeded):
+        match.watch(lambda: False)()
+    assert (match.stopped, match.reason, match.problem) == (False, None, None)
+
+
+def test_the_time_limit_of_the_task_ends_a_scan_that_sets_its_match_up(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def out_of_time() -> str:
+        raise SoftTimeLimitExceeded
+
+    backend = _backend()
+    with pytest.raises(SoftTimeLimitExceeded):
+        _scan(monkeypatch, tmp_path, backend, _match(read_key=out_of_time))
+    assert backend.runs == []
 
 
 def test_a_scan_cancelled_when_its_match_was_stopped_is_not_run_again(

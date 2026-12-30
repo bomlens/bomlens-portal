@@ -7,7 +7,7 @@
   so a key can only go to the address it was entered for. A closed row stays
   without its key, to say where earlier results came from.
 * ``source_match_projects``: a project's own choice, per generation. A new
-  generation starts without any.
+  generation starts with those that turned it off, and no others.
 """
 
 from __future__ import annotations

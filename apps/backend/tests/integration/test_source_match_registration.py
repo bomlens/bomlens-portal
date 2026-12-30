@@ -28,7 +28,7 @@ from services.source_match_access import (
     SourceMatchInvalid,
     SourceMatchStale,
 )
-from services.source_match_projects import set_project
+from services.source_match_projects import project_view, set_project
 from services.source_match_registration import (
     RegistrationInput,
     SourceMatchAdminNotFound,
@@ -413,6 +413,83 @@ async def test_delete_and_register_again_starts_with_every_project_off(db_factor
         assert evidence_states(people.project_id) == {"main": "release_pending"}
         await delete_registration(session, admin, expected="2.1")
         assert (await register(session, admin)).generation == 3, "never used twice"
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_a_project_that_was_turned_off_stays_off_at_every_later_address(
+    db_factory: Any, deleted: bool
+) -> None:
+    async with db_factory() as session:
+        people = await People.make(session)
+        admin, boss = await people.actor("super_admin"), await people.actor("group_admin")
+        off, on, untouched = [await make_project(session, team=people.team) for _ in range(3)]
+        for project in (off, on, untouched):
+            project.default_branch = "main"
+        await session.commit()
+        ids = {"off": off.id, "on": on.id, "untouched": untouched.id}
+        await register(session, admin, apply_to="all")
+        await set_project(session, boss, ids["off"], enabled=False, expected="1.0")
+        await set_project(
+            session,
+            boss,
+            ids["on"],
+            enabled=True,
+            expected="1.0",
+            default_branch="main",
+            agreed=True,
+        )
+
+        async def matched() -> dict[str, bool]:
+            views = {name: await project_view(session, boss, id_) for name, id_ in ids.items()}
+            return {name: view.active for name, view in views.items()}
+
+        async def move(generation: int, apply_to: str = "all") -> None:
+            if deleted:
+                tag = registration_etag(await get_registration(session, admin))
+                await delete_registration(session, admin, expected=tag)
+            url = URL if deleted else f"https://match-{generation}.example.com"
+            row = await register(session, admin, url, apply_to=apply_to)
+            assert row.generation == generation
+
+        assert await matched() == {"off": False, "on": True, "untouched": True}
+        await move(2)
+        assert await matched() == {"off": False, "on": True, "untouched": True}
+        kept = await project_view(session, boss, ids["off"])
+        assert (kept.choice, kept.etag) == ("excluded", "2.1")
+        # What was turned on is not carried over: that was for another address.
+        assert (await project_view(session, boss, ids["on"])).choice is None
+        await move(3, "selected")
+        assert await matched() == {"off": False, "on": False, "untouched": False}
+        await move(4)
+        assert await matched() == {"off": False, "on": True, "untouched": True}
+
+        # Turned on by itself, it is not kept off by what it chose before.
+        await set_project(
+            session,
+            boss,
+            ids["off"],
+            enabled=True,
+            expected="4.1",
+            default_branch="main",
+            agreed=True,
+        )
+        await move(5)
+        assert await matched() == {"off": True, "on": True, "untouched": True}
+        choice = SourceMatchProject
+        rows = (
+            await session.execute(
+                select(choice.generation, choice.state, choice.changed_by_user_id)
+                .where(choice.project_id == ids["off"])
+                .order_by(choice.generation)
+            )
+        ).all()
+    assert [(g, s) for g, s, _ in rows] == [
+        (1, "excluded"),
+        (2, "excluded"),
+        (3, "excluded"),
+        (4, "enabled"),
+    ]
+    assert {who for *_, who in rows} == {boss.id}
 
 
 async def test_pausing_and_resuming_moves_the_evidence_along(db_factory: Any) -> None:

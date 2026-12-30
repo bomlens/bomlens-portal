@@ -90634,8 +90634,8 @@
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "7b47efbc-6c30-5735-860e-00de4d91c3f2",
-              "name": "The caller does not administer the project's group, or uses an API key.",
+              "id": "0081a161-088d-507f-a1ec-a6958159d147",
+              "name": "The caller does not administer the project's group.",
               "originalRequest": {
                 "url": {
                   "path": [
@@ -91401,8 +91401,8 @@
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "9ab0395b-9196-56cd-80ce-333612ddf33b",
-              "name": "The caller does not administer the project's group, or uses an API key.",
+              "id": "12e109c4-07ee-5199-8e02-2d5932896b3c",
+              "name": "The caller does not administer the project's group.",
               "originalRequest": {
                 "url": {
                   "path": [

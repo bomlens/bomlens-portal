@@ -59431,7 +59431,7 @@
                 }
               }
             },
-            "description": "The caller does not administer the project's group, or uses an API key."
+            "description": "The caller does not administer the project's group."
           },
           "404": {
             "content": {
@@ -59647,7 +59647,7 @@
                 }
               }
             },
-            "description": "The caller does not administer the project's group, or uses an API key."
+            "description": "The caller does not administer the project's group."
           },
           "404": {
             "content": {

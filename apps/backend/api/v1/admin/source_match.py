@@ -2,8 +2,8 @@
 # Copyright 2026 BomLens Portal contributors
 """Admin routes for the match service of the deployment (``/v1/admin/source-match``).
 
-Super admins signed in as themselves; to anybody else, an API key included,
-there is nothing here (404). The key goes in on PUT and no route returns it.
+Super admins only; to anybody else who is signed in there is nothing here (404).
+An API key is not a sign-in (401). The key goes in on PUT and no route returns it.
 """
 
 from __future__ import annotations

@@ -69,6 +69,7 @@ from bomlens_runner.backend import (
 )
 from bomlens_runner.docker import DockerBackend, DockerOptions
 from bomlens_runner.kubernetes import KubeApi, KubernetesBackend, KubernetesOptions
+from celery.exceptions import SoftTimeLimitExceeded
 
 from core.config import (
     bomlens_deep_license_image,
@@ -837,6 +838,8 @@ def run_source(
                 on_kubernetes=scan_engine_backend() == "kubernetes",
                 has_network=bool(bomlens_network()),
             )
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:  # noqa: BLE001 - a scan goes on without its match
             if isinstance(exc, source_match.MatchAddressRefused | source_match.MatchNotSetUp):
                 match.problem = str(exc)

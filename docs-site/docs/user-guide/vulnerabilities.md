@@ -27,7 +27,7 @@ This page describes the tab itself: the table, the filters, the drawer and chang
 
 Zero findings means the scan matched no vulnerabilities. If vulnerability matching cannot run, for example because the Trivy DB is not available yet on a fresh install, the scan fails and shows the reason; it does not end with an empty list. What each engine does is in [When the database is missing or too old](../admin-guide/vulnerability-data.md#db-missing). See [Verify it worked](../admin-guide/vulnerability-data.md#verify-it-worked) for the command that checks the DB on disk.
 
-Libraries found by [source matching](./components-and-licenses.md#source-match) are the exception: their vulnerabilities are not checked, and the tab says how many of them the scan holds.
+Libraries found by [source matching](./components-and-licenses.md#source-match) are the exception: the vulnerabilities of most of them are not checked, and the tab says how many of them the scan holds.
 
 ## The findings table {#the-findings-table}
 

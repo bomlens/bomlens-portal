@@ -32,7 +32,9 @@ import { sourceMatchErrorMessage } from "@/features/source-match/sourceMatchErro
 import { ProblemError } from "@/lib/problem";
 import { problemMessage } from "@/lib/problemMessage";
 
-type Open = "on" | "off" | "release" | null;
+/** The window and the settings it was opened on: what is shown there, agreed to
+ * and sent back stays the same when they are read again behind it. */
+type Open = { what: "on" | "off" | "release"; data: ProjectSourceMatchSettings } | null;
 
 export function SourceMatchSection({
   projectId,
@@ -138,13 +140,13 @@ function Section({ projectId }: { projectId: string }) {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setOpen("off")}
+              onClick={() => setOpen({ what: "off", data })}
               data-testid="source-match-turn-off"
             >
               {t("settings.source_match.turn_off")}
             </Button>
           ) : canTurnOn ? (
-            <Button size="sm" onClick={() => setOpen("on")} data-testid="source-match-turn-on">
+            <Button size="sm" onClick={() => setOpen({ what: "on", data })} data-testid="source-match-turn-on">
               {t("settings.source_match.turn_on")}
             </Button>
           ) : null}
@@ -152,7 +154,7 @@ function Section({ projectId }: { projectId: string }) {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setOpen("release")}
+              onClick={() => setOpen({ what: "release", data })}
               data-testid="source-match-release"
             >
               {t("settings.source_match.release")}
@@ -163,16 +165,16 @@ function Section({ projectId }: { projectId: string }) {
         <p className="text-xs text-muted-foreground">{t("settings.source_match.who")}</p>
       )}
 
-      {open === "on" ? (
-        <TurnOnDialog projectId={projectId} data={data} onClose={close} onDone={done} />
+      {open?.what === "on" ? (
+        <TurnOnDialog projectId={projectId} data={open.data} onClose={close} onDone={done} />
       ) : null}
-      {open === "off" ? (
+      {open?.what === "off" ? (
         <ConfirmDialog
           title={t("settings.source_match.off_title")}
           submit={t("settings.source_match.turn_off")}
           onClose={close}
           run={async () => {
-            await setSourceMatch(projectId, { enabled: false }, data.etag);
+            await setSourceMatch(projectId, { enabled: false }, open.data.etag);
             done("settings.source_match.turned_off");
           }}
         >
@@ -180,8 +182,8 @@ function Section({ projectId }: { projectId: string }) {
           {left ? <p>{t("settings.source_match.off_evidence")}</p> : null}
         </ConfirmDialog>
       ) : null}
-      {open === "release" ? (
-        <ReleaseDialog projectId={projectId} data={data} onClose={close} onDone={done} />
+      {open?.what === "release" ? (
+        <ReleaseDialog projectId={projectId} data={open.data} onClose={close} onDone={done} />
       ) : null}
     </TabSection>
   );

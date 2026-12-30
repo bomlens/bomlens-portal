@@ -264,7 +264,7 @@
         "all": "모든 변경"
       },
       "forbidden": "금지 라이선스 {{names}}",
-      "critical": "critical {{names}}",
+      "critical": "치명 취약점 {{names}}",
       "libraries": "모두 {{count}}개",
       "nothing_blocks": "없음"
     },

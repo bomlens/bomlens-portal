@@ -88,9 +88,7 @@ async def get_project_source_match_settings(
     response_model=ProjectSourceMatchSettings,
     responses={
         200: {"headers": ETAG_HEADER},
-        403: {
-            "description": "The caller does not administer the project's group, or uses an API key."
-        },
+        403: {"description": "The caller does not administer the project's group."},
         404: _HIDDEN,
         409: {
             "description": "It cannot be turned on. `reason`: `project_archived`, "
@@ -134,9 +132,7 @@ async def put_project_source_match_settings(
             "description": "The organization asks for approval of this change. Nothing changed; "
             "a change request waits for a second person.",
         },
-        403: {
-            "description": "The caller does not administer the project's group, or uses an API key."
-        },
+        403: {"description": "The caller does not administer the project's group."},
         404: _HIDDEN,
         409: {
             "description": "`reason`: `matching_on`, turn matching off first; `no_evidence`; "

@@ -21,17 +21,18 @@ import { sourceMatchErrorMessage } from "@/features/source-match/sourceMatchErro
 
 import { saveRegistration, type ApplyTo, type SourceMatchAdmin } from "./api";
 
-/** The host as the server will store it; null while the address is not one. */
-function hostOf(url: string): string | null {
+/** The address as the server will store it; null while it is not one. */
+function parsed(url: string): URL | null {
   try {
-    return new URL(url.trim()).host || null;
+    const found = new URL(url.trim());
+    return found.host ? found : null;
   } catch {
     return null;
   }
 }
 
 export function RegistrationDialog({
-  current,
+  current: now,
   onClose,
   onDone,
 }: {
@@ -40,36 +41,57 @@ export function RegistrationDialog({
   onDone: () => void;
 }) {
   const { t } = useTranslation("admin");
+  // What the person sees and agrees to is what was there when the window opened.
+  // The page reads the settings again behind it; a save is refused then (412).
+  const [current] = useState(now);
   const stored = current.registration;
   const kubernetes = current.uses_kubernetes_secret;
   const [url, setUrl] = useState(stored?.url ?? "");
   const [key, setKey] = useState("");
   const [withoutKey, setWithoutKey] = useState(false);
+  // A refused save sent a key, which the form does not keep. Saving again without
+  // saying so would leave the key out.
+  const [keyLost, setKeyLost] = useState(false);
   const [secretName, setSecretName] = useState(stored?.secret_name ?? "");
   const [secretHasKey, setSecretHasKey] = useState(stored?.secret_has_key ?? false);
-  const [applyTo, setApplyTo] = useState<ApplyTo>(stored?.apply_to ?? "selected");
+  const [applyTo, setApplyTo] = useState<ApplyTo | null>(stored?.apply_to ?? "selected");
   const [enabled, setEnabled] = useState(stored?.enabled ?? true);
   const [agreed, setAgreed] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const host = hostOf(url);
+  const address = parsed(url);
+  const host = address?.host ?? null;
   // The server compares what it makes of the address; this only says early
   // what a new one brings with it.
-  const newAddress = stored === null || host !== stored.host;
+  const isNew = (origin: string | undefined) =>
+    stored === null || origin !== parsed(stored.url)?.origin;
+  const newAddress = isNew(address?.origin);
   const wider = stored !== null && stored.apply_to !== "all" && applyTo === "all";
   const mustAgree = newAddress || wider;
   const mustEnterKey =
-    !kubernetes && stored !== null && newAddress && stored.has_api_key && !withoutKey;
+    !kubernetes &&
+    !withoutKey &&
+    (keyLost || (stored !== null && newAddress && stored.has_api_key));
   const ready =
     url.trim() !== "" &&
+    applyTo !== null &&
     (!mustAgree || agreed) &&
     (!mustEnterKey || key !== "") &&
     (!kubernetes || secretName.trim() !== "");
 
+  function changeUrl(next: string) {
+    const origin = parsed(next)?.origin;
+    setUrl(next);
+    if (origin === address?.origin) return;
+    // Agreed to, and chosen, for the other address.
+    setAgreed(false);
+    if (stored !== null) setApplyTo(isNew(origin) ? null : stored.apply_to);
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!ready || pending) return;
+    if (!ready || pending || applyTo === null) return;
     const secret = key;
     setKey("");
     setPending(true);
@@ -93,6 +115,7 @@ export function RegistrationDialog({
       );
       onDone();
     } catch (err) {
+      if (secret !== "") setKeyLost(true);
       setError(sourceMatchErrorMessage(err, t));
     } finally {
       setPending(false);
@@ -117,7 +140,7 @@ export function RegistrationDialog({
             required
             maxLength={1024}
             placeholder="https://match.example.com"
-            onChange={(event) => setUrl(event.target.value)}
+            onChange={(event) => changeUrl(event.target.value)}
           />
           <p className="text-xs text-muted-foreground">
             {t(
@@ -170,14 +193,16 @@ export function RegistrationDialog({
               <p className="text-xs text-muted-foreground" data-testid="source-match-key-help">
                 {t(
                   mustEnterKey
-                    ? "admin.source_match.form.key_again"
+                    ? keyLost
+                      ? "admin.source_match.form.key_lost"
+                      : "admin.source_match.form.key_again"
                     : stored?.has_api_key && !newAddress
                       ? "admin.source_match.form.key_keep"
                       : "admin.source_match.form.key_help",
                 )}
               </p>
             </div>
-            {stored?.has_api_key ? (
+            {stored?.has_api_key || keyLost ? (
               <Check
                 id="source-match-without-key"
                 checked={withoutKey}
@@ -185,7 +210,11 @@ export function RegistrationDialog({
                   setWithoutKey(next);
                   setKey("");
                 }}
-                label={t("admin.source_match.form.without_key")}
+                label={t(
+                  stored?.has_api_key
+                    ? "admin.source_match.form.without_key"
+                    : "admin.source_match.form.save_without_key",
+                )}
               />
             ) : null}
           </>
@@ -202,7 +231,10 @@ export function RegistrationDialog({
                 name="source-match-apply"
                 value={value}
                 checked={applyTo === value}
-                onChange={() => setApplyTo(value)}
+                onChange={() => {
+                  setApplyTo(value);
+                  setAgreed(false);
+                }}
                 data-testid={`source-match-apply-${value}`}
               />
               <Label htmlFor={`source-match-apply-${value}`} className="font-normal">
@@ -210,6 +242,11 @@ export function RegistrationDialog({
               </Label>
             </div>
           ))}
+          {applyTo === null ? (
+            <p className="text-xs text-muted-foreground" data-testid="source-match-apply-again">
+              {t("admin.source_match.form.apply_again")}
+            </p>
+          ) : null}
         </fieldset>
 
         <Check
@@ -221,10 +258,12 @@ export function RegistrationDialog({
 
         {mustAgree ? (
           <div className="space-y-3 rounded-md border p-3" data-testid="source-match-consent">
-            {stored !== null && newAddress ? (
-              <p className="text-sm">{t("admin.source_match.form.new_address")}</p>
-            ) : null}
             <WhatIsSent host={host} />
+            {applyTo ? (
+              <p className="text-sm" data-testid="source-match-consent-projects">
+                {t(`admin.source_match.form.consent_${applyTo}`)}
+              </p>
+            ) : null}
             <AgreeBox
               checked={agreed}
               onChange={setAgreed}

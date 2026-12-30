@@ -6,7 +6,10 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import { AppProviders } from "@/components/AppProviders";
-import type { ProjectSourceMatchSettings } from "@/features/projects/api/sourceMatchSettings";
+import {
+  sourceMatchSettingsKey,
+  type ProjectSourceMatchSettings,
+} from "@/features/projects/api/sourceMatchSettings";
 import { SourceMatchSection } from "@/features/projects/components/SourceMatchSection";
 import { SourceMatchVulnerabilityNote } from "@/features/projects/components/SourceMatchVulnerabilityNote";
 import { api } from "@/lib/api";
@@ -179,6 +182,25 @@ describe("SourceMatchSection", () => {
       justification: "copy removed",
     });
     expect(await screen.findByTestId("admin-toast")).toHaveTextContent(said);
+  });
+
+  it.each(["on", "off"])("sends the tag of the settings the window showed (%s)", async (what) => {
+    const { user, client } = show({ active: what === "off" });
+    await user.click(await screen.findByTestId(`source-match-turn-${what}`));
+    if (what === "on") await user.click(screen.getByTestId("source-match-agree"));
+    client.setQueryData(sourceMatchSettingsKey("p-1"), {
+      ...base,
+      etag: "9",
+      active: what === "off",
+      host: "other.example.test",
+      release_request_id: "r-1",
+    });
+    await screen.findByTestId("source-match-release-open");
+    if (what === "on") {
+      expect(screen.getByTestId("source-match-sent")).toHaveTextContent("match.example.test");
+    }
+    await user.click(screen.getByTestId("source-match-project-submit"));
+    expect(put.mock.calls[0][2]).toEqual({ headers: { "If-Match": '"4"' } });
   });
 
   it("offers the release for scans judged on a copy alone", async () => {

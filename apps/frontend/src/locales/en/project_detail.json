@@ -952,7 +952,7 @@
       "load_failed": "The exception state of this vulnerability could not be loaded.",
       "secondary": "This finding comes from an upload that the portal's own scan supersedes for this check, so an exception cannot be asked for here."
     },
-    "source_match": "Vulnerabilities of libraries found by source matching are not checked. Such libraries in this scan: {{count}}. An empty list does not mean that they have none."
+    "source_match": "Most libraries found by source matching are not checked for vulnerabilities. Such libraries in this scan: {{count}}. An empty list does not mean that they have none."
   },
   "licenses": {
     "tab_label": "Licenses",

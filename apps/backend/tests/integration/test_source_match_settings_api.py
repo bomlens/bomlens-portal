@@ -204,6 +204,7 @@ async def test_a_stale_delete_deletes_nothing(api: Api) -> None:
     now = (await api.register())["etag"]
     assert _problem(await api("super_admin", "DELETE", ADMIN, tag="1.999")) == (412, now)
     assert _problem(await api("super_admin", "DELETE", ADMIN)) == (412, now)
+    assert _problem(await api("super_admin", "DELETE", ADMIN, tag="not a tag")) == (412, now)
     assert (await api("super_admin", "GET", ADMIN)).json()["registration"]["has_api_key"]
 
 
@@ -402,8 +403,8 @@ async def test_a_release_is_done_or_asked_for(api: Api, approval: str, status: i
         assert _problem(again) == (409, "already_open")
 
 
-async def test_an_api_key_changes_nothing(api: Api) -> None:
-    """Whoever made it. A read is as for its role, without the address."""
+async def test_an_api_key_is_not_taken_by_any_route(api: Api) -> None:
+    """Whoever made it."""
     from core.db import _ensure_state
     from main import app
 
@@ -418,15 +419,20 @@ async def test_an_api_key_changes_nothing(api: Api) -> None:
             project_id=None,
             permission_breadth="read_write",
         )
+        await session.commit()
+    gate = f"/v1/projects/{api.project_id}/gate-result"
+    assert (await api("key", "GET", gate)).status_code == 200, "the key works"
     for method, path, body in (
         ("GET", ADMIN, None),
         ("PUT", ADMIN, REGISTRATION),
         ("DELETE", ADMIN, None),
         ("POST", f"{ADMIN}/test", None),
+        ("GET", f"/v1/projects/{api.project_id}/source-match", None),
+        ("GET", api.settings, None),
         ("PUT", api.settings, {"enabled": False}),
         ("POST", api.release, {"justification": "x"}),
     ):
         response = await api("key", method, path, body, "1.0")
-        assert response.status_code in (401, 403, 404), (method, path, response.text)
+        assert response.status_code == 401, (method, path, response.text)
     assert (await api("super_admin", "GET", ADMIN)).json()["etag"] == "1.1"
     assert (await api("group_admin", "GET", api.settings)).json()["etag"] == "1.0"

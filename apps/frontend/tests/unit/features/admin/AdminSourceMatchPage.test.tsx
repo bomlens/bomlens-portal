@@ -156,6 +156,7 @@ describe("AdminSourceMatchPage", () => {
     const url = screen.getByTestId("source-match-url");
     await user.clear(url);
     await user.type(url, "https://other.example.test");
+    await user.click(screen.getByTestId("source-match-apply-selected"));
     await user.click(screen.getByTestId("source-match-agree"));
     expect(screen.getByTestId("source-match-key-help")).toHaveTextContent(
       "the key has to be entered again",
@@ -163,6 +164,99 @@ describe("AdminSourceMatchPage", () => {
     expect(screen.getByTestId("source-match-submit")).toBeDisabled();
     await user.type(screen.getByTestId("source-match-key"), KEY);
     expect(screen.getByTestId("source-match-submit")).toBeEnabled();
+  });
+
+  it("asks which projects again when the address changes", async () => {
+    const user = show({ registration: { ...registration, has_api_key: false, apply_to: "all" } });
+    await user.click(await screen.findByTestId("source-match-edit"));
+    const url = screen.getByTestId("source-match-url");
+    await user.type(url, ":8443");
+    for (const choice of ["selected", "all"]) {
+      expect(screen.getByTestId(`source-match-apply-${choice}`)).not.toBeChecked();
+    }
+    await user.click(screen.getByTestId("source-match-agree"));
+    expect(screen.getByTestId("source-match-submit")).toBeDisabled();
+    expect(screen.queryByTestId("source-match-consent-projects")).toBeNull();
+
+    await user.click(screen.getByTestId("source-match-apply-selected"));
+    expect(screen.getByTestId("source-match-consent-projects")).toHaveTextContent(
+      "Every project starts turned off.",
+    );
+    await user.click(screen.getByTestId("source-match-apply-all"));
+    const said = screen.getByTestId("source-match-consent-projects");
+    expect(said).toHaveTextContent("Every project with a default branch sends this");
+    expect(said).toHaveTextContent("turned off are left out");
+    await user.click(screen.getByTestId("source-match-agree"));
+    expect(screen.getByTestId("source-match-submit")).toBeEnabled();
+
+    // The address it is registered with, in another spelling: as it was.
+    await user.clear(url);
+    await user.type(url, "https://MATCH.example.test:443/");
+    expect(screen.getByTestId("source-match-apply-all")).toBeChecked();
+    expect(screen.queryByTestId("source-match-consent")).toBeNull();
+  });
+
+  it("takes the agreement back when the address or the projects change", async () => {
+    const user = show({ etag: "none", registration: null });
+    await user.click(await screen.findByTestId("source-match-register"));
+    const url = screen.getByTestId("source-match-url");
+    await user.type(url, "https://new.example.test");
+    const agree = () => screen.getByTestId("source-match-agree");
+    await user.click(agree());
+    await user.type(url, ".evil");
+    expect(agree()).not.toBeChecked();
+    await user.click(agree());
+    await user.click(screen.getByTestId("source-match-apply-all"));
+    expect(agree()).not.toBeChecked();
+    expect(screen.getByTestId("source-match-submit")).toBeDisabled();
+  });
+
+  it("saves against what the window was opened on, whatever was read since", async () => {
+    const user = show();
+    await user.click(await screen.findByTestId("source-match-edit"));
+    await user.click(screen.getByTestId("source-match-apply-all"));
+    await user.click(screen.getByTestId("source-match-agree"));
+    client.setQueryData(
+      ["admin", "source-match"],
+      admin({
+        etag: "3.1",
+        registration: { ...registration, url: "https://other.example.test", host: "other" },
+      }),
+    );
+    expect(await screen.findByText("https://other.example.test")).toBeInTheDocument();
+    expect(screen.getByTestId("source-match-sent")).toHaveTextContent("match.example.test");
+    await user.click(screen.getByTestId("source-match-submit"));
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect(sent()).toMatchObject({ url: registration.url, agreed: true });
+    expect(put.mock.calls[0][2]).toEqual({ headers: { "If-Match": '"2.5"' } });
+  });
+
+  it.each([
+    ["for a first registration", null, "Save without a key"],
+    ["over a stored key", registration, "Remove the stored key"],
+  ])("does not save again without the refused key, %s", async (_, stored, without) => {
+    put.mockRejectedValueOnce(refused(503, {}));
+    const user = show({ registration: stored });
+    await user.click(
+      await screen.findByTestId(stored ? "source-match-edit" : "source-match-register"),
+    );
+    if (!stored) {
+      await user.type(screen.getByTestId("source-match-url"), "https://new.example.test");
+      await user.click(screen.getByTestId("source-match-agree"));
+      expect(screen.queryByTestId("source-match-without-key")).toBeNull();
+    }
+    await user.type(screen.getByTestId("source-match-key"), KEY);
+    await user.click(screen.getByTestId("source-match-submit"));
+    await screen.findByTestId("source-match-form-error");
+    expect(screen.getByTestId("source-match-submit")).toBeDisabled();
+    expect(screen.getByTestId("source-match-key-help")).toHaveTextContent("Enter it again");
+    await user.type(screen.getByTestId("source-match-key"), "x");
+    expect(screen.getByTestId("source-match-submit")).toBeEnabled();
+    await user.click(screen.getByLabelText(without));
+    put.mockClear();
+    await user.click(screen.getByTestId("source-match-submit"));
+    await waitFor(() => expect(put).toHaveBeenCalled());
+    expect(sent().api_key).toBeNull();
   });
 
   it("asks for the agreement when more projects are to be matched", async () => {
@@ -229,6 +323,8 @@ describe("AdminSourceMatchPage", () => {
     const user = show();
     await user.click(await screen.findByTestId("source-match-delete"));
     expect(remove).not.toHaveBeenCalled();
+    client.setQueryData(["admin", "source-match"], admin({ etag: "9.9", paused: true }));
+    await screen.findByTestId("source-match-paused");
     await user.click(screen.getByTestId("source-match-delete-confirm"));
     await waitFor(() =>
       expect(remove).toHaveBeenCalledWith(PATH, { headers: { "If-Match": '"2.5"' } }),

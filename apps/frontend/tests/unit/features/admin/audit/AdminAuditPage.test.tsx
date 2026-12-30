@@ -594,7 +594,8 @@ describe("AdminAuditPage", () => {
         "all",
         ...AUDIT_ACTIONS.filter(
           (a) =>
-            !["commit_status.forged", "service.moved_in", "source_match.evidence_released"].includes(a),
+            !a.startsWith("source_match.") &&
+            !["commit_status.forged", "service.moved_in"].includes(a),
         ),
       ]);
 
@@ -660,6 +661,7 @@ describe("AdminAuditPage", () => {
         (o) => o.getAttribute("value"),
       );
       expect(actions.includes("source_match.evidence_released")).toBe(on);
+      expect(actions.includes("source_match.connection_tested")).toBe(on);
       await userEvent.click(screen.getByTestId("admin-audit-target-table"));
       const tables = (await screen.findByTestId("admin-audit-target-table-list")).textContent;
       expect(tables).toContain("services");

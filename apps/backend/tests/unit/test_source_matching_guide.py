@@ -4,12 +4,17 @@
 
 from __future__ import annotations
 
+import json
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
+from api.v1.admin.source_match import PROBE_RATE_LIMIT
 from integrations.bomlens.source_match import KEY_ENV, URL_ENV
+from services.license_policy_service import _max_malicious_waive_days, _max_waive_days
+from services.operator_alert_rules import PROBLEM_HOLD
 from services.source_match_pause import (
     OTHER_REFS_A_DAY,
     OTHER_REFS_PAUSE_SECONDS,
@@ -45,6 +50,8 @@ def test_the_table_has_the_codes_of_every_route(guide: Path) -> None:
         for method, operation in operations.items()
     }
     assert len(answered) == 8
+    # The framework lists it for the header, which takes any text.
+    answered["DELETE", "/v1/admin/source-match"].remove(422)
     assert told == answered
 
 
@@ -80,3 +87,60 @@ def test_the_guide_names_the_values_of_the_code(
     assert PLACE_PAUSE_SECONDS == OTHER_REFS_PAUSE_SECONDS == 24 * 3600
     assert OTHER_REFS_A_DAY == 10
     assert f"{URL_ENV}: https://" in text and f"{KEY_ENV}: " in text
+
+
+def _flat(guide: Path) -> str:
+    return " ".join(guide.read_text(encoding="utf-8").split())
+
+
+def test_the_guide_names_the_limits_of_the_test_and_the_alert() -> None:
+    assert (PROBE_RATE_LIMIT, PROBLEM_HOLD) == ("6/minute", timedelta(minutes=15))
+    en, ko = (_flat(guide) for guide in GUIDES)
+    assert "`429` after six tests in a minute" in en and "the pause has lasted 15 minutes" in en
+    assert "1분에 여섯 번을 넘으면 `429`" in ko and "중지 상태가 15분 이어지면" in ko
+
+
+@pytest.mark.parametrize("language", ["en", "ko"])
+def test_the_guide_names_the_buttons_and_fields_as_the_page_does(language: str) -> None:
+    page = json.loads(
+        (REPO / f"apps/frontend/src/locales/{language}/admin.json").read_text(encoding="utf-8")
+    )["admin"]["source_match"]
+    form, action = page["form"], page["action"]
+    text = _flat(GUIDES[["en", "ko"].index(language)])
+    for name in (
+        *(action[key] for key in ("register", "edit", "delete", "save")),
+        *(form[key] for key in ("url", "key", "secret_name", "secret_has_key", "apply_to")),
+        form["enabled"],
+        page["test"]["run"],
+    ):
+        assert f"**{name}**" in text, name
+
+
+@pytest.mark.parametrize("guide", GUIDES, ids=["en", "ko"])
+def test_the_gate_guide_names_the_longest_exceptions(
+    guide: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("LICENSE_WAIVE_MAX_DAYS", raising=False)
+    monkeypatch.delenv("MALICIOUS_WAIVE_MAX_DAYS", raising=False)
+    text = _flat(guide.parents[1] / "user-guide" / "merge-gates.md")
+    for days, name in (
+        (_max_waive_days(), "LICENSE_WAIVE_MAX_DAYS"),
+        (_max_malicious_waive_days(), "MALICIOUS_WAIVE_MAX_DAYS"),
+    ):
+        assert re.search(rf"{days}(?: days|일)? ?\(`{name}`\)", text), name
+
+
+def test_a_library_named_after_its_repository_is_not_checked_for_vulnerabilities() -> None:
+    """What the engine wrote for a scan with OpenSSL 1.1.1w among what it matched:
+    the guides say that its vulnerabilities are not looked up."""
+    folder = REPO / "apps/backend/tests/fixtures/bomlens-match/matched"
+    sbom = json.loads((folder / "demo_1.0.0_bom.json").read_text(encoding="utf-8"))
+    report = json.loads((folder / "demo_1.0.0_security.json").read_text(encoding="utf-8"))
+    purls = {component.get("purl", "") for component in sbom["components"]}
+    checked = {
+        finding["PkgIdentifier"]["PURL"].partition("@")[0]
+        for result in report["Results"]
+        for finding in result.get("Vulnerabilities", [])
+    }
+    assert "pkg:github/openssl/openssl" in purls
+    assert checked and not any(purl.startswith("pkg:github/") for purl in checked)

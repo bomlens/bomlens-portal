@@ -1710,7 +1710,7 @@
       },
       "delete": {
         "title": "Delete the match service",
-        "body": "The key is deleted and nothing more is sent, also by scans that are waiting. When a service is registered again, every project starts turned off.",
+        "body": "The key is deleted and nothing more is sent, also by scans that are waiting. When a service is registered again, the projects that were turned on have to be turned on again, and those that were turned off stay off.",
         "evidence": "The build gate keeps judging a project on what an earlier match found, until a group administrator releases it in the project's settings."
       },
       "form": {
@@ -1731,7 +1731,11 @@
         "apply_selected": "Only projects where a group administrator turns it on",
         "apply_all": "Every project with a default branch, except those where it is turned off",
         "enabled": "Ask the service in source scans",
-        "new_address": "With a new address every project starts turned off.",
+        "apply_again": "The address changed, so choose the projects again.",
+        "consent_selected": "Every project starts turned off. Nothing is sent to this address until a group administrator turns matching on in a project.",
+        "consent_all": "Every project with a default branch sends this to the address from its next source scan on. Projects where matching was turned off are left out.",
+        "key_lost": "The form does not keep the key. Enter it again, or save without a key.",
+        "save_without_key": "Save without a key",
         "agree": "I have read what is sent, and I have checked the terms of the service."
       }
     }
