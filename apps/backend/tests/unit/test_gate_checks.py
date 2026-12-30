@@ -13,11 +13,13 @@ from __future__ import annotations
 import itertools
 import uuid
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
+from schemas.action_queue import GateBlockedBy, GateBlocker
 from services import policy_gate, sbom_completeness
 from services.epss_gate_outcome import epss_gate_blocks
 from services.gate_axis_outcome import (
@@ -37,6 +39,7 @@ from services.gate_checks import (
     verdict_of,
 )
 from services.policy_gate import GateResult, incomplete_scan_blocks
+from services.source_match_gate import BlockingLibrary, EvidenceVerdict
 
 T0 = datetime(2026, 12, 19, tzinfo=UTC)
 
@@ -226,12 +229,32 @@ def _legacy_fails(result: GateResult) -> bool:
         ),
         incomplete_scan_outcome=result.incomplete_scan_outcome,
         incomplete_scan_basis=result.incomplete_scan_basis,
+        source_match=result.source_match,
     )
     return reason is not None
 
 
 #: (threshold, count) pairs: no threshold counts nothing.
 EPSS_SETTINGS: list[tuple[float | None, int]] = [(None, 0), (0.5, 0), (0.5, 3)]
+
+
+LIBRARY = BlockingLibrary(
+    purl="pkg:github/acme/matched@1",
+    name="matched",
+    version="1",
+    licenses=("GPL-3.0-only",),
+    forbidden_licenses=("GPL-3.0-only",),
+    critical_cves=(),
+    malicious=False,
+    scan_id=None,
+    scan_created_at=None,
+)
+SOURCE_MATCHES = [
+    EvidenceVerdict(reason, release_pending=pending, blocking=blocking)
+    for reason in ("no_result", None)
+    for pending in (False, True)
+    for blocking in ((), (LIBRARY,))
+]
 
 
 def _results() -> list[GateResult]:
@@ -263,6 +286,9 @@ def _results() -> list[GateResult]:
         missing,
         [0, 1],
     )
+    # The other axes do not read the source match, so it is not crossed with
+    # them: every state of it once, with nothing else that blocks.
+    out.extend(replace(base, source_match=match) for match in SOURCE_MATCHES)
     for (
         forbidden,
         (threshold, epss_count),
@@ -315,7 +341,9 @@ def test_the_sca_blockers_are_the_legacy_gate_without_its_critical_clause() -> N
         seen.update(blockers)
         assert bool(blockers) == _legacy_fails(result), result
     # Each blocker was reached, so none is dead code the property hides.
-    assert seen == {"forbidden_license", "epss", "kev", "eol", "incomplete_scan", "malicious"}
+    # The response's list and the evaluation's have the same codes.
+    assert seen == set(get_args(GateBlocker)) - {"critical"}
+    assert sorted(seen) == sorted(set(GateBlockedBy.model_fields) - {"critical"})
 
 
 def test_a_critical_alone_is_not_a_blocker_the_check_keeps() -> None:

@@ -108,10 +108,10 @@ AUTHENTICATED_READ_MEASURED_STATEMENTS = 5
 #   trends         8 statements measured (1 project, 1 succeeded scan)
 #   portfolio      8 statements measured (1 project, 1 succeeded scan)
 DASHBOARD_SUMMARY_BUDGET = 6
-DASHBOARD_ACTION_QUEUE_BUDGET = 20
+DASHBOARD_ACTION_QUEUE_BUDGET = 21
 DASHBOARD_TRENDS_BUDGET = 11
 DASHBOARD_PORTFOLIO_BUDGET = 11
-PROJECT_LIST_QUEUE_FILTER_BUDGET = 25
+PROJECT_LIST_QUEUE_FILTER_BUDGET = 26
 
 
 @pytest.fixture(scope="module", autouse=True)

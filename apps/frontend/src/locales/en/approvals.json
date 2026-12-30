@@ -256,6 +256,7 @@
       "yes": "Yes",
       "no": "No",
       "none": "None",
+      "malicious": "known-malicious package",
       "approval": {
         "off": "Off",
         "loosening_only": "Changes that loosen",

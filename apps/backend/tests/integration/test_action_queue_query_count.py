@@ -172,7 +172,7 @@ async def _project_with_malicious_component(session: AsyncSession, *, team) -> N
 
     A single, unrelated waiver entry on the team policy is enough to exercise
     the batched purl lookup for every such scan; the waiver need not match
-    the flagged purl; only ``_active_malicious_waivers`` returning a non-empty
+    the flagged purl; only ``active_malicious_waivers`` returning a non-empty
     set matters for reaching the batch query at all.
     """
     from models import ComponentVersion, ScanComponent
@@ -264,7 +264,7 @@ async def test_malicious_axis_query_count_does_not_grow_with_project_count(
     unrelated_waiver = [
         {
             "component_purl": "pkg:npm/unrelated-package",
-            "reason": "keeps _active_malicious_waivers non-empty",
+            "reason": "keeps active_malicious_waivers non-empty",
             "expires_at": (datetime.now(tz=UTC) + timedelta(days=7)).isoformat(),
         }
     ]

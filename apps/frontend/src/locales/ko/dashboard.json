@@ -59,7 +59,8 @@
       "kev": "악용이 확인된 취약점 {{projects}}",
       "epss": "EPSS {{projects}}",
       "eol": "지원 종료 {{projects}}",
-      "incomplete_scan": "불완전한 스캔 {{projects}}"
+      "incomplete_scan": "불완전한 스캔 {{projects}}",
+      "source_match_unverified": "이전 소스 매칭의 라이브러리 {{projects}}"
     },
     "stale": "최근 스캔 없음",
     "stale_hint": "14일간 성공한 스캔 없음",

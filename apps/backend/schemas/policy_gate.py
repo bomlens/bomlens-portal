@@ -44,6 +44,25 @@ from core.config import block_priority_enabled
 
 GateOutcome = Literal["pass", "fail"]
 
+#: ``source_match_results.reason``, held together by
+#: ``tests/unit/test_source_match_gate.py``.
+SourceMatchReason = Literal[
+    "service_unavailable",
+    "merge_failed",
+    "no_result",
+    "precheck_failed",
+    "paused_after_failures",
+    "timed_out",
+    "carry_failed",
+    "evidence_too_large",
+    "no_time_left",
+    "project_disabled",
+    "registration_disabled",
+    "registration_deleted",
+]
+#: Libraries listed in an answer. ``blocking_count`` has all of them.
+MAX_BLOCKING_LIBRARIES = 50
+
 
 # ---------------------------------------------------------------------------
 # GET /v1/projects/{project_id}/gate-result
@@ -209,7 +228,8 @@ class GateCheck(_SwitchedPriorityFields):
             "Why the state is what it is, as codes: `commit_unknown`, "
             "`runs_failed`, `evidence_truncated`, and for SCA the legacy "
             "blockers other than the severity count (`forbidden_license`, "
-            "`epss`, `kev`, `eol`, `incomplete_scan`, `malicious`), and "
+            "`epss`, `kev`, `eol`, `incomplete_scan`, `malicious`, "
+            "`source_match_unverified`), and "
             "`scope_excluded` (see `excluded_component_count`)."
         )
         + REASON_CODES_PRIORITY
@@ -223,6 +243,70 @@ class GateCheck(_SwitchedPriorityFields):
             "counted, left out because the BomLens engine marked them "
             "`scope: excluded`. Absent when there is none."
         ),
+    )
+
+
+class GateBlockingLibrary(BaseModel):
+    """A library of an earlier source match that still blocks the build."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    purl: str = Field(description="Package URL with the version the match gave.")
+    name: str
+    version: str | None = None
+    licenses: list[str] = Field(description="Every license the match gave; all of them apply.")
+    forbidden_licenses: list[str] = Field(
+        description="Those of `licenses` that are forbidden by the policy in force now."
+    )
+    critical_cves: list[str] = Field(description="Critical CVEs nobody has closed.")
+    malicious: bool = Field(
+        description="On the malicious-package list, and no waiver of the policy covers it."
+    )
+    scan_id: uuid.UUID | None = Field(
+        default=None, description="The scan that found it. It may have been deleted since."
+    )
+    scan_created_at: datetime | None = None
+    hidden_by: Literal["name_declared", "declared_otherwise"] | None = Field(
+        default=None,
+        description="Set when a later match found the library and did not count it: "
+        "`name_declared`, a package of its name is declared; `declared_otherwise`, its "
+        "package is declared with other licenses.",
+    )
+
+
+class GateSourceMatch(BaseModel):
+    """The verdict on the libraries an earlier source match found."""
+
+    state: Literal["unconfirmed", "hidden_by_declaration", "release_pending"] = Field(
+        description=(
+            "`unconfirmed`: the match could not be confirmed on this scan, which is judged "
+            "on the last confirmed one. "
+            "`hidden_by_declaration`: the match is confirmed and found a library again that "
+            "it does not count, as a package is declared with its name or address; "
+            "`hidden_by` says which. "
+            "`release_pending`: source matching is off now, and what an earlier match "
+            "found counts until a group administrator releases it."
+        )
+    )
+    reason: SourceMatchReason | None = Field(
+        default=None,
+        description="Why this scan has no confirmed match. Null when it has one.",
+    )
+    evidence_ref: str | None = Field(
+        default=None,
+        description="The branch the evidence is from. Null for the default branch, and "
+        "without evidence.",
+    )
+    evidence_scan_id: uuid.UUID | None = Field(
+        default=None, description="The last scan whose match was confirmed. Null without evidence."
+    )
+    evidence_scan_created_at: datetime | None = None
+    blocking_count: int = Field(ge=0, description="Libraries that block the build.")
+    blocking: list[GateBlockingLibrary] = Field(
+        description=f"The first {MAX_BLOCKING_LIBRARIES} of them, by name."
+    )
+    how_to_resolve: str | None = Field(
+        default=None, description="What to do about a blocked build. Null when nothing blocks."
     )
 
 
@@ -260,6 +344,22 @@ class GateResultResponse(BaseModel):
         "left out because the BomLens engine marked them ``scope: excluded``. "
         "Present only while ``DEPENDENCY_SCOPE_EXCLUDED_ENABLED`` is on; when "
         "above 0 ``reason`` says so, also on a pass.",
+    )
+    source_match: GateSourceMatch | None = Field(
+        default=None,
+        # Only a project that uses source matching sees it.
+        exclude_if=lambda value: value is None,
+        description="Present when the source match of the evaluated scan is not confirmed, or "
+        "hides a library that blocks. "
+        "``gate`` fails while its ``blocking_count`` is above 0; otherwise ``reason`` says "
+        "so on a pass too.",
+    )
+    matched_eol_count: int = Field(
+        default=0,
+        ge=0,
+        exclude_if=lambda value: value == 0,
+        description="Libraries only a source match found that are past end of life. They do "
+        "not block before a review, and are not in ``eol_gate_count``.",
     )
     critical_cve_count: int = Field(
         ge=0,
@@ -676,8 +776,11 @@ class PostPRCommentResponse(BaseModel):
 
 
 __all__ = [
+    "MAX_BLOCKING_LIBRARIES",
+    "GateBlockingLibrary",
     "GateOutcome",
     "GateResultResponse",
+    "GateSourceMatch",
     "PostPRCommentRequest",
     "PostPRCommentResponse",
 ]

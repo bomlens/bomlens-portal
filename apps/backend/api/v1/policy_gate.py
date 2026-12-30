@@ -82,11 +82,14 @@ from models import (
 )
 from models.gate_verdict import GateVerdict
 from schemas.policy_gate import (
+    MAX_BLOCKING_LIBRARIES,
+    GateBlockingLibrary,
     GateCheck,
     GateCheckCounts,
     GateCheckPolicy,
     GateCheckPolicySource,
     GateResultResponse,
+    GateSourceMatch,
     PostPRCommentRequest,
     PostPRCommentResponse,
 )
@@ -125,6 +128,7 @@ from services.scan_resolution import (
     resolve_snapshot_scan_id,
 )
 from services.scan_service import normalize_ref
+from services.source_match_gate import EvidenceVerdict
 from services.stated_gate import StatedVerdict, reads_exceptions, stated_verdict, verdict_snapshot
 from services.upgrade_recommendation import (
     FindingSignal,
@@ -249,6 +253,24 @@ async def _load_project_for_gate(
     return project
 
 
+def _source_match(match: EvidenceVerdict | None) -> GateSourceMatch | None:
+    if match is None:
+        return None
+    return GateSourceMatch(
+        state=match.state,
+        reason=match.reason,  # type: ignore[arg-type]
+        evidence_ref=match.evidence_ref,
+        evidence_scan_id=match.evidence_scan_id,
+        evidence_scan_created_at=match.evidence_scan_created_at,
+        blocking_count=match.blocking_count,
+        blocking=[
+            GateBlockingLibrary.model_validate(library)
+            for library in match.blocking[:MAX_BLOCKING_LIBRARIES]
+        ],
+        how_to_resolve=match.how_to_resolve if match.blocking else None,
+    )
+
+
 def _build_response_body(verdict: StatedVerdict) -> GateResultResponse:
     result = verdict.result
     return GateResultResponse(
@@ -257,6 +279,8 @@ def _build_response_body(verdict: StatedVerdict) -> GateResultResponse:
         excluded_component_count=result.excluded_component_count,
         critical_cve_count=result.critical_cve_count,
         released_by_exception=verdict.released_by_exception,
+        source_match=_source_match(result.source_match),
+        matched_eol_count=result.matched_eol_count,
         forbidden_license_count=result.forbidden_license_count,
         epss_gate_count=result.epss_gate_count,
         epss_threshold=result.epss_threshold,

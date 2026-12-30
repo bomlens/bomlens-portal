@@ -11536,6 +11536,13 @@
             "minimum": 0.0,
             "title": "Malicious",
             "type": "integer"
+          },
+          "source_match_unverified": {
+            "default": 0,
+            "description": "Absent at 0.",
+            "minimum": 0.0,
+            "title": "Source Match Unverified",
+            "type": "integer"
           }
         },
         "title": "GateBlockedBy",
@@ -11545,7 +11552,7 @@
         "description": "A project the build gate blocks on its current scan. The counts and\n``reason`` are those ``GET /v1/projects/{id}/gate-result`` answers.",
         "properties": {
           "blocked_by": {
-            "description": "What fails the gate. `epss`, `kev` or `eol` beside a count of 0 means the axis had no data to judge with and is set to block then.",
+            "description": "What fails the gate. `source_match_unverified`: the source match of the scan is not confirmed, and libraries of an earlier match still block. `epss`, `kev` or `eol` beside a count of 0 means the axis had no data to judge with and is set to block then.",
             "items": {
               "enum": [
                 "critical",
@@ -11554,7 +11561,8 @@
                 "kev",
                 "eol",
                 "incomplete_scan",
-                "malicious"
+                "malicious",
+                "source_match_unverified"
               ],
               "type": "string"
             },
@@ -11627,6 +11635,13 @@
             "format": "uuid",
             "title": "Scan Id",
             "type": "string"
+          },
+          "source_match_blocking_count": {
+            "default": 0,
+            "description": "Libraries of an earlier source match that block, while the match of the current scan is not confirmed or does not count them. Absent at 0.",
+            "minimum": 0.0,
+            "title": "Source Match Blocking Count",
+            "type": "integer"
           }
         },
         "required": [
@@ -11637,6 +11652,111 @@
           "forbidden_license_count"
         ],
         "title": "GateBlockedProject",
+        "type": "object"
+      },
+      "GateBlockingLibrary": {
+        "description": "A library of an earlier source match that still blocks the build.",
+        "properties": {
+          "critical_cves": {
+            "description": "Critical CVEs nobody has closed.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Critical Cves",
+            "type": "array"
+          },
+          "forbidden_licenses": {
+            "description": "Those of `licenses` that are forbidden by the policy in force now.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Forbidden Licenses",
+            "type": "array"
+          },
+          "hidden_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "name_declared",
+                  "declared_otherwise"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when a later match found the library and did not count it: `name_declared`, a package of its name is declared; `declared_otherwise`, its package is declared with other licenses.",
+            "title": "Hidden By"
+          },
+          "licenses": {
+            "description": "Every license the match gave; all of them apply.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Licenses",
+            "type": "array"
+          },
+          "malicious": {
+            "description": "On the malicious-package list, and no waiver of the policy covers it.",
+            "title": "Malicious",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "purl": {
+            "description": "Package URL with the version the match gave.",
+            "title": "Purl",
+            "type": "string"
+          },
+          "scan_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Created At"
+          },
+          "scan_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The scan that found it. It may have been deleted since.",
+            "title": "Scan Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "purl",
+          "name",
+          "licenses",
+          "forbidden_licenses",
+          "critical_cves",
+          "malicious"
+        ],
+        "title": "GateBlockingLibrary",
         "type": "object"
       },
       "GateCheck": {
@@ -11698,7 +11818,7 @@
             "$ref": "#/components/schemas/GateCheckPolicy"
           },
           "reason_codes": {
-            "description": "Why the state is what it is, as codes: `commit_unknown`, `runs_failed`, `evidence_truncated`, and for SCA the legacy blockers other than the severity count (`forbidden_license`, `epss`, `kev`, `eol`, `incomplete_scan`, `malicious`), and `scope_excluded` (see `excluded_component_count`).",
+            "description": "Why the state is what it is, as codes: `commit_unknown`, `runs_failed`, `evidence_truncated`, and for SCA the legacy blockers other than the severity count (`forbidden_license`, `epss`, `kev`, `eol`, `incomplete_scan`, `malicious`, `source_match_unverified`), and `scope_excluded` (see `excluded_component_count`).",
             "items": {
               "type": "string"
             },
@@ -12517,6 +12637,13 @@
             "title": "Malicious Scan Assessed",
             "type": "boolean"
           },
+          "matched_eol_count": {
+            "default": 0,
+            "description": "Libraries only a source match found that are past end of life. They do not block before a review, and are not in ``eol_gate_count``.",
+            "minimum": 0.0,
+            "title": "Matched Eol Count",
+            "type": "integer"
+          },
           "overall": {
             "anyOf": [
               {
@@ -12590,6 +12717,17 @@
             "description": "ID of the scan the verdict was computed against. ``null`` when the project has never had a successful scan, in which case ``gate == 'pass'`` is returned by convention (no signal = no block).",
             "title": "Scan Id"
           },
+          "source_match": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateSourceMatch"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present when the source match of the evaluated scan is not confirmed, or hides a library that blocks. ``gate`` fails while its ``blocking_count`` is above 0; otherwise ``reason`` says so on a pass too."
+          },
           "view": {
             "anyOf": [
               {
@@ -12612,6 +12750,117 @@
           "evaluated_at"
         ],
         "title": "GateResultResponse",
+        "type": "object"
+      },
+      "GateSourceMatch": {
+        "description": "The verdict on the libraries an earlier source match found.",
+        "properties": {
+          "blocking": {
+            "description": "The first 50 of them, by name.",
+            "items": {
+              "$ref": "#/components/schemas/GateBlockingLibrary"
+            },
+            "title": "Blocking",
+            "type": "array"
+          },
+          "blocking_count": {
+            "description": "Libraries that block the build.",
+            "minimum": 0.0,
+            "title": "Blocking Count",
+            "type": "integer"
+          },
+          "evidence_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The branch the evidence is from. Null for the default branch, and without evidence.",
+            "title": "Evidence Ref"
+          },
+          "evidence_scan_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Scan Created At"
+          },
+          "evidence_scan_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last scan whose match was confirmed. Null without evidence.",
+            "title": "Evidence Scan Id"
+          },
+          "how_to_resolve": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What to do about a blocked build. Null when nothing blocks.",
+            "title": "How To Resolve"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service_unavailable",
+                  "merge_failed",
+                  "no_result",
+                  "precheck_failed",
+                  "paused_after_failures",
+                  "timed_out",
+                  "carry_failed",
+                  "evidence_too_large",
+                  "no_time_left",
+                  "project_disabled",
+                  "registration_disabled",
+                  "registration_deleted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this scan has no confirmed match. Null when it has one.",
+            "title": "Reason"
+          },
+          "state": {
+            "description": "`unconfirmed`: the match could not be confirmed on this scan, which is judged on the last confirmed one. `hidden_by_declaration`: the match is confirmed and found a library again that it does not count, as a package is declared with its name or address; `hidden_by` says which. `release_pending`: source matching is off now, and what an earlier match found counts until a group administrator releases it.",
+            "enum": [
+              "unconfirmed",
+              "hidden_by_declaration",
+              "release_pending"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "blocking_count",
+          "blocking"
+        ],
+        "title": "GateSourceMatch",
         "type": "object"
       },
       "GateSummary": {
@@ -13213,6 +13462,13 @@
             ],
             "description": "The snapshot the verdict was computed from.",
             "title": "Scan Id"
+          },
+          "source_match_blocking_count": {
+            "default": 0,
+            "description": "Libraries of an earlier source match that block the build and are in none of the counts above. Absent at 0.",
+            "minimum": 0.0,
+            "title": "Source Match Blocking Count",
+            "type": "integer"
           },
           "status": {
             "anyOf": [
@@ -48891,7 +49147,7 @@
                 }
               }
             },
-            "description": "A restore could not get its locks in time: an upload is being judged or the group is being changed. Nothing was changed; retry after ``Retry-After``."
+            "description": "A restore or a change of the default branch could not get its locks in time: an upload is being judged, the group is being changed or a scan is finishing. Nothing was changed; retry after ``Retry-After``."
           }
         },
         "security": [

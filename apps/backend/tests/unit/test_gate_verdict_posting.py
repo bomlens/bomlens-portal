@@ -7,14 +7,14 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 import re
 import time
 import uuid
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast, get_args
 
 import httpx
 import pytest
@@ -35,10 +35,11 @@ from integrations.vcs import (
     VcsUnauthorized,
 )
 from integrations.vcs.base import GITHUB_DESCRIPTION_MAX
+from schemas.action_queue import GateBlocker
 from schemas.policy_gate import GateCheck
 from services import gate_checks
 from services import gate_verdict_posting as posting
-from services.gate_checks import CheckResult, SeverityCounts, sca_blockers, verdict_of
+from services.gate_checks import CheckResult, SeverityCounts, verdict_of
 from services.gate_verdict_posting import (
     DELIVERY_REASONS,
     HOST_STATES,
@@ -56,6 +57,7 @@ from services.gate_verdict_posting import (
 from services.gate_verdict_service import HEAD_LOCK_TIMEOUT_SECONDS
 from services.host_text import TEXT
 from services.security_check_policy import ResolvedCheckPolicy
+from services.source_match_gate import EvidenceVerdict
 from services.vcs_connection_service import (
     PublisherTarget,
     PublisherUnavailable,
@@ -184,8 +186,24 @@ def test_an_exception_that_released_every_finding_leaves_the_other_blocker() -> 
 
 
 @pytest.mark.parametrize(
-    "code", ["forbidden_license", "epss", "kev", "eol", "incomplete_scan", "malicious"]
+    ("reason", "pending", "said"),
+    [
+        ("no_result", False, "source match not confirmed"),
+        (None, False, "matched library hidden by a declared package"),
+        (None, True, "source match evidence waiting to be released"),
+        ("no_result", True, "source match evidence waiting to be released"),
+    ],
 )
+def test_a_blocked_source_match_says_why(reason: str | None, pending: bool, said: str) -> None:
+    result = SimpleNamespace(source_match=EvidenceVerdict(reason, release_pending=pending))
+    check = replace(
+        gate(state="violation", blocked_by=("source_match_unverified",)),
+        gate_result=cast(Any, result),
+    )
+    assert plan_status([check]).description == f"Blocked: sca {said}"
+
+
+@pytest.mark.parametrize("code", sorted(set(get_args(GateBlocker)) - {"critical"}))
 def test_every_blocker_code_has_words_in_both_languages(code: str) -> None:
     from services.host_text import TEXT
 
@@ -994,7 +1012,7 @@ def test_a_failing_sca_gate_does_not_say_it_as_the_reason_to_pass() -> None:
 def test_every_reason_code_the_checks_give_has_a_label(language: str) -> None:
     """The codes of ``CheckResult.reason_codes`` and the verdict page's labels."""
     codes = {v for k, v in vars(gate_checks).items() if k.startswith("REASON_")}
-    codes |= set(re.findall(r'blockers\.append\("(\w+)"\)', inspect.getsource(sca_blockers)))
+    codes |= set(get_args(GateBlocker)) - {"critical"}
     path = ROOT / "apps/frontend/src/locales" / language / "devsecops.json"
     labels = json.loads(path.read_text(encoding="utf-8"))["verdicts"]["reason"]
     assert codes == set(labels)
