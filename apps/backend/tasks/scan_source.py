@@ -167,7 +167,7 @@ from services.dependency_scope import (
 from services.engine_login import FETCHED_REF_KEY
 from services.eol import eol_catalog
 from services.license_expression import evaluate_expression
-from services.license_normalize import normalize_license_names
+from services.license_normalize import LicenseNames, read_license_names
 from services.malicious import malicious_catalog
 from services.purl_build import purl_without_version
 from services.sbom_conformance import sanitize_jsonb_text
@@ -4840,6 +4840,26 @@ def _classify_license_category(spdx_id: str | None) -> str:
 _OS_PACKAGE_TYPES: Final[frozenset[str]] = frozenset({"deb", "rpm", "apk"})
 
 
+def _read_license_name(name: str, purl: object) -> LicenseNames:
+    """The licenses of a free-text name, read as the package's ecosystem means it."""
+    return read_license_names(
+        name,
+        _LICENSE_CATEGORY_DEFAULTS,
+        slash_is_choice=isinstance(purl, str) and _purl_package_type(purl) == "cargo",
+    )
+
+
+def _lists_an_unread_license(cdxgen_component: dict[str, Any]) -> bool:
+    """Whether a name of the component lists a license that nobody could read."""
+    entries = cdxgen_component.get("licenses")
+    for entry in entries if isinstance(entries, list) else ():
+        held = entry.get("license") if isinstance(entry, dict) else None
+        name = held.get("name") if isinstance(held, dict) and not held.get("id") else None
+        if isinstance(name, str) and _read_license_name(name, cdxgen_component.get("purl")).unread:
+            return True
+    return False
+
+
 def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str | None]]:
     """Pull (spdx_id, reference_url) tuples out of a cdxgen component entry.
 
@@ -4857,7 +4877,7 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
     MPL-1.1]`` set classifies as conditional, not forbidden — whenever cdxgen
     emits the full multi-license set for a component. A single id/expression
     passes through unchanged. Free-text ``name``-only entries are run through
-    :func:`services.license_normalize.normalize_license_names` (Phase E): a
+    :func:`services.license_normalize.read_license_names` (Phase E): a
     recognized alias ("Apache License, Version 2.0" → ``Apache-2.0``) is
     recovered as its SPDX id, and an unrecognized name is skipped (persisting a
     raw free-text name would pollute the license surfaces).
@@ -4909,17 +4929,13 @@ def _extract_spdx_ids(cdxgen_component: dict[str, Any]) -> list[tuple[str, str |
                     continue
             # Phase E: no usable SPDX ``id`` — try to recover a canonical id
             # from a free-text ``name`` (e.g. "Apache License, Version 2.0").
-            # ``normalize_license_names`` returns values only for confidently
+            # ``read_license_names`` returns values only for confidently
             # recognized aliases, drawn from a fixed SPDX-id set, so the result
             # needs no further sanitizing; an unrecognized name yields none and
             # the entry is skipped.
             name = lic.get("name")
             if isinstance(name, str) and name:
-                names = normalize_license_names(
-                    name,
-                    _LICENSE_CATEGORY_DEFAULTS,
-                    slash_is_choice=isinstance(purl, str) and _purl_package_type(purl) == "cargo",
-                )
+                names = _read_license_name(name, purl).ids
                 if names:
                     has_list |= len(names) > 1
                     ids.append(names[0] if len(names) == 1 else f"({' AND '.join(names)})")
@@ -5110,6 +5126,12 @@ def _persist_component_licenses(
         )
 
     if result is None:
+        return
+    if _classify_license_category(result.spdx_id) not in (
+        "conditional",
+        "forbidden",
+    ) and _lists_an_unread_license(cdxgen_component):
+        # The registry names one license, and the document said there is another.
         return
 
     superseded: str | None = None
