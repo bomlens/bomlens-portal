@@ -84,6 +84,8 @@ export const KNOWN_PROBLEM_EXTENSION_KEYS = [
   // SBOM ingest: the document is well formed but lists more components than
   // the server accepts. The value is that limit.
   "sbom_component_limit",
+  // An exception was given for a license expression: the licenses in it.
+  "exception_licenses",
 ] as const;
 
 export type KnownProblemExtensionKey =
@@ -124,6 +126,7 @@ const KNOWN_EXTENSION_SCHEMAS: Record<KnownProblemExtensionKey, z.ZodTypeAny> = 
   // this number is the only actionable thing in it.
   retry_after_seconds: z.number(),
   sbom_component_limit: z.number(),
+  exception_licenses: z.array(z.string()),
 };
 
 /**

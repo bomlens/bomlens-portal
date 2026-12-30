@@ -79,6 +79,16 @@ exceptions as a whole, like the rest of the policy: the ones in the request go i
 the policy, and the ones left out end. The exceptions of the groups above are not
 touched.
 
+An exception names one license. The build gate reads an expression such as
+`GPL-2.0-only AND MIT` license by license, so a new exception for the whole expression,
+also one with `OR` or `WITH`, answers `422` with the licenses in it as
+`exception_licenses`. Add one for each license that needs it. Of licenses joined by `OR`,
+one is enough, unless `compound_operator_strategy` has `OR` as `most_restrictive`. An
+expression stored earlier stays and can be saved again or removed, but does not apply:
+it is listed with the reason `expression`. A name that cannot be read as an SPDX
+expression, such as `GPL-2.0-only, MIT`, matches no license, and its exception is listed
+with the reason `unreadable`.
+
 When the policy in effect forbids the license, the exception needs an `expires_at`
 within `LICENSE_WAIVE_MAX_DAYS`, also when that policy belongs to a parent group or
 to the organization. The `422` names whose policy it is. An exception added without

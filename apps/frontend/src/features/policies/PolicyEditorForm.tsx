@@ -356,7 +356,12 @@ export function PolicyEditorForm({
               {t("policies.exceptions.title")}
             </h3>
             <span className="text-xs text-muted-foreground">
-              {t("policies.exceptions.help")}
+              {t("policies.exceptions.help")}{" "}
+              {t(
+                draft.compound_operator_strategy.OR === "most_restrictive"
+                  ? "policies.exceptions.help_expression_all"
+                  : "policies.exceptions.help_expression",
+              )}
             </span>
           </div>
           {!readOnly ? (
