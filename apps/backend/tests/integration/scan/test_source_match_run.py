@@ -376,7 +376,7 @@ def test_the_last_scan_without_a_match_says_what_stage_2_takes(
                 status=status,
                 progress_percent=100,
                 scan_metadata={"scan_engine_run": run},
-                created_at=datetime.now(UTC) + timedelta(minutes=minute),
+                created_at=datetime.now(UTC) - timedelta(minutes=60 - minute),
             )
         )
 
@@ -446,7 +446,7 @@ def test_only_the_same_ref_and_the_default_branch_say_what_stage_2_takes(
                 progress_percent=100,
                 ref=its_ref,
                 scan_metadata={**metadata, "scan_engine_run": {"stage2_seconds": seconds}},
-                created_at=datetime.now(UTC) + timedelta(minutes=minute),
+                created_at=datetime.now(UTC) - timedelta(minutes=60 - minute),
             )
         )
     sync_session.commit()
