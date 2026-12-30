@@ -531,13 +531,24 @@ def test_a_package_declared_twice_has_the_licences_of_both() -> None:
     assert not library.differs_from_declared
 
 
-def test_only_licences_that_do_not_count_are_compared() -> None:
-    library = MatchedLibrary("pkg:npm/b", "b", "1", ("MIT",), declared_purl="pkg:npm/b@1")
+@pytest.mark.parametrize(
+    ("licences", "declared", "counts"),
+    [(("MIT",), (), True), ((), (), False), (("MIT",), ("ISC",), False)],
+)
+def test_whether_the_licences_of_a_declared_library_count(
+    licences: tuple[str, ...], declared: tuple[str, ...], counts: bool
+) -> None:
+    library = MatchedLibrary(
+        "pkg:npm/b", "b", "1", licences, declared_purl="pkg:npm/b@1", declared_licenses=declared
+    )
     folder = MATCH / "no-match"
     outcome = judge_source_match(
         load_manifest(folder), folder, _found(library), generation=1, host="h.example"
     )
-    assert (len(outcome.components), outcome.also_declared) == (1, ())
+    assert len(outcome.components) == counts
+    assert outcome.also_declared == (
+        AlsoDeclared("pkg:npm/b@1", "b", licences, "pkg:npm/b@1", counts=counts),
+    )
 
 
 @pytest.mark.parametrize(

@@ -779,11 +779,10 @@ def judge_source_match(
                 library.name,
                 library.all_licenses,
                 library.declared_purl,
+                counts=library.licenses_count and bool(library.all_licenses),
             )
             for library in libraries
-            if library.declared_purl is not None
-            and library.absent is None
-            and not library.licenses_count
+            if library.declared_purl is not None and library.absent is None
         ),
         review_count=_review_count(result, output_dir),
     )
