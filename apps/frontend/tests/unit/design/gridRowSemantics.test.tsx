@@ -156,7 +156,7 @@ describe("the grids' own rows", { timeout: 30_000 }, () => {
           teamId={null}
           projectRole="developer"
           readOnly={false}
-          policy={null}
+          exceptions={null}
         />,
       ),
     );

@@ -96,7 +96,8 @@ import type { NoticeFormat } from "@/features/projects/api/obligationsApi";
 import { useCompliance } from "@/features/projects/api/useCompliance";
 import {
   findComponentException,
-  useTeamLicensePolicy,
+  lapsedExceptionReason,
+  useTeamLicenseExceptions,
 } from "@/features/projects/api/useLicenseWaive";
 import { useNotice } from "@/features/projects/api/useNotice";
 import { ConflictVerdictBadge } from "@/features/projects/components/ConflictVerdictBadge";
@@ -112,7 +113,7 @@ import {
   type EmptyColumnRule,
 } from "@/hooks/useEmptyColumns";
 import { useAdvisoryTranslation } from "@/lib/advisoryTranslation";
-import type { LicensePolicyOut } from "@/lib/licensePoliciesApi";
+import type { AppliedLicenseExceptions } from "@/lib/licensePoliciesApi";
 import { problemMessage } from "@/lib/problemMessage";
 import { cn } from "@/lib/utils";
 
@@ -432,11 +433,9 @@ export function ComplianceTab({
 
   const compliance = useCompliance(projectId, filters);
 
-  // Effective team policy carries the per-component waivers. A 404 ("no team
-  // policy, static fallback") resolves to null — not an error — so the grid
-  // still renders waive affordances. Only fetched when we know the team.
-  const teamPolicy = useTeamLicensePolicy(teamId);
-  const policy = teamPolicy.data ?? null;
+  // The exceptions on the team, its own and those from above. The grid renders
+  // the waive affordances without them. Only fetched when we know the team.
+  const exceptions = useTeamLicenseExceptions(teamId).data ?? null;
 
   const pages = compliance.data?.pages;
   const items: ComplianceRowItem[] = useMemo(
@@ -662,7 +661,7 @@ export function ComplianceTab({
                   teamId={teamId}
                   projectRole={projectRole}
                   readOnly={readOnly}
-                  policy={policy}
+                  exceptions={exceptions}
                 />
               )}
             />
@@ -1054,7 +1053,7 @@ interface ComplianceGridRowProps {
   teamId: string | null;
   projectRole: TeamScopedRole;
   readOnly: boolean;
-  policy: LicensePolicyOut | null;
+  exceptions: AppliedLicenseExceptions | null;
 }
 
 /**
@@ -1093,7 +1092,7 @@ function ComplianceGridRow({
   teamId,
   projectRole,
   readOnly,
-  policy,
+  exceptions,
 }: ComplianceGridRowProps) {
   const { t } = useTranslation("project_detail");
 
@@ -1126,7 +1125,16 @@ function ComplianceGridRow({
                 key: c.component_version_id,
                 label: `${c.name}@${c.version}`,
                 purl: c.purl,
-                existing: findComponentException(policy, row.spdx_id, c.purl),
+                existing: findComponentException(
+                  exceptions,
+                  row.spdx_id,
+                  c.purl,
+                ),
+                lapsed: lapsedExceptionReason(
+                  exceptions,
+                  row.spdx_id,
+                  c.purl,
+                ),
               },
             ],
       )

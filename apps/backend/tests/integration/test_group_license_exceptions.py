@@ -1,0 +1,821 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""License exceptions of a group without a policy of its own.
+
+Each case is read from the build gate: how many of the scan's components carry a
+forbidden license. Every license has an id no catalog knows, so what it is judged
+by is the stored category or the policy of the case.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from core.security import create_access_token
+from models import (
+    AuditLog,
+    Component,
+    ComponentVersion,
+    GroupLicenseException,
+    License,
+    LicenseFinding,
+    LicensePolicy,
+    Project,
+    Scan,
+    ScanComponent,
+    Team,
+    User,
+)
+from schemas.license_policy import LicenseException
+from services import group_service, license_policy_service
+from services.dependency_scope import EXCLUDED_SCOPE, SCOPE_RULE_KEY, scope_mark
+from services.license_policy_service import (
+    LicensePolicyConflict,
+    LicensePolicyForbidden,
+    LicensePolicyNotFound,
+    LicensePolicyValidationError,
+    add_license_exception,
+    get_applied_policy,
+    get_effective_policy,
+    get_policy,
+    list_license_exceptions,
+    remove_license_exception,
+)
+from services.policy_gate import (
+    evaluate_gate,
+    forbidden_pairs,
+    left_out_component_version_ids,
+    stored_license_categories,
+)
+from services.sbom_export import _component_verdicts_for_profile
+from tests._db_required import migrate_to_head
+from tests._helpers import (
+    make_membership,
+    make_organization,
+    make_project,
+    make_scan,
+    make_team,
+    make_user,
+    principal_for,
+    unique_suffix,
+)
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _migrate_once() -> None:
+    migrate_to_head()
+
+
+@pytest.fixture
+async def session() -> AsyncIterator[AsyncSession]:
+    from core.audit import install_audit_listeners
+    from core.config import database_url
+
+    engine = create_async_engine(database_url(), future=True)
+    factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    install_audit_listeners(factory)
+    async with factory() as found:
+        yield found
+    await engine.dispose()
+
+
+def _soon(days: float = 30) -> datetime:
+    return datetime.now(UTC) + timedelta(days=days)
+
+
+@dataclass
+class World:
+    """An organization, groups in a line, and a project in the lowest one whose
+    scan has one component for each license."""
+
+    session: AsyncSession
+    org_id: uuid.UUID
+    groups: list[Team]
+    project: Project
+    scan_id: uuid.UUID
+    admin: User
+    purls: dict[str, str] = field(default_factory=dict)
+    ids: dict[str, str] = field(default_factory=dict)
+
+    async def license(
+        self,
+        name: str,
+        stored: str = "allowed",
+        expression: str = "{0}",
+        ecosystem: str = "npm",
+    ) -> str:
+        """A component with a license of this stored category; its SPDX id."""
+        suffix = unique_suffix()
+        spdx_id = f"Test-{name}-{suffix}"
+        purl = f"pkg:{ecosystem}/{name.lower()}-{suffix}"
+        component = Component(purl=purl, package_type=ecosystem, name=name)
+        self.session.add(component)
+        row = License(spdx_id=expression.format(spdx_id), name=name, category=stored)
+        self.session.add(row)
+        await self.session.flush()
+        version = ComponentVersion(
+            component_id=component.id, version="1", purl_with_version=f"{purl}@1"
+        )
+        self.session.add(version)
+        await self.session.flush()
+        self.session.add(ScanComponent(scan_id=self.scan_id, component_version_id=version.id))
+        self.session.add(
+            LicenseFinding(
+                scan_id=self.scan_id,
+                component_version_id=version.id,
+                license_id=row.id,
+                kind="declared",
+            )
+        )
+        await self.session.commit()
+        self.purls[name], self.ids[name] = f"{purl}@1", spdx_id
+        return spdx_id
+
+    async def policy(self, group: Team | None, **values: Any) -> LicensePolicy:
+        row = LicensePolicy(
+            organization_id=self.org_id, group_id=group.id if group else None, **values
+        )
+        self.session.add(row)
+        await self.session.commit()
+        await self.session.refresh(row)
+        return row
+
+    async def add(self, group: Team, spdx_id: str, **values: Any) -> Any:
+        given = LicenseException(**{"spdx_id": spdx_id, "reason": "cleared", **values})
+        return await add_license_exception(
+            self.session, self.actor(group), team_id=group.id, exception=given
+        )
+
+    async def remove(self, group: Team, spdx_id: str, purl: str | None = None) -> Any:
+        return await remove_license_exception(
+            self.session,
+            self.actor(group),
+            team_id=group.id,
+            spdx_id=spdx_id,
+            component_purl=purl,
+        )
+
+    def actor(self, group: Team) -> Any:
+        return principal_for(self.admin, team_ids=[group.id], role="group_admin")
+
+    async def forbidden(self) -> set[str]:
+        """The licenses that count for the gate, agreed on by all that judge."""
+        result = await evaluate_gate(self.session, self.project.id)
+        verdicts = await _component_verdicts_for_profile(
+            self.session, project=self.project, scan_id=self.scan_id
+        )
+        purls = {
+            row.id: row.purl_with_version
+            for row in await self.session.scalars(
+                select(ComponentVersion).where(ComponentVersion.id.in_(verdicts))
+            )
+        }
+        found = {
+            name
+            for name, purl in self.purls.items()
+            if any(purls[k] == purl and v.category == "forbidden" for k, v in verdicts.items())
+        }
+        assert result.forbidden_license_count == len(found)
+        return found
+
+    async def rows(self, group: Team) -> list[GroupLicenseException]:
+        statement = select(GroupLicenseException).where(GroupLicenseException.group_id == group.id)
+        return list(await self.session.scalars(statement.execution_options(populate_existing=True)))
+
+
+async def _world(session: AsyncSession, depth: int = 1) -> World:
+    org = await make_organization(session, policy_change_approval="off")
+    groups: list[Team] = []
+    for _ in range(depth):
+        parent = groups[-1] if groups else None
+        groups.append(await make_team(session, organization=org, parent=parent))
+    admin = await make_user(session)
+    project = await make_project(session, team=groups[-1])
+    scan = await make_scan(session, project=project, status="succeeded")
+    return World(session, org.id, groups, project, scan.id, admin)
+
+
+# ---------------------------------------------------------------------------
+# An exception changes only what it names
+# ---------------------------------------------------------------------------
+
+
+async def test_an_exception_leaves_the_policy_above_in_force(session: AsyncSession) -> None:
+    world = await _world(session)
+    (group,) = world.groups
+    mit, unknown = await world.license("Mit"), await world.license("Unknown", "unknown")
+    gpl, isc = await world.license("Gpl", "forbidden"), await world.license("Isc")
+    await world.policy(
+        None,
+        category_overrides={mit: "forbidden", isc: "allowed"},
+        unknown_license_category="forbidden",
+        license_exceptions=[{"spdx_id": gpl, "reason": "r", "component_purl": world.purls["Gpl"]}],
+        malicious_exceptions=[{"component_purl": "pkg:npm/m", "reason": "r"}],
+    )
+    before = await world.forbidden()
+    assert before == {"Mit", "Unknown"}
+
+    await world.add(group, isc)
+    assert await world.forbidden() == before
+    await world.add(group, unknown, component_purl=world.purls["Unknown"], expires_at=_soon())
+    assert await world.forbidden() == {"Mit"}
+    applied = await get_applied_policy(session, group.id)
+    assert applied is not None
+    assert applied.malicious_exceptions == [{"component_purl": "pkg:npm/m", "reason": "r"}]
+    # The group has no policy, and the one above is not changed.
+    stored = await get_effective_policy(session, team_id=group.id)
+    assert stored is not None and stored.team_id is None
+    await session.refresh(stored)
+    assert len(stored.license_exceptions) == 1
+
+    # A change above still reaches the group.
+    stored.category_overrides = {mit: "allowed", isc: "allowed"}
+    await session.commit()
+    assert await world.forbidden() == set()
+
+    await world.remove(group, unknown, world.purls["Unknown"])
+    await world.remove(group, isc)
+    assert await get_applied_policy(session, group.id) is stored
+
+
+async def test_without_a_policy_the_stored_categories_stay(session: AsyncSession) -> None:
+    """The catalog does not know these licenses: read again, none would be
+    forbidden."""
+    world = await _world(session)
+    (group,) = world.groups
+    await world.license("Stored", "forbidden")
+    other = await world.license("Other", "forbidden")
+    assert await world.forbidden() == {"Stored", "Other"}
+    assert await get_applied_policy(session, group.id) is None
+
+    await world.add(group, other, component_purl=world.purls["Other"])
+    assert await world.forbidden() == {"Stored"}
+    applied = await get_applied_policy(session, group.id)
+    pairs = {(world.ids[n], world.purls[n]) for n in ("Stored", "Other")}
+    stored = await stored_license_categories(session, {name for name, _ in pairs})
+    assert forbidden_pairs(pairs, applied, stored) == {(world.ids["Stored"], world.purls["Stored"])}
+
+    await world.remove(group, other, world.purls["Other"])
+    assert await get_applied_policy(session, group.id) is None
+    assert await world.forbidden() == {"Stored", "Other"}
+
+
+@pytest.mark.parametrize(
+    ("expression", "forbidden"),
+    [
+        ("{0} AND MIT", False),
+        ("{0} AND GPL-3.0-only", True),
+        ("GPL-3.0-only OR {0}", False),
+        # Not the license of the exception.
+        ("{0}x AND MIT", True),
+    ],
+)
+async def test_without_a_policy_an_exception_covers_its_part_of_an_expression(
+    session: AsyncSession, expression: str, forbidden: bool
+) -> None:
+    world = await _world(session)
+    part = await world.license("Part", "forbidden", expression)
+    await world.add(world.groups[0], part)
+    assert await world.forbidden() == ({"Part"} if forbidden else set())
+
+
+async def test_without_a_policy_an_exception_never_makes_a_license_stricter(
+    session: AsyncSession,
+) -> None:
+    world = await _world(session)
+    part = await world.license("Part", "allowed", "{0} AND GPL-3.0-only")
+    await world.add(world.groups[0], part)
+    assert await world.forbidden() == set()
+
+
+async def test_a_component_left_out_of_the_build_does_not_count(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Left out is what would have counted without the scope: not a component
+    whose license has an exception."""
+    monkeypatch.setenv("DEPENDENCY_SCOPE_EXCLUDED_ENABLED", "true")
+    world = await _world(session)
+    await world.license("Counted", "forbidden", ecosystem="golang")
+    excepted = await world.license("Excepted", "forbidden", ecosystem="golang")
+    await world.add(world.groups[0], excepted)
+    assert await world.forbidden() == {"Counted"}
+
+    await session.execute(
+        update(ScanComponent)
+        .where(ScanComponent.scan_id == world.scan_id)
+        .values(dependency_scope=EXCLUDED_SCOPE)
+    )
+    scan = await session.get(Scan, world.scan_id)
+    assert scan is not None
+    scan.scan_metadata = {**scan.scan_metadata, SCOPE_RULE_KEY: scope_mark(scan.id)}
+    await session.commit()
+    assert (await evaluate_gate(session, world.project.id)).forbidden_license_count == 0
+    versions = dict(
+        (
+            await session.execute(
+                select(ComponentVersion.id, ComponentVersion.purl_with_version).where(
+                    ComponentVersion.purl_with_version.in_(world.purls.values())
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    left_out = await left_out_component_version_ids(
+        session,
+        project_id=world.project.id,
+        scan_id=world.scan_id,
+        excluded=frozenset(versions),
+        epss_threshold=None,
+        kev=False,
+    )
+    assert {versions[k] for k in left_out} == {world.purls["Counted"]}
+
+
+# ---------------------------------------------------------------------------
+# Several levels
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("middle", "low", "excepted"),
+    [
+        # The organization has a policy in each case. "beside": only exceptions.
+        ("beside", "beside", {"Org", "Middle", "Low"}),
+        ("policy", "beside", {"Middle", "Low"}),
+        ("beside", "policy", {"Low"}),
+        ("disabled", "beside", {"Org", "Low"}),
+        ("beside", "disabled", {"Org", "Middle"}),
+        ("none", "beside", {"Org", "Low"}),
+    ],
+)
+async def test_exceptions_add_up_to_the_nearest_policy(
+    session: AsyncSession, middle: str, low: str, excepted: set[str]
+) -> None:
+    world = await _world(session, depth=2)
+    names = ("Org", "Middle", "Low")
+    ids = {name: await world.license(name) for name in names}
+    overrides = dict.fromkeys(ids.values(), "forbidden")
+
+    def entry(name: str) -> list[dict[str, Any]]:
+        return [{"spdx_id": ids[name], "reason": "r", "expires_at": _soon().isoformat()}]
+
+    await world.policy(None, category_overrides=overrides, license_exceptions=entry("Org"))
+    for name, group, kind in zip(names[1:], world.groups, (middle, low), strict=True):
+        if kind == "beside":
+            await world.add(group, ids[name], expires_at=_soon())
+        elif kind != "none":
+            await world.policy(
+                group,
+                category_overrides=overrides,
+                license_exceptions=entry(name),
+                enabled=kind == "policy",
+            )
+    assert await world.forbidden() == set(names) - excepted
+
+
+async def test_exceptions_add_up_without_any_policy(session: AsyncSession) -> None:
+    world = await _world(session, depth=3)
+    ids = [await world.license(name, "forbidden") for name in ("A", "B", "C", "Kept")]
+    for group, spdx_id in zip(world.groups, ids, strict=False):
+        await world.add(group, spdx_id)
+    assert await world.forbidden() == {"Kept"}
+
+
+async def test_an_exception_does_not_reach_a_sibling_or_the_group_above(
+    session: AsyncSession,
+) -> None:
+    world = await _world(session, depth=2)
+    top, low = world.groups
+    lic = await world.license("Lic")
+    policy = await world.policy(None, category_overrides={lic: "forbidden"})
+    sibling = Team(
+        organization_id=world.org_id,
+        name="sibling",
+        slug=f"sibling-{unique_suffix()}",
+        parent_group_id=top.id,
+    )
+    session.add(sibling)
+    await session.commit()
+    await world.add(sibling, lic, expires_at=_soon())
+
+    applied = await license_policy_service.get_applied_policies(
+        session, [top.id, low.id, sibling.id]
+    )
+    assert applied[top.id] is policy and applied[low.id] is policy
+    beside = applied[sibling.id]
+    assert beside is not None and len(beside.license_exceptions) == 1
+    assert policy.license_exceptions == []
+    assert await world.forbidden() == {"Lic"}
+
+
+async def test_a_moved_group_takes_its_exceptions_under_the_new_policy(
+    session: AsyncSession,
+) -> None:
+    world = await _world(session, depth=2)
+    top, low = world.groups
+    mit, isc = await world.license("Mit"), await world.license("Isc")
+    other = Team(organization_id=world.org_id, name="other", slug=f"other-{unique_suffix()}")
+    session.add(other)
+    await session.commit()
+    await world.policy(top, category_overrides={mit: "forbidden"})
+    await world.policy(other, category_overrides={isc: "forbidden"})
+    await world.add(low, mit, expires_at=_soon())
+    # No end, for a license that nothing forbids here.
+    await world.add(low, isc)
+    assert await world.forbidden() == set()
+
+    root = await make_user(session, is_superuser=True)
+    await group_service.reparent(
+        session,
+        actor=principal_for(root, role="super_admin"),
+        group_id=low.id,
+        new_parent_id=other.id,
+    )
+    await session.commit()
+    assert await world.forbidden() == {"Isc"}
+
+
+# ---------------------------------------------------------------------------
+# Expiry
+# ---------------------------------------------------------------------------
+
+
+async def test_a_license_forbidden_above_needs_an_expiry_and_says_by_whom(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LICENSE_WAIVE_MAX_DAYS", "90")
+    world = await _world(session, depth=2)
+    top, low = world.groups
+    by_org, by_top = await world.license("Org"), await world.license("Top")
+    await world.policy(None, category_overrides={by_org: "forbidden"})
+    for values in ({}, {"expires_at": _soon(91)}):
+        with pytest.raises(LicensePolicyValidationError, match="of the organization"):
+            await world.add(low, by_org, **values)
+    await world.policy(top, category_overrides={by_top: "forbidden"})
+    with pytest.raises(LicensePolicyValidationError, match=f"of group {top.id}"):
+        await world.add(low, by_top)
+    # The nearer policy does not forbid it.
+    await world.add(low, by_org)
+    await world.add(low, by_top, expires_at=_soon(89))
+    assert len(await world.rows(low)) == 2
+
+
+@pytest.mark.parametrize(
+    ("days", "reason"),
+    [(None, "no_expiry"), (4000, "expiry_too_far"), (30, None)],
+    ids=["none", "far", "limited"],
+)
+async def test_an_exception_from_before_the_license_was_forbidden(
+    session: AsyncSession, days: int | None, reason: str | None
+) -> None:
+    """It applies on only if its expiry is one a forbidden license may have."""
+    world = await _world(session)
+    (group,) = world.groups
+    lic = await world.license("Lic", "conditional")
+    policy = await world.policy(None, category_overrides={lic: "conditional"})
+    await world.add(group, lic, expires_at=None if days is None else _soon(days))
+    (item,) = (
+        await list_license_exceptions(session, world.actor(group), team_id=group.id)
+    ).license_exceptions
+    assert item.in_force and item.not_in_force_reason is None
+
+    policy.category_overrides = {lic: "forbidden"}
+    await session.commit()
+    assert await world.forbidden() == ({"Lic"} if reason else set())
+    (item,) = (
+        await list_license_exceptions(session, world.actor(group), team_id=group.id)
+    ).license_exceptions
+    assert (item.in_force, item.not_in_force_reason) == (reason is None, reason)
+
+
+async def test_an_expired_exception_does_not_hide_a_longer_one(session: AsyncSession) -> None:
+    world = await _world(session, depth=2)
+    top, low = world.groups
+    lic = await world.license("Lic")
+    await world.policy(None, category_overrides={lic: "forbidden"})
+    await world.add(top, lic, expires_at=_soon(60))
+    await world.add(low, lic, expires_at=_soon(5))
+
+    async def expire(group: Team) -> None:
+        for row in await world.rows(group):
+            row.expires_at = _soon(-1)
+        await session.commit()
+
+    await expire(low)
+    assert await world.forbidden() == set()
+    actor = world.actor(low)
+    listed = await list_license_exceptions(session, actor, team_id=low.id)
+    assert [e.not_in_force_reason for e in listed.license_exceptions] == ["expired", None]
+    await expire(top)
+    assert await world.forbidden() == {"Lic"}
+    # Nothing is left of them: the policy is judged as it is stored.
+    policy = await get_effective_policy(session, team_id=low.id)
+    assert policy is not None and await get_applied_policy(session, low.id) is policy
+
+    policy.license_exceptions = [
+        {"spdx_id": lic, "reason": "r", "expires_at": _soon(days).isoformat()} for days in (-1, 1)
+    ]
+    await session.commit()
+    listed = await list_license_exceptions(session, actor, team_id=low.id)
+    assert [e.in_force for e in listed.license_exceptions] == [False, False, False, True]
+    assert listed.license_exceptions[2].not_in_force_reason == "expired"
+
+
+# ---------------------------------------------------------------------------
+# With a policy of the group's own
+# ---------------------------------------------------------------------------
+
+
+async def test_a_group_with_a_policy_has_the_exception_in_it(session: AsyncSession) -> None:
+    world = await _world(session)
+    (group,) = world.groups
+    lic = await world.license("Lic")
+    policy = await world.policy(group, category_overrides={lic: "forbidden"})
+    await world.add(group, lic, expires_at=_soon())
+    assert await world.rows(group) == []
+    assert [e["spdx_id"] for e in policy.license_exceptions] == [lic]
+    assert await world.forbidden() == set()
+    await world.remove(group, lic)
+    assert policy.license_exceptions == []
+
+
+@pytest.mark.parametrize("above", [True, False], ids=["policy above", "no policy"])
+async def test_a_policy_written_replaces_the_groups_exceptions(
+    session: AsyncSession, client: AsyncClient, above: bool
+) -> None:
+    """Add, read, leave one out, write back: what was left out applies no more."""
+    world = await _world(session, depth=2)
+    top, low = world.groups
+    await make_membership(session, user=world.admin, team=low, role="group_admin")
+    kept, dropped = await world.license("Kept"), await world.license("Dropped")
+    upper = await world.license("Upper")
+    overrides = dict.fromkeys((kept, dropped, upper), "forbidden")
+    if above:
+        await world.policy(None, category_overrides=overrides)
+    await world.add(top, upper, expires_at=_soon())
+    auth = {"Authorization": f"Bearer {create_access_token(subject=str(world.admin.id))}"}
+    url = f"/v1/license-policies/teams/{low.id}"
+    for spdx_id in (kept, dropped):
+        body = {"spdx_id": spdx_id, "reason": "r", "expires_at": _soon().isoformat()}
+        added = await client.post(f"{url}/exceptions", headers=auth, json=body)
+        assert added.status_code == 200, added.text
+
+    read = await client.get(url, headers=auth)
+    assert read.status_code == 200, read.text
+    assert read.json() == added.json()
+    assert read.json()["policy_in_effect"] is above
+    # What comes from above is not among those to write back.
+    assert [e["spdx_id"] for e in read.json()["license_exceptions"]] == [kept, dropped]
+    assert {e["spdx_id"] for e in read.json()["applied_exceptions"]} == {kept, dropped, upper}
+    if above:
+        assert await world.forbidden() == set()
+
+    replaced = {
+        "category_overrides": overrides,
+        "license_exceptions": read.json()["license_exceptions"][:1],
+    }
+    written = await client.put(url, headers=auth, json=replaced)
+    assert written.status_code == 200, written.text
+    assert await world.rows(low) == []
+    assert len(await world.rows(top)) == 1
+    # With a policy of its own the group no longer takes those from above.
+    assert await world.forbidden() == {"Dropped", "Upper"}
+    after = (await client.get(url, headers=auth)).json()
+    assert [(e["spdx_id"], e["source"]) for e in after["applied_exceptions"]] == [
+        (kept, "policy")
+    ]
+
+
+async def test_a_change_after_the_policy_leaves_no_older_exception(session: AsyncSession) -> None:
+    """A row beside a policy, as two requests at once can leave it."""
+    world = await _world(session)
+    (group,) = world.groups
+    lic = await world.license("Lic")
+    await world.add(group, lic, expires_at=_soon(60))
+    row = await world.policy(group, category_overrides={lic: "forbidden"})
+    assert await world.forbidden() == set()
+    await world.add(group, lic, expires_at=_soon(5))
+    assert await world.rows(group) == []
+    assert len(row.license_exceptions) == 1
+
+
+async def test_removing_takes_it_out_of_both_places(session: AsyncSession) -> None:
+    world = await _world(session)
+    (group,) = world.groups
+    lic = await world.license("Lic", "forbidden")
+    await world.add(group, lic)
+    await world.policy(group, license_exceptions=[{"spdx_id": lic, "reason": "r"}])
+    answer = await world.remove(group, lic)
+    assert answer.license_exceptions == answer.applied_exceptions == []
+    assert await world.rows(group) == []
+    # Nothing left to remove is no error.
+    assert (await world.remove(group, lic)).applied_exceptions == []
+
+
+async def test_a_disabled_policy_of_the_group_takes_no_exception(session: AsyncSession) -> None:
+    world = await _world(session, depth=2)
+    top, low = world.groups
+    lic = await world.license("Lic")
+    await world.add(low, lic)
+    await world.policy(low, enabled=False)
+    with pytest.raises(LicensePolicyConflict, match="disabled"):
+        await world.add(low, world.ids["Lic"], reason="changed")
+    assert [r.reason for r in await world.rows(low)] == ["cleared"]
+    # Removing is possible, and a disabled one above does not matter.
+    await world.remove(low, lic)
+    assert await world.rows(low) == []
+    await session.execute(delete(LicensePolicy).where(LicensePolicy.group_id == low.id))
+    await session.commit()
+    await world.policy(top, enabled=False)
+    await world.add(low, lic)
+    assert len(await world.rows(low)) == 1
+
+
+# ---------------------------------------------------------------------------
+# Writing and reading
+# ---------------------------------------------------------------------------
+
+
+async def test_a_repeat_changes_the_exception_it_names(session: AsyncSession) -> None:
+    world = await _world(session)
+    (group,) = world.groups
+    lic = await world.license("Lic")
+    await world.add(group, lic)
+    await world.add(group, lic, component_purl="pkg:npm/a@1")
+    listed = await world.add(group, lic, reason="again", expires_at=_soon())
+    assert [(e.component_purl, e.reason) for e in listed.applied_exceptions] == [
+        (None, "again"),
+        ("pkg:npm/a@1", "cleared"),
+    ]
+    row = next(r for r in await world.rows(group) if r.component_purl is None)
+    assert row.time_limited and row.created_by_user_id == world.admin.id
+    await world.remove(group, lic)
+    assert [r.component_purl for r in await world.rows(group)] == ["pkg:npm/a@1"]
+
+
+async def test_the_same_exception_added_twice_at_once_is_a_conflict(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = await _world(session)
+    (group,) = world.groups
+    await world.add(group, "A")
+
+    async def before_the_other(*_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(license_policy_service, "_own_exception", before_the_other)
+    with pytest.raises(LicensePolicyConflict, match="at the same time"):
+        await world.add(group, "A", reason="b")
+
+
+async def test_the_number_of_exceptions_is_bounded(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(license_policy_service, "_MAX_EXCEPTIONS", 2)
+    world = await _world(session)
+    (group,) = world.groups
+    await world.add(group, "A")
+    await world.add(group, "B")
+    with pytest.raises(license_policy_service.LicensePolicyError, match="exceeds 2"):
+        await world.add(group, "C")
+    await world.add(group, "B", reason="again")
+    assert len(await world.rows(group)) == 2
+
+
+async def test_only_an_admin_of_the_group_writes_and_nothing_above_is_removed(
+    session: AsyncSession,
+) -> None:
+    world = await _world(session, depth=2)
+    top, low = world.groups
+    lic = await world.license("Lic", "forbidden")
+    await world.add(top, lic)
+    listed = await world.remove(low, lic)
+    assert [(e.group_id, e.in_force) for e in listed.applied_exceptions] == [(top.id, True)]
+    # Read, changed and written back, a policy takes nothing from above with it.
+    assert listed.license_exceptions == []
+    assert await world.forbidden() == set()
+    developer = principal_for(world.admin, team_ids=[low.id], role="developer")
+    with pytest.raises(LicensePolicyForbidden):
+        await remove_license_exception(session, developer, team_id=low.id, spdx_id=lic)
+    exception = LicenseException(spdx_id=lic, reason="r")
+    with pytest.raises(LicensePolicyForbidden):
+        await add_license_exception(session, developer, team_id=low.id, exception=exception)
+    with pytest.raises(LicensePolicyForbidden):
+        await list_license_exceptions(session, principal_for(world.admin), team_id=low.id)
+
+
+async def test_each_write_is_audited_for_the_group(session: AsyncSession) -> None:
+    world = await _world(session)
+    (group,) = world.groups
+    await world.add(group, "A")
+    await world.add(group, "A", reason="again")
+    await world.remove(group, "A")
+    rows = await session.scalars(
+        select(AuditLog)
+        .where(
+            AuditLog.target_table == "group_license_exceptions", AuditLog.team_id == group.id
+        )
+        .order_by(AuditLog.created_at)
+    )
+    assert [row.action.rsplit(".", 1)[-1] for row in rows] == ["create", "update", "delete"]
+
+
+def test_each_write_asks_for_the_gate_of_the_groups_projects() -> None:
+    from services.gate_verdict_triggers import WATCHED_TABLES, _reach_of
+
+    group_id = uuid.uuid4()
+    row = GroupLicenseException(group_id=group_id, spdx_id="A", reason="r", time_limited=False)
+    reach = _reach_of(row, WATCHED_TABLES["group_license_exceptions"])
+    assert reach.groups == {group_id} and not reach.everything
+
+
+async def test_the_answer_without_a_policy_has_every_field_of_one(session: AsyncSession) -> None:
+    world = await _world(session)
+    (group,) = world.groups
+    await world.add(group, "A")
+    answer = await world.add(group, "B")
+    first, last = await world.rows(group)
+    assert (answer.id, answer.organization_id, answer.team_id) == (group.id, world.org_id, group.id)
+    assert (answer.created_at, answer.updated_at) == (first.created_at, last.updated_at)
+    assert not answer.policy_in_effect and answer.enabled
+    assert [e["spdx_id"] for e in answer.license_exceptions] == ["A", "B"]
+    await world.remove(group, "A")
+    actor = world.actor(group)
+    left = await get_policy(session, actor, team_id=group.id)
+    assert [e["spdx_id"] for e in left.license_exceptions] == ["B"]
+    empty = await world.remove(group, "B")
+    assert empty.license_exceptions == [] and empty.created_at is not None
+    with pytest.raises(LicensePolicyNotFound):
+        await get_policy(session, actor, team_id=group.id)
+
+
+async def test_exceptions_of_a_group_above_are_no_policy_of_the_team(
+    session: AsyncSession,
+) -> None:
+    world = await _world(session, depth=2)
+    top, low = world.groups
+    await world.add(top, "A")
+    with pytest.raises(LicensePolicyNotFound):
+        await get_policy(session, world.actor(low), team_id=low.id)
+
+
+@pytest.fixture
+async def client() -> AsyncIterator[AsyncClient]:
+    from main import app
+
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as found:
+        yield found
+
+
+async def test_the_routes(session: AsyncSession, client: AsyncClient) -> None:
+    world = await _world(session)
+    (group,) = world.groups
+    await make_membership(session, user=world.admin, team=group, role="group_admin")
+    lic = await world.license("Lic")
+    policy = await world.policy(None, category_overrides={lic: "forbidden"})
+    url = f"/v1/license-policies/teams/{group.id}/exceptions"
+    auth = {"Authorization": f"Bearer {create_access_token(subject=str(world.admin.id))}"}
+
+    call: Callable[..., Any] = client.request
+    assert (await call("GET", url)).status_code == 401
+    stranger = await make_user(session)
+    token = create_access_token(subject=str(stranger.id))
+    refused = await call("GET", url, headers={"Authorization": f"Bearer {token}"})
+    assert refused.status_code == 403
+
+    body = {"spdx_id": lic, "reason": "cleared"}
+    assert (await call("POST", url, headers=auth, json=body)).status_code == 422
+    body["expires_at"] = _soon().isoformat()
+    added = await call("POST", url, headers=auth, json=body)
+    assert added.status_code == 200, added.text
+    # The answer is the policy the group is under, with the group's exception.
+    under = added.json()
+    assert (under["id"], under["team_id"]) == (str(policy.id), None)
+    assert under["category_overrides"] == {lic: "forbidden"} and under["policy_in_effect"]
+    assert [e["spdx_id"] for e in under["license_exceptions"]] == [lic]
+    (item,) = under["applied_exceptions"]
+    assert (item["group_id"], item["source"], item["in_force"]) == (str(group.id), "group", True)
+    assert (await call("GET", url.removesuffix("/exceptions"), headers=auth)).json() == under
+    listed = await call("GET", url, headers=auth)
+    assert listed.json() == {"team_id": str(group.id), "license_exceptions": [item]}
+    removed = await call("DELETE", url, headers=auth, params={"spdx_id": lic})
+    assert removed.status_code == 200
+    assert removed.json() == {**under, "license_exceptions": [], "applied_exceptions": []}
+
+    await world.policy(group, enabled=False)
+    conflict = await call("POST", url, headers=auth, json=body)
+    assert conflict.status_code == 409
+    assert conflict.headers["content-type"].startswith("application/problem+json")

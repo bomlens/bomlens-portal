@@ -16,10 +16,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { api } from "@/lib/api";
 import {
+  addTeamLicenseException,
   defaultCompoundStrategy,
+  deleteTeamLicenseException,
   deleteTeamPolicy,
   emptyPolicyDraft,
   getOrgPolicy,
+  getTeamLicenseExceptions,
   getTeamPolicy,
   listLicensePolicies,
   upsertOrgPolicy,
@@ -118,6 +121,36 @@ describe("licensePoliciesApi", () => {
       team_id: TEAM_ID,
       page: 2,
       page_size: 25,
+    });
+  });
+
+  it("reads, adds and removes the exceptions on a team", async () => {
+    const listed = { team_id: TEAM_ID, license_exceptions: [] };
+    const { calls, restore } = installAdapter(
+      Array.from({ length: 3 }, () => ({ status: 200, data: listed })),
+    );
+    expect(await getTeamLicenseExceptions(TEAM_ID)).toEqual(listed);
+    await addTeamLicenseException(TEAM_ID, {
+      spdx_id: "MIT",
+      reason: "r",
+      component_purl: "pkg:npm/a@1",
+    });
+    await deleteTeamLicenseException(TEAM_ID, {
+      spdx_id: "MIT",
+      component_purl: "pkg:npm/a@1",
+    });
+    restore();
+    expect(calls.map((call) => call.method)).toEqual([
+      "get",
+      "post",
+      "delete",
+    ]);
+    expect(new Set(calls.map((call) => call.url))).toEqual(
+      new Set([`/v1/license-policies/teams/${TEAM_ID}/exceptions`]),
+    );
+    expect(calls[2].params).toEqual({
+      spdx_id: "MIT",
+      component_purl: "pkg:npm/a@1",
     });
   });
 

@@ -2810,7 +2810,7 @@
                 {
                   "disabled": false,
                   "key": "target_table",
-                  "value": "project_security_check_settings"
+                  "value": "project_security_check_baseline_keys"
                 },
                 {
                   "disabled": false,
@@ -2901,7 +2901,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -2983,7 +2983,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -3065,7 +3065,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -3147,7 +3147,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -3229,7 +3229,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -3322,7 +3322,7 @@
                 {
                   "disabled": false,
                   "key": "target_table",
-                  "value": "project_security_check_settings"
+                  "value": "project_security_check_baseline_keys"
                 },
                 {
                   "disabled": false,
@@ -3404,7 +3404,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -3473,7 +3473,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -3548,7 +3548,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -3623,7 +3623,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -3698,7 +3698,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -25963,7 +25963,7 @@
                 {
                   "disabled": false,
                   "key": "target_table",
-                  "value": "project_security_check_settings"
+                  "value": "project_security_check_baseline_keys"
                 },
                 {
                   "disabled": false,
@@ -26053,7 +26053,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -26134,7 +26134,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -26215,7 +26215,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -26296,7 +26296,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_settings"
+                      "value": "project_security_check_baseline_keys"
                     },
                     {
                       "key": "action",
@@ -46785,7 +46785,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"name\": \"string\",\n  \"category_overrides\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"license_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"unknown_license_category\": \"string\",\n  \"compound_operator_strategy\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"enabled\": false,\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ]\n}",
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"name\": \"string\",\n  \"category_overrides\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"license_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"unknown_license_category\": \"string\",\n  \"compound_operator_strategy\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"enabled\": false,\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"applied_exceptions\": [\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    },\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    }\n  ],\n  \"policy_in_effect\": false,\n  \"malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ]\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
@@ -46882,8 +46882,8 @@
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "642a5bcb-8196-5709-963d-83fd7cc8b17e",
-              "name": "No enabled policy applies (the team falls back to the static catalog).",
+              "id": "24302dbf-2008-5244-bcc5-481326fb668b",
+              "name": "No enabled policy applies (the team falls back to the static catalog) and the team has no exceptions of its own.",
               "originalRequest": {
                 "url": {
                   "path": [
@@ -47369,10 +47369,13 @@
         },
         {
           "id": "088374fd-21db-5f4b-919b-11b10292040f",
-          "name": "Remove a license exception (a license_exceptions entry from the team policy)",
+          "name": "Remove a license exception of a team",
           "request": {
-            "name": "Remove a license exception (a license_exceptions entry from the team policy)",
-            "description": {},
+            "name": "Remove a license exception of a team",
+            "description": {
+              "content": "Removes the team's own exception. One of a group above, or of the organization, is removed there. Returns the policy the team is under and the exceptions on the team.",
+              "type": "text/plain"
+            },
             "url": {
               "path": [
                 "v1",
@@ -47477,7 +47480,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"name\": \"string\",\n  \"category_overrides\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"license_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"unknown_license_category\": \"string\",\n  \"compound_operator_strategy\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"enabled\": false,\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ]\n}",
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"name\": \"string\",\n  \"category_overrides\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"license_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"unknown_license_category\": \"string\",\n  \"compound_operator_strategy\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"enabled\": false,\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"applied_exceptions\": [\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    },\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    }\n  ],\n  \"policy_in_effect\": false,\n  \"malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ]\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
@@ -47594,8 +47597,8 @@
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "df53b55d-5594-5553-8f33-12aeb8bc895d",
-              "name": "Team or policy not found.",
+              "id": "8c7baf6f-04ba-55a0-918c-728b1207fe32",
+              "name": "Team not found (existence-hidden).",
               "originalRequest": {
                 "url": {
                   "path": [
@@ -47712,11 +47715,304 @@
           }
         },
         {
-          "id": "f748c717-fa72-570e-a6f3-c4bc8f9afddd",
-          "name": "Add a license exception (a license_exceptions entry in the team policy)",
+          "id": "a3b2c32b-43c6-5451-8041-0eee6bb68112",
+          "name": "List the license exceptions on a team",
           "request": {
-            "name": "Add a license exception (a license_exceptions entry in the team policy)",
-            "description": {},
+            "name": "List the license exceptions on a team",
+            "description": {
+              "content": "The team's own exceptions and those of the groups above it, up to the policy the team is under, with that policy's. Each says which group it belongs to and whether it is in force.",
+              "type": "text/plain"
+            },
+            "url": {
+              "path": [
+                "v1",
+                "license-policies",
+                "teams",
+                ":team_id",
+                "exceptions"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": [
+                {
+                  "disabled": false,
+                  "type": "any",
+                  "value": "88888888-8888-8888-8888-888888888888",
+                  "key": "team_id",
+                  "description": "(Required) "
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "51b72ba8-f066-5593-af4a-264fbd05bb6b",
+              "name": "The exceptions, the team's own first.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "license-policies",
+                    "teams",
+                    ":team_id",
+                    "exceptions"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "team_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"license_exceptions\": [\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    },\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    }\n  ]\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "fbc69776-3169-5b76-ac71-a2d72157dcef",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "license-policies",
+                    "teams",
+                    ":team_id",
+                    "exceptions"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "team_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "a861caba-c234-5c93-afa2-7a90c0d5693f",
+              "name": "Caller is not a member of this team.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "license-policies",
+                    "teams",
+                    ":team_id",
+                    "exceptions"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "team_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "884d81cf-5582-5564-9d15-e614d9bdc666",
+              "name": "Team not found.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "license-policies",
+                    "teams",
+                    ":team_id",
+                    "exceptions"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "team_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "d9b05528-01a0-5658-9d3c-3f1613024a1a",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "license-policies",
+                    "teams",
+                    ":team_id",
+                    "exceptions"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "team_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
+          "id": "f748c717-fa72-570e-a6f3-c4bc8f9afddd",
+          "name": "Add a license exception to a team",
+          "request": {
+            "name": "Add a license exception to a team",
+            "description": {
+              "content": "A team with a license policy of its own has the exception in that policy. A team without one stays under the policy above it; the exception applies to the team and the groups below it. Returns the policy the team is under and the exceptions on the team.",
+              "type": "text/plain"
+            },
             "url": {
               "path": [
                 "v1",
@@ -47821,7 +48117,7 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"name\": \"string\",\n  \"category_overrides\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"license_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"unknown_license_category\": \"string\",\n  \"compound_operator_strategy\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"enabled\": false,\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ]\n}",
+              "body": "{\n  \"id\": \"88888888-8888-8888-8888-888888888888\",\n  \"organization_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"team_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"name\": \"string\",\n  \"category_overrides\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"license_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ],\n  \"unknown_license_category\": \"string\",\n  \"compound_operator_strategy\": {\n    \"key_0\": \"string\",\n    \"key_1\": \"string\"\n  },\n  \"enabled\": false,\n  \"created_by_user_id\": \"88888888-8888-8888-8888-888888888888\",\n  \"created_at\": \"1986-01-01T00:00:00.500Z\",\n  \"updated_at\": \"1986-01-01T00:00:00.500Z\",\n  \"applied_exceptions\": [\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    },\n    {\n      \"spdx_id\": \"string\",\n      \"reason\": \"string\",\n      \"expires_at\": \"1986-01-01T00:00:00.500Z\",\n      \"component_purl\": \"string\",\n      \"group_id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"group\",\n      \"in_force\": false,\n      \"not_in_force_reason\": \"no_expiry\"\n    }\n  ],\n  \"policy_in_effect\": false,\n  \"malicious_exceptions\": [\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    },\n    {\n      \"key_0\": 5000,\n      \"key_1\": 5000\n    }\n  ]\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
@@ -47980,6 +48276,61 @@
               },
               "status": "Not Found",
               "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "cf5d66a6-325c-5e84-862e-b74522c2694b",
+              "name": "The team's own license policy is disabled.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "license-policies",
+                    "teams",
+                    ":team_id",
+                    "exceptions"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "88888888-8888-8888-8888-888888888888",
+                      "key": "team_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"spdx_id\": \"string\",\n  \"reason\": \"string\",\n  \"component_purl\": \"string\",\n  \"expires_at\": \"1986-01-01T00:00:00.500Z\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
               "header": [
                 {
                   "key": "Content-Type",

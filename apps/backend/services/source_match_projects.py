@@ -68,7 +68,7 @@ from services import change_request_service as crs
 from services.baseline_scan import main_line_ref
 from services.check_policy_service import CheckPolicyRequestsDisabled
 from services.gate_verdict_triggers import request_reevaluation_after_commit
-from services.license_policy_service import get_effective_policy
+from services.license_policy_service import get_applied_policy
 from services.malicious import malicious_catalog
 from services.policy_change_gate import (
     lock_organization,
@@ -501,7 +501,7 @@ async def _describe(
         released.add(found or [])
     named, licenses, cves = released.named, released.licenses, released.cves
     pairs = {(name, purl) for purl, names in licenses.items() for name in names}
-    policy = await get_effective_policy(session, team_id=project.team_id)
+    policy = await get_applied_policy(session, project.team_id)
     stored = await stored_license_categories(session, {name for name, _ in pairs})
     forbidden: dict[str, list[str]] = defaultdict(list)
     # Thousands of license expressions can take a while: not on the event loop.

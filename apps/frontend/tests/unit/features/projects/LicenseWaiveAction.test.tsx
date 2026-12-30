@@ -27,15 +27,17 @@ import {
   LicenseWaiveAction,
   type LicenseWaiveTarget,
 } from "@/features/projects/components/LicenseWaiveAction";
-import type { LicenseException } from "@/features/projects/api/useLicenseWaive";
-import type { LicensePolicyOut } from "@/lib/licensePoliciesApi";
+import type {
+  AppliedLicenseException,
+  TeamLicensePolicyOut,
+} from "@/lib/licensePoliciesApi";
 import { ProblemError } from "@/lib/problem";
 
 vi.mock("@/lib/licensePoliciesApi", async () => {
   return {
     addTeamLicenseException: vi.fn(),
     deleteTeamLicenseException: vi.fn(),
-    getTeamPolicy: vi.fn(),
+    getTeamLicenseExceptions: vi.fn(),
   };
 });
 
@@ -54,33 +56,33 @@ const PURL_B = "pkg:pypi/chardet@5.2.0";
 function target(
   purl: string,
   label: string,
-  existing: LicenseException | null = null,
+  existing: AppliedLicenseException | null = null,
 ): LicenseWaiveTarget {
   return { key: `cv-${label}`, label, purl, existing };
 }
 
 const ONE_TARGET = [target(PURL, "pyphen@0.14.0")];
 
-function policy(exceptions: LicenseException[]): LicensePolicyOut {
-  return {
-    id: "00000000-0000-0000-0000-policy0000001",
-    organization_id: "00000000-0000-0000-0000-org000000001",
-    team_id: TEAM_ID,
-    name: null,
-    category_overrides: {},
-    license_exceptions: exceptions,
-    unknown_license_category: "conditional",
-    compound_operator_strategy: {
-      AND: "most_restrictive",
-      OR: "least_restrictive",
-      WITH: "most_restrictive",
-    },
-    enabled: true,
-    created_by_user_id: null,
-    created_at: "2026-05-01T00:00:00Z",
-    updated_at: "2026-05-01T00:00:00Z",
-  };
-}
+const NONE: TeamLicensePolicyOut = {
+  id: "p",
+  organization_id: "o",
+  team_id: null,
+  name: null,
+  category_overrides: {},
+  license_exceptions: [],
+  unknown_license_category: "conditional",
+  compound_operator_strategy: {
+    AND: "most_restrictive",
+    OR: "least_restrictive",
+    WITH: "most_restrictive",
+  },
+  enabled: true,
+  created_by_user_id: null,
+  created_at: "2026-05-01T00:00:00Z",
+  updated_at: "2026-05-01T00:00:00Z",
+  applied_exceptions: [],
+  policy_in_effect: true,
+};
 
 function renderAction(
   props: Partial<React.ComponentProps<typeof LicenseWaiveAction>> = {},
@@ -117,7 +119,7 @@ afterEach(() => {
 describe("LicenseWaiveAction", () => {
   it("opens the dialog and requires a reason before submitting", async () => {
     const user = userEvent.setup();
-    mockedAdd.mockResolvedValue(policy([]));
+    mockedAdd.mockResolvedValue(NONE);
     renderAction();
 
     const trigger = screen.getByTestId("license-waive-open");
@@ -142,7 +144,7 @@ describe("LicenseWaiveAction", () => {
 
   it("blocks submit until an expiry is set when requireExpiry (forbidden waiver)", async () => {
     const user = userEvent.setup();
-    mockedAdd.mockResolvedValue(policy([]));
+    mockedAdd.mockResolvedValue(NONE);
     renderAction({ requireExpiry: true });
 
     await user.click(screen.getByTestId("license-waive-open"));
@@ -160,7 +162,7 @@ describe("LicenseWaiveAction", () => {
 
   it("POSTs the exception scoped to the component purl with widened expiry", async () => {
     const user = userEvent.setup();
-    mockedAdd.mockResolvedValue(policy([]));
+    mockedAdd.mockResolvedValue(NONE);
     renderAction();
 
     await user.click(screen.getByTestId("license-waive-open"));
@@ -182,7 +184,7 @@ describe("LicenseWaiveAction", () => {
 
   it("waives the component the user picked, not the first one", async () => {
     const user = userEvent.setup();
-    mockedAdd.mockResolvedValue(policy([]));
+    mockedAdd.mockResolvedValue(NONE);
     renderAction({
       targets: [target(PURL, "pyphen@0.14.0"), target(PURL_B, "chardet@5.2.0")],
     });
@@ -204,10 +206,57 @@ describe("LicenseWaiveAction", () => {
     expect(mockedAdd.mock.calls[0][1].component_purl).toBe(PURL_B);
   });
 
+  it("says why an exception a component has is not in effect", async () => {
+    const user = userEvent.setup();
+    renderAction({
+      targets: [
+        { ...target(PURL, "pyphen@0.14.0"), lapsed: "expiry_too_far" },
+        target(PURL_B, "chardet@5.2.0"),
+      ],
+    });
+    await user.click(screen.getByTestId("license-waive-open"));
+    expect(stateFor(PURL)).toHaveTextContent("expiry too far ahead");
+    expect(
+      within(stateFor(PURL)).getByTestId("license-waive-target"),
+    ).toBeInTheDocument();
+    expect(
+      within(stateFor(PURL_B)).queryByTestId("license-waive-lapsed"),
+    ).toBeNull();
+  });
+
+  it("offers no removal of an exception that comes from above the team", async () => {
+    const user = userEvent.setup();
+    renderAction({
+      targets: [
+        target(PURL, "pyphen@0.14.0", {
+          spdx_id: "GPL-2.0-only",
+          reason: "cleared for the division",
+          component_purl: PURL,
+          expires_at: null,
+          group_id: "00000000-0000-0000-0000-parent000001",
+          source: "group",
+          in_force: true,
+      not_in_force_reason: null,
+        }),
+      ],
+    });
+    await user.click(screen.getByTestId("license-waive-open"));
+    const row = stateFor(PURL);
+    expect(within(row).getByTestId("license-waived-badge")).toBeInTheDocument();
+    expect(
+      within(row).getByTestId("license-waive-inherited"),
+    ).toHaveTextContent("Set above this team");
+    expect(within(row).queryByTestId("license-unwaive")).toBeNull();
+  });
+
   it("shows a target with an exception: its badge, reason and Remove exception", async () => {
     const user = userEvent.setup();
-    mockedDelete.mockResolvedValue(policy([]));
-    const existing: LicenseException = {
+    mockedDelete.mockResolvedValue(NONE);
+    const existing: AppliedLicenseException = {
+      group_id: TEAM_ID,
+      source: "group",
+      in_force: true,
+      not_in_force_reason: null,
       spdx_id: "GPL-2.0-only",
       reason: "Dual-licensed, MPL applies",
       component_purl: PURL,
@@ -259,6 +308,10 @@ describe("LicenseWaiveAction", () => {
     renderAction({
       targets: [
         target(PURL, "pyphen@0.14.0", {
+          group_id: TEAM_ID,
+          source: "policy",
+          in_force: true,
+      not_in_force_reason: null,
           spdx_id: "GPL-2.0-only",
           reason: "r",
           component_purl: PURL,
@@ -323,6 +376,10 @@ describe("LicenseWaiveAction", () => {
     renderAction({
       targets: [
         target(PURL, "pyphen@0.14.0", {
+          group_id: TEAM_ID,
+          source: "policy",
+          in_force: true,
+      not_in_force_reason: null,
           spdx_id: "GPL-2.0-only",
           reason: "r",
           component_purl: PURL,
