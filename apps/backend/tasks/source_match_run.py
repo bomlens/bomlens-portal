@@ -51,7 +51,7 @@ from services.source_match import (
 )
 from tasks._progress import publish_log
 from tasks.bomlens_result import SourceMatchJudge
-from tasks.source_match_result import MatchedLibrary, judge_source_match
+from tasks.source_match_result import MatchedLibraries, judge_source_match
 
 log = structlog.get_logger("tasks.source_match_run")
 
@@ -255,7 +255,7 @@ def judge(run: SourceMatchRun, project_id: uuid.UUID) -> SourceMatchJudge:
     target = run.target
 
     def decide(
-        result: EngineResult, output_dir: Path, libraries: tuple[MatchedLibrary, ...]
+        result: EngineResult, output_dir: Path, libraries: MatchedLibraries
     ) -> SourceMatchOutcome:
         if run.reason is not None:
             if run.ran_out_of is not None and run.place is not None:
