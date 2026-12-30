@@ -13,12 +13,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   mirror or an air-gapped install, copy the 1.19.2 images and the
   [stage 1 images](https://bomlens.github.io/bomlens-portal/docs/admin-guide/offline-install#bomlens-stage1-images),
   now tagged `13.9.0`, and change both values with the upgrade; otherwise the
-  old engine keeps running.
-- Look for proxy, CA, `strict-ssl` or `prefix` values in the `.npmrc` of yarn and
-  pnpm projects that commit no lock file. Their next scan is incomplete or fails
-  (see Changed), and an incomplete scan passes the build gate unless
-  `GATE_INCOMPLETE_SCAN_ENABLED=true`. Commit the lock file or remove the
-  setting before the upgrade.
+  old engine keeps running. If only `SCAN_BOMLENS_STAGE1_IMAGE_PREFIX` is set,
+  copy the `13.9.0` stage 1 images before the upgrade: source scans fail when
+  the mirror does not hold them.
+- Look for proxy, CA, `strict-ssl` or `prefix` values in the `.npmrc` of projects
+  that commit no lock file. For yarn and pnpm, the next scan is incomplete or
+  fails (see Changed). For npm, a project that reaches the registry only through
+  those values is no longer resolved: its direct dependencies are listed without
+  versions, so no vulnerability is found in them, and the scan is incomplete. An
+  incomplete scan passes the build gate unless
+  `GATE_INCOMPLETE_SCAN_ENABLED=true`. Before the upgrade, commit the lock file,
+  or set a proxy on `worker-engine` (`HTTPS_PROXY`, `HTTP_PROXY`) and, for yarn
+  and pnpm, remove the setting from `.npmrc`.
 
 ### Changed
 
@@ -46,6 +52,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- The component detail (`GET /v1/components/{id}`) shows the newest scan among the
+  projects you can open. A component in your project no longer answers 404 when another
+  group scanned the same version later.
 - The static demo's system health page no longer shows the scan workers as down:
   the demo has none, so the two rows are left out with a note. Its "updated"
   times no longer lie in the future.

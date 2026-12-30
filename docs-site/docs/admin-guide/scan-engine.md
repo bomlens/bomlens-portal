@@ -353,12 +353,15 @@ The scan's metadata lists the names that were passed, without values, under `reg
 
 When a project has no lock file, stage 1 runs an install to resolve its npm packages. It does not use the proxy, CA, `strict-ssl` or `prefix` values the project's own `.npmrc` sets for that install:
 
-- With npm, the engine's own settings or npm's defaults apply, and the scan goes on.
+- With npm, the engine's own settings or npm's defaults apply, and the scan goes on. A project that reached the registry only through those values now fails to resolve: the SBOM lists its direct dependencies without versions, so none of them is checked for vulnerabilities, and the Overview lists SBOM generation as degraded.
 - With yarn or pnpm, or when the value is set for one registry or scope, stage 1 refuses the install. Dependency resolution then stops for the whole repository, other languages included, and the engine reads the manifests only.
 
 A refused scan is not complete. The Overview lists SBOM generation as degraded with the scan engine's explanation `npmrc-refused`, and the SBOM states that it is incomplete. The [gate](../ci-integration/github-actions.md#gate-axes) fails the scan only with `GATE_INCOMPLETE_SCAN_ENABLED=true`. **It is off by default, and then a refused scan can pass**, because the vulnerabilities and licenses of the missing packages are not counted. When the manifests alone give no component, the scan fails.
 
-The scan log names the setting. Commit the lock file, or remove the setting from the project's `.npmrc`.
+The scan log names the setting. To resolve the dependencies again, do one of these:
+
+- Commit the lock file.
+- Set the proxy on `worker-engine` instead, as `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`: stage 1 gets them for every project. For yarn and pnpm, remove the setting from the project's `.npmrc` as well, because stage 1 refuses it even when the proxy is set on the worker. This does not cover a private CA: [Private CA](./private-ca.md) says what the engine's containers trust.
 
 ### Names that are not passed {#engine-registries-not-passed}
 
