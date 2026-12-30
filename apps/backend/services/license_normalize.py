@@ -182,6 +182,17 @@ def normalize_license_name(raw: str | None) -> str | None:
     return _osori_alias(n)
 
 
+def license_ids_in_name(raw: str) -> frozenset[str]:
+    """Every id that a rule or a known alias reads in the whole of *raw*.
+
+    Another tool with the same kind of rules in another order can have settled on
+    any of them.
+    """
+    n = _canon(raw)
+    ids = {target for pattern, target in _RULES if pattern.search(n)}
+    return frozenset(i for i in (*ids, _osori_alias(n)) if isinstance(i, str))
+
+
 @lru_cache(maxsize=1)
 def _osori_canonical_aliases() -> dict[str, str]:
     """OSORI's aliases, re-keyed through :func:`_canon`.

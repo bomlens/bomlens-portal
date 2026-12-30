@@ -16,8 +16,9 @@ from __future__ import annotations
 import json
 import os
 import stat
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 import structlog
 
@@ -38,9 +39,19 @@ MAX_NAME_CHARS: Final = 4096
 _MAX_ENTRIES: Final = 64
 _MAX_KEY_CHARS: Final = 2048
 
-#: By package URL and version: the name of each license entry, ``None`` for an
-#: entry that has an id or an expression.
-LicenseEntryNames = dict[tuple[str, str], tuple[str | None, ...]]
+#: What stage 2 writes on a component that the project's own declaration gave.
+_DECLARED: Final = {"name": "bomlens:declared", "value": "true"}
+
+
+class ComponentNames(NamedTuple):
+    #: The name of each license entry, ``None`` for one with an id or an expression.
+    names: tuple[str | None, ...]
+    #: The component had the mark of a declared one before stage 2 can have set it.
+    marked: bool = False
+
+
+#: By package URL and version.
+LicenseEntryNames = dict[tuple[str, str], ComponentNames]
 
 
 class _Unusable(Exception):
@@ -53,6 +64,11 @@ def component_key(component: dict[str, Any]) -> tuple[str, str] | None:
         return None
     version = version if isinstance(version, str) else ""
     return (purl, version) if len(version) <= _MAX_KEY_CHARS else None
+
+
+def is_marked_declared(component: Mapping[str, Any]) -> bool:
+    properties = component.get("properties")
+    return isinstance(properties, list) and _DECLARED in properties
 
 
 def _entry_names(component: dict[str, Any]) -> tuple[str | None, ...]:
@@ -115,12 +131,15 @@ def _names_of(document: Any) -> LicenseEntryNames:
     if len(components) > MAX_COMPONENTS:
         raise _Unusable("too_large")
     kept = 0
-    found: LicenseEntryNames = {}
+    found: dict[tuple[str, str], tuple[str | None, ...]] = {}
     unclear: set[tuple[str, str]] = set()
+    marked: set[tuple[str, str]] = set()
     for component in components:
         key = component_key(component)
         if key is None:
             continue
+        if is_marked_declared(component):
+            marked.add(key)
         names = _entry_names(component)
         kept += sum(len(name) for name in names if name)
         if kept > MAX_KEPT_CHARS:
@@ -128,8 +147,16 @@ def _names_of(document: Any) -> LicenseEntryNames:
         if found.setdefault(key, names) != names:
             unclear.add(key)
     return {
-        key: names for key, names in found.items() if key not in unclear and any(names)
+        key: ComponentNames(names, key in marked)
+        for key, names in found.items()
+        if key not in unclear and any(names)
     }
 
 
-__all__ = ["MAX_KEPT_CHARS", "LicenseEntryNames", "component_key", "read_names"]
+__all__ = [
+    "MAX_KEPT_CHARS",
+    "LicenseEntryNames",
+    "component_key",
+    "is_marked_declared",
+    "read_names",
+]

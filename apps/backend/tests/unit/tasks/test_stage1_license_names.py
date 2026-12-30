@@ -124,6 +124,8 @@ def test_the_rest_of_an_entry_stays(tmp_path: Path) -> None:
     [
         ("BSD, GPLv3", "BSD-3-Clause", ["GPL-3.0-only"]),
         ("BSD, GPL-2.0", "BSD-2-Clause", ["GPL-2.0-only"]),
+        # Rules in another order: the first one here reads Zlib.
+        ("Zlib, BSD, GPLv2", "BSD-2-Clause", ["Zlib", "GPL-2.0-only"]),
         # Unknown, as a scan without the engine stores it.
         ("Apache-2.0, Foo License", "Apache-2.0", []),
     ],
@@ -161,6 +163,17 @@ def test_what_the_project_declared_stays(tmp_path: Path) -> None:
     other = {**found, "properties": [{**mark, "value": "false"}]}
     now = restore_listed_names(_bom(found, declared, other), names)["components"]
     assert [c["licenses"] for c in now] == [[_name(LISTED)], [_id("Apache-2.0")], [_name(LISTED)]]
+
+
+def test_a_mark_that_stage_1_already_had_is_not_a_declaration(tmp_path: Path) -> None:
+    mark = {"properties": [{"name": "bomlens:declared", "value": "true"}]}
+    final = _bom(_one(_id("Apache-2.0"), **mark))
+    # Also when only one of two entries of the component had it.
+    for others in ([], [_one(_name(LISTED))]):
+        names = _names(tmp_path, _bom(_one(_name(LISTED), **mark), *others))
+        assert _stored(restore_listed_names(final, names)) == {"a": ["GPL-2.0-only", "Apache-2.0"]}
+    names = _names(tmp_path, _bom(_one(_name(LISTED))))
+    assert restore_listed_names(final, names) is final
 
 
 def test_the_component_is_the_same_by_package_url_and_version(tmp_path: Path) -> None:

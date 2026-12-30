@@ -10,12 +10,17 @@ licenses it lists apply (``services.license_normalize.read_license_names``).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Final
+from typing import Any
 
 import structlog
 
-from integrations.bomlens.stage1_names import MAX_KEPT_CHARS, LicenseEntryNames, component_key
-from services.license_normalize import normalize_license_name
+from integrations.bomlens.stage1_names import (
+    MAX_KEPT_CHARS,
+    LicenseEntryNames,
+    component_key,
+    is_marked_declared,
+)
+from services.license_normalize import license_ids_in_name
 from tasks.scan_source import (
     _CATEGORY_RANK,
     _classify_license_category,
@@ -26,19 +31,10 @@ from tasks.scan_source import (
 log = structlog.get_logger("tasks.stage1_license_names")
 
 
-#: What the engine writes on a component that the project's own declaration gave.
-_DECLARED: Final = {"name": "bomlens:declared", "value": "true"}
-
-
 def _rank(component: Mapping[str, Any]) -> int:
     """How strict the component is, by the strictest of what is stored for it."""
     stored = _extract_spdx_ids(dict(component))
     return max((_CATEGORY_RANK[_classify_license_category(i)] for i, _ in stored), default=0)
-
-
-def _is_declared(component: Mapping[str, Any]) -> bool:
-    properties = component.get("properties")
-    return isinstance(properties, list) and _DECLARED in properties
 
 
 class _Restorer:
@@ -59,7 +55,7 @@ class _Restorer:
             ids: set[str] = set()
             if len(read.ids) > 1 or read.unread:
                 # The engine can also have read the whole name as one license.
-                ids = {*read.ids, *filter(None, [normalize_license_name(name)])}
+                ids = {*read.ids, *license_ids_in_name(name)}
             self._read[key] = frozenset(ids)
         return self._read[key]
 
@@ -105,7 +101,8 @@ def restore_listed_names(sbom: dict[str, Any], names: LicenseEntryNames) -> dict
 
     A component is the same one by its package URL and version; each entry of
     one that is there more than once is judged by itself. What the project
-    declared (``sbom-declared.cdx.json``, added by stage 2) stays as declared.
+    declared (``sbom-declared.cdx.json``, added by stage 2) stays as declared. The
+    mark of that counts only if stage 1 did not have it: a package can write it.
     """
     components = sbom.get("components")
     if not names or not isinstance(components, list):
@@ -117,8 +114,9 @@ def restore_listed_names(sbom: dict[str, Any], names: LicenseEntryNames) -> dict
             return component
         key = component_key(component)
         found = component
-        if key is not None and key in names and not _is_declared(component):
-            found = restorer.with_names(component, names[key])
+        of_stage1 = names.get(key) if key is not None else None
+        if of_stage1 and (of_stage1.marked or not is_marked_declared(component)):
+            found = restorer.with_names(component, of_stage1.names)
         inner = component.get("components")
         if isinstance(inner, list) and inner:
             found = {**found, "components": [restore(item) for item in inner]}
