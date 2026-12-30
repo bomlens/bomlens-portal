@@ -59,6 +59,8 @@ UNVERIFIED_REASONS: tuple[str, ...] = (
     "timed_out",
     "carry_failed",
     REASON_EVIDENCE_TOO_LARGE,
+    # The scan had too little time left to match, which says nothing of the service.
+    "no_time_left",
 )
 #: Why a scan of a project with evidence was not matched.
 WITHDRAWN_REASONS: tuple[str, ...] = (
@@ -70,6 +72,9 @@ WITHDRAWN_REASONS: tuple[str, ...] = (
 EVIDENCE_ACTIVE: Final = "active"
 #: Matching was turned off and nobody has released the evidence yet.
 EVIDENCE_RELEASE_PENDING: Final = "release_pending"
+#: Only in the copy a scan was given (``source_match_results.evidence``): what it
+#: was copied from has been released, and the scan is not judged on it any more.
+EVIDENCE_RELEASED: Final = "released"
 EVIDENCE_STATES: tuple[str, ...] = (EVIDENCE_ACTIVE, EVIDENCE_RELEASE_PENDING)
 
 #: What ``scans.ref`` stands for on a scan. The same value, or none, can name

@@ -283,6 +283,10 @@
     "service_link": {
       "name": "서비스의 프로젝트 연결",
       "unchanged": "연결은 바뀌지 않았습니다."
+    },
+    "source_match": {
+      "name": "소스 매칭 근거",
+      "unchanged": "근거는 해제되지 않았습니다."
     }
   }
 }

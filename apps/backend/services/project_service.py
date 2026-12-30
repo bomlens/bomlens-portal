@@ -139,6 +139,11 @@ from services.baseline_scan import main_line_ref  # noqa: E402
 from services.finding_priority_store import request_recompute_after_commit  # noqa: E402
 from services.group_role import assert_may_write_project  # noqa: E402
 from services.priority_debt import project_inputs_changed  # noqa: E402
+from services.source_match_switch import (  # noqa: E402
+    follow_switch,
+    lock_project,
+    lock_registration,
+)
 
 # All cross-team guards in this module flow through `assert_team_access`
 # so the `authz.cross_team_attempt` log shape is centralized.
@@ -455,6 +460,16 @@ class RestoreSteps:
     after: Callable[[AsyncSession, uuid.UUID, CurrentUser], Awaitable[None]]
 
 
+async def main_line_changed(session: AsyncSession, project_id: uuid.UUID) -> None:
+    """Another branch's scans give the stored priorities their facts now. Called
+    after the project's default branch was changed, before the commit."""
+    await session.flush()
+    await session.run_sync(lambda sync: project_inputs_changed(sync, [project_id]))
+    request_recompute_after_commit(
+        session.sync_session, project_ids=[project_id], cause="default_branch"
+    )
+
+
 async def update_project(
     session: AsyncSession,
     *,
@@ -487,6 +502,13 @@ async def update_project(
             "archived accepts only false, which restores the project;"
             " archive it with DELETE /v1/projects/{project_id}"
         )
+    if "default_branch" in updates:
+        # Whether the project is matched can depend on the branch. Before any
+        # row is locked, as source matching's own changes do.
+        await session.execute(lock_registration(exclusive=False))
+        await session.execute(lock_project(project_id, exclusive=True))
+        session.expire(project)
+        project = await _load_project(session, project_id)
     restore = archived is False
     if restore and project.archived_at is not None:
         if restore_steps is None:
@@ -588,12 +610,11 @@ async def update_project(
             await session.flush()
             await restore_steps.after(session, project_id, actor)
         if main_line_ref(project.default_branch) != main_line_before:
-            # Another branch's scans give the stored priorities their facts now.
+            await main_line_changed(session, project_id)
+        if "default_branch" in updates:
             await session.flush()
-            await session.run_sync(lambda sync: project_inputs_changed(sync, [project_id]))
-            request_recompute_after_commit(
-                session.sync_session, project_ids=[project_id], cause="default_branch"
-            )
+            for statement in follow_switch(project_id):
+                await session.execute(statement)
         await session.commit()
     except IntegrityError as exc:
         # Currently no updatable field is unique-constrained, but `name` could

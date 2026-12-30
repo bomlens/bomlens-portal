@@ -49,7 +49,6 @@ from models import (
     VulnerabilityFinding,
 )
 from models.source_match import (
-    EVIDENCE_ACTIVE,
     MATCH_UNVERIFIED,
     MATCH_VERIFIED,
     MATCH_WITHDRAWN,
@@ -74,6 +73,7 @@ from services.baseline_scan import (
 from services.license_expression import ExpressionParseError, fold_expression
 from services.purl_build import purl_without_version
 from services.source_match_files import KeptReview
+from services.source_match_switch import evidence_state, lock_project, lock_registration
 
 log = structlog.get_logger("source_match")
 
@@ -420,6 +420,8 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
     result = session.get(SourceMatchResult, scan.id)
     if result is None:
         return
+    session.execute(lock_registration(exclusive=False))
+    session.execute(lock_project(scan.project_id, exclusive=False))
     pending = result.evidence or {}
     # What the match recognised and the scan is not judged on.
     left_out = pending.get("left_out") or []
@@ -654,7 +656,8 @@ def _write_evidence(
         "scan_id": scan.id,
         "scan_created_at": scan.created_at,
         "generation": generation,
-        "state": EVIDENCE_ACTIVE,
+        # The match may have been turned off while the scan ran.
+        "state": evidence_state(scan.project_id),
         "updated_at": func.now(),
     }
     statement = insert(SourceMatchEvidence).values(

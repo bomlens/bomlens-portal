@@ -256,12 +256,24 @@ def test_no_name_becomes_less_strict_than_it_was() -> None:
             ["GPL-2.0-only OR AGPL-3.0-only", "SSPL-1.0"],
             ["GPL-3.0-only", "BSD-2-Clause", "GPL-2.0-only OR AGPL-3.0-only", "SSPL-1.0"],
         ),
+        (
+            ["MPL 1.1/GPL 2.0/LGPL 2.1"],
+            ["GPL-3.0-only"],
+            ["MPL-1.1 OR GPL-2.0-only OR LGPL-2.1-only", "GPL-3.0-only"],
+        ),
+        (
+            ["GPL, GPLv2+"],
+            ["AGPL-3.0-only AND SSPL-1.0 AND GPL-2.0-or-later"],
+            ["GPL-2.0-or-later", "AGPL-3.0-only AND SSPL-1.0 AND GPL-2.0-or-later"],
+        ),
     ],
 )
 def test_reading_a_name_does_not_lift_another_entry(
     names: list[str], others: list[str], expected: list[str]
 ) -> None:
-    entries = _entries(*names) + [{"license": {"id": other}} for other in others]
+    entries = _entries(*names)
+    for other in others:
+        entries.append({"expression": other} if " AND " in other else {"license": {"id": other}})
     assert _ids("pkg:pypi/x@1", entries) == expected
 
 

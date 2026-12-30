@@ -187,7 +187,8 @@
       "baseline_key": "Baseline upload key",
       "org_setting": "Organization policy setting",
       "service_attribute": "Service exposure or environment",
-      "service_link": "Service project link"
+      "service_link": "Service project link",
+      "source_match": "Source match evidence"
     },
     "organization": "Organization",
     "you": "You",
@@ -247,7 +248,8 @@
       "api_key_id": "Baseline key",
       "exposure": "Exposure",
       "environment": "Environment",
-      "service_context": "Services of the project (exposure / environment)"
+      "service_context": "Services of the project (exposure / environment)",
+      "source_match_components": "Components still judged from an earlier source match"
     },
     "value": {
       "inherit": "Inherited",

@@ -200,6 +200,10 @@ from .source_match import (  # noqa: E402,F401  (imported for metadata side effe
     SourceMatchResult,
     SourceMatchReview,
 )
+from .source_match_registration import (  # noqa: E402,F401  (imported for metadata side effects)
+    SourceMatchProject,
+    SourceMatchRegistration,
+)
 from .task_run import (  # noqa: E402,F401  (imported for metadata side effects)
     TASK_RUN_OUTCOME_VALUES,
     TaskRun,
@@ -310,6 +314,8 @@ __all__ = [
     "ServiceProject",
     "SignInFailureCount",
     "SourceMatchEvidence",
+    "SourceMatchProject",
+    "SourceMatchRegistration",
     "SourceMatchResult",
     "SourceMatchReview",
     "SCAN_SCHEDULE_CADENCE_VALUES",
