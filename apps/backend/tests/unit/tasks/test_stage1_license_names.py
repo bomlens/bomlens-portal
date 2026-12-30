@@ -152,6 +152,20 @@ def test_a_version_2_of_the_lgpl_kept_from_a_list_with_a_forbidden_license(tmp_p
 
 
 @pytest.mark.parametrize(
+    "name",
+    [
+        "GNU Lesser General Public License v2+; CDDL",
+        "GNU Lesser General Public License v2, Acme EULA",
+    ],
+)
+def test_the_one_lgpl_of_a_name_stays_what_the_engine_read(tmp_path: Path, name: str) -> None:
+    """The rules here would read the GPL in it, which it does not name."""
+    names = _names(tmp_path, _bom(_one(_name(name))))
+    stored = _stored(restore_listed_names(_bom(_one(_id("LGPL-2.1-only"))), names))
+    assert stored == {"a": ["LGPL-2.1-only"]}
+
+
+@pytest.mark.parametrize(
     ("before", "after", "restored"),
     [(3, 2, False), (3, 0, False), (2, 1, False), (2, 0, False), (1, 0, True), (2, 2, True)],
 )

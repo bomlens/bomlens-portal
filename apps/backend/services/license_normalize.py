@@ -256,8 +256,9 @@ def license_ids_in_name(raw: str) -> frozenset[str]:
     """
     n = _canon(raw)
     ids = {target for pattern, target in _RULES if pattern.search(n)}
-    if _LGPL_TITLE_RE.search(n):
-        # The rules here do not read a version 2 beside every other license.
+    if len(_LGPL_TITLE_RE.findall(n)) > 1:
+        # The rules here do not read a version 2 beside every other license. With
+        # one title only, the engine read that one.
         ids |= {f"LGPL-{v}-{suffix}" for v in ("2.0", "2.1") for suffix in ("only", "or-later")}
     return frozenset(i for i in (*ids, _osori_alias(n)) if isinstance(i, str))
 
