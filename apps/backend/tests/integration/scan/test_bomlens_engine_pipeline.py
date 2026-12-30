@@ -14,6 +14,7 @@ and no way to share a host folder with the daemon.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import tempfile
@@ -23,14 +24,19 @@ from typing import Any
 
 import pytest
 from bomlens_runner.docker import DockerBackend
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import Session
 
+from core.config import database_url
 from integrations.bomlens import registry_files
-from models import Scan
+from models import License, LicenseFinding, Scan
 from services import scan_outcome as so
 from services.engine_login import FETCHED_REF_KEY
+from services.policy_gate import evaluate_gate
 from services.signature_preservation_service import signature_dir
 from tests._bomlens_engine import (
+    FIXTURES,
     Behaviour,
     FakeBackend,
     captured_images,
@@ -394,6 +400,63 @@ def test_the_engine_task_runs_the_engine(
     # The signed SBOM and its signature are not.
     kept = signature_dir(scan.project_id, scan_id)
     assert {"sbom.cdx.json", "sbom.cdx.json.sig"} <= {p.name for p in kept.iterdir()}
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_every_license_a_name_lists_reaches_the_gate(
+    monkeypatch: pytest.MonkeyPatch, sync_session: Session, readable: bool
+) -> None:
+    """Stage 2 keeps one license of each name; stage 1 had the names."""
+    from tasks.scan_source import scan_source_engine_task
+
+    def stage1(run: Any) -> None:
+        path = run.host("/out") / "app_1.0_bom.json"
+        shutil.copyfile(FIXTURES.parent / "bomlens-stage1" / "joined-names_bom.json", path)
+        if not readable:
+            path.write_text("{")
+
+    def stage2(run: Any) -> None:
+        # Its own SBOM takes the place of the one of stage 1.
+        (run.host("/host-output") / "app_1.0_bom.json").unlink()
+        write_result("source-joined-names")(run)
+
+    docker = (
+        FakeBackend()
+        .behave("plan", Behaviour(effect=write_plan("node-ok")))
+        .behave("stage1", Behaviour(effect=stage1))
+        .behave("stage2", Behaviour(effect=stage2))
+    )
+    _install(monkeypatch, docker)
+    scan_id = _seed_running_source_scan()
+    result = scan_source_engine_task.apply(args=[str(scan_id)])
+    assert result.successful(), result.traceback
+
+    scan = _scan(sync_session, scan_id)
+    assert scan.status == "succeeded", scan.error_message
+    gate = _gate(scan.project_id, scan_id)
+    assert (gate.gate, gate.forbidden_license_count) == (
+        # "GPL-2.0-only, MIT" is a name the engine leaves as it is.
+        ("fail", 5) if readable else ("fail", 1)
+    )
+    stored = set(
+        sync_session.scalars(
+            select(License.spdx_id)
+            .join(LicenseFinding, LicenseFinding.license_id == License.id)
+            .where(LicenseFinding.scan_id == scan_id)
+        )
+    )
+    assert ("AGPL-3.0-only" in stored) is readable
+
+
+def _gate(project_id: uuid.UUID, scan_id: uuid.UUID) -> Any:
+    async def ask() -> Any:
+        engine = create_async_engine(database_url())
+        async with AsyncSession(engine) as session:
+            answer = await evaluate_gate(session, project_id, scan_id=scan_id)
+        await engine.dispose()
+        return answer
+
+    return asyncio.run(ask())
 
 
 def test_the_in_process_task_never_touches_docker(

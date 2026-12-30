@@ -68,6 +68,7 @@ from integrations.bomlens.contract import (
     read_output,
     storable_text,
 )
+from integrations.bomlens.stage1_names import LicenseEntryNames
 from models import Scan
 from services import sbom_component_walk, scan_outcome, source_match
 from services.purl_build import purl_without_qualifiers
@@ -81,11 +82,14 @@ from tasks.scan_source import (
     persist_sbom_components,
 )
 from tasks.source_match_result import (
-    MatchedLibrary,
+    MatchedLibraries,
+    declared_names,
     is_matched,
     persist_matched_components,
+    read_matched,
     split_matched,
 )
+from tasks.stage1_license_names import restore_listed_names
 
 log = structlog.get_logger("tasks.bomlens_result")
 
@@ -529,7 +533,7 @@ def _first_failed_step(result: EngineResult) -> str | None:
 #: Decides what a run's source match says, from the run's manifest, its output
 #: folder and the libraries that are stored.
 SourceMatchJudge = Callable[
-    [EngineResult, Path, tuple[MatchedLibrary, ...]], source_match.SourceMatchOutcome
+    [EngineResult, Path, MatchedLibraries], source_match.SourceMatchOutcome
 ]
 
 
@@ -559,6 +563,7 @@ def apply_bomlens_result(
     artifact_dir: Path | None = None,
     container_image: bool = False,
     stage1_window: tuple[datetime, datetime] | None = None,
+    stage1_names: LicenseEntryNames | None = None,
     judge_source_match: SourceMatchJudge | None = None,
 ) -> AppliedBomLensResult:
     """Persist the BomLens run in ``output_dir`` as scan ``scan_uuid``.
@@ -573,6 +578,8 @@ def apply_bomlens_result(
     bytes are kept for the scan's artifact rows; by default a sibling of
     ``output_dir`` (``<name>.verified``), outside the engine's folder.
     ``stage1_window`` is when the runner saw stage 1 run (source scans only).
+    ``stage1_names`` are the license names stage 1 wrote. One that lists several
+    licenses is stored in the place of the one license the engine kept of it.
     ``container_image`` is set by the container pipeline: the image's packages
     are stored without PURL qualifiers, the identity the in-process container
     path gives them (see :func:`sbom_for_persistence`). Findings still attach,
@@ -621,7 +628,12 @@ def apply_bomlens_result(
     license_scan = _read_license_scan(result, output_dir)
 
     persisted, left_out = sbom_for_persistence(sbom.document, container_image=container_image)
-    declared, matched = split_matched(persisted)
+    persisted = restore_listed_names(persisted, stage1_names or {})
+    declared, libraries = split_matched(persisted)
+    matched = MatchedLibraries(libraries)
+    if judge_source_match is not None:
+        names = declared_names(sbom.document)
+        matched = read_matched(result, output_dir, libraries, declared, names)
     match = None if judge_source_match is None else judge_source_match(result, output_dir, matched)
     kept_review = None if match is None else _keep_review(scan_uuid, match, result, output_dir)
     detected_failed = False
@@ -633,8 +645,10 @@ def apply_bomlens_result(
             source_dir=source_dir,
             engine_result=True,
         )
-        if matched:
-            persist_matched_components(session, scan_uuid=scan_uuid, libraries=matched)
+        if matched.libraries:
+            persist_matched_components(
+                session, scan_uuid=scan_uuid, libraries=matched.libraries
+            )
         if license_scan.detections:
             detected_failed = _persist_detected_licenses_or_skip(
                 session,

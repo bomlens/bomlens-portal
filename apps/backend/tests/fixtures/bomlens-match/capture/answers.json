@@ -380,5 +380,211 @@
         "pkg:github/example/single"
       ]
     }
+  ],
+  "src/onename/a.c": [
+    {
+      "id": "file",
+      "component": "onename",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "MIT"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/onename"
+      ]
+    }
+  ],
+  "src/onename/b.c": [
+    {
+      "id": "file",
+      "component": "onename",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "MIT"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/onename"
+      ]
+    }
+  ],
+  "src/othername/a.c": [
+    {
+      "id": "file",
+      "component": "othername",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/onename"
+      ]
+    }
+  ],
+  "src/othername/b.c": [
+    {
+      "id": "file",
+      "component": "othername",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/onename"
+      ]
+    }
+  ],
+  "src/copied/a.c": [
+    {
+      "id": "file",
+      "component": "Lodash",
+      "vendor": "example",
+      "version": "4.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/lodash"
+      ]
+    }
+  ],
+  "src/copied/b.c": [
+    {
+      "id": "file",
+      "component": "Lodash",
+      "vendor": "example",
+      "version": "4.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/lodash"
+      ]
+    }
+  ],
+  "src/joined/a.c": [
+    {
+      "id": "file",
+      "component": "joined",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only, Apache-2.0"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/joined"
+      ]
+    }
+  ],
+  "src/joinedtwo/a.c": [
+    {
+      "id": "file",
+      "component": "joinedtwo",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only, Apache-2.0"
+        },
+        {
+          "name": "Apache-2.0"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/joinedtwo"
+      ]
+    }
+  ],
+  "src/joined/b.c": [
+    {
+      "id": "file",
+      "component": "joined",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only, Apache-2.0"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/joined"
+      ]
+    }
+  ],
+  "src/joinedtwo/b.c": [
+    {
+      "id": "file",
+      "component": "joinedtwo",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only, Apache-2.0"
+        },
+        {
+          "name": "Apache-2.0"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/joinedtwo"
+      ]
+    }
   ]
 }

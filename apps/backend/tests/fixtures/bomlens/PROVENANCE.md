@@ -324,6 +324,16 @@ engine stored before qualifiers were dropped for container images
 (`?arch=...&distro=debian-12.7`, `&epoch=1`); the in-process lists have none.
 Nothing else from the run was kept; it did not include either engine's SBOM.
 
+## License names that list several licenses
+
+`source-joined-names` is a source scan by `ghcr.io/sktelecom/bomlens:1.19.2`
+(`sha256:c1ff5cf6928be54c32e512602107432fa9a6014b791085c53ab12cb803b4d12d`),
+captured 2026-12-30 on linux/amd64 through `bomlens-runner` 1.19.2. The scanned
+npm project was made for this: a lock file and six installed packages whose
+`license` lists several licenses. `../bomlens-stage1/joined-names_bom.json` is the
+SBOM of the same run as stage 1 left it, copied right before the container of
+stage 2 was created.
+
 ## When to recapture
 
 When the pinned BomLens image changes. A new image can rename steps or change
