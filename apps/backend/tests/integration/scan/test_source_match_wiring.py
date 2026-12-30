@@ -42,7 +42,7 @@ HOST = "match.example.com"
 def generation() -> Iterator[int]:
     number = uuid.uuid4().int % 10**9
     yield number
-    source_match_pause.record_success(number, uuid.uuid4())
+    source_match_pause.record_success(number)
 
 
 @pytest.fixture(autouse=True)
