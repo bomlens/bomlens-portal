@@ -31,7 +31,8 @@ away when a scan is cancelled. It never touches a container without the
 engine label.
 
 It also removes the env files a killed worker left in the temporary folder
-(:func:`remove_env_files`), as every worker does when it starts.
+(:func:`remove_env_files`), as every worker does when it starts and every
+engine scan before its first container.
 
 It also removes the copies of the Maven and Gradle settings files a killed
 worker left in a scan's workspace (:func:`reclaim_registry_copies`): only the

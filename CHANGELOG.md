@@ -27,7 +27,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   and pnpm, remove the setting from `.npmrc`.
 - `worker-engine` keeps its `/tmp` in memory, up to 256 MB, which counts towards the
   memory limit of the container. Check this if you run it with less than the
-  default limit of 1 GB.
+  default limit of 1 GB. Remove a volume of your own that you mounted on this
+  service's `/tmp`.
 
 ### Added
 

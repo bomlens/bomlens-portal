@@ -1558,8 +1558,9 @@ services:
       CELERY_WORKER_REMOTE_CONTROL: "false"
     # In memory: the settings of an engine container, registry credentials
     # among them, pass through a file here while it is created. What is in it
-    # counts towards the memory limit below. The largest thing written is a
-    # signed SBOM on its way to the workspace.
+    # counts towards the memory limit below. The largest thing written is the
+    # bundle of a signature made without the public log. With another queue in
+    # WORKER_ENGINE_QUEUES, the temporary files of its tasks have to fit too.
     tmpfs:
       - /tmp:mode=1777,size=256m
     volumes:
