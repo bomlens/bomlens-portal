@@ -320,6 +320,7 @@ export function ComponentDetailBody({ detail }: ComponentDetailBodyProps) {
                 key={vuln.cve_id}
                 vuln={vuln}
                 projectId={detail.project_id}
+                scanId={detail.is_current_scan ? undefined : detail.scan_id}
               />
             ))}
           </ul>
@@ -386,9 +387,12 @@ export function ComponentDetailBody({ detail }: ComponentDetailBodyProps) {
 function VulnerabilityRow({
   vuln,
   projectId,
+  scanId,
 }: {
   vuln: VulnerabilityRef;
   projectId: string;
+  /** The snapshot to open the list in. Omit for the project's current scan. */
+  scanId?: string;
 }) {
   const { t } = useTranslation("project_detail");
   const epssScore = formatEpssScore(vuln.epss_score);
@@ -409,7 +413,9 @@ function VulnerabilityRow({
             `?tab=` and drops `?drawer=`, so the drawer closes naturally and
             the full-page surface returns to the project. */}
         <Link
-          to={`/projects/${projectId}?tab=vulnerabilities&search=${encodeURIComponent(vuln.cve_id)}`}
+          to={`/projects/${projectId}?tab=vulnerabilities&search=${encodeURIComponent(vuln.cve_id)}${
+            scanId ? `&scan=${encodeURIComponent(scanId)}` : ""
+          }`}
           data-testid="component-drawer-vuln-link"
           className="font-mono text-xs underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >

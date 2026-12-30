@@ -17,7 +17,7 @@ import type { ReleaseSnapshot } from "@/features/projects/api/releasesApi";
 import { formatAbsoluteDate } from "@/lib/absoluteTime";
 
 export function releaseLabel(
-  release: ReleaseSnapshot,
+  release: Pick<ReleaseSnapshot, "release" | "created_at">,
   locale: string,
 ): string {
   if (release.release && release.release.trim().length > 0) {

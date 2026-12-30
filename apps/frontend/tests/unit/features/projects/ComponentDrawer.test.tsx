@@ -37,6 +37,11 @@ function detail(
     id: "00000000-0000-0000-0000-alpha0000000",
     component_id: "pkg-0000-0000-0000-000000000000",
     project_id: "proj-1",
+    project_name: "Project One",
+    scan_id: "scan-now",
+    is_current_scan: true,
+    scan_created_at: "2026-05-01T00:00:00Z",
+    scan_release: null,
     name: "Alpha",
     version: "1.0.0",
     purl: "pkg:npm/alpha@1.0.0",
@@ -73,6 +78,7 @@ function renderDrawer(
   onOpenChange: (open: boolean) => void = () => {},
   options: {
     projectId?: string;
+    scanId?: string;
     /** Optional sink that captures the current location for navigation assertions. */
     locationRef?: { current: ReturnType<typeof useLocation> | null };
   } = {},
@@ -102,6 +108,7 @@ function renderDrawer(
                   componentId={componentId}
                   onOpenChange={onOpenChange}
                   projectId={options.projectId}
+                  scanId={options.scanId}
                 />
                 <LocationProbe />
               </>
@@ -456,5 +463,53 @@ describe("ComponentDrawer", () => {
     expect(
       screen.queryByTestId("component-drawer-open-full"),
     ).not.toBeInTheDocument();
+  });
+
+  it("reads and opens the project and snapshot it was given", async () => {
+    mockedGet.mockResolvedValueOnce(detail());
+    const locationRef: { current: ReturnType<typeof useLocation> | null } = {
+      current: null,
+    };
+    renderDrawer("alpha-id", true, () => {}, {
+      projectId: "proj-1",
+      scanId: "scan-old",
+      locationRef,
+    });
+    const button = await screen.findByTestId("component-drawer-open-full");
+    expect(mockedGet).toHaveBeenCalledWith("alpha-id", {
+      projectId: "proj-1",
+      scanId: "scan-old",
+    });
+    await screen.findByTestId("component-drawer-meta");
+
+    await userEvent.click(button);
+    expect(locationRef.current?.search).toBe("?scan=scan-old");
+  });
+
+  it("says so when only an older scan of the project holds the component", async () => {
+    mockedGet.mockResolvedValueOnce(
+      detail({ is_current_scan: false, scan_release: "v1.2.3" }),
+    );
+    renderDrawer("alpha-id", true, () => {}, { projectId: "proj-1" });
+    expect(await screen.findByTestId("snapshot-banner")).toHaveTextContent(
+      "v1.2.3",
+    );
+  });
+
+  it("leaves the notice to the list when a snapshot is pinned", async () => {
+    mockedGet.mockResolvedValueOnce(detail({ is_current_scan: false }));
+    renderDrawer("alpha-id", true, () => {}, {
+      projectId: "proj-1",
+      scanId: "scan-old",
+    });
+    await screen.findByTestId("component-drawer-meta");
+    expect(screen.queryByTestId("snapshot-banner")).not.toBeInTheDocument();
+  });
+
+  it("shows no notice for the current scan", async () => {
+    mockedGet.mockResolvedValueOnce(detail());
+    renderDrawer("alpha-id", true, () => {}, { projectId: "proj-1" });
+    await screen.findByTestId("component-drawer-meta");
+    expect(screen.queryByTestId("snapshot-banner")).not.toBeInTheDocument();
   });
 });

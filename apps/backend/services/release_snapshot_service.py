@@ -330,14 +330,17 @@ async def _component_count_by_scan(
 
 
 def _release_label(scan: Scan) -> str | None:
-    """Read the optional ``metadata.release`` label off a scan, or None.
+    return release_label(scan.scan_metadata)
+
+
+def release_label(metadata: dict[str, Any] | None) -> str | None:
+    """Read the optional ``metadata.release`` label off a scan's metadata, or None.
 
     The label is validated git-ref-safe at write time (schemas.scan); here we
     only defensively coerce: a non-str / blank value reads as None so the row's
     ``release`` is always ``str | null``.
     """
-    metadata = scan.scan_metadata or {}
-    raw = metadata.get("release")
+    raw = (metadata or {}).get("release")
     if isinstance(raw, str):
         label = raw.strip()
         return label or None

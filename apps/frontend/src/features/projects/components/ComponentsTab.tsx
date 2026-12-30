@@ -863,6 +863,7 @@ export function ComponentsTab({
         open={drawerOpen}
         componentId={drawerId}
         projectId={projectId}
+        scanId={scanId}
         onOpenChange={(open) => {
           if (!open) setDrawerComponent(null);
         }}
