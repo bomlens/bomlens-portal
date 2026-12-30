@@ -16,6 +16,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient, Response
 
 from core.db import sync_session_scope
+from core.ratelimit import limiter
 from core.security import create_access_token
 from models import Organization, Project
 from models.source_match import SourceMatchResult
@@ -196,6 +197,20 @@ async def test_a_weakened_tag_is_taken_and_another_one_is_stale(api: Api) -> Non
         assert response.status_code == status, tag
         if status == 412:
             assert _problem(response) == (412, "1.1")
+
+
+async def test_a_stale_delete_deletes_nothing(api: Api) -> None:
+    now = (await api.register())["etag"]
+    assert _problem(await api("super_admin", "DELETE", ADMIN, tag="1.999")) == (412, now)
+    assert _problem(await api("super_admin", "DELETE", ADMIN)) == (412, now)
+    assert (await api("super_admin", "GET", ADMIN)).json()["registration"]["has_api_key"]
+
+
+async def test_the_connection_test_is_limited(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(limiter, "enabled", True)
+    answers = [await api("super_admin", "POST", f"{ADMIN}/test") for _ in range(7)]
+    assert [answer.status_code for answer in answers] == [409] * 6 + [429]
+    assert int(answers[-1].headers["retry-after"]) > 0
 
 
 async def test_the_refusals_name_what_is_wrong(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:

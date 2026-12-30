@@ -133,6 +133,25 @@ async def test_what_an_answer_means(
     assert await probe.ask_service(service.url, KEY) == probe.ProbeResult(outcome, status)
 
 
+async def test_a_larger_answer_is_not_read_to_the_end(service: Service) -> None:
+    service.body += b" " * probe.MAX_ANSWER_BYTES
+    assert await probe.ask_service(service.url, KEY) == probe.ProbeResult("unexpected_answer", 200)
+
+
+async def test_a_proxy_is_not_asked_for_an_address_that_is_refused(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{service.port}")
+    for host in ("metadata.google.internal", "localhost", "169.254.169.254"):
+        assert await probe.ask_service(f"http://{host}", KEY) == probe.ProbeResult(
+            "address_refused"
+        )
+    assert service.asked == []
+    # The proxy looks the name up; this process does not have to know it.
+    assert (await probe.ask_service("http://only.the-proxy.example", KEY)).outcome == "ok"
+    assert service.asked[0][0] == "http://only.the-proxy.example/scan/direct"
+
+
 async def test_a_redirect_is_not_followed(service: Service) -> None:
     other = Service()
     try:
@@ -210,6 +229,23 @@ async def test_it_asks_the_registered_address_with_its_key(
             await probe.try_registration(session, admin)
         assert refused.value.reason == "key_unreadable"
         assert len(service.asked) == 1
+
+
+async def test_no_transaction_is_open_while_the_service_takes_its_time(
+    db_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    open_then = []
+
+    async def ask(*_: Any) -> probe.ProbeResult:
+        open_then.append(session.in_transaction())
+        return probe.ProbeResult("ok", 200)
+
+    monkeypatch.setattr(probe, "ask_service", ask)
+    async with db_factory() as session:
+        admin = await (await People.make(session)).actor("super_admin")
+        await register(session, admin, "https://match.example.com")
+        await probe.try_registration(session, admin)
+    assert open_then == [False]
 
 
 async def test_nobody_else_and_no_demo_asks(

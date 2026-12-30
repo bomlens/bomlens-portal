@@ -106,6 +106,12 @@ describe("SourceMatchSection", () => {
     expect(asked()).toBe(0);
   });
 
+  it("offers no way to turn it on where the engine cannot match", async () => {
+    show({ engine_supported: false });
+    expect(await screen.findByTestId("source-match-state")).toHaveTextContent(/cannot be matched/);
+    expect(screen.queryByTestId("source-match-turn-on")).toBeNull();
+  });
+
   it("draws nothing without a service in use and nothing left", async () => {
     const { client } = show({ registration_enabled: false });
     await expectNothing(client);
