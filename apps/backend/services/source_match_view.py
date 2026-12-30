@@ -85,7 +85,7 @@ async def _result(
                 row.included_count,
                 row.review_count,
                 row.host,
-                stored["state"].astext.label("state"),
+                row.copy_released,
                 stored["ref"].astext.label("ref"),
                 stored["scan_id"].astext.label("evidence_scan_id"),
                 stored["scan_created_at"].astext.label("evidence_scan_created_at"),
@@ -108,8 +108,7 @@ async def _result(
     state = None
     # With matching off, evidence without a library has nothing to release.
     if found.has_evidence and (found.on or found.library_count):
-        # The copy keeps the state it was taken in; only a release is written to it.
-        if found.state == EVIDENCE_RELEASED:
+        if found.copy_released:
             state = EVIDENCE_RELEASED
         else:
             state = EVIDENCE_ACTIVE if found.on else EVIDENCE_RELEASE_PENDING

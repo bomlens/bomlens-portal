@@ -33,7 +33,7 @@ from itertools import chain
 from typing import Any, Final
 
 import structlog
-from sqlalchemy import String, cast, delete, func, select, update
+from sqlalchemy import ColumnElement, String, Text, case, cast, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.selectable import ScalarSelect
@@ -452,6 +452,31 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
         copy = _evidence_copy(evidence_for(session, scan)) or {}
         result.evidence = {**copy, **{k: items for k, items in noted.items() if items}} or None
     session.flush()
+    _note_copy(session, scan.id)
+
+
+#: What a finished scan is judged on besides its own components.
+copied: Final[ColumnElement[Any]] = case(
+    (SourceMatchResult.status == MATCH_VERIFIED, SourceMatchResult.evidence["carried"]),
+    else_=SourceMatchResult.evidence["components"],
+)
+
+
+def digest_of(items: Any) -> ColumnElement[str]:
+    """Of a JSONB list, the same wherever it is stored."""
+    return func.encode(func.sha256(func.convert_to(cast(items, Text), "UTF8")), "hex")
+
+
+def _note_copy(session: Session, scan_id: uuid.UUID) -> None:
+    """Write down which earlier evidence the finished scan is judged on, by the
+    database's own text of it: that is what a release compares."""
+    row = SourceMatchResult
+    session.execute(
+        update(row)
+        .where(row.scan_id == scan_id, func.coalesce(func.jsonb_array_length(copied), 0) > 0)
+        .values(copy_sha256=digest_of(copied), copy_count=func.jsonb_array_length(copied))
+        .execution_options(synchronize_session=False)
+    )
 
 
 _Clauses = frozenset[frozenset[str]]
@@ -827,7 +852,9 @@ __all__ = [
     "SameAddress",
     "SourceMatchOutcome",
     "clear_result",
+    "copied",
     "default_branch_name",
+    "digest_of",
     "evidence_for",
     "evidence_key",
     "last_fetched_branch",

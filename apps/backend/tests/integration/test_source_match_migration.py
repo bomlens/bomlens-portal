@@ -63,12 +63,12 @@ def _revisions(file: str) -> tuple[str, str]:
 
 @pytest.fixture(params=["empty", "previous"])
 def upgraded(request: pytest.FixtureRequest) -> Iterator[sa.Engine]:
-    # 0157 replaced one of the constraints.
+    # 0157 replaced one of the constraints, 0159 added three columns.
     with database_after(
         "_source_match_storage.py",
         request.param,
         _SEED,
-        through="_source_match_registration.py",
+        through="_source_match_copy_digest.py",
     ) as engine:
         yield engine
 
@@ -205,6 +205,40 @@ def test_the_constraints_take_exactly_the_names_the_code_uses(upgraded: sa.Engin
                 {"name": name},
             )
         assert set(str(definition).split("'")[1::2]) == set(values), name
+
+
+@pytest.mark.parametrize(
+    ("digest", "count", "released", "fits"),
+    [
+        (None, None, False, True),
+        ("a" * 64, 1, False, True),
+        ("a" * 64, 1, True, True),
+        (None, None, True, False),
+        ("a" * 64, None, False, False),
+        (None, 1, False, False),
+        ("a" * 64, 0, False, False),
+    ],
+)
+def test_a_copy_has_a_digest_and_a_size_or_neither(
+    digest: str | None, count: int | None, released: bool, fits: bool
+) -> None:
+    from core.config import database_url_sync
+
+    values = {"copy_sha256": digest, "copy_count": count, "copy_released": released}
+    engine = sa.create_engine(database_url_sync())
+    try:
+        with engine.connect() as conn:
+            conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+            insert = sa.insert(SourceMatchResult).values(
+                scan_id=uuid.uuid4(), status="verified", generation=1, host="h", **values
+            )
+            if fits:
+                conn.execute(insert)
+            else:
+                with pytest.raises(sa.exc.IntegrityError, match="ck_source_match_results_copy"):
+                    conn.execute(insert)
+    finally:
+        engine.dispose()
 
 
 def test_the_models_declare_what_the_migration_creates(upgraded: sa.Engine) -> None:
