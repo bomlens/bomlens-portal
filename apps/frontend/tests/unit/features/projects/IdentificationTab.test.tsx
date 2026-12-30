@@ -13,8 +13,8 @@ import type {
 } from "@/features/projects/api/useSourceMatch";
 import { IdentificationTab } from "@/features/projects/components/IdentificationTab";
 import { api } from "@/lib/api";
-import en from "@/locales/en/project_detail.json";
-import ko from "@/locales/ko/project_detail.json";
+import en from "@/locales/en/source_match.json";
+import ko from "@/locales/ko/source_match.json";
 
 const PROJECT = "11111111-1111-1111-1111-111111111111";
 const SCAN = "22222222-2222-2222-2222-222222222222";

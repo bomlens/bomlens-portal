@@ -22,6 +22,7 @@ import { Skeleton } from "@/components/primer/Skeleton";
 import { useToast } from "@/components/primer/toast";
 import "@/features/admin/adminLocale";
 import { sourceMatchErrorMessage } from "@/features/source-match/sourceMatchError";
+import "@/features/source-match/sourceMatchLocale";
 import { problemMessage } from "@/lib/problemMessage";
 
 import {
@@ -200,7 +201,7 @@ function Registered({
                 </Link>{" "}
                 <RelativeTime value={last.at} />{" "}
                 {t(`admin.source_match.last.${last.status}`)}
-                {last.reason ? `. ${t(`project_detail:identification.reason.${last.reason}`)}` : ""}
+                {last.reason ? `. ${t(`source_match:identification.reason.${last.reason}`)}` : ""}
               </span>
             ) : (
               t("admin.source_match.last.none")

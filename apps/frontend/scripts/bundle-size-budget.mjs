@@ -29,7 +29,7 @@
  * of the 400 KB budget. Moving `admin.json` (both languages) out to the admin
  * screens' chunks brought it to 379.2 KB. The budget is lowered to 390 KB so
  * the saving is not silently spent, which leaves 10.8 KB for the changes
- * queued behind this one. `checkAdminCatalogSplit` fails if those
+ * queued behind this one. `checkCatalogSplit` fails if those
  * translations come back into the first page.
  *
  * CSS budget (Primer migration, stage 2)
@@ -121,13 +121,20 @@ function findEntryChunk() {
 }
 
 /**
- * The admin translations are loaded with the admin screens
- * (`features/admin/adminLocale.ts`), not with the first page. Looks for
- * sentences only `admin.json` has: none may be in a file `index.html` loads,
- * and each has to be in some other chunk, or the search itself is broken.
- * Returns what is wrong, or null.
+ * The translations that are loaded with their screens and not with the first
+ * page: the catalog and the module that registers it.
  */
-function checkAdminCatalogSplit() {
+const SPLIT_CATALOGS = {
+  "admin.json": "features/admin/adminLocale.ts",
+  "source_match.json": "features/source-match/sourceMatchLocale.ts",
+};
+
+/**
+ * Looks for sentences only `catalog` has: none may be in a file `index.html`
+ * loads, and each has to be in some other chunk, or the search itself is
+ * broken. Returns what is wrong, or null.
+ */
+function checkCatalogSplit(catalog, registeredBy) {
   const locales = fileURLToPath(new URL("../src/locales/", import.meta.url));
   const strings = (node) =>
     typeof node === "string" ? [node] : Object.values(node).flatMap(strings);
@@ -136,11 +143,11 @@ function checkAdminCatalogSplit() {
     const read = (name) => JSON.parse(readFileSync(join(locales, lng, name), "utf-8"));
     const elsewhere = new Set(
       readdirSync(join(locales, lng))
-        .filter((name) => name !== "admin.json")
+        .filter((name) => name !== catalog)
         .flatMap((name) => strings(read(name))),
     );
     markers.push(
-      ...strings(read("admin.json"))
+      ...strings(read(catalog))
         // Text a minifier writes into a chunk unchanged.
         .filter((text) => !/["'`\\\n$]/.test(text) && !elsewhere.has(text))
         .sort((a, b) => b.length - a.length)
@@ -156,18 +163,18 @@ function checkAdminCatalogSplit() {
   const html = readFileSync(join(DIST_DIR, "index.html"), "utf-8");
   const firstLoad = [...chunks.keys()].filter((f) => html.includes(`/assets/${f}`));
   if (markers.length < 6 || firstLoad.length === 0) {
-    return "could not pick admin sentences or find the first page's scripts";
+    return `could not pick sentences of ${catalog} or find the first page's scripts`;
   }
   for (const marker of markers) {
     const holders = [...chunks].filter(([, code]) => code.includes(marker)).map(([f]) => f);
     if (holders.length === 0) {
-      return `admin sentence not found in any chunk: ${marker.slice(0, 60)}`;
+      return `sentence of ${catalog} not found in any chunk: ${marker.slice(0, 60)}`;
     }
     const eager = holders.filter((f) => firstLoad.includes(f));
     if (eager.length > 0) {
       return (
-        `the admin translations are back in the first page (${eager.join(", ")}). ` +
-        "Something outside features/admin imports admin.json or adminLocale."
+        `${catalog} is back in the first page (${eager.join(", ")}). ` +
+        `Something the first page loads imports it or ${registeredBy}.`
       );
     }
   }
@@ -194,10 +201,12 @@ if (gzipBytes > BUDGET_GZIP_BYTES) {
   process.exit(1);
 }
 
-const admin = checkAdminCatalogSplit();
-if (admin) {
-  console.error(`bundle-size-budget: ${admin}`);
-  process.exit(1);
+for (const [catalog, registeredBy] of Object.entries(SPLIT_CATALOGS)) {
+  const wrong = checkCatalogSplit(catalog, registeredBy);
+  if (wrong) {
+    console.error(`bundle-size-budget: ${wrong}`);
+    process.exit(1);
+  }
 }
 
 const css = measureCss();

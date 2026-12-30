@@ -2,6 +2,7 @@
 // Copyright 2026 BomLens Portal contributors
 import type { TFunction } from "i18next";
 
+import "@/features/source-match/sourceMatchLocale";
 import { ProblemError } from "@/lib/problem";
 import { problemMessage } from "@/lib/problemMessage";
 
@@ -15,9 +16,9 @@ export function sourceMatchErrorMessage(err: unknown, t: TFunction): string {
     const known =
       err.status === 412 ? "stale" : (problem?.reason ?? problem?.field ?? null);
     if (typeof known === "string") {
-      const said = t(`common:source_match.errors.${known}`, { defaultValue: "" });
+      const said = t(`source_match:errors.${known}`, { defaultValue: "" });
       if (said) return said;
     }
   }
-  return problemMessage(err, t, { action: "common:source_match.errors.failed" });
+  return problemMessage(err, t, { action: "source_match:errors.failed" });
 }

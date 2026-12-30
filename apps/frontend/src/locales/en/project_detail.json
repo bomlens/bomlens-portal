@@ -951,8 +951,7 @@
       "unpaired": "This vulnerability has no security finding to ask about yet, so an exception cannot be asked for here. Either its scan row is not paired with a finding (the pairing is made while a scan is processed, so open this view again after the scan has finished), or uploads are the baseline of this check and only the portal's own scan has seen it: it becomes a finding once an upload reports it.",
       "load_failed": "The exception state of this vulnerability could not be loaded.",
       "secondary": "This finding comes from an upload that the portal's own scan supersedes for this check, so an exception cannot be asked for here."
-    },
-    "source_match": "Most libraries found by source matching are not checked for vulnerabilities. Such libraries in this scan: {{count}}. An empty list does not mean that they have none."
+    }
   },
   "licenses": {
     "tab_label": "Licenses",
@@ -1428,44 +1427,6 @@
         "host_mismatch": "No commit status would be posted: the bound connections are for another host or address.",
         "namespace_not_allowed": "No commit status would be posted: the repository is outside the namespaces allowed for this group."
       }
-    },
-    "source_match": {
-      "title": "Source matching",
-      "help": "Asks a match service about open-source files copied into the repository.",
-      "load_failed": "Could not load source matching.",
-      "state": {
-        "on": "On: source scans of this project are matched.",
-        "off": "Off: nothing about this project is sent.",
-        "not_chosen": "Off: nobody has turned it on for this project.",
-        "no_branch": "Off: the project has no default branch.",
-        "no_service": "Off: no match service is in use in this installation.",
-        "unsupported": "Off: source scans of this installation cannot be matched."
-      },
-      "branch_missing": "This project has no default branch any more. It is still matched, and the branch the code host last gave, or main, is taken for the default one. Set the default branch.",
-      "branch_changed": "The default branch is now {{now}} and was {{before}} when matching was turned on. Until {{now}} has been matched, scans are judged on what {{before}} held.",
-      "branch_differs": "The default branch here is {{here}}, but the code host last gave {{there}}. Check which one is right.",
-      "left": "The build gate still judges this project on what an earlier match found.",
-      "release_open": "A request to release that evidence waits for a second person.",
-      "release_open_link": "See change requests",
-      "who": "A group administrator can change this.",
-      "turn_on": "Turn on",
-      "turn_off": "Turn off",
-      "release": "Release the evidence",
-      "turned_on": "Source matching is on. It starts with the next source scan.",
-      "turned_off": "Source matching is off.",
-      "released": "The evidence was released.",
-      "release_asked": "A second person has to agree. The request is in Approvals.",
-      "on_title": "Turn on source matching",
-      "branch": "Default branch",
-      "branch_help": "New branches are judged on what is found here. It is saved as the project's default branch.",
-      "agree": "I have read what is sent to the service.",
-      "off_title": "Turn off source matching",
-      "off_body": "Nothing more is sent, also by scans that are waiting.",
-      "off_evidence": "Libraries of an earlier match that block a build keep blocking it until the evidence is released.",
-      "release_title": "Release the evidence of earlier matches",
-      "release_body": "Branches with evidence: {{branches}}, with {{libraries}} libraries. Finished scans judged on a copy: {{scans}}.",
-      "release_effect": "It covers every branch of the project. A build that only an earlier match blocked passes after it, and the libraries are not looked for again while matching is off.",
-      "reason": "Reason"
     }
   },
   "releases": {
@@ -1814,89 +1775,6 @@
       "never": "Unknown: never ran successfully",
       "failed": "Unknown: the newest run failed",
       "not_judged": "Unknown: findings not judged yet"
-    }
-  },
-  "identification": {
-    "title": "Source match of this scan",
-    "load_failed": "Could not load the source match.",
-    "no_result": "This scan was not matched, and no earlier match counts for it.",
-    "release_pending": "Source matching is off for this project, and the evidence of an earlier match is waiting to be released.",
-    "default_branch": "default branch",
-    "status": {
-      "verified": "Confirmed",
-      "unverified": "Not confirmed",
-      "withdrawn": "Matching off"
-    },
-    "status_detail": {
-      "verified": "The source match finished, and the scan is judged on its own components.",
-      "unverified": "The source match did not finish, so its result does not count.",
-      "withdrawn": "Source matching was off for this scan, and an earlier match had found libraries."
-    },
-    "reason": {
-      "service_unavailable": "The match service did not answer.",
-      "merge_failed": "The matched libraries could not be added to the SBOM.",
-      "no_result": "The match wrote no result that can be read.",
-      "precheck_failed": "The match was not made, or it was stopped: the match service could not be reached or is not set up for the engine, its key was changed, or BomLens Portal could not read whether matching is still on. The scan log says which.",
-      "paused_after_failures": "Matching is paused, either because the match service kept failing or because the matches of this branch or change request, or of several others of the project, kept running out of time or memory. The pause ends within a day.",
-      "timed_out": "The match did not finish in time.",
-      "carry_failed": "The result could not be compared with the earlier match.",
-      "evidence_too_large": "The match found more libraries than can be kept.",
-      "no_time_left": "The scan had no time left for the match.",
-      "project_disabled": "Matching is off for this project.",
-      "registration_disabled": "Matching is off for the installation.",
-      "registration_deleted": "The match service was removed."
-    },
-    "judged_on": {
-      "evidence": "The build gate judges the libraries the last confirmed match found on {{branch}}.",
-      "nothing": "There is no library of an earlier match to judge.",
-      "released": "The libraries of the earlier match were released and do not count any more."
-    },
-    "included": "{{count}} library added to the SBOM",
-    "included_other": "{{count}} libraries added to the SBOM",
-    "review": "{{count}} match to review",
-    "review_other": "{{count}} matches to review",
-    "host": "match service {{host}}",
-    "shown": "The first {{shown}} of {{total}} are listed.",
-    "column": {
-      "library": "Library",
-      "licenses": "Licenses",
-      "found": "Found by scan",
-      "why": "Why it counts",
-      "declared": "Declared package",
-      "matched": "Matched library",
-      "branch": "Branch",
-      "from": "Source",
-      "libraries": "Libraries"
-    },
-    "why": {
-      "name_declared": "A package of the same name is declared",
-      "declared_otherwise": "Its package is declared with other licenses",
-      "not_confirmed": "This scan's match is not confirmed"
-    },
-    "origin": {
-      "branch": "Branch",
-      "other_ref": "Tag or other ref",
-      "upload": "Uploaded source",
-      "fallback": "Branch the server fell back to",
-      "unreadable": "Unknown branch"
-    },
-    "libraries": {
-      "title": "Libraries of earlier matches",
-      "description": "The build gate judges these until a match is confirmed.",
-      "carried": "The match found these again and did not add them. The build gate still judges them.",
-      "released": "These were released. The build gate does not judge them any more."
-    },
-    "differs": {
-      "title": "Declared packages with other licenses",
-      "description": "The match gives these packages licenses that their own do not cover."
-    },
-    "left_out": {
-      "title": "Recognized and not added",
-      "description": "The match recognized these. A declared package has the same name, so they are not in the SBOM."
-    },
-    "evidence": {
-      "title": "Evidence by branch",
-      "description": "What the last confirmed match of each branch found, as it is now."
     }
   }
 }

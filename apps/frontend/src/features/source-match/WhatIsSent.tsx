@@ -9,23 +9,24 @@ import { useTranslation } from "react-i18next";
 
 import { Checkbox } from "@/components/primer/Checkbox";
 import { Label } from "@/components/primer/Label";
+import "@/features/source-match/sourceMatchLocale";
 
 const SENT = ["paths", "hashes", "key"] as const;
 
 export function WhatIsSent({ host }: { host: string | null }) {
-  const { t } = useTranslation("common");
+  const { t } = useTranslation("source_match");
   return (
     <div className="space-y-1 text-sm" data-testid="source-match-sent">
       <p>
-        {host ? t("source_match.sent.to_host", { host }) : t("source_match.sent.to_service")}
+        {host ? t("sent.to_host", { host }) : t("sent.to_service")}
       </p>
       <ul className="ml-4 list-disc space-y-0.5">
         {SENT.map((item) => (
-          <li key={item}>{t(`source_match.sent.${item}`)}</li>
+          <li key={item}>{t(`sent.${item}`)}</li>
         ))}
       </ul>
-      <p>{t("source_match.sent.not_contents")}</p>
-      <p>{t("source_match.sent.names_tell")}</p>
+      <p>{t("sent.not_contents")}</p>
+      <p>{t("sent.names_tell")}</p>
     </div>
   );
 }
