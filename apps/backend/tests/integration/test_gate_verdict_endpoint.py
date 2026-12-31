@@ -816,6 +816,30 @@ async def test_a_malformed_body_is_422_after_access(
     assert stranger.status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("sent", "answered"),
+    [
+        (" refs/heads/main ", "refs/heads/main"),
+        ("refs/tags/v1.2.0", "refs/tags/v1.2.0"),
+        ("refs/pull/12/merge", "refs/pull/12/merge"),
+        ("refs/merge-requests/7/head", "refs/merge-requests/7/head"),
+        ("main", None),
+        ("refs/heads/../main", None),
+        ("refs/heads/a b", None),
+        ("refs/heads/main\x00", None),
+        ("refs/heads/" + "m" * 5000, None),
+        ("refs/notes/main", None),
+        ("", None),
+    ],
+)
+async def test_the_ref_is_answered_and_a_malformed_one_is_none(
+    world: World, client: AsyncClient, host: Host, sent: str, answered: str | None
+) -> None:
+    response = await post(client, world, ref=sent)
+    assert response.status_code == 201, response.text
+    assert response.json()["ref"] == answered
+
+
 async def test_an_oversized_body_is_422(world: World, client: AsyncClient, host: Host) -> None:
     """A valid body padded past the cap is refused for its size alone."""
     valid = f'{{"commit_sha": "{SHA}", "pipeline_id": 7}}'.encode()

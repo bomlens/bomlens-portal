@@ -105,6 +105,7 @@ from services.gate_checks import (
     top_violations,
 )
 from services.gate_sarif import SarifVerdict, build_sarif
+from services.gate_verdict_service import ref_key
 from services.group_role import assert_may_write_project
 from services.host_text import TOP_VIOLATIONS, verdict_links
 from services.policy_gate import (
@@ -924,7 +925,8 @@ async def _commit_status_note(
     """The verdict in force for the commit, for the comment (unit 4-19).
 
     The findings named are read now, from the caller's snapshot, so an
-    exception granted since the verdict was stored already releases them."""
+    exception granted since the verdict was stored already releases them. They
+    are judged for the ref the verdict was asked for."""
     verdict = (
         await session.execute(
             select(GateVerdict)
@@ -939,8 +941,9 @@ async def _commit_status_note(
     ).scalar_one_or_none()
     if verdict is None:
         return None
+    ref, origin = ref_key(verdict.ref)
     evaluation = await evaluate_checks_in_snapshot(
-        session, project_id, commit_sha=commit_sha, scan_id=scan_id
+        session, project_id, commit_sha=commit_sha, scan_id=scan_id, ref=ref, origin=origin
     )
     violations, remaining = await top_violations(
         session, project_id, evaluation.checks, limit=TOP_VIOLATIONS

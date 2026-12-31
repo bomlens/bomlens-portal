@@ -245,6 +245,7 @@ def _answer(submitted: posting.SubmittedVerdict) -> GateVerdictOut:
         id=verdict.id,
         project_id=verdict.project_id,
         commit_sha=verdict.commit_sha,
+        ref=verdict.ref,
         status_name=verdict.status_name,
         overall=verdict.overall,  # type: ignore[arg-type]
         target_state=verdict.target_state,  # type: ignore[arg-type]
@@ -339,6 +340,7 @@ async def post_gate_verdict(
             scan_id=body.scan_id,
             pipeline_id=body.pipeline_id,
             repository=body.repository,
+            ref=body.ref,
             created_by_user_id=None if poster.key else poster.user.id,
             created_by_api_key_id=poster.key.id if poster.key else None,
         )

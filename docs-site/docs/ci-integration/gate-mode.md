@@ -32,7 +32,8 @@ In commit status mode the job:
 1. starts a scan of exactly the commit it built (`commit_sha` in the scan
    request),
 2. waits for the scan as before,
-3. sends that commit to [`POST /v1/projects/{id}/gate-verdicts`](../reference/gate-verdicts-api.md),
+3. sends that commit and the full name of its ref to
+   [`POST /v1/projects/{id}/gate-verdicts`](../reference/gate-verdicts-api.md),
    and asks again while the verdict is pending,
 4. posts the merge request or pull request comment as before,
 5. exits 0 when the commit status was posted, whatever the verdict.

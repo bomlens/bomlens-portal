@@ -31,7 +31,7 @@ v0.31.0부터 쓸 수 있으며 선택 사항입니다.
 
 1. 빌드한 커밋을 정확히 스캔하도록 요청합니다(스캔 요청의 `commit_sha`).
 2. 이전처럼 스캔이 끝나기를 기다립니다.
-3. 그 커밋을 [`POST /v1/projects/{id}/gate-verdicts`](../reference/gate-verdicts-api.md)로
+3. 그 커밋과 ref의 전체 이름을 [`POST /v1/projects/{id}/gate-verdicts`](../reference/gate-verdicts-api.md)로
    보내고, 판정이 대기 중이면 다시 요청합니다.
 4. 이전처럼 머지 요청이나 풀 리퀘스트에 코멘트를 남깁니다.
 5. 커밋 상태가 게시되면 판정과 관계없이 0으로 끝납니다.

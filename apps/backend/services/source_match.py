@@ -85,6 +85,7 @@ from services.baseline_scan import (
     is_uploaded_archive,
     main_line_ref,
 )
+from services.engine_login import FETCHED_REF_KEY
 from services.license_expression import ExpressionParseError, fold_expression
 from services.purl_build import purl_without_version
 from services.source_match_files import KeptReview
@@ -239,9 +240,10 @@ def evidence_key(scan: Scan) -> tuple[str | None, str]:
     evidence and review are kept under.
 
     A ``branch`` scan is one :mod:`services.baseline_scan` would count if its ref
-    were the default branch. Its rule for a pinned commit is left out: that is
-    about the scan's age, and only a ref's current result leaves evidence. One
-    that asked for no ref is of the branch git gave it, when that is known.
+    were the default branch, and whose name git did not take for a tag's. Its rule
+    for a pinned commit is left out: that is about the scan's age, and only a ref's
+    current result leaves evidence. One that asked for no ref is of the branch git
+    gave it, when that is known.
     """
     metadata = dict(scan.scan_metadata or {})
     if scan.sha_source is not None:
@@ -265,6 +267,10 @@ def evidence_key(scan: Scan) -> tuple[str | None, str]:
         return ref, ORIGIN_FALLBACK
     if ref is not None and scan.ref is None:
         return ref, ORIGIN_UNREADABLE
+    fetched = metadata.get(FETCHED_REF_KEY)
+    if isinstance(fetched, str) and fetched.startswith("refs/tags/"):
+        # Asked for by a bare name, which was a tag's.
+        return ref, ORIGIN_OTHER_REF
     names_its_branch = is_baseline_scan(
         kind=scan.kind,
         metadata=metadata,

@@ -78,7 +78,13 @@ def test_gitlab_status_mode_sends_the_commit_and_passes_on_a_posted_failure(
     assert portal.steps() == ["trigger", "status", "verdict", "comment"]
     assert portal.bodies("trigger")[0]["commit_sha"] == SHA
     assert portal.bodies("verdict") == [
-        {"commit_sha": SHA, "scan_id": "scan-1", "pipeline_id": 11, "repository": "acme/app"}
+        {
+            "commit_sha": SHA,
+            "scan_id": "scan-1",
+            "pipeline_id": 11,
+            "repository": "acme/app",
+            "ref": "refs/heads/feature/x",
+        }
     ]
     assert "posted the commit status: failure" in run.stdout
     found = dotenv(run)
@@ -230,7 +236,7 @@ def test_gitlab_pin_commit_in_exit_code_mode(tmp_path: Path, portal: Portal) -> 
     # Named, because the pinned scan may not be the branch's current result.
     # With its commit: a portal that returns checks refuses the scan alone.
     assert _gate_query(portal) == [
-        ("ref", "feature/x"),
+        ("ref", "refs/heads/feature/x"),
         ("scan_id", "scan-1"),
         ("commit_sha", SHA),
     ]
@@ -260,7 +266,66 @@ def test_gitlab_names_no_scan_without_a_pin(
     run = run_gitlab(tmp_path, portal, **values)
 
     assert run.code == 0, run.stdout + run.stderr
-    assert _gate_query(portal) == [("ref", "feature/x")]
+    assert _gate_query(portal) == [("ref", "refs/heads/feature/x")]
+
+
+@pytest.mark.parametrize(
+    ("values", "sent"),
+    [
+        ({"CI_COMMIT_REF_NAME": "main"}, "refs/heads/main"),
+        ({"CI_COMMIT_REF_NAME": "v1.2.0", "CI_COMMIT_TAG": "v1.2.0"}, "refs/tags/v1.2.0"),
+        (
+            {"CI_MERGE_REQUEST_SOURCE_PROJECT_ID": "3", "CI_MERGE_REQUEST_PROJECT_ID": "3"},
+            "refs/heads/feature/x",
+        ),
+        # A fork's branch is not one of this project.
+        (
+            {"CI_MERGE_REQUEST_SOURCE_PROJECT_ID": "4", "CI_MERGE_REQUEST_PROJECT_ID": "3"},
+            "feature/x",
+        ),
+        # The full name would be longer than the portal takes.
+        ({"CI_COMMIT_REF_NAME": "f" * 250}, "f" * 250),
+    ],
+    ids=["branch", "tag", "merge-request", "fork", "long"],
+)
+def test_gitlab_sends_the_full_name_of_the_ref(
+    values: dict[str, str], sent: str, tmp_path: Path, portal: Portal
+) -> None:
+    """To the scan, the gate and the verdict alike."""
+    for mode in ("exit_code", "status"):
+        run = run_gitlab(tmp_path, portal, TRUSTEDOSS_GATE_MODE=mode, **values)
+        assert run.code == 0, run.stdout + run.stderr
+    assert [body["metadata"]["ref"] for body in portal.bodies("trigger")] == [sent, sent]
+    assert _gate_query(portal) == [("ref", sent)]
+    assert [body["ref"] for body in portal.bodies("verdict")] == [sent]
+
+
+#: What a portal that does not know ``ref`` answers.
+NO_REF: Any = (422, json.dumps({"title": "Invalid Request", "detail": "invalid field(s): ref"}))
+
+
+@pytest.mark.parametrize("client", ["gitlab", "action"])
+def test_a_portal_that_does_not_know_the_ref_is_asked_without_it(
+    client: str, tmp_path: Path, portal: Portal
+) -> None:
+    def run() -> Any:
+        if client == "gitlab":
+            return run_gitlab(tmp_path, portal, **STATUS)
+        return run_action(tmp_path, portal, inputs=ACTION_STATUS)[0]
+
+    portal.answers = {"verdict": [NO_REF, verdict()]}
+    assert run().code == 0
+    first, second = portal.bodies("verdict")
+    assert first.pop("ref").startswith("refs/")
+    assert first == second
+
+    # Once, and only for that.
+    other: Any = (NO_REF[0], NO_REF[1].replace("ref", "scan_id"))
+    for answers, asked in (([NO_REF, NO_REF, verdict()], 2), ([other, verdict()], 1)):
+        before = len(portal.bodies("verdict"))
+        portal.answers = {"verdict": answers}
+        assert run().code == 1
+        assert len(portal.bodies("verdict")) - before == asked
 
 
 @pytest.mark.parametrize(
@@ -543,7 +608,12 @@ def test_action_status_mode_posts_on_the_pull_request_head(tmp_path: Path, porta
     assert portal.steps() == ["trigger", "status", "verdict", "comment"]
     assert portal.bodies("trigger")[0]["commit_sha"] == PR_HEAD_SHA
     assert portal.bodies("verdict") == [
-        {"commit_sha": PR_HEAD_SHA, "scan_id": "scan-1", "repository": "acme/app"}
+        {
+            "commit_sha": PR_HEAD_SHA,
+            "scan_id": "scan-1",
+            "repository": "acme/app",
+            "ref": "refs/pull/7/merge",
+        }
     ]
     outputs = action_outputs(run)
     assert outputs["gate"] == "fail"
@@ -568,6 +638,7 @@ def test_action_status_mode_on_a_push_uses_the_pushed_commit(
 
     assert run.code == 0, run.stdout + run.stderr
     assert portal.bodies("verdict")[0]["commit_sha"] == SHA
+    assert portal.bodies("verdict")[0]["ref"] == "refs/heads/main"
 
 
 def test_action_commit_sha_input_wins(tmp_path: Path, portal: Portal) -> None:
@@ -975,7 +1046,7 @@ def test_the_verdict_step_checks_the_wait_values_again(tmp_path: Path, portal: P
         "GITHUB_OUTPUT": str(tmp_path / "out"),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
     }
-    for name in ("TOS_SCAN_ID", "TOS_PIN_SHA", "TOS_REPOSITORY"):
+    for name in ("TOS_SCAN_ID", "TOS_PIN_SHA", "TOS_REPOSITORY", "TOS_REF"):
         env[name] = ""
 
     done = subprocess.run(

@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import delete, event, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
@@ -521,6 +522,29 @@ def test_the_stored_origin_answers_as_the_baseline_rule(case: BaselineCase) -> N
         )
         name = source_match.default_branch_name(default_branch, None)
         assert source_match.on_default_branch(origin, kept_ref, name) is expected
+
+
+@pytest.mark.parametrize("name", ["v1.2.0", "main"])
+def test_a_tag_asked_for_by_its_bare_name(world: MatchWorld, name: str) -> None:
+    """Its evidence is the tag's. How its scans take each other's place is by the name
+    alone, as before."""
+    fetched = {"fetched_ref": f"refs/tags/{name}"}
+    branch = world.scan(verified(LODASH), name, fetched_ref=f"refs/heads/{name}")
+    bare = world.scan(verified(OPENSSL), name, hour=1, **fetched)
+    rows = world.evidence_rows()
+    assert (rows[name, "branch"], rows[name, "other_ref"]) == ([LODASH], [OPENSSL])
+
+    full = world.scan(verified(ZLIB), f"refs/tags/{name}", hour=2, **fetched)
+    assert world.evidence_rows()[name, "other_ref"] == [ZLIB]
+    with sync_session_scope() as session:
+        scans = [session.get(Scan, scan_id) for scan_id in (branch, bare, full)]
+        assert [scan.ref for scan in scans if scan] == [name] * 3
+        assert [scan.superseded_at is not None for scan in scans if scan] == [True, True, False]
+    # One scan of a name at a time.
+    world.start_scan(name, hour=3, **fetched)
+    with pytest.raises(IntegrityError, match="ix_scans_project_active"):
+        world.start_scan(f"refs/tags/{name}", hour=4)
+    world.s.rollback()
 
 
 #: One name, composed and decomposed: two branches to git.

@@ -124,11 +124,22 @@
       # The job starts its own dotenv report.
       rm -f trustedoss.env
       api="${TRUSTEDOSS_API_URL%/}"
-      # scan-retention: forward the branch/tag (CI_COMMIT_REF_NAME, already bare
-      # — the portal normalizer passes it through) plus the MR IID when present,
+      # scan-retention: forward the branch or tag plus the MR IID when present,
       # so a branch's repeated scans group under one retention key. Empty values
       # are omitted. ``${VAR:-}`` keeps `set -u` happy when GitLab does not define
       # the MR variable (non-MR pipelines).
+      # The full name says whether it is a branch or a tag; the portal groups
+      # both forms alike. The source branch of a merge request from a fork is
+      # not a branch of this project, and the portal takes 255 characters: then
+      # the bare name goes out.
+      TRUSTEDOSS_REF="${CI_COMMIT_REF_NAME:-}"
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        TRUSTEDOSS_REF="refs/tags/${CI_COMMIT_TAG}"
+      elif [ -n "$TRUSTEDOSS_REF" ] &&
+        [ "${CI_MERGE_REQUEST_SOURCE_PROJECT_ID:-}" = "${CI_MERGE_REQUEST_PROJECT_ID:-}" ]; then
+        TRUSTEDOSS_REF="refs/heads/${TRUSTEDOSS_REF}"
+      fi
+      [ "${#TRUSTEDOSS_REF}" -le 255 ] || TRUSTEDOSS_REF="${CI_COMMIT_REF_NAME:-}"
       # Fail before the request rather than relaying a 422: the message can name
       # the variable the caller has to set.
       if [ "$TRUSTEDOSS_SCAN_KIND" = "container" ] && [ -z "${TRUSTEDOSS_IMAGE_REF:-}" ]; then
@@ -188,7 +199,7 @@
         esac
       fi
       body=$(jq -nc --arg kind "$TRUSTEDOSS_SCAN_KIND" \
-        --arg ref "${CI_COMMIT_REF_NAME:-}" \
+        --arg ref "$TRUSTEDOSS_REF" \
         --arg mr "${CI_MERGE_REQUEST_IID:-}" \
         --arg event "$TRUSTEDOSS_MERGED_EVENT" \
         --arg image "${TRUSTEDOSS_IMAGE_REF:-}" \
@@ -370,8 +381,8 @@
     # The `ref` query pins the verdict to the branch this pipeline scanned.
     # Omit it and the portal answers with its main line's newest succeeded
     # scan, so a merge-request pipeline that just waited out its own scan
-    # would be judged by `main` instead. We send the same CI_COMMIT_REF_NAME
-    # the trigger sent, so both sides normalize to one retention key.
+    # would be judged by `main` instead. We send the same ref the trigger
+    # sent, so both sides normalize to one retention key.
     # -------------------------------------------------------------------------
     - |
       set -euo pipefail
@@ -385,8 +396,8 @@
           -H "Accept: application/json" \
           -w "\n%{http_code}" \
           --get "${api}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-result"
-        if [ -n "${CI_COMMIT_REF_NAME:-}" ]; then
-          set -- "$@" --data-urlencode "ref=${CI_COMMIT_REF_NAME}"
+        if [ -n "$TRUSTEDOSS_REF" ]; then
+          set -- "$@" --data-urlencode "ref=${TRUSTEDOSS_REF}"
         fi
         # A pinned scan of a merged result or of an older commit is not the
         # branch's current result, so the scan itself is named. A portal with
@@ -486,10 +497,12 @@
           --arg pinned "$TRUSTEDOSS_PIN_SHA" \
           --arg pipeline "$pipeline" \
           --arg repo "${CI_PROJECT_PATH:-}" \
+          --arg ref "$TRUSTEDOSS_REF" \
           '{commit_sha: $sha}
             + (if $pinned == "" then {} else {scan_id: $scan} end)
             + (if $pipeline == "" then {} else {pipeline_id: ($pipeline | tonumber)} end)
-            + (if $repo == "" then {} else {repository: $repo} end)')
+            + (if $repo == "" then {} else {repository: $repo} end)
+            + (if $ref == "" then {} else {ref: $ref} end)')
         limit="${TRUSTEDOSS_VERDICT_TIMEOUT:-600}"
         deadline=$(( $(date +%s) + limit ))
         # Checked in step 1: digits only, at most 4. Asking more rarely than
@@ -590,6 +603,17 @@
                 ??????*) WAIT=99999 ;;
               esac
               echo "WARN: rate-limited by the portal; asking again in ${WAIT}s"
+              ;;
+            422)
+              # A portal of an earlier release does not know `ref`: asked once
+              # more without it.
+              if [ "$(problem_text "$json_body")" = "Invalid Request: invalid field(s): ref" ] &&
+                [ "$(echo "$body" | jq 'has("ref")')" = "true" ]; then
+                body=$(echo "$body" | jq -c 'del(.ref)')
+                continue
+              fi
+              echo "FATAL: gate-verdicts refused the request (HTTP 422): $(problem_text "$json_body")"
+              exit 1
               ;;
             404)
               echo "FATAL: gate-verdicts answered 404. Either GATE_VERDICTS_ENABLED is off on the portal, or the project id and API key do not match."

@@ -44,9 +44,9 @@ pipeline {
           } else if (env.TAG_NAME) {
             env.SCAN_REF = "refs/tags/${env.TAG_NAME}"
           } else if (env.BRANCH_NAME) {
-            env.SCAN_REF = env.BRANCH_NAME
+            env.SCAN_REF = "refs/heads/${env.BRANCH_NAME}"
           } else {
-            env.SCAN_REF = (env.GIT_BRANCH ?: '').replaceFirst(/^origin\//, '')
+            env.SCAN_REF = (env.GIT_BRANCH ?: '').replaceFirst(/^origin\//, 'refs/heads/')
           }
         }
         withCredentials([string(credentialsId: 'trustedoss-api-key',

@@ -24,10 +24,12 @@ from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from api.v1 import policy_gate
 from core.db import sync_session_scope
 from integrations.bomlens.engine import BomLensEngineError
 from models import (
     ComponentVersion,
+    GateVerdict,
     License,
     LicenseFinding,
     Organization,
@@ -46,6 +48,7 @@ from models.source_match import (
 )
 from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
 from services import gate_checks, source_match
+from services.gate_verdict_posting import Reevaluation, reevaluate_head, submit_verdict
 from services.policy_gate import evaluate_gate
 from services.purl_build import purl_without_version
 from services.scan_service import normalize_ref
@@ -62,6 +65,7 @@ from tasks.scan_source import _reset_scan_for_rerun
 from tests._db_required import migrate_to_head
 from tests._source_match_settings import one_registration  # noqa: F401
 from tests._source_match_world import MatchWorld, remove_worlds, unverified, verified
+from tests.integration.test_gate_verdict_endpoint import engine_of, no_publisher
 from tests.integration.test_source_match_decisions import JUDGE, MATCH, _register, _review
 from tests.integration.test_source_match_preview import (
     CASES,
@@ -1207,19 +1211,155 @@ async def test_a_commit_that_two_refs_hold(
     assert await judged("refs/heads/feature") == await judged(None) == (branch, "violation")
     # A newer one of the tag with the branch's name.
     tag = await _scan(world, "contest-copies", hour=3)
-    with sync_session_scope() as session:
-        session.execute(
-            sa.text(
-                "UPDATE source_match_results SET evidence = jsonb_set(evidence,"
-                " '{excluded,0,of}', '[\"main\", \"other_ref\"]') WHERE scan_id = :scan"
-            ),
-            {"scan": tag},
-        )
-        session.commit()
+
+    def approved_for(origin: str) -> None:
+        with sync_session_scope() as session:
+            session.execute(
+                sa.text(
+                    "UPDATE source_match_results SET evidence = jsonb_set(evidence,"
+                    " '{excluded,0,of}', jsonb_build_array('main', CAST(:origin AS text)))"
+                    " WHERE scan_id = :scan"
+                ),
+                {"scan": tag, "origin": origin},
+            )
+            session.commit()
+
+    # Of an upload named like the branch, or of the default branch's code when the
+    # branch was gone: that is not what the full name says.
+    for origin in ("upload", "fallback"):
+        approved_for(origin)
+        for ref, at in ((MAIN, commit), (MAIN, None), (None, commit), ("main", commit)):
+            assert await judged(ref, tag, at) == (tag, "violation"), (origin, ref)
+        for ref in (None, "main"):
+            assert await judged(ref, tag, None) == (tag, "pass"), (origin, ref)
+    approved_for("other_ref")
     assert await judged("refs/tags/main") == (tag, "pass")
     for other in (None, "main", MAIN):
         assert await judged(other) == (tag, "violation")
     assert await judged(MAIN, main) == (main, "pass")
+
+
+async def _posted_for(db_factory: Any, world: MatchWorld, ref: str | None, **asked: Any) -> Any:
+    """The verdict a pipeline asks for, on a project without a code host."""
+    submitted = await submit_verdict(
+        engine_of(db_factory),
+        project_id=world.project_id,
+        commit_sha="c" * 40,
+        ref=ref,
+        resolver=no_publisher,
+        **asked,
+    )
+    return submitted.verdict
+
+
+async def _judged_again(db_factory: Any, verdict: GateVerdict) -> Reevaluation:
+    return await reevaluate_head(
+        engine_of(db_factory),
+        project_id=verdict.project_id,
+        commit_sha=verdict.commit_sha,
+        status_name=verdict.status_name,
+        resolver=no_publisher,
+        cause="test",
+    )
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+async def test_a_verdict_is_judged_for_the_ref_it_was_asked_for(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    pinned: bool,
+) -> None:
+    """At first and when it is judged again, and no other verdict is."""
+    first = await _scan(world, "contest-copies")
+    await _confirmed(db_factory, world, first, ("*", "coincidence", None))
+    main = await _scan(world, "contest-copies", hour=1)
+    asked = {"scan_id": main} if pinned else {}
+
+    verdict = await _posted_for(db_factory, world, f" {MAIN} ", **asked)
+    assert (verdict.ref, verdict.target_state) == (MAIN, "success")
+    assert verdict.evidence_scan_id == main
+    again = await _judged_again(db_factory, verdict)
+    assert (again.outcome, again.verdict_id) == ("unchanged", verdict.id)
+
+    # The next one of the commit does not take the ref of the one before.
+    not_full = (None, "main", "refs/tags/main", "refs/heads/feature")
+    malformed = ("refs/heads/", "refs/heads/a b", "refs/heads/../main", "refs/heads/main\x00")
+    for ref in (*not_full, *malformed, "refs/heads/" + "m" * 255, "refs/notes/main"):
+        other = await _posted_for(db_factory, world, ref, **asked)
+        stored = ref if ref in not_full[2:] else None
+        assert (other.ref, other.target_state) == (stored, "failure"), ref
+        again = await _judged_again(db_factory, other)
+        assert (again.outcome, again.verdict_id) == ("unchanged", other.id), ref
+
+
+async def test_a_verdict_judged_again_keeps_its_ref(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """Also in the verdict that takes its place, and once its scan is gone."""
+    first = await _scan(world, "contest-copies")
+    await _confirmed(db_factory, world, first, ("*", "coincidence", None))
+    main = await _scan(world, "contest-copies", hour=1)
+    verdict = await _posted_for(db_factory, world, MAIN)
+
+    def written(evidence: dict[str, Any]) -> None:
+        with sync_session_scope() as session:
+            session.execute(
+                sa.update(SourceMatchResult)
+                .where(SourceMatchResult.scan_id == main)
+                .values(evidence=evidence)
+            )
+            session.commit()
+
+    async def replaced(by: str) -> GateVerdict:
+        again = await _judged_again(db_factory, verdict)
+        assert again.outcome == "changed"
+        with sync_session_scope() as session:
+            head = session.get(GateVerdict, again.verdict_id)
+            assert head is not None
+            session.expunge(head)
+        assert (head.ref, head.target_state) == (MAIN, by)
+        return head
+
+    approved = _evidence(world, main)
+    [item, *_rest] = approved["excluded"]
+    written({**approved, "excluded": [{**item, "allowed": []}, *_rest]})
+    await replaced("failure")
+    written(approved)
+    await replaced("success")
+    with sync_session_scope() as session:
+        session.execute(sa.delete(Scan).where(Scan.id == main))
+        session.commit()
+    await replaced("failure")
+
+
+async def test_the_comment_reads_the_gates_for_the_ref_of_the_verdict(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = await _scan(world, "contest-copies")
+    await _confirmed(db_factory, world, first, ("*", "coincidence", None))
+    main = await _scan(world, "contest-copies", hour=1)
+    states: list[str] = []
+
+    async def read(*args: Any, **asked: Any) -> Any:
+        result = await gate_checks.evaluate_checks_in_snapshot(*args, **asked)
+        states.extend(check.state for check in result.checks if check.check_type == "sca")
+        return result
+
+    monkeypatch.setattr(policy_gate, "evaluate_checks_in_snapshot", read)
+    for ref, posted in ((MAIN, "success"), ("main", "failure"), (None, "failure")):
+        await _posted_for(db_factory, world, ref)
+        async with db_factory() as session:
+            note = await policy_gate._commit_status_note(
+                session, world.project_id, "c" * 40, main
+            )
+        assert note is not None and note.target_state == posted
+    assert states == ["pass", "violation", "violation"]
 
 
 async def test_a_commit_scanned_before_it_was_matched(

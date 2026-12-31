@@ -230,7 +230,7 @@ sca:
 
 ## ref가 보존 키가 되는 방식 {#how-the-ref-becomes-a-retention-key}
 
-템플릿은 파이프라인의 ref를 스캔 metadata로 전달합니다. `CI_COMMIT_REF_NAME`이며, 브랜치 파이프라인에서는 브랜치 이름이고 `merge_request_event`에서는 소스 브랜치 이름입니다. 포털은 그 ref를 정규화하고(`refs/heads/main` → `main`, `refs/merge-requests/7/head` → `mr-7`, 이름만 온 값은 그대로 통과) `(project, 정규화된 ref)`를 보존 키로 사용합니다. 키별로 가장 최근 성공 스캔이 살아 있고 이전 것을 대체합니다.
+템플릿은 파이프라인의 ref를 전체 이름으로 스캔 metadata에 담아 전달합니다. 브랜치 파이프라인에서는 `refs/heads/<브랜치>`, `merge_request_event`에서는 `refs/heads/<소스 브랜치>`, 태그 파이프라인에서는 `refs/tags/<태그>`입니다. 포크에서 온 머지 요청에서는 소스 브랜치의 이름만 보냅니다. 포털은 그 ref를 정규화하고(`refs/heads/main` → `main`, `refs/merge-requests/7/head` → `mr-7`, 이름만 온 값은 그대로 통과) `(project, 정규화된 ref)`를 보존 키로 사용합니다. 키별로 가장 최근 성공 스캔이 살아 있고 이전 것을 대체합니다.
 
 워커가 체크아웃하는 것도 이 ref입니다. 그래서 스캔은 저장소의 기본 HEAD가 아니라 그 브랜치의 코드를 봅니다. 워커가 시작할 시점에 그 ref가 사라졌다면(머지 후 브랜치가 삭제된 경우 등) 기본 브랜치로 넘어가고 원하던 ref를 `metadata.ref_fallback`에 기록합니다.
 

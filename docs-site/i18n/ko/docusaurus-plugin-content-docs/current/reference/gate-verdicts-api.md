@@ -48,6 +48,11 @@ API 키나 사용자의 액세스 토큰을 받습니다. 호출자는 SARIF 업
 - `repository`: 잡이 실행된 저장소입니다(GitLab `CI_PROJECT_PATH`, GitHub
   `github.repository`). 값을 보내면 대소문자를 구분하지 않고 상태를 게시할 저장소와
   비교합니다. 다른 프로젝트의 id를 보낸 파이프라인은 아무것도 쓰기 전에 거절됩니다.
+- `ref`: 파이프라인이 실행된 ref의 전체 이름입니다(`refs/heads/main`,
+  `refs/tags/v1.2.0`, GitHub `github.ref`). 판정과 함께 저장하며,
+  [재평가](#reevaluation)도 같은 ref로 그 커밋을 판정합니다. 이름만 보내거나 형식이
+  맞지 않아도 거절하지 않습니다. 이때는 어느 ref의 판정도 아니며 응답의 `ref`가
+  null입니다.
 
 상태를 게시할 저장소는 프로젝트가 정합니다. 프로젝트의 코드 호스트 연결이, 연결이
 없으면 프로젝트의 저장소 주소가 그 저장소입니다. `repository`는 프로젝트 id를 잘못
@@ -66,7 +71,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -fsS -X POST \
     "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-verdicts" \
     -H "Content-Type: application/json" \
-    -d "{\"commit_sha\":\"${CI_COMMIT_SHA}\",\"pipeline_id\":${CI_PIPELINE_ID},\"repository\":\"${CI_PROJECT_PATH}\"}"
+    -d "{\"commit_sha\":\"${CI_COMMIT_SHA}\",\"pipeline_id\":${CI_PIPELINE_ID},\"repository\":\"${CI_PROJECT_PATH}\",\"ref\":\"refs/heads/${CI_COMMIT_BRANCH}\"}"
 ```
 
 ## 상태가 말하는 것 {#status}
@@ -173,6 +178,7 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
   "id": "0b6e…",
   "project_id": "5d1a…",
   "commit_sha": "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64",
+  "ref": "refs/heads/main",
   "status_name": "bomlens-portal/payments-api",
   "overall": "fail",
   "target_state": "failure",

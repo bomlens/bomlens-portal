@@ -289,8 +289,10 @@ def approvals_left_out(
 ) -> bool:
     """Whether a scan is judged without its approvals (:func:`approved_key`) for who
     asks about ``ref``. Asked by a commit (``commit``), only those of that ref count.
-    Else the scan is that ref's or was named itself, and they count unless ``ref`` is
-    a branch and they are of a tag of its name, or the other way round."""
+    Else the scan is that ref's or was named itself, and they count unless ``ref`` was
+    given in full and they are of something else of its name: a tag for a branch or the
+    other way round, an upload, or the default branch's code in place of a ref that was
+    gone (``models.source_match.SCAN_ORIGINS``)."""
     if not approved or list(key or ()) == [ref, origin]:
         return False
     return commit or (origin is not None and list(key or ())[:1] == [ref])

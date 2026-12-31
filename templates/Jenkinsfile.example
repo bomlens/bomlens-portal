@@ -125,9 +125,9 @@ pipeline {
                     } else if (env.TAG_NAME) {
                         env.TRUSTEDOSS_REF = "refs/tags/${env.TAG_NAME}"
                     } else if (env.BRANCH_NAME) {
-                        env.TRUSTEDOSS_REF = env.BRANCH_NAME
+                        env.TRUSTEDOSS_REF = "refs/heads/${env.BRANCH_NAME}"
                     } else {
-                        env.TRUSTEDOSS_REF = (env.GIT_BRANCH ?: '').replaceFirst(/^origin\//, '')
+                        env.TRUSTEDOSS_REF = (env.GIT_BRANCH ?: '').replaceFirst(/^origin\//, 'refs/heads/')
                     }
                     echo "TrustedOSS ref: ${env.TRUSTEDOSS_REF ?: '(none — scan lands in the ad-hoc cohort)'}"
 

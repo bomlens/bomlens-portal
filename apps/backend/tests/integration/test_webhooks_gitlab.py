@@ -32,6 +32,7 @@ from sqlalchemy import select
 
 from core.crypto import encrypt_secret
 from models import Project, WebhookDelivery
+from services import webhook_service
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_organization,
@@ -874,6 +875,44 @@ async def test_deleting_a_branch_does_not_scan(
             )
         ).scalar_one()
     assert recorded == outcome
+
+
+@pytest.mark.parametrize("header", ["webhook-id", "Idempotency-Key"])
+async def test_a_resent_deletion_is_handled_once(
+    client: AsyncClient,
+    captured_dispatches: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    header: str,
+) -> None:
+    """GitLab draws a new ``X-Gitlab-Webhook-UUID`` for every request and keeps this
+    header, so a deletion resent after the branch came back ends nothing."""
+    handled: list[object] = []
+
+    async def ended(*args: object, **_: object) -> int:
+        handled.append(args)
+        return 0
+
+    monkeypatch.setattr(webhook_service, "end_bundles_of_deleted_ref", ended)
+    project, secret = await _make_gitlab_project(client)
+    payload = json.loads((FIXTURES / "gitlab_push_branch_deleted.json").read_text())
+    payload["project"]["git_http_url"] = project.git_url
+    key = str(uuid.uuid4())
+    answers = []
+    for sent in (key, key, str(uuid.uuid4())):
+        response = await client.post(
+            "/v1/webhooks/gitlab",
+            content=json.dumps(payload).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "X-Gitlab-Token": secret,
+                "X-Gitlab-Event": "Push Hook",
+                "X-Gitlab-Webhook-UUID": str(uuid.uuid4()),
+                header: sent,
+            },
+        )
+        answers.append(response.json()["status"])
+    assert answers == ["ignored", "duplicate", "ignored"]
+    assert len(handled) == 2
 
 
 async def test_a_deletion_without_an_id_leaves_the_commit_to_its_push(

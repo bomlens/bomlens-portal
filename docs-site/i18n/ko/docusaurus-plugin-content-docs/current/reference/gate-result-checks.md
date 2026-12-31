@@ -53,14 +53,15 @@ sidebar_label: 게이트별 결과
   주지 않으면 SCA 게이트는 현재 결과(`ref`를 주면 그 ref의 현재 결과)를 읽고, 업로드
   게이트는 그 스캔이 기록한 커밋을 읽습니다.
 - `ref`, `scan_id`, `release`: 이전과 같습니다. 다만 뒤의 둘에는 제한이 하나
-  있습니다([스캔 지정](#pinning) 참고).
+  있습니다([스캔 지정](#pinning) 참고). `ref`에는 전체 이름(`refs/heads/main`,
+  `refs/tags/v1.2.0`)을 적습니다. 이름만으로는 브랜치와 태그가 같을 수 있습니다.
 
 <!-- docs-uat: id=gate-checks-request kind=manual tier=manual -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -fsS --get \
     "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-result" \
-    --data-urlencode "ref=main" --data-urlencode "commit_sha=${CI_COMMIT_SHA}"
+    --data-urlencode "ref=refs/heads/main" --data-urlencode "commit_sha=${CI_COMMIT_SHA}"
 ```
 
 ## 응답 {#response}
