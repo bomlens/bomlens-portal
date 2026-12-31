@@ -691,53 +691,54 @@ async def _resolve_or_create_user(
         _refuse_unvouched_link(info)
         bind_audit_actor(user.id)
 
-        # Link a new identity to the existing User. Two flows could race
-        # here (same external account being linked to two different
-        # email-matched Users), but the unique
-        # ``(provider, provider_user_id)`` index on oauth_identities
-        # catches it — the second INSERT raises IntegrityError, we re-
-        # resolve, and end up at branch (a).
-        identity = OAuthIdentity(
-            user_id=user.id,
-            provider=info.provider,
-            provider_user_id=info.provider_user_id,
-            email=info.email,
-            avatar_url=info.avatar_url,
-        )
-        session.add(identity)
-        try:
-            await session.flush()
-        except IntegrityError:
-            await session.rollback()
-            bind_audit_actor(None)
-            # Re-resolve via branch (a) — someone else just linked.
-            existing = (
-                await session.execute(
-                    select(OAuthIdentity).where(
-                        OAuthIdentity.provider == info.provider,
-                        OAuthIdentity.provider_user_id == info.provider_user_id,
-                    )
-                )
-            ).scalar_one_or_none()
-            if existing is None:
-                raise OAuthCallbackFailed(
-                    "OAuth identity could not be linked"
-                ) from None
-            re_user = (
-                await session.execute(select(User).where(User.id == existing.user_id))
-            ).scalar_one_or_none()
-            if re_user is None:
-                raise OAuthCallbackFailed(
-                    "OAuth identity references a missing user"
-                ) from None
-            bind_audit_actor(re_user.id)
-            return re_user, existing
-        return user, identity
+        return await _link_to_account(session, user=user, info=info)
 
     # (c) Brand new. Whether that means "create an account" depends on the
     # provider: see _refuse_unless_auto_register.
     _refuse_unless_auto_register(info)
     user, identity = await _create_user_with_personal_team(session, info=info)
+    return user, identity
+
+
+async def _link_to_account(
+    session: AsyncSession, *, user: User, info: OAuthUserInfo
+) -> tuple[User, OAuthIdentity]:
+    """Link the external account to ``user``, who may have it already.
+
+    Another sign-in of the same external account can link it first. The unique
+    ``(provider, provider_user_id)`` index refuses the second row, and the
+    account that has the first one is the answer.
+    """
+    identity = OAuthIdentity(
+        user_id=user.id,
+        provider=info.provider,
+        provider_user_id=info.provider_user_id,
+        email=info.email,
+        avatar_url=info.avatar_url,
+    )
+    session.add(identity)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        bind_audit_actor(None)
+        existing = (
+            await session.execute(
+                select(OAuthIdentity).where(
+                    OAuthIdentity.provider == info.provider,
+                    OAuthIdentity.provider_user_id == info.provider_user_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is None:
+            raise OAuthCallbackFailed("OAuth identity could not be linked") from None
+        re_user = (
+            await session.execute(select(User).where(User.id == existing.user_id))
+        ).scalar_one_or_none()
+        if re_user is None:
+            raise OAuthCallbackFailed("OAuth identity references a missing user") from None
+        bind_audit_actor(re_user.id)
+        return re_user, existing
     return user, identity
 
 
@@ -838,16 +839,7 @@ async def _create_user_with_personal_team(
         # claim it just because the collision routed us here.
         _refuse_unvouched_link(info)
         bind_audit_actor(existing.id)
-        identity = OAuthIdentity(
-            user_id=existing.id,
-            provider=info.provider,
-            provider_user_id=info.provider_user_id,
-            email=info.email,
-            avatar_url=info.avatar_url,
-        )
-        session.add(identity)
-        await session.flush()
-        return existing, identity
+        return await _link_to_account(session, user=existing, info=info)
 
     org_suffix = user.id.hex[:12]
     org = Organization(

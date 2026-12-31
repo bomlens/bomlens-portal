@@ -147,6 +147,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The static demo's system health page no longer shows the scan workers as down:
   the demo has none, so the two rows are left out with a note. Its "updated"
   times no longer lie in the future.
+- Two first sign-ins of the same provider account at once both open the one new account.
 
 ## [0.32.0] - 2026-12-30
 
