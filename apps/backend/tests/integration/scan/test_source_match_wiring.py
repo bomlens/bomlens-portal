@@ -19,14 +19,16 @@ from core.crypto import encrypt_secret
 from core.db import sync_session_scope
 from integrations.bomlens import source_match as match_run
 from integrations.bomlens.source_match import MatchTarget
-from models import Scan
-from models.source_match import SourceMatchEvidence, SourceMatchResult
+from models import Project, Scan
+from models.source_match import SourceMatchEvidence, SourceMatchResult, SourceMatchReview
 from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
 from services import source_match, source_match_pause, source_match_plan
+from services.source_match_files import repository_digest
 from services.source_match_switch import follow_switch
 from tasks import (
     _scan_pipeline,
     scan_container_bomlens,
+    scan_source,
     scan_source_bomlens,
     source_match_run,
 )
@@ -354,3 +356,37 @@ def test_the_run_record_has_one_name() -> None:
         scan_container_bomlens.ENGINE_RUN_METADATA_KEY,
     }
     assert len(names) == 1
+
+
+def test_a_review_is_of_the_repository_the_scan_started_with(
+    monkeypatch: pytest.MonkeyPatch, _engine_env: Any, generation: int
+) -> None:
+    def address(url: str) -> None:
+        with sync_session_scope() as session:
+            session.execute(update(Project).where(Project.id == project_id).values(git_url=url))
+            session.commit()
+
+    fetch = scan_source._fetch_source
+    # Nothing is cloned: without an address it writes its own small source.
+    monkeypatch.setattr(
+        scan_source, "_fetch_source", lambda **more: fetch(**{**more, "git_url": None})
+    )
+    scan_id = _seed()
+    project_id = _project_id(scan_id)
+    _register(generation)
+    _switch(project_id, generation, on=True)
+    first = "https://git.example.com/a/b"
+    address(first)
+    _run(
+        monkeypatch,
+        scan_id,
+        "../bomlens-match/matched",
+        lambda: address("https://git.example.com/a/other"),
+    )
+    result = _stored(scan_id)
+    assert result is not None and result.status == "verified"
+    with sync_session_scope() as session:
+        kept = session.scalar(
+            select(SourceMatchReview.repository_sha256).where(SourceMatchReview.scan_id == scan_id)
+        )
+    assert kept == repository_digest(first)

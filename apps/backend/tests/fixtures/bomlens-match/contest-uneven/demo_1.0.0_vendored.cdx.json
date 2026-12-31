@@ -1,0 +1,59 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-31T00:01:44Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "scanoss"
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "bomlens:scanoss:status",
+        "value": "matched"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "alpha",
+      "version": "1.0.0",
+      "purl": "pkg:github/example/alpha",
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-3.0-only"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/alpha"
+        }
+      ]
+    }
+  ]
+}

@@ -160,6 +160,9 @@ def test_audit_exclusions_are_pinned() -> None:
         "source_match_results",
         "source_match_evidence",
         "source_match_reviews",
+        "source_match_items",
+        "source_match_decisions",
+        "source_match_bundles",
     }
 
 

@@ -304,6 +304,12 @@ INVENTORY: dict[str, dict[str, Entry]] = {
     "scan_followups": {"scan_metadata": _HOST_SENDER, "ref": _BRANCH},
     "source_match_evidence": {"ref": _BRANCH},
     "source_match_reviews": {"ref": _BRANCH},
+    "source_match_decisions": {
+        "ref": _BRANCH,
+        "reason": _WORK_TEXT,
+        "decided_by_user_id": _REFERENCE,
+    },
+    "source_match_bundles": {"ref": _BRANCH, "requested_by_user_id": _REFERENCE},
     "source_match_registrations": {"agreed_by_user_id": _REFERENCE},
     "source_match_projects": {
         "confirmed_branch": _BRANCH,

@@ -28,7 +28,12 @@ from models.source_match import SCAN_ORIGINS, SourceMatchEvidence
 from services import source_match, source_match_files
 from services.baseline_scan import is_baseline_scan
 from services.scan_service import normalize_ref
-from services.source_match_files import review_dir, reviews_root
+from services.source_match_files import (
+    PORTAL_BEFORE_NAME,
+    PORTAL_BEFORE_ROLE,
+    review_dir,
+    reviews_root,
+)
 from tasks._scan_pipeline import mark_failed, mark_succeeded
 from tasks.scan_source import _reset_scan_for_rerun
 from tasks.scan_source_cleaner import _default_branch_scan_id
@@ -132,9 +137,12 @@ def test_the_review_files_are_kept_byte_for_byte_without_the_source_texts(
         "vendored.cyclonedx",
         "match-review.queue",
         "manifest",
+        PORTAL_BEFORE_ROLE,
     }
     assert REVIEW_FILES["match-review.texts"][0] not in kept
-    assert kept == {name: (output / name).read_bytes() for name in review.files}
+    assert set(kept) == set(review.files)
+    engine = {name: data for name, data in kept.items() if name != PORTAL_BEFORE_NAME}
+    assert engine == {name: (output / name).read_bytes() for name in engine}
     assert review.total_bytes == sum(map(len, kept.values()))
     assert [path.name for path in folder.parent.iterdir()] == [str(review.id)]
     # They are not among what the scan offers for download.
@@ -898,8 +906,8 @@ def test_the_kept_files_and_their_folders_are_written_through(
     temporary = f"{project}/.tmp-{review.id}"
     # What a folder lists is synced after the change to it.
     ours = [path for path in synced if path.startswith(str(reviews_root().parent))]
-    assert sorted(ours[:5]) == sorted(f"{temporary}/{name}" for name in review.files)
-    assert ours[5:] == [temporary, project, str(reviews_root()), str(reviews_root().parent)]
+    assert sorted(ours[:6]) == sorted(f"{temporary}/{name}" for name in review.files)
+    assert ours[6:] == [temporary, project, str(reviews_root()), str(reviews_root().parent)]
 
 
 @pytest.mark.parametrize("code", [errno.EINVAL, errno.ENOTSUP, errno.EIO])

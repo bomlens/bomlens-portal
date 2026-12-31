@@ -586,5 +586,415 @@
         "pkg:github/example/joinedtwo"
       ]
     }
+  ],
+  "src/alpha/a.c": [
+    {
+      "id": "file",
+      "component": "alpha",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/alpha"
+      ]
+    }
+  ],
+  "src/alpha/b.c": [
+    {
+      "id": "file",
+      "component": "alpha",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/alpha"
+      ]
+    }
+  ],
+  "src/shared/x.c": [
+    {
+      "id": "file",
+      "component": "alpha",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/alpha"
+      ]
+    },
+    {
+      "id": "file",
+      "component": "beta",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "MIT"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/beta"
+      ]
+    }
+  ],
+  "src/shared/y.c": [
+    {
+      "id": "file",
+      "component": "gamma",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/gamma"
+      ]
+    },
+    {
+      "id": "file",
+      "component": "delta",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/delta"
+      ]
+    }
+  ],
+  "src/shared/z.c": [
+    {
+      "id": "file",
+      "component": "gamma",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/gamma"
+      ]
+    },
+    {
+      "id": "file",
+      "component": "delta",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/delta"
+      ]
+    }
+  ],
+  "src/big/a.c": [
+    {
+      "id": "file",
+      "component": "big",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/big"
+      ]
+    }
+  ],
+  "src/big/b.c": [
+    {
+      "id": "file",
+      "component": "big",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/big"
+      ]
+    }
+  ],
+  "src/ghost/a.c": [
+    {
+      "id": "file",
+      "component": "ghost",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/ghost"
+      ]
+    }
+  ],
+  "src/ghost/b.c": [
+    {
+      "id": "file",
+      "component": "ghost",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/ghost"
+      ]
+    }
+  ],
+  "not sent": {
+    "src/ghost/a.c": {
+      "src/ghost/gone.c": [
+        {
+          "id": "file",
+          "component": "ghost",
+          "vendor": "example",
+          "version": "1.0.0",
+          "licenses": [
+            {
+              "name": "GPL-3.0-only"
+            }
+          ],
+          "matched": "100%",
+          "file": "x.c",
+          "lines": "all",
+          "oss_lines": "all",
+          "purl": [
+            "pkg:github/example/ghost"
+          ]
+        }
+      ]
+    }
+  },
+  "src/one/x.c": [
+    {
+      "id": "file",
+      "component": "alpha",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/alpha"
+      ]
+    },
+    {
+      "id": "file",
+      "component": "beta",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "MIT"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/beta"
+      ]
+    }
+  ],
+  "src/two/x.c": [
+    {
+      "id": "file",
+      "component": "alpha",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/alpha"
+      ]
+    },
+    {
+      "id": "file",
+      "component": "beta",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "MIT"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/beta"
+      ]
+    }
+  ],
+  "src/one/u.c": [
+    {
+      "id": "file",
+      "component": "alpha",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/alpha"
+      ]
+    },
+    {
+      "id": "file",
+      "component": "beta",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "MIT"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/beta"
+      ]
+    }
+  ],
+  "src/two/u.c": [
+    {
+      "id": "file",
+      "component": "alpha",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/alpha"
+      ]
+    },
+    {
+      "id": "file",
+      "component": "gamma",
+      "vendor": "example",
+      "version": "1.0.0",
+      "licenses": [
+        {
+          "name": "GPL-2.0-only"
+        }
+      ],
+      "matched": "100%",
+      "file": "x.c",
+      "lines": "all",
+      "oss_lines": "all",
+      "purl": [
+        "pkg:github/example/gamma"
+      ]
+    }
   ]
 }

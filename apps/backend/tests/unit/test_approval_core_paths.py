@@ -179,6 +179,10 @@ DECIDED_UNDER: dict[str, str] = {
 
 #: Writers that are not a two-person decision, and why.
 ONE_PERSON: dict[str, str] = {
+    "services/source_match_decisions.py::save_decisions": (
+        "source match decision: a developer's word about an item of a review, "
+        "which changes nothing until a bundle of them is confirmed"
+    ),
     "services/component_approval_service.py::transition_approval": (
         "component approval: a team admin disposes a license review"
     ),
@@ -209,6 +213,7 @@ ONE_PERSON: dict[str, str] = {
 #: Tables that look like a request, and the function that decides each (a
 #: key of DECIDE_PATHS, DECIDED_UNDER or ONE_PERSON).
 TABLE_DECIDERS: dict[str, str] = {
+    "source_match_decisions": "services/source_match_decisions.py::save_decisions",
     "transition_approvals": "services/finding_approval_service.py::decide_approval",
     "change_requests": "services/change_request_service.py::decide_request",
     "finding_exceptions": "services/finding_approval_service.py::_ExceptionSubject.apply",
@@ -223,6 +228,10 @@ TABLE_DECIDERS: dict[str, str] = {
 
 #: Tables that match the shape and are not a request anybody decides.
 NOT_DECIDED: dict[str, str] = {
+    "source_match_bundles": (
+        "nothing makes one yet; the approval of one is a change request, "
+        "which decide_request decides"
+    ),
     "scans": "requested_by_user_id is who started the scan; nothing approves a scan",
     "security_check_judgment_states": (
         "'pending' is a pair's SCA cutover state (sca_verdict_left_state), not a request"
