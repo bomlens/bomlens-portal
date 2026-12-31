@@ -246,6 +246,7 @@ def _answer(submitted: posting.SubmittedVerdict) -> GateVerdictOut:
         project_id=verdict.project_id,
         commit_sha=verdict.commit_sha,
         ref=verdict.ref,
+        asked_refs=[ref for ref, _scan in gate_verdict_service.asked_of(verdict)],
         status_name=verdict.status_name,
         overall=verdict.overall,  # type: ignore[arg-type]
         target_state=verdict.target_state,  # type: ignore[arg-type]
@@ -474,6 +475,7 @@ async def get_gate_verdict(
     return GateVerdictDetailOut(
         **_summary_fields(verdict, checks),
         ref=verdict.ref,
+        asked_refs=[ref for ref, _scan in gate_verdict_service.asked_of(verdict)],
         description=verdict.delivery_description,
         sha_source=verdict.sha_source,
         evidence_scan_id=verdict.evidence_scan_id,

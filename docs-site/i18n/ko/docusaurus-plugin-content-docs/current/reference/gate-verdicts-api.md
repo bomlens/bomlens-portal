@@ -49,13 +49,15 @@ API 키나 사용자의 액세스 토큰을 받습니다. 호출자는 SARIF 업
   `github.repository`). 값을 보내면 대소문자를 구분하지 않고 상태를 게시할 저장소와
   비교합니다. 다른 프로젝트의 id를 보낸 파이프라인은 아무것도 쓰기 전에 거절됩니다.
 - `ref`: 파이프라인이 실행된 ref의 전체 이름입니다(`refs/heads/main`,
-  `refs/tags/v1.2.0`, GitHub `github.ref`). 판정과 함께 저장하며,
-  [재평가](#reevaluation)도 같은 ref로 그 커밋을 판정합니다. 이름만 보내거나 형식이
-  맞지 않아도 거절하지 않습니다. 이때는 어느 ref의 판정도 아니며 응답의 `ref`가
-  null입니다. 커밋의 상태는 하나이므로, 한 커밋을 서로 다른 ref로 묻거나 한 번이라도
-  ref 없이 물으면 어느 한 ref의 것으로 판정하지 않습니다. `ref`는 null이고 한 ref에
-  승인된 결정은 세지 않습니다. 이전 판정의 ref는 그 판정에 남고, 이렇게 판정한 요청의
-  ref는 감사 로그(`requested_ref`)에 남습니다. 풀 리퀘스트와 병합 결과
+  `refs/tags/v1.2.0`, GitHub `github.ref`). 이 ref에 승인된
+  소스 매칭 결정을 셉니다. 이름만 보내거나 형식이 맞지 않아도 거절하지 않고 ref 없는
+  요청으로 다루며, 이때는 승인된 결정을 세지 않습니다. 커밋의 상태는 하나이므로, 한
+  커밋을 여러 ref로 물으면 ref마다 판정해 가장 나쁜 결과를 게시합니다. 모든 ref가
+  통과해야 `success`입니다. 응답의 `asked_refs`는 그동안 물은 ref의 목록이고(ref 없는
+  요청은 null) `ref`는 판정에 담긴 결과의 ref입니다. 한 번 물은 ref는 그 커밋의 목록에
+  남으며 [재평가](#reevaluation)도 같은 ref들로 판정합니다. 목록에는 ref를 8개까지
+  두고, 그 뒤의 새 ref는 ref 없는 요청으로 다룹니다. 판정에 담긴 결과가 다른 ref의
+  것이면 요청한 ref는 감사 로그(`requested_ref`)에 남습니다. 풀 리퀘스트와 병합 결과
   파이프라인에서는 승인된 결정을 세지 않습니다.
 
 상태를 게시할 저장소는 프로젝트가 정합니다. 프로젝트의 코드 호스트 연결이, 연결이
@@ -186,6 +188,7 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
   "project_id": "5d1a…",
   "commit_sha": "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64",
   "ref": "refs/heads/main",
+  "asked_refs": ["refs/heads/main"],
   "status_name": "bomlens-portal/payments-api",
   "overall": "fail",
   "target_state": "failure",

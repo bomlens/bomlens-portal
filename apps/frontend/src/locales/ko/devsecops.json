@@ -905,7 +905,9 @@
     },
     "superseded": "대체됨",
     "superseded_note": "이 커밋의 더 새로운 판정이 이 판정을 대체했습니다.",
-    "no_ref": "어느 한 ref의 판정이 아닙니다. 전체 이름의 ref가 없었거나, 이 커밋을 여러 ref로 물었습니다",
+    "no_ref": "전체 이름의 ref가 없습니다. 특정 ref에 승인된 결정은 세지 않습니다",
+    "asked_without_ref": "전체 ref 이름이 없는 요청",
+    "asked_refs_note": "ref마다 커밋을 판정하고 가장 나쁜 결과를 표시하고 게시합니다.",
     "delivery": {
       "none": "보내지 않음",
       "unknown": "확인되지 않음",
@@ -930,7 +932,8 @@
       "description": "상태 문구",
       "judged": "판정 시각",
       "scan": "스캔",
-      "ref": "Ref"
+      "ref": "Ref",
+      "asked_refs": "요청한 ref"
     },
     "open_scan": "스캔 열기",
     "gates": "게이트별 결과",

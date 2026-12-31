@@ -43,7 +43,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import ColumnElement, any_, delete, exists, func, or_, select
+from sqlalchemy import ColumnElement, String, any_, cast, delete, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from core.config import audit_log_retention_days, gate_verdict_repost_window_days
@@ -68,9 +68,21 @@ def _pinning(now: datetime) -> tuple[ColumnElement[bool], ...]:
 
 
 def scan_pinned_by_verdict(now: datetime) -> ColumnElement[bool]:
-    """SQL condition on ``scans``: a head verdict inside the window names it."""
-    return exists(
-        select(GateVerdict.id).where(GateVerdict.evidence_scan_id == Scan.id, *_pinning(now))
+    """SQL condition on ``scans``: a head verdict inside the window names it, for
+    its result or for another ref the commit was asked for. Two subqueries, so that
+    each uses its index."""
+    entry = func.jsonb_build_array(func.jsonb_build_object("scan_id", cast(Scan.id, String)))
+    return or_(
+        exists(
+            select(GateVerdict.id).where(GateVerdict.evidence_scan_id == Scan.id, *_pinning(now))
+        ),
+        exists(
+            select(GateVerdict.id).where(
+                GateVerdict.asked_refs.is_not(None),
+                GateVerdict.asked_refs.contains(entry),
+                *_pinning(now),
+            )
+        ),
     )
 
 
@@ -93,7 +105,8 @@ def lock_removable_scans(
     NULL by the delete) ``FOR UPDATE SKIP LOCKED``: a scan named by a verdict
     row another transaction holds is left out. Then the scans themselves, not
     pinned, ``FOR UPDATE SKIP LOCKED``: a scan a verdict is being written on
-    is held ``FOR KEY SHARE`` and left out. Never waits. The caller deletes
+    is held ``FOR KEY SHARE`` and left out, one it only names in ``asked_refs``
+    included. Never waits. The caller deletes
     with :func:`scan_pinned_by_verdict` in the ``DELETE`` too.
     """
     if not scan_ids:

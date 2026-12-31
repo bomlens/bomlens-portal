@@ -23,6 +23,10 @@ and posts them; unit 4-13 re-evaluates and reposts. Writes go through
   was written (a scan or run already gone is not stored here). Retention
   leaves them alone while a head verdict inside the repost window names them
   (revision 1 of the stage 3 plan: after the window only the JSON is kept).
+* ``ref`` and ``asked_refs``: a commit has one status, and can be asked for as
+  several refs. ``asked_refs`` names each of them (null for a request without a
+  ref) with the scan it was judged on; ``ref`` is the one whose result, the worst
+  of them, the rest of the row holds.
 * ``target_state``: what the host is told: ``success``, ``failure``,
   ``pending`` or ``error``. A verdict whose evidence is gone keeps its state
   (closed: it never becomes success).
@@ -123,6 +127,10 @@ STATUS_NAME_PREFIX = "bomlens-portal/"
 #: letter or digit.
 STATUS_NAME_PATTERN = "^bomlens-portal/[a-z0-9]([a-z0-9._-]*[a-z0-9])?$"
 STATUS_NAME_MAX_LENGTH = 255
+#: The most refs a commit is judged for, and the most entries of ``asked_refs``:
+#: those and one without a ref. Frozen in migration 0163's CHECK.
+MAX_ASKED_REFS = 8
+MAX_ASKED = MAX_ASKED_REFS + 1
 #: Size bounds, also CHECKs in migration 0131.
 MAX_CHECKS = 32
 MAX_CHECKS_BYTES = 262144
@@ -167,6 +175,11 @@ class GateVerdict(Base):
             f"cardinality(exception_ids) <= {MAX_EXCEPTION_IDS} "
             "AND array_position(exception_ids, NULL) IS NULL",
             name="ck_gate_verdicts_exception_ids",
+        ),
+        CheckConstraint(
+            "asked_refs IS NULL OR CASE WHEN jsonb_typeof(asked_refs) = 'array' "
+            f"THEN jsonb_array_length(asked_refs) BETWEEN 1 AND {MAX_ASKED} ELSE false END",
+            name="ck_gate_verdicts_asked_refs",
         ),
         CheckConstraint(
             "delivery_posted = (delivery_posted_at IS NOT NULL)",
@@ -217,6 +230,13 @@ class GateVerdict(Base):
         ),
         Index("ix_gate_verdicts_project_created_at", "project_id", "created_at"),
         Index("ix_gate_verdicts_evidence_scan_id", "evidence_scan_id"),
+        Index(
+            "ix_gate_verdicts_asked_refs",
+            "asked_refs",
+            postgresql_using="gin",
+            postgresql_ops={"asked_refs": "jsonb_path_ops"},
+            postgresql_where=text("is_head AND asked_refs IS NOT NULL"),
+        ),
         Index("ix_gate_verdicts_created_at", "created_at"),
         Index("ix_gate_verdicts_created_by_user_id", "created_by_user_id"),
         Index("ix_gate_verdicts_created_by_api_key_id", "created_by_api_key_id"),
@@ -229,11 +249,16 @@ class GateVerdict(Base):
         UUID_PK, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
     commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
-    #: The full name of the ref the verdict was asked for (``refs/heads/main``).
-    #: Only this verdict, and the ones that judge it again, are judged for it.
-    #: NULL: none was named, or only a bare name, or the commit was asked for as
-    #: something else before.
+    #: The full name of the ref the result is of (``refs/heads/main``): of all the
+    #: commit was asked for, the one with the worst result. NULL: that is a request
+    #: that named none, or only a bare name.
     ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: ``{"ref", "scan_id"}`` of each ref the commit was asked for, in the order they
+    #: first asked. NULL on a verdict judged for ``ref`` alone (before migration 0163).
+    asked_refs: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB(none_as_null=True),  # type: ignore[no-untyped-call]
+        nullable=True,
+    )
     status_name: Mapped[str] = mapped_column(String(STATUS_NAME_MAX_LENGTH), nullable=False)
     is_head: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()

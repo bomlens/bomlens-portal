@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from models import APIKey, AuditLog, GateVerdict, GateVerdictStatusName, Project, Scan
 from models.gate_verdict import (
+    MAX_ASKED,
     MAX_CHECKS,
     MAX_CHECKS_BYTES,
     MAX_EVIDENCE_RUN_IDS,
@@ -50,6 +51,7 @@ from services.gate_verdict_service import (
     EvidenceRequired,
     ProjectMissing,
     StatusNameTaken,
+    asked_of,
     head_verdict,
     record_verdict,
     status_name_for,
@@ -559,6 +561,57 @@ async def test_a_success_without_its_evidence_is_refused(
     assert [(v.id, v.is_head, v.target_state) for v in stored] == [(before.id, True, "failure")]
 
 
+async def test_a_success_needs_the_scan_of_every_ref(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    async with db_factory() as session:
+        one = await make_scan(session, project=project, status="succeeded")
+        two = await make_scan(session, project=project, status="succeeded")
+    named: dict[str, Any] = {"ref": "refs/heads/a", "evidence_scan_id": one.id}
+    asked = [("refs/heads/a", one.id), (None, two.id)]
+    passed = {"target_state": "success", "overall": "pass"}
+    verdict = await write(db_factory, project.id, asked=asked, **named, **passed)
+    assert asked_of(verdict) == asked
+    gone = [asked[0], (None, uuid.uuid4())]
+    with pytest.raises(EvidenceMissing) as caught:
+        await write(db_factory, project.id, asked=gone, **named, **passed)
+    assert caught.value.missing_scan
+    verdict = await write(db_factory, project.id, asked=gone, **named)
+    assert (verdict.evidence_scan_id, asked_of(verdict)) == (one.id, gone)
+    # Without a list it is for its own ref alone.
+    verdict = await write(db_factory, project.id, **named)
+    assert verdict.asked_refs is None
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        [("refs/heads/b", None)],
+        [("refs/heads/a", None), ("refs/heads/a", None)],
+        [("refs/heads/a", None), ("b", None)],
+        [("refs/heads/a", "no id")],
+        [("refs/heads/a", None), *((f"refs/heads/{i}", None) for i in range(MAX_ASKED))],
+    ],
+)
+async def test_a_malformed_list_of_refs_is_refused(
+    db_factory: async_sessionmaker[Any], project: Project, asked: Any
+) -> None:
+    with pytest.raises(ValueError, match="asked"):
+        await write(db_factory, project.id, ref="refs/heads/a", asked=asked)
+    assert await rows(db_factory, project.id) == []
+
+
+async def test_the_scan_of_another_project_is_refused_for_any_ref(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    async with db_factory() as session:
+        team = await make_team(session, organization=await make_organization(session))
+        stranger = await make_project(session, team=team)
+        scan = await make_scan(session, project=stranger, status="succeeded")
+    with pytest.raises(EvidenceForeign):
+        await write(db_factory, project.id, asked=[(None, None), ("refs/heads/a", scan.id)])
+
+
 async def test_a_failure_may_name_evidence_that_is_gone(
     db_factory: async_sessionmaker[Any], project: Project
 ) -> None:
@@ -882,6 +935,9 @@ async def test_the_largest_input_is_accepted(
     [
         ({"checks": [{}] * (MAX_CHECKS + 1)}, "ck_gate_verdicts_checks_size"),
         ({"checks": [{"x": "y" * MAX_CHECKS_BYTES}]}, "ck_gate_verdicts_checks_size"),
+        ({"asked_refs": []}, "ck_gate_verdicts_asked_refs"),
+        ({"asked_refs": {}}, "ck_gate_verdicts_asked_refs"),
+        ({"asked_refs": [{}] * (MAX_ASKED + 1)}, "ck_gate_verdicts_asked_refs"),
         ({"evidence_run_ids": [None]}, "ck_gate_verdicts_evidence_run_ids"),
         (
             {"evidence_run_ids": [uuid.uuid4() for _ in range(MAX_EVIDENCE_RUN_IDS + 1)]},

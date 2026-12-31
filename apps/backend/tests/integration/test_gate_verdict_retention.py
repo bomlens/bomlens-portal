@@ -81,6 +81,7 @@ def verdict(
     days: float = 1,
     commit_sha: str = SHA,
     window_days: float | None = None,
+    other_scan_id: uuid.UUID | None = None,
 ) -> uuid.UUID:
     """A verdict row written directly, created ``days`` ago; its window was
     carried from ``window_days`` ago when given."""
@@ -94,6 +95,14 @@ def verdict(
         target_state="failure",
         evidence_scan_id=scan_id,
         evidence_run_ids=run_ids or [],
+        asked_refs=(
+            None
+            if other_scan_id is None
+            else [
+                {"ref": None, "scan_id": None if scan_id is None else str(scan_id)},
+                {"ref": "refs/heads/other", "scan_id": str(other_scan_id)},
+            ]
+        ),
     )
     session.add(row)
     session.flush()
@@ -151,6 +160,25 @@ def _scan(session: Session, project_id: uuid.UUID, **values: Any) -> uuid.UUID:
 def _exists(session: Session, scan_id: uuid.UUID) -> bool:
     session.expire_all()
     return session.execute(select(Scan.id).where(Scan.id == scan_id)).first() is not None
+
+
+def test_the_scans_of_every_ref_a_live_head_was_asked_for_are_kept(
+    sync_session: Session,
+) -> None:
+    """Whichever of them its result is of."""
+    pid, _ = _seed_project(sync_session)
+    now = datetime.now(tz=UTC)
+    aged = {"ref": "main", "superseded_at": now - timedelta(days=30)}
+    result, other, demoted, stale = (_scan(sync_session, pid, **aged) for _ in range(4))
+    _scan(sync_session, pid, ref="main")  # the current scan
+    verdict(sync_session, pid, scan_id=result, other_scan_id=other)
+    verdict(sync_session, pid, other_scan_id=demoted, is_head=False, commit_sha="b" * 40)
+    verdict(sync_session, pid, other_scan_id=stale, days=31, commit_sha="c" * 40)
+
+    _reclaim_superseded(sync_session, now=now, grace_days=7)
+
+    kept = [_exists(sync_session, scan_id) for scan_id in (result, other, demoted, stale)]
+    assert kept == [True, True, False, False]
 
 
 def test_superseded_scans_a_live_head_stands_on_are_kept(sync_session: Session) -> None:

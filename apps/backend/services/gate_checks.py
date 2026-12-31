@@ -445,6 +445,16 @@ class CheckResult:
 
 
 @dataclass(frozen=True)
+class AskedRef:
+    """One ref a commit is judged for, as :func:`evaluate_checks` takes it, and the
+    scan to judge it on when the caller names one."""
+
+    ref: str | None = None
+    origin: str | None = None
+    scan_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True)
 class ChecksEvaluation:
     project_id: uuid.UUID
     #: The commit asked for, normalised; None when none was given.
@@ -1869,7 +1879,54 @@ async def evaluate_checks_in_snapshot(
     )
 
 
+async def evaluate_refs_in_snapshot(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    commit_sha: str,
+    asked: Sequence[AskedRef],
+) -> list[ChecksEvaluation]:
+    """:func:`evaluate_checks_in_snapshot` of one commit for each of ``asked``, in
+    that order. Only the SCA gate depends on the ref, and it is judged once for all
+    refs that come to the same scan with the same approvals: for every commit
+    without an approval, once."""
+    assert session.in_transaction(), "call inside checks_snapshot"
+    evaluated_at = datetime.now(tz=UTC)
+    policies = await resolve_check_policies(session, project_id)
+    judged: dict[_ScaScan, CheckResult] = {}
+    results: list[CheckResult] = []
+    for one in asked:
+        resolved = await _resolve_sca_scan(
+            session, project_id, commit_sha, one.scan_id, one.ref, one.origin
+        )
+        if resolved not in judged:
+            judged[resolved] = await _sca_check(session, project_id, policies[SCA], resolved)
+        results.append(judged[resolved])
+    uploads = await _upload_checks(session, project_id, policies, commit_sha)
+    evaluations = []
+    for one, sca in zip(asked, results, strict=True):
+        by_type = {c.check_type: c for c in [sca, *uploads]}
+        evaluations.append(
+            ChecksEvaluation(
+                project_id=project_id,
+                commit_sha=commit_sha,
+                scan_id=one.scan_id,
+                evaluated_at=evaluated_at,
+                checks=tuple(by_type[t] for t in CHECK_TYPE_VALUES),
+            )
+        )
+    log.info(
+        "gate_checks.evaluated_for_refs",
+        project_id=str(project_id),
+        commit_sha=commit_sha,
+        refs=len(asked),
+        states=[result.state for result in results],
+    )
+    return evaluations
+
+
 __all__ = [
+    "AskedRef",
     "CHECK_STATES",
     "PACKAGE_HUMAN_CLOSED_VERDICTS",
     "UPLOAD_CHECK_TYPES",
@@ -1887,6 +1944,7 @@ __all__ = [
     "counts_against",
     "evaluate_checks",
     "evaluate_checks_in_snapshot",
+    "evaluate_refs_in_snapshot",
     "excepted_and_held",
     "newest_scan_of_commit",
     "normalize_commit_sha",

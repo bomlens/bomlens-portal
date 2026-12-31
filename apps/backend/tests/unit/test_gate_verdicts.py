@@ -23,6 +23,8 @@ from models.gate_verdict import (
     GATE_VERDICT_OVERALL_VALUES,
     GATE_VERDICT_SHA_SOURCES,
     GATE_VERDICT_TARGET_STATES,
+    MAX_ASKED,
+    MAX_ASKED_REFS,
     MAX_CHECKS,
     MAX_CHECKS_BYTES,
     MAX_EVIDENCE_RUN_IDS,
@@ -34,8 +36,10 @@ from models.scan import COMMIT_SHA_PATTERN
 from services.gate_checks import CheckResult, SeverityCounts
 from services.gate_verdict_service import (
     SUFFIX_LENGTHS,
+    asked_of,
     check_record,
     evidence_of,
+    refs_with,
     repository_key,
     status_name_of,
     status_slug,
@@ -423,3 +427,41 @@ def test_checks_size_counts_the_text_postgres_writes() -> None:
     assert checks_size([{"a": 1, "b": [1, 2]}]) == len('[{"a": 1, "b": [1, 2]}]')
     assert checks_size([{"n": "판정"}]) == len('[{"n": "판정"}]'.encode())
     assert checks_size([]) == 2
+
+
+# ---------------------------------------------------------------------------
+# The refs a commit was asked for
+# ---------------------------------------------------------------------------
+
+
+def test_the_migration_freezes_how_many_refs_are_kept() -> None:
+    text = (MIGRATION.parent / "0163_gate_verdict_asked_refs.py").read_text()
+    assert f"_MAX_ASKED = {MAX_ASKED}\n" in text
+    assert str(MAX_ASKED) in _model_check("ck_gate_verdicts_asked_refs")
+    assert MAX_ASKED == MAX_ASKED_REFS + 1
+
+
+def test_a_ref_is_added_once_in_the_order_they_asked() -> None:
+    assert refs_with([], "a") == (["a"], "a")
+    assert refs_with(["a"], None) == (["a", None], None)
+    assert refs_with(["a", None], "b") == (["a", None, "b"], "b")
+    assert refs_with(["a", None, "b"], None) == (["a", None, "b"], None)
+    assert refs_with(["a", None, "b"], "a") == (["a", None, "b"], "a")
+
+
+def test_a_ref_past_the_most_that_are_kept_counts_as_none() -> None:
+    full: list[str | None] = [str(at) for at in range(MAX_ASKED_REFS)]
+    assert refs_with(full[:-1], "x") == ([*full[:-1], "x"], "x")
+    assert refs_with(full, "x") == ([*full, None], None)
+    assert refs_with([None, *full], "x") == ([None, *full], None)
+    assert refs_with(full, "0") == (full, "0")
+    assert len(refs_with(full, None)[0]) == MAX_ASKED
+
+
+def test_a_verdict_without_a_list_was_asked_for_as_its_own_ref() -> None:
+    scan = uuid.uuid4()
+    checks = [{"check_type": "sast"}, {"check_type": "sca", "scan_id": str(scan)}]
+    assert asked_of(GateVerdict(ref="r", checks=checks)) == [("r", scan)]
+    assert asked_of(GateVerdict(ref=None, checks=[])) == [(None, None)]
+    listed = [{"ref": "r", "scan_id": str(scan)}, {"ref": None, "scan_id": None}]
+    assert asked_of(GateVerdict(asked_refs=listed)) == [("r", scan), (None, None)]

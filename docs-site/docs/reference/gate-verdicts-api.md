@@ -53,14 +53,18 @@ The body is JSON:
   status is posted to, compared without regard to case, so a pipeline that
   sends another project's id is refused before anything is written.
 - `ref`: the full name of the ref the pipeline runs for (`refs/heads/main`,
-  `refs/tags/v1.2.0`; GitHub `github.ref`). It is stored with the verdict, and a
-  [re-evaluation](#reevaluation) judges the commit for the same ref. A bare name
-  or a malformed one is not refused: the verdict is then for no ref, and the
-  `ref` of the response is null. A commit has one status, so once it is asked
-  for as two different refs, or once without a ref, it is judged for no single
-  ref: `ref` is null and decisions approved for one ref do not count. The ref of
-  each earlier verdict stays with it, and the audit log has the ref of a request
-  that was judged this way (`requested_ref`). On a pull request or a merged
+  `refs/tags/v1.2.0`; GitHub `github.ref`). Decisions on the
+  source match that were approved for this ref then count. A bare name or a
+  malformed one is not refused: it counts as a request without a ref, for which
+  no approved decision counts. A commit has one status, so a commit asked for as
+  several refs is judged for each of them, and the worst result is posted: the
+  status is `success` only when every ref passes. `asked_refs` of the response
+  lists them (null for a request without a ref), and `ref` is the one whose result
+  the verdict holds. A ref stays in the list for that commit, and a
+  [re-evaluation](#reevaluation) judges the commit for the same refs. At most 8
+  refs are kept; a further one counts as a request without a ref. The audit log
+  has the ref of a request when the verdict holds the result of another
+  (`requested_ref`). On a pull request or a merged
   results pipeline, approved decisions do not count.
 
 The repository a status goes to is fixed by the project: its code host
@@ -210,6 +214,7 @@ A stored verdict answers `201 Created`:
   "project_id": "5d1a…",
   "commit_sha": "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64",
   "ref": "refs/heads/main",
+  "asked_refs": ["refs/heads/main"],
   "status_name": "bomlens-portal/payments-api",
   "overall": "fail",
   "target_state": "failure",

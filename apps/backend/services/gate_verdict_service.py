@@ -15,10 +15,11 @@ nowhere else in the opposite order:
    writers of the same commit and status name take turns even when no head
    exists yet, then ``SELECT ... FOR UPDATE`` of the current head, which
    4-11 and 4-13 re-read before posting;
-3. ``FOR KEY SHARE`` of the evidence scan, then of the evidence runs (in id
-   order). A retention sweep locks the rows it removes ``FOR UPDATE SKIP
-   LOCKED``, so it passes over evidence a verdict is being written on, and a
-   verdict that comes second finds the row gone.
+3. ``FOR KEY SHARE`` of the scans (the evidence and those of the other refs
+   asked for, in id order), then of the evidence runs (in id order). A retention
+   sweep locks the rows it removes ``FOR UPDATE SKIP LOCKED``, so it passes over
+   evidence a verdict is being written on, and a verdict that comes second finds
+   the row gone.
 
 Retention takes none of the first two locks, so the order cannot be crossed.
 
@@ -65,6 +66,8 @@ from models.gate_verdict import (
     GATE_VERDICT_OVERALL_VALUES,
     GATE_VERDICT_SHA_SOURCES,
     GATE_VERDICT_TARGET_STATES,
+    MAX_ASKED,
+    MAX_ASKED_REFS,
     MAX_CHECKS,
     MAX_CHECKS_BYTES,
     MAX_EVIDENCE_RUN_IDS,
@@ -652,10 +655,12 @@ async def _lock_evidence(
     project_id: uuid.UUID,
     scan_id: uuid.UUID | None,
     run_ids: Sequence[uuid.UUID],
+    other_scan_ids: Sequence[uuid.UUID] = (),
 ) -> tuple[uuid.UUID | None, list[uuid.UUID], bool, list[uuid.UUID], list[uuid.UUID]]:
-    """``FOR KEY SHARE`` the evidence, scan first, runs in id order, and
-    return what exists: ``(scan or None, runs, scan gone, runs gone, runs
-    whose content retention removed)``.
+    """``FOR KEY SHARE`` the evidence, scans first, both in id order, and
+    return what exists: ``(scan or None, runs, a scan gone, runs gone, runs
+    whose content retention removed)``. ``other_scan_ids`` are the scans of the
+    other refs the commit was asked for.
 
     A sweep holding a row ``FOR UPDATE`` makes this wait until it commits;
     the row is then gone, or (the content step) read again with its
@@ -663,20 +668,21 @@ async def _lock_evidence(
     """
     found_scan: uuid.UUID | None = None
     scan_gone = False
-    if scan_id is not None:
-        row = (
+    scan_ids = {*other_scan_ids, *([] if scan_id is None else [scan_id])}
+    if scan_ids:
+        scans = (
             await session.execute(
                 select(Scan.id, Scan.project_id)
-                .where(Scan.id == scan_id)
+                .where(Scan.id.in_(scan_ids))
+                .order_by(Scan.id)
                 .with_for_update(key_share=True)
             )
-        ).first()
-        if row is None:
-            scan_gone = True
-        elif row.project_id != project_id:
+        ).all()
+        if any(row.project_id != project_id for row in scans):
             raise EvidenceForeign()
-        else:
-            found_scan = row.id
+        found = {row.id for row in scans}
+        scan_gone = found != scan_ids
+        found_scan = scan_id if scan_id in found else None
     found_runs: dict[uuid.UUID, uuid.UUID] = {}
     pruned: set[uuid.UUID] = set()
     if run_ids:
@@ -719,6 +725,49 @@ def ref_key(ref: str | None) -> tuple[str | None, str | None]:
     return (None, None) if name is None else (normalize_ref(name), origin_named(name))
 
 
+#: A ref a commit was asked for (``None``: a request without one) and the scan it was
+#: judged on for that ref.
+Asked = tuple[str | None, uuid.UUID | None]
+
+
+def asked_of(verdict: GateVerdict) -> list[Asked]:
+    """Every ref the verdict's commit was asked for, in the order they first asked,
+    with the scan of each. A verdict that lists none was judged for its own ref, on
+    the scan its checks name."""
+    if verdict.asked_refs is None:
+        scans, _runs = _evidence_in(verdict.checks or [])
+        return [(verdict.ref, scans[0] if scans else None)]
+    return [
+        (one["ref"], None if one["scan_id"] is None else uuid.UUID(one["scan_id"]))
+        for one in verdict.asked_refs
+    ]
+
+
+def refs_with(refs: Sequence[str | None], ref: str | None) -> tuple[list[str | None], str | None]:
+    """``refs`` with ``ref`` among them, and what ``ref`` is judged as. Past
+    ``MAX_ASKED_REFS`` a further one is judged like a request without a ref, for
+    which nothing approved counts."""
+    if ref is not None and ref not in refs:
+        if sum(one is not None for one in refs) >= MAX_ASKED_REFS:
+            ref = None
+    return ([*refs] if ref in refs else [*refs, ref]), ref
+
+
+def _asked_records(asked: Sequence[Asked], ref: str | None) -> list[dict[str, Any]] | None:
+    """``asked_refs`` as stored, checked against the verdict's own ``ref``."""
+    if not asked:
+        return None
+    refs = [one for one, _scan in asked]
+    if len(asked) > MAX_ASKED or len(set(refs)) != len(refs):
+        raise ValueError(f"asked holds at most {MAX_ASKED} refs, each once")
+    if ref not in refs or any(one != full_ref(one) for one in refs):
+        raise ValueError("asked must hold full names of refs, the verdict's own among them")
+    return [
+        {"ref": one, "scan_id": None if scan is None else str(_uuid(scan, "asked[].scan_id"))}
+        for one, scan in asked
+    ]
+
+
 async def record_verdict(
     session: AsyncSession,
     *,
@@ -729,6 +778,7 @@ async def record_verdict(
     overall: str,
     target_state: str,
     ref: str | None = None,
+    asked: Sequence[Asked] = (),
     evidence_scan_id: uuid.UUID | None = None,
     evidence_run_ids: Sequence[uuid.UUID] = (),
     sha_source: str | None = None,
@@ -745,8 +795,9 @@ async def record_verdict(
 
     ``checks`` is the 4-09 results (or their stored JSON). The evidence is
     every scan and run they name, with any ids the caller passes added; a
-    verdict stands on one scan at most. Raises ``ValueError`` for malformed
-    or oversized input or two scans, :class:`ProjectMissing`,
+    verdict stands on one scan at most. ``asked`` is every ref the commit was
+    asked for, ``ref`` among them; a ``success`` needs the scan of each. Raises
+    ``ValueError`` for malformed or oversized input or two scans, :class:`ProjectMissing`,
     :class:`StatusNameTaken` when the project posts under another name or
     the name is another project's, :class:`EvidenceForeign`, and for a
     ``success`` :class:`EvidenceMissing` (a scan or run is gone, or a run's
@@ -759,6 +810,7 @@ async def record_verdict(
     validate_status_name(status_name)
     if ref != full_ref(ref):
         raise ValueError("ref must be the full name of a ref")
+    asked_refs = _asked_records(asked, ref)
     _one_of(overall, GATE_VERDICT_OVERALL_VALUES, "overall")
     _one_of(target_state, GATE_VERDICT_TARGET_STATES, "target_state")
     if sha_source is not None:
@@ -807,6 +859,8 @@ async def record_verdict(
             project=project,
             sha=sha,
             ref=ref,
+            asked_refs=asked_refs,
+            other_scan_ids=[scan for _ref, scan in asked if scan is not None],
             status_name=status_name,
             records=records,
             overall=overall,
@@ -831,6 +885,8 @@ async def _write_verdict(
     project: Project,
     sha: str,
     ref: str | None,
+    asked_refs: list[dict[str, Any]] | None,
+    other_scan_ids: list[uuid.UUID],
     status_name: str,
     records: list[dict[str, Any]],
     overall: str,
@@ -852,7 +908,7 @@ async def _write_verdict(
         await _claim_status_name(session, project, status_name)
         previous = await _lock_head_row(session, project_id, sha, status_name)
         scan_id, kept_runs, scan_gone, gone_runs, pruned_runs = await _lock_evidence(
-            session, project_id, scan_id, run_ids
+            session, project_id, scan_id, run_ids, other_scan_ids
         )
     if target_state == SUCCESS and (scan_gone or gone_runs or pruned_runs):
         raise EvidenceMissing(scan_gone, gone_runs, pruned_runs)
@@ -864,6 +920,7 @@ async def _write_verdict(
         project_id=project_id,
         commit_sha=sha,
         ref=ref,
+        asked_refs=asked_refs,
         status_name=status_name,
         is_head=True,
         checks=records,
@@ -1163,6 +1220,7 @@ async def project_verdict(
 
 
 __all__ = [
+    "Asked",
     "HEAD_LOCK_CLASS",
     "SLOT_LOCK_CLASS",
     "PROJECT_DELETION_REQUEST_ID",
@@ -1180,7 +1238,9 @@ __all__ = [
     "stored_checks_size",
     "evidence_of",
     "head_key",
+    "asked_of",
     "head_verdict",
+    "refs_with",
     "hold_head_lock",
     "lock_head",
     "mark_sending",
