@@ -620,6 +620,21 @@ async def test_a_second_administrator_decides(db_factory: Any, approval: str) ->
         assert len(evidence_states(people.project_id)) == 1
         view = await project_view(session, boss, people.project_id)
         assert view.release_request_id == request_id
+        # One about decisions is open beside it and is not taken for it.
+        with sync_session_scope() as other:
+            other.execute(
+                update(ChangeRequest)
+                .where(ChangeRequest.id == request_id)
+                .values(target_key="bundle:0123")
+            )
+            other.commit()
+        view = await project_view(session, boss, people.project_id)
+        assert view.release_request_id is None
+        with sync_session_scope() as other:
+            other.execute(
+                update(ChangeRequest).where(ChangeRequest.id == request_id).values(target_key="")
+            )
+            other.commit()
 
         again = await _refusal(
             release_evidence(session, boss, people.project_id, justification="removed")

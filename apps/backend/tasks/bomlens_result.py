@@ -43,6 +43,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Final
 
@@ -72,7 +73,8 @@ from integrations.bomlens.stage1_names import LicenseEntryNames
 from models import Scan
 from services import sbom_component_walk, scan_outcome, source_match
 from services.purl_build import purl_without_qualifiers
-from services.source_match_files import KeptReview, keep_review_inputs
+from services.source_match_files import KeptReview, PortalFile, keep_review_inputs
+from services.source_match_items import ReviewItems
 from services.vulnerability_matching import persist_trivy_findings
 from tasks._scan_pipeline import record_stage_outcome, run_save_step
 from tasks.scan_container import extract_os_metadata
@@ -81,6 +83,7 @@ from tasks.scan_source import (
     _persist_detected_licenses_or_skip,
     persist_sbom_components,
 )
+from tasks.source_match_before import portal_before
 from tasks.source_match_result import (
     MatchedLibraries,
     declared_names,
@@ -542,6 +545,8 @@ def _keep_review(
     outcome: source_match.SourceMatchOutcome,
     result: EngineResult,
     folder: Path,
+    review: ReviewItems,
+    before: Callable[[], PortalFile | None],
 ) -> KeptReview | None:
     """The files of a confirmed match's review, copied before the transaction
     that records them."""
@@ -552,7 +557,9 @@ def _keep_review(
         project_id = scan.project_id if scan is not None else None
     if project_id is None:
         return None
-    return keep_review_inputs(project_id=project_id, output_dir=folder, result=result)
+    return keep_review_inputs(
+        project_id=project_id, output_dir=folder, result=result, review=review, before=before()
+    )
 
 
 def apply_bomlens_result(
@@ -631,11 +638,27 @@ def apply_bomlens_result(
     persisted = restore_listed_names(persisted, stage1_names or {})
     declared, libraries = split_matched(persisted)
     matched = MatchedLibraries(libraries)
+    names: list[Any] = []
     if judge_source_match is not None:
         names = declared_names(sbom.document)
-        matched = read_matched(result, output_dir, libraries, declared, names)
+        matched = read_matched(result, output_dir, libraries, declared, names, source_dir)
     match = None if judge_source_match is None else judge_source_match(result, output_dir, matched)
-    kept_review = None if match is None else _keep_review(scan_uuid, match, result, output_dir)
+    kept_review = None
+    if match is not None:
+        kept_review = _keep_review(
+            scan_uuid,
+            match,
+            result,
+            output_dir,
+            matched.review,
+            partial(
+                portal_before,
+                stage1_names=stage1_names or {},
+                declared=declared,
+                names=names,
+                matched=matched,
+            ),
+        )
     detected_failed = False
     with sync_session_scope() as session:
         persist_sbom_components(

@@ -64,6 +64,12 @@ from services.source_match import (
     licenses_cover,
     name_key,
 )
+from services.source_match_items import (
+    ReviewItems,
+    file_size_in,
+    library_digests,
+    read_items,
+)
 from tasks.scan_source import (
     _LICENSE_CATEGORY_DEFAULTS,
     _SCANOSS_SOURCE,
@@ -498,6 +504,10 @@ class MatchedLibraries:
     listed: tuple[dict[str, Any], ...] = ()
     #: What the service said about each file. ``None`` when that is not there.
     answers: dict[str, Any] | None = None
+    #: The review queue as the engine wrote it. ``None`` when there is none to read.
+    queue: dict[str, Any] | None = None
+    #: What there is to decide in it.
+    review: ReviewItems = ReviewItems()
 
 
 def read_matched(
@@ -506,6 +516,7 @@ def read_matched(
     libraries: tuple[MatchedLibrary, ...],
     declared: dict[str, Any],
     names: Iterable[Any],
+    source_dir: Path | None = None,
 ) -> MatchedLibraries:
     """``libraries`` of the SBOM (:func:`split_matched`) with those it lost.
 
@@ -513,12 +524,18 @@ def read_matched(
     compared the match with (:func:`declared_names`). It keeps a library that has
     one of those names out of the match's own list too, so only the answers have
     it. When it is the declared package itself, it is one the SBOM has. The
-    others are marked with why they are absent.
+    others are marked with why they are absent. ``source_dir`` is the scanned
+    source, for the sizes of the files to review.
     """
     listed = tuple(recognised_libraries(result, output_dir))
     answers = service_answers(result, output_dir)
+    queue = _review_queue(result, output_dir)
     return MatchedLibraries(
-        complete_libraries(libraries, listed, answers, declared, names), listed, answers
+        complete_libraries(libraries, listed, answers, declared, names),
+        listed,
+        answers,
+        queue,
+        ReviewItems() if queue is None else read_items(queue, file_size_in(source_dir)),
     )
 
 
@@ -754,20 +771,28 @@ def _unverified_reason(
     return _unusable_answers(answers, output_dir)
 
 
-def _review_count(result: EngineResult, output_dir: Path) -> int | None:
-    """How many items a person has to decide on, or ``None`` when there is no
-    queue to review. The match counts all the same."""
+def _review_queue(result: EngineResult, output_dir: Path) -> dict[str, Any] | None:
     output = result.output(ROLE_MATCH_REVIEW_QUEUE)
     if output is None:
         return None
     try:
-        items = read_output(output_dir, output).document.get("items")
+        document = read_output(output_dir, output).document
     except (BomLensContractError, OSError):
-        items = None
-    if not isinstance(items, list):
+        document = {}
+    if not isinstance(document.get("items"), list):
         log.warning("source_match_review_queue_unreadable")
         return None
-    return sum(1 for item in items if isinstance(item, dict) and item.get("tier") == "decide")
+    return document
+
+
+def _review_count(queue: dict[str, Any] | None) -> int | None:
+    """How many items a person has to decide on, or ``None`` when there is no
+    queue to review. The match counts all the same."""
+    if queue is None:
+        return None
+    return sum(
+        1 for item in queue["items"] if isinstance(item, dict) and item.get("tier") == "decide"
+    )
 
 
 def _lost(listed: Iterable[dict[str, Any]], libraries: tuple[MatchedLibrary, ...]) -> bool:
@@ -813,6 +838,12 @@ def judge_source_match(
         return SourceMatchOutcome(
             status=MATCH_UNVERIFIED, reason=reason, generation=generation, host=host
         )
+    digests = library_digests(matched.review)
+
+    def files_of(name: str) -> str | None:
+        # The engine groups files by the name in lower case.
+        return digests.get(name.lower())
+
     return SourceMatchOutcome(
         status=MATCH_VERIFIED,
         generation=generation,
@@ -823,8 +854,11 @@ def judge_source_match(
                 name=library.name,
                 version=library.version,
                 licenses=library.all_licenses,
-                also=library.also,
+                also=tuple(
+                    replace(other, files_sha256=files_of(other.name)) for other in library.also
+                ),
                 declared=library.declared_purl is not None,
+                files_sha256=files_of(library.name),
             )
             for library in libraries
             # Of a declared component, only what it has by the match alone.
@@ -847,7 +881,7 @@ def judge_source_match(
             for library in libraries
             if library.declared_purl is not None and library.absent is None
         ),
-        review_count=_review_count(result, output_dir),
+        review_count=_review_count(matched.queue),
     )
 
 

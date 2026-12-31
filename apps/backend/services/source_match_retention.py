@@ -10,10 +10,12 @@ work, and running it again finishes what a run that was cut short left.
 * Over :data:`MAX_TOTAL_BYTES`, replaced reviews go early, oldest first, then the
   latest ones of refs other than the default branch. The default branch's latest
   stays, and so does what :func:`held_for_approval` names.
-* The review row stays and says its files were deleted. Evidence and results are
-  not touched by either.
+* The review row stays and says its files were deleted; its items go with them.
+  Evidence and results are not touched by either.
 * The evidence of a ref goes when no scan of the ref is left. That of the default
-  branch stays as long as the project.
+  branch stays as long as the project. The bundles of such a ref are superseded:
+  a branch of that name made later is another one. Its decisions stay.
+* A preview nobody confirmed in time expires, and lets go of its review.
 * A folder no row accounts for goes after a day.
 """
 
@@ -34,16 +36,27 @@ from sqlalchemy import (
     cast,
     delete,
     exists,
-    false,
     func,
     literal,
     or_,
     select,
+    update,
 )
+from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from models import Project, Scan
-from models.source_match import SourceMatchEvidence, SourceMatchReview
+from models.source_match import (
+    BUNDLE_EFFECTIVE,
+    BUNDLE_EXPIRED,
+    BUNDLE_READY,
+    BUNDLE_SUPERSEDED,
+    OPEN_BUNDLE_STATES,
+    SourceMatchBundle,
+    SourceMatchEvidence,
+    SourceMatchItem,
+    SourceMatchReview,
+)
 from services.baseline_scan import REF_WHITESPACE
 from services.source_match import default_branch_name, last_fetched_branch, on_default_branch
 from services.source_match_files import TEMP_PREFIX, remove_folder, review_dir, reviews_root
@@ -58,15 +71,19 @@ _ACTIVE = ("queued", "running")
 
 
 def held_for_approval() -> ColumnElement[bool]:
-    """Reviews whose files somebody's pending approval still needs. There is no
-    such approval yet; every deletion below already asks."""
-    return false()
+    """Reviews whose files a bundle that can still be confirmed or approved needs."""
+    return exists().where(
+        SourceMatchBundle.review_id == SourceMatchReview.id,
+        SourceMatchBundle.state.in_(OPEN_BUNDLE_STATES),
+    )
 
 
 def sweep(now: datetime) -> dict[str, int]:
     """Run every step. One that fails does not keep the others from running."""
     counts: dict[str, int] = {}
     for name, step in (
+        ("previews", _expire_previews),
+        ("bundles", _supersede_bundles_of_gone_refs),
         ("expired", _delete_expired_files),
         ("over_limit", _delete_over_limit),
         ("evidence", _delete_evidence_of_gone_refs),
@@ -115,8 +132,22 @@ def _delete_files(review_id: uuid.UUID, *conditions: Any) -> bool:
             log.warning("source_match_review_files_left", review_id=str(review_id))
             return False
         review.files_deleted_at = func.now()
+        session.execute(delete(SourceMatchItem).where(SourceMatchItem.review_id == review.id))
         session.commit()
     return True
+
+
+def _expire_previews(now: datetime) -> int:
+    with sync_session_scope() as session:
+        expired = session.scalars(
+            update(SourceMatchBundle)
+            .where(SourceMatchBundle.state == BUNDLE_READY, SourceMatchBundle.expires_at <= now)
+            .values(state=BUNDLE_EXPIRED)
+            .returning(SourceMatchBundle.id)
+            .execution_options(synchronize_session=False)
+        ).all()
+        session.commit()
+    return len(expired)
 
 
 def _delete_expired_files(now: datetime) -> int:
@@ -182,48 +213,68 @@ def _delete_over_limit(_now: datetime) -> int:
     return deleted
 
 
-def _delete_evidence_of_gone_refs(_now: datetime) -> int:
+def _no_scan_left(row: type[SourceMatchEvidence] | type[SourceMatchBundle]) -> Any:
     # The three ways a scan has the key's ref (services.source_match.evidence_key),
     # of any origin.
     asked = func.btrim(Scan.scan_metadata["ref"].astext, REF_WHITESPACE)
-    no_scan_left = ~exists().where(
-        Scan.project_id == SourceMatchEvidence.project_id,
+    return ~exists().where(
+        Scan.project_id == row.project_id,
         or_(
-            Scan.ref.is_not_distinct_from(SourceMatchEvidence.ref),
-            Scan.fetched_branch == SourceMatchEvidence.ref,
+            Scan.ref.is_not_distinct_from(row.ref),
+            Scan.fetched_branch == row.ref,
             and_(
                 Scan.ref.is_(None),
-                or_(
-                    asked == SourceMatchEvidence.ref,
-                    asked == literal("refs/heads/") + SourceMatchEvidence.ref,
-                ),
+                or_(asked == row.ref, asked == literal("refs/heads/") + row.ref),
             ),
         ),
     )
+
+
+def _of_gone_refs(
+    session: Session, row: type[SourceMatchEvidence] | type[SourceMatchBundle], *conditions: Any
+) -> list[uuid.UUID]:
+    """The rows of refs no scan is left of, without those of the default branch.
+    The branch a scan got last is not asked for: that scan is left."""
+    rows = session.execute(
+        select(row.id, row.ref, row.origin, Project.default_branch)
+        .join(Project, Project.id == row.project_id)
+        .where(_no_scan_left(row), *conditions)
+    ).all()
+    return [
+        found.id
+        for found in rows
+        if not on_default_branch(
+            found.origin, found.ref, default_branch_name(found.default_branch, None)
+        )
+    ]
+
+
+def _supersede_bundles_of_gone_refs(_now: datetime) -> int:
+    row = SourceMatchBundle
+    live = row.state.in_((*OPEN_BUNDLE_STATES, BUNDLE_EFFECTIVE))
     with sync_session_scope() as session:
-        rows = session.execute(
-            select(
-                SourceMatchEvidence.id,
-                SourceMatchEvidence.ref,
-                SourceMatchEvidence.origin,
-                Project.default_branch,
-            )
-            .join(Project, Project.id == SourceMatchEvidence.project_id)
-            .where(no_scan_left)
+        gone = _of_gone_refs(session, row, live)
+        if not gone:
+            return 0
+        superseded = session.scalars(
+            update(row)
+            .where(row.id.in_(gone), live, _no_scan_left(row))
+            .values(state=BUNDLE_SUPERSEDED)
+            .returning(row.id)
+            .execution_options(synchronize_session=False)
         ).all()
-        # The branch a scan got last is not asked for: that scan is left.
-        gone = [
-            row.id
-            for row in rows
-            if not on_default_branch(
-                row.origin, row.ref, default_branch_name(row.default_branch, None)
-            )
-        ]
+        session.commit()
+    return len(superseded)
+
+
+def _delete_evidence_of_gone_refs(_now: datetime) -> int:
+    with sync_session_scope() as session:
+        gone = _of_gone_refs(session, SourceMatchEvidence)
         if not gone:
             return 0
         deleted = session.execute(
             delete(SourceMatchEvidence)
-            .where(SourceMatchEvidence.id.in_(gone), no_scan_left)
+            .where(SourceMatchEvidence.id.in_(gone), _no_scan_left(SourceMatchEvidence))
             .returning(SourceMatchEvidence.id)
             .execution_options(synchronize_session=False)
         ).all()

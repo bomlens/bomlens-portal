@@ -2810,7 +2810,7 @@
                 {
                   "disabled": false,
                   "key": "target_table",
-                  "value": "project_security_check_baseline_keys"
+                  "value": "project_security_check_settings"
                 },
                 {
                   "disabled": false,
@@ -2901,7 +2901,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",
@@ -2983,7 +2983,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",
@@ -3065,7 +3065,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",
@@ -3147,7 +3147,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",
@@ -3229,7 +3229,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",
@@ -3322,7 +3322,7 @@
                 {
                   "disabled": false,
                   "key": "target_table",
-                  "value": "project_security_check_baseline_keys"
+                  "value": "project_security_check_settings"
                 },
                 {
                   "disabled": false,
@@ -3404,7 +3404,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",
@@ -3473,7 +3473,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",
@@ -3548,7 +3548,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",
@@ -3623,7 +3623,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",
@@ -3698,7 +3698,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",
@@ -27257,7 +27257,7 @@
                 {
                   "disabled": false,
                   "key": "target_table",
-                  "value": "project_security_check_baseline_keys"
+                  "value": "project_security_check_settings"
                 },
                 {
                   "disabled": false,
@@ -27347,7 +27347,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",
@@ -27428,7 +27428,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",
@@ -27509,7 +27509,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",
@@ -27590,7 +27590,7 @@
                     },
                     {
                       "key": "target_table",
-                      "value": "project_security_check_baseline_keys"
+                      "value": "project_security_check_settings"
                     },
                     {
                       "key": "action",

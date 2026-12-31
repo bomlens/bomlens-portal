@@ -10,9 +10,15 @@
   so it outlives it.
 * ``source_match_reviews``: the engine files a person's review starts from. The
   files are in the workspace (:mod:`services.source_match_files`).
+* ``source_match_items``: what there is to decide in a review, one row per item
+  (:mod:`services.source_match_items`). They go with the review's files.
+* ``source_match_decisions``: what people decided about the items of a ref and
+  origin. Only added to (:mod:`services.source_match_decisions`).
+* ``source_match_bundles``: decisions that are previewed, approved and applied
+  together. Nothing makes one yet.
 
-The worker writes all three (:mod:`services.source_match`). A scan without a
-source match has no row in any of them.
+The worker writes the first four. A scan without a source match has no row in
+any of them.
 """
 
 from __future__ import annotations
@@ -30,6 +36,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -99,6 +106,81 @@ SCAN_ORIGINS: tuple[str, ...] = (
     ORIGIN_UNREADABLE,
 )
 
+#: One library's files, or one file that several libraries claim.
+ITEM_GROUP: Final = "group"
+ITEM_CONTEST: Final = "contest"
+ITEM_KINDS: tuple[str, ...] = (ITEM_GROUP, ITEM_CONTEST)
+#: Whether the engine wants a person to decide, put it into the SBOM by itself,
+#: or only mentions it.
+ITEM_TIERS: tuple[str, ...] = ("decide", "auto", "reference")
+
+BLOCKED_NO_KEY: Final = "no_key"
+BLOCKED_FILE_TOO_LARGE: Final = "file_too_large"
+BLOCKED_PARTIAL: Final = "partial"
+BLOCKED_CANDIDATES_DIFFER: Final = "candidates_differ"
+#: Why nobody can decide about an item: a file that cannot be told from another,
+#: or one decision that would mean different libraries for different files.
+ITEM_BLOCKS: tuple[str, ...] = (
+    BLOCKED_NO_KEY,
+    BLOCKED_FILE_TOO_LARGE,
+    BLOCKED_PARTIAL,
+    BLOCKED_CANDIDATES_DIFFER,
+)
+
+REVIEW_TOO_LARGE: Final = "too_large"
+REVIEW_UNREADABLE: Final = "unreadable"
+REVIEW_AMBIGUOUS: Final = "ambiguous"
+#: Why a review has no items. Nothing of it is cut to make it fit.
+REVIEW_PROBLEMS: tuple[str, ...] = (REVIEW_TOO_LARGE, REVIEW_UNREADABLE, REVIEW_AMBIGUOUS)
+
+DECISION_OURS: Final = "ours"
+DECISION_COINCIDENCE: Final = "coincidence"
+DECISION_DECLARED: Final = "declared"
+#: Takes back the decision before it.
+DECISION_LATER: Final = "later"
+#: The engine's words. ``add``, ``version`` and ``origin`` are not accepted yet.
+SOURCE_MATCH_DECISIONS: tuple[str, ...] = (
+    DECISION_OURS,
+    DECISION_COINCIDENCE,
+    DECISION_DECLARED,
+    "add",
+    "version",
+    "origin",
+    DECISION_LATER,
+)
+
+BUNDLE_READY: Final = "ready"
+BUNDLE_PENDING_APPROVAL: Final = "pending_approval"
+BUNDLE_EFFECTIVE: Final = "effective"
+BUNDLE_SUPERSEDED: Final = "superseded"
+BUNDLE_EXPIRED: Final = "expired"
+#: Somebody can still confirm or approve it, for which the review's files are kept.
+OPEN_BUNDLE_STATES: tuple[str, ...] = (
+    "queued",
+    "computing",
+    BUNDLE_READY,
+    BUNDLE_PENDING_APPROVAL,
+)
+BUNDLE_STATES: tuple[str, ...] = (
+    *OPEN_BUNDLE_STATES,
+    BUNDLE_EFFECTIVE,
+    BUNDLE_SUPERSEDED,
+    "rejected",
+    "cancelled",
+    BUNDLE_EXPIRED,
+    "failed",
+)
+
+#: What became of the decisions in a scan.
+REVIEW_OUTCOMES: tuple[str, ...] = ("none", "applied", "held", "failed")
+
+
+def _json(*, nullable: bool = False) -> Any:
+    return mapped_column(
+        JSONB(none_as_null=True),  # type: ignore[no-untyped-call]
+        nullable=nullable,
+    )
+
 
 class SourceMatchResult(Base):
     __tablename__ = "source_match_results"
@@ -140,8 +222,22 @@ class SourceMatchResult(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )
+    #: The decisions the scan was stored with, and what became of them.
+    bundle_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("source_match_bundles.id", ondelete="SET NULL"), nullable=True
+    )
+    review_outcome: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="none", server_default=text("'none'")
+    )
+    #: Items to look at again, and what went beyond the approval.
+    review_detail: Mapped[dict[str, Any] | None] = _json(nullable=True)
 
     __table_args__ = (
+        CheckConstraint(
+            f"review_outcome IN {sql_in_list(REVIEW_OUTCOMES)}",
+            name="ck_source_match_results_review_outcome",
+        ),
+        Index("ix_source_match_results_bundle_id", "bundle_id"),
         CheckConstraint(
             "(copy_sha256 IS NULL AND copy_count IS NULL AND NOT copy_released) OR"
             " (copy_sha256 IS NOT NULL AND copy_count IS NOT NULL AND copy_count > 0)",
@@ -189,6 +285,11 @@ class SourceMatchEvidence(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
+    )
+    #: What decisions took out, beside ``components`` and not in it: an older
+    #: release does not know the mark and would block on it again.
+    excluded: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
 
     __table_args__ = (
@@ -238,8 +339,13 @@ class SourceMatchReview(Base):
     files_deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    #: Why there are no items although there are files. NULL otherwise.
+    problem: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     __table_args__ = (
+        CheckConstraint(
+            f"problem IN {sql_in_list(REVIEW_PROBLEMS)}", name="ck_source_match_reviews_problem"
+        ),
         CheckConstraint(
             f"origin IN {sql_in_list(SCAN_ORIGINS)}", name="ck_source_match_reviews_origin"
         ),
@@ -253,24 +359,263 @@ class SourceMatchReview(Base):
     )
 
 
+class SourceMatchItem(Base):
+    __tablename__ = "source_match_items"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID_PK, primary_key=True, default=uuid.uuid4, server_default=GEN_UUID
+    )
+    review_id: Mapped[uuid.UUID] = mapped_column(
+        UUID_PK, ForeignKey("source_match_reviews.id", ondelete="CASCADE"), nullable=False
+    )
+    #: The engine's own (``item_id`` of its review script).
+    item_number: Mapped[str] = mapped_column(String(1000), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    key: Mapped[str] = mapped_column(String(1000), nullable=False)
+    #: Of a contest, the path of its first file.
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    tier: Mapped[str] = mapped_column(String(16), nullable=False)
+    reasons: Mapped[list[str]] = _json()
+    licenses: Mapped[list[str]] = _json()
+    #: Version candidates with the number of files for each.
+    versions: Mapped[dict[str, int]] = _json()
+    #: ``[{"name_key", "name", "purls", "versions", "licenses"}]``: every library
+    #: in the item, one for a group.
+    candidates: Mapped[list[dict[str, Any]]] = _json()
+    file_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: ``[{"path", "lines", "rkey", "akey", "url", "name_key"}]``, once for each
+    #: library that claims the file.
+    files: Mapped[list[dict[str, Any]]] = _json()
+    #: One of ``ITEM_BLOCKS`` when nobody can decide about it.
+    blocked: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(f"kind IN {sql_in_list(ITEM_KINDS)}", name="ck_source_match_items_kind"),
+        CheckConstraint(f"tier IN {sql_in_list(ITEM_TIERS)}", name="ck_source_match_items_tier"),
+        CheckConstraint(
+            f"blocked IN {sql_in_list(ITEM_BLOCKS)}", name="ck_source_match_items_blocked"
+        ),
+        Index("uq_source_match_items_review_number", "review_id", "item_number", unique=True),
+    )
+
+
+class SourceMatchDecision(Base):
+    """One decision. A trigger refuses to change a row; the person and the review
+    can only be taken off it."""
+
+    __tablename__ = "source_match_decisions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID_PK, primary_key=True, default=uuid.uuid4, server_default=GEN_UUID
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID_PK, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    origin: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: The registration's. Its decisions are not used under another one.
+    generation: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: From 1 on, for each project, ref, origin and generation. The last decision
+    #: about an item counts.
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    review_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("source_match_reviews.id", ondelete="SET NULL"), nullable=True
+    )
+    item_number: Mapped[str] = mapped_column(String(1000), nullable=False)
+    item_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: A copy: the item goes with the review's files.
+    item_name: Mapped[str] = mapped_column(Text, nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: The engine writes it into the SBOM.
+    reason: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    declared_as: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    choice: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    #: ``[[rkey, akey]]`` of the item's files, sorted, with every copy.
+    files: Mapped[list[list[str]]] = _json()
+    #: What else has to be as it was (``services.source_match_decisions``).
+    premises: Mapped[dict[str, Any]] = _json()
+    decided_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=NOW
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            f"origin IN {sql_in_list(SCAN_ORIGINS)}", name="ck_source_match_decisions_origin"
+        ),
+        CheckConstraint(
+            f"item_kind IN {sql_in_list(ITEM_KINDS)}", name="ck_source_match_decisions_kind"
+        ),
+        CheckConstraint(
+            f"decision IN {sql_in_list(SOURCE_MATCH_DECISIONS)}",
+            name="ck_source_match_decisions_decision",
+        ),
+        CheckConstraint("sequence > 0", name="ck_source_match_decisions_sequence"),
+        Index(
+            "uq_source_match_decisions_sequence",
+            "project_id",
+            "ref",
+            "origin",
+            "generation",
+            "sequence",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+        Index("ix_source_match_decisions_review_id", "review_id"),
+        Index("ix_source_match_decisions_decided_by_user_id", "decided_by_user_id"),
+    )
+
+
+class SourceMatchBundle(Base):
+    __tablename__ = "source_match_bundles"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID_PK, primary_key=True, default=uuid.uuid4, server_default=GEN_UUID
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID_PK, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    origin: Mapped[str] = mapped_column(String(16), nullable=False)
+    generation: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: The last decision that is in it.
+    last_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    review_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("source_match_reviews.id", ondelete="SET NULL"), nullable=True
+    )
+    #: Of the review's input files, by name.
+    input_sha256: Mapped[dict[str, str]] = _json()
+    #: The decisions as the engine reads them, and what each depends on.
+    document: Mapped[dict[str, Any]] = _json()
+    premises: Mapped[dict[str, Any]] = _json()
+    #: Of the two together.
+    pinned_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: What was effective when it was computed.
+    base_bundle_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("source_match_bundles.id", ondelete="SET NULL"), nullable=True
+    )
+    #: The libraries without any decision, with those of the base, and with these.
+    before_libraries: Mapped[list[dict[str, Any]] | None] = _json(nullable=True)
+    base_libraries: Mapped[list[dict[str, Any]] | None] = _json(nullable=True)
+    after_libraries: Mapped[list[dict[str, Any]] | None] = _json(nullable=True)
+    #: What stops being held against the project, and what starts to be.
+    allowed: Mapped[list[dict[str, Any]] | None] = _json(nullable=True)
+    newly_blocking: Mapped[list[dict[str, Any]] | None] = _json(nullable=True)
+    #: The organization's settings when it was confirmed.
+    approval_settings: Mapped[dict[str, Any] | None] = _json(nullable=True)
+    approved: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    state: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="queued", server_default=text("'queued'")
+    )
+    failure_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: One more for each start. A run that ends late has an old one.
+    attempt: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    queued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=NOW
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    requested_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    change_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID_PK, ForeignKey("change_requests.id", ondelete="SET NULL"), nullable=True
+    )
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: A preview nobody confirmed ends then.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            f"origin IN {sql_in_list(SCAN_ORIGINS)}", name="ck_source_match_bundles_origin"
+        ),
+        CheckConstraint(
+            f"state IN {sql_in_list(BUNDLE_STATES)}", name="ck_source_match_bundles_state"
+        ),
+        CheckConstraint(
+            "last_sequence > 0 AND attempt >= 0", name="ck_source_match_bundles_numbers"
+        ),
+        CheckConstraint(
+            "state <> 'ready' OR expires_at IS NOT NULL", name="ck_source_match_bundles_ready"
+        ),
+        *(
+            Index(
+                f"uq_source_match_bundles_one_{state}",
+                "project_id",
+                "ref",
+                "origin",
+                "generation",
+                unique=True,
+                postgresql_nulls_not_distinct=True,
+                postgresql_where=text(f"state = '{state}'"),
+            )
+            for state in (BUNDLE_EFFECTIVE, BUNDLE_PENDING_APPROVAL)
+        ),
+        Index("ix_source_match_bundles_project_ref", "project_id", "ref"),
+        Index("ix_source_match_bundles_review_id", "review_id"),
+        Index("ix_source_match_bundles_base_bundle_id", "base_bundle_id"),
+        Index("ix_source_match_bundles_requested_by_user_id", "requested_by_user_id"),
+        Index("ix_source_match_bundles_change_request_id", "change_request_id"),
+    )
+
+
 __all__ = [
+    "BLOCKED_CANDIDATES_DIFFER",
+    "BLOCKED_FILE_TOO_LARGE",
+    "BLOCKED_NO_KEY",
+    "BLOCKED_PARTIAL",
+    "BUNDLE_EFFECTIVE",
+    "BUNDLE_EXPIRED",
+    "BUNDLE_PENDING_APPROVAL",
+    "BUNDLE_READY",
+    "BUNDLE_STATES",
+    "BUNDLE_SUPERSEDED",
+    "DECISION_COINCIDENCE",
+    "DECISION_DECLARED",
+    "DECISION_LATER",
+    "DECISION_OURS",
     "EVIDENCE_ACTIVE",
+    "EVIDENCE_RELEASED",
     "EVIDENCE_RELEASE_PENDING",
     "EVIDENCE_STATES",
+    "ITEM_BLOCKS",
+    "ITEM_CONTEST",
+    "ITEM_GROUP",
+    "ITEM_KINDS",
+    "ITEM_TIERS",
     "MATCH_UNVERIFIED",
     "MATCH_VERIFIED",
     "MATCH_WITHDRAWN",
+    "OPEN_BUNDLE_STATES",
     "ORIGIN_BRANCH",
     "ORIGIN_FALLBACK",
     "ORIGIN_OTHER_REF",
     "ORIGIN_UNREADABLE",
     "ORIGIN_UPLOAD",
     "REASON_EVIDENCE_TOO_LARGE",
+    "REVIEW_AMBIGUOUS",
+    "REVIEW_OUTCOMES",
+    "REVIEW_PROBLEMS",
+    "REVIEW_TOO_LARGE",
+    "REVIEW_UNREADABLE",
     "SCAN_ORIGINS",
+    "SOURCE_MATCH_DECISIONS",
     "SOURCE_MATCH_STATUSES",
     "UNVERIFIED_REASONS",
     "WITHDRAWN_REASONS",
+    "SourceMatchBundle",
+    "SourceMatchDecision",
     "SourceMatchEvidence",
+    "SourceMatchItem",
     "SourceMatchResult",
     "SourceMatchReview",
 ]

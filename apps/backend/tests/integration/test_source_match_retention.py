@@ -21,7 +21,13 @@ from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from models import Project, Scan
-from models.source_match import SourceMatchEvidence, SourceMatchReview
+from models.source_match import (
+    BUNDLE_STATES,
+    SourceMatchBundle,
+    SourceMatchEvidence,
+    SourceMatchItem,
+    SourceMatchReview,
+)
 from services import source_match_retention as retention
 from services.source_match_files import remove_folder, review_dir, reviews_root
 from tasks import scan_source_cleaner
@@ -279,6 +285,126 @@ def test_files_a_pending_approval_needs_are_left(
         scan_source_cleaner_task()
     assert _folder(world, first).is_dir() and _folder(world, second).is_dir()
     assert any(entry["event"] == "source_match_reviews_over_limit" for entry in logs)
+
+
+def _bundle(
+    world: MatchWorld, review_id: uuid.UUID | None, state: str, ref: str | None = "feature/x"
+) -> uuid.UUID:
+    with sync_session_scope() as session:
+        row = SourceMatchBundle(
+            project_id=world.project_id,
+            ref=ref,
+            origin="branch",
+            generation=1,
+            last_sequence=1,
+            review_id=review_id,
+            input_sha256={},
+            document={},
+            premises={},
+            pinned_sha256="a" * 64,
+            state=state,
+            expires_at=datetime.now(UTC) + timedelta(days=7),
+        )
+        session.add(row)
+        session.commit()
+        return row.id
+
+
+def _state(bundle_id: uuid.UUID) -> str:
+    with sync_session_scope() as session:
+        return session.scalars(
+            select(SourceMatchBundle.state).where(SourceMatchBundle.id == bundle_id)
+        ).one()
+
+
+@pytest.mark.parametrize("state", BUNDLE_STATES)
+def test_a_bundle_that_can_still_be_confirmed_or_approved_keeps_its_files(
+    world: MatchWorld, state: str
+) -> None:
+    scans = [world.scan(verified(OPENSSL), "feature/x", hour=hour) for hour in range(2)]
+    folder, review = _folder(world, scans[0]), world.review(scans[0])
+    assert review is not None
+    _bundle(world, review.id, state)
+    _set(scans[0], expires_at=_expired())
+    scan_source_cleaner_task()
+    kept = state in ("queued", "computing", "ready", "pending_approval")
+    assert folder.is_dir() == kept
+    assert (world.review(scans[0]).files_deleted_at is None) == kept  # type: ignore[union-attr]
+
+
+def test_a_preview_nobody_confirmed_expires_and_lets_go_of_its_files(world: MatchWorld) -> None:
+    scans = [world.scan(verified(OPENSSL), "feature/x", hour=hour) for hour in range(2)]
+    folder, review = _folder(world, scans[0]), world.review(scans[0])
+    assert review is not None
+    ready = _bundle(world, review.id, "ready")
+    waiting = _bundle(world, None, "pending_approval")
+    _set(scans[0], expires_at=_expired())
+    with sync_session_scope() as session:
+        session.execute(
+            update(SourceMatchBundle)
+            .where(SourceMatchBundle.project_id == world.project_id)
+            .values(expires_at=_expired())
+        )
+        session.commit()
+    scan_source_cleaner_task()
+    assert (_state(ready), _state(waiting)) == ("expired", "pending_approval")
+    assert not folder.exists()
+
+
+def test_items_go_with_the_files_of_their_review(world: MatchWorld) -> None:
+    scans = [world.scan(verified(OPENSSL), "feature/x", hour=hour) for hour in range(2)]
+    reviews = [world.review(scan_id) for scan_id in scans]
+    with sync_session_scope() as session:
+        for review in reviews:
+            assert review is not None
+            session.add(
+                SourceMatchItem(
+                    review_id=review.id,
+                    item_number="a",
+                    kind="group",
+                    key="a",
+                    name="a",
+                    tier="decide",
+                    reasons=[],
+                    licenses=[],
+                    versions={},
+                    candidates=[],
+                    file_count=0,
+                    files=[],
+                )
+            )
+        session.commit()
+    _set(scans[0], expires_at=_expired())
+    scan_source_cleaner_task()
+    with sync_session_scope() as session:
+        left = session.scalars(
+            select(SourceMatchItem.review_id).where(
+                SourceMatchItem.review_id.in_([review.id for review in reviews if review])
+            )
+        ).all()
+    assert [reviews[1].id] == left  # type: ignore[union-attr]
+
+
+def test_the_bundles_of_a_ref_without_scans_are_superseded(world: MatchWorld) -> None:
+    """A branch that is made again with the name is another one."""
+    gone = world.scan(verified(OPENSSL), "feature/x")
+    world.scan(verified(OPENSSL), "feature/y", hour=1)
+    of_default = world.scan(verified(OPENSSL), "main", hour=2)
+    states = ("ready", "pending_approval", "effective")
+    bundles = {
+        (ref, state): _bundle(world, None, state, ref)
+        for ref in ("feature/x", "feature/y", "main")
+        for state in states
+    }
+    done = _bundle(world, None, "rejected")
+    scan_source_cleaner_task()
+    assert {_state(row) for row in bundles.values()} == set(states), "every ref has a scan"
+    _delete(Scan, gone)
+    _delete(Scan, of_default)
+    scan_source_cleaner_task()
+    for (ref, state), row in bundles.items():
+        assert _state(row) == ("superseded" if ref == "feature/x" else state), (ref, state)
+    assert _state(done) == "rejected"
 
 
 def test_folders_no_row_accounts_for_go_after_a_day(world: MatchWorld, tmp_path: Path) -> None:

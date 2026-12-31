@@ -1,0 +1,34 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.75.0"
+  },
+  "ReportID": "01a2c961-f06d-7e48-a555-3265fb0aed60",
+  "CreatedAt": "2026-12-30T23:56:08.68593701Z",
+  "ArtifactName": "demo_1.0.0_bom.json",
+  "ArtifactType": "cyclonedx",
+  "Results": [],
+  "UncheckedComponents": {
+    "Count": 3,
+    "Components": [
+      {
+        "Name": "alpha",
+        "Version": "1.0.0",
+        "PURL": "pkg:github/example/alpha",
+        "Reason": "repository-purl"
+      },
+      {
+        "Name": "delta",
+        "Version": "1.0.0",
+        "PURL": "pkg:github/example/delta",
+        "Reason": "repository-purl"
+      },
+      {
+        "Name": "gamma",
+        "Version": "1.0.0",
+        "PURL": "pkg:github/example/gamma",
+        "Reason": "repository-purl"
+      }
+    ]
+  }
+}

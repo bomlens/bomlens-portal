@@ -61,6 +61,7 @@ from models.source_match import (
     UNVERIFIED_REASONS,
     WITHDRAWN_REASONS,
     SourceMatchEvidence,
+    SourceMatchItem,
     SourceMatchResult,
     SourceMatchReview,
 )
@@ -128,6 +129,8 @@ class MatchedComponent:
     #: A package manager declared it, without a licence. The match gave it one,
     #: and nothing else is known by the match alone.
     declared: bool = False
+    #: Of the files it was recognised by (``services.source_match_items``).
+    files_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -137,6 +140,7 @@ class SameAddress:
     name: str
     version: str | None = None
     licenses: tuple[str, ...] = ()
+    files_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -298,10 +302,14 @@ def _library(library: MatchedComponent | SameAddress | LeftOut | AlsoDeclared) -
 
 def _versioned(library: MatchedComponent | SameAddress) -> dict[str, Any]:
     version = library.version
-    return {
+    stored = {
         **_library(library),
         "version": None if version is None else storable_text(version),
     }
+    if library.files_sha256 is not None:
+        # Evidence without it cannot be compared with the files of a later scan.
+        stored["files_sha256"] = library.files_sha256
+    return stored
 
 
 def _component(component: MatchedComponent) -> dict[str, Any]:
@@ -393,21 +401,45 @@ def record_result(
     )
     if reviewable:
         assert kept is not None
-        session.add(
-            SourceMatchReview(
-                id=kept.review_id,
-                project_id=scan.project_id,
-                scan_id=scan_id,
-                ref=ref,
-                origin=origin,
-                commit_sha=scan.scanned_sha,
-                engine_version=storable_text(result.engine_version or "")[:200] or None,
-                files=kept.files,
-                total_bytes=kept.total_bytes,
-                # It becomes the ref's latest review when the scan succeeds.
-                expires_at=datetime.now(UTC) + timedelta(days=REPLACED_REVIEW_DAYS),
-            )
+        review = SourceMatchReview(
+            id=kept.review_id,
+            project_id=scan.project_id,
+            scan_id=scan_id,
+            ref=ref,
+            origin=origin,
+            commit_sha=scan.scanned_sha,
+            engine_version=storable_text(result.engine_version or "")[:200] or None,
+            files=kept.files,
+            total_bytes=kept.total_bytes,
+            problem=kept.review.problem,
+            # It becomes the ref's latest review when the scan succeeds.
+            expires_at=datetime.now(UTC) + timedelta(days=REPLACED_REVIEW_DAYS),
         )
+        session.add(review)
+        session.flush()
+        if kept.review.items:
+            session.execute(
+                insert(SourceMatchItem),
+                [
+                    {
+                        "id": uuid.uuid4(),
+                        "review_id": review.id,
+                        "item_number": item.number,
+                        "kind": item.kind,
+                        "key": item.key,
+                        "name": item.name,
+                        "tier": item.tier,
+                        "reasons": list(item.reasons),
+                        "licenses": list(item.licenses),
+                        "versions": item.versions,
+                        "candidates": list(item.candidates),
+                        "file_count": len({file["path"] for file in item.files}),
+                        "files": list(item.files),
+                        "blocked": item.blocked,
+                    }
+                    for item in kept.review.items
+                ],
+            )
     session.flush()
 
 

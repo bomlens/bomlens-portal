@@ -13,6 +13,8 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+from typing import Any
+
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import make_url
@@ -21,12 +23,22 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from models import Base
 from models.source_match import (
+    BUNDLE_STATES,
     EVIDENCE_STATES,
+    ITEM_BLOCKS,
+    ITEM_KINDS,
+    ITEM_TIERS,
+    REVIEW_OUTCOMES,
+    REVIEW_PROBLEMS,
     SCAN_ORIGINS,
+    SOURCE_MATCH_DECISIONS,
     SOURCE_MATCH_STATUSES,
     UNVERIFIED_REASONS,
     WITHDRAWN_REASONS,
+    SourceMatchBundle,
+    SourceMatchDecision,
     SourceMatchEvidence,
+    SourceMatchItem,
     SourceMatchResult,
     SourceMatchReview,
 )
@@ -63,12 +75,12 @@ def _revisions(file: str) -> tuple[str, str]:
 
 @pytest.fixture(params=["empty", "previous"])
 def upgraded(request: pytest.FixtureRequest) -> Iterator[sa.Engine]:
-    # 0157 replaced one of the constraints, 0159 added three columns.
+    # 0157 replaced one of the constraints, 0159 and 0160 added columns.
     with database_after(
         "_source_match_storage.py",
         request.param,
         _SEED,
-        through="_source_match_copy_digest.py",
+        through="_source_match_decisions.py",
     ) as engine:
         yield engine
 
@@ -196,6 +208,16 @@ def test_the_constraints_take_exactly_the_names_the_code_uses(upgraded: sa.Engin
         ("ck_source_match_evidence_state", EVIDENCE_STATES),
         ("ck_source_match_evidence_origin", SCAN_ORIGINS),
         ("ck_source_match_reviews_origin", SCAN_ORIGINS),
+        ("ck_source_match_reviews_problem", REVIEW_PROBLEMS),
+        ("ck_source_match_results_review_outcome", REVIEW_OUTCOMES),
+        ("ck_source_match_items_kind", ITEM_KINDS),
+        ("ck_source_match_items_tier", ITEM_TIERS),
+        ("ck_source_match_items_blocked", ITEM_BLOCKS),
+        ("ck_source_match_decisions_kind", ITEM_KINDS),
+        ("ck_source_match_decisions_origin", SCAN_ORIGINS),
+        ("ck_source_match_decisions_decision", SOURCE_MATCH_DECISIONS),
+        ("ck_source_match_bundles_origin", SCAN_ORIGINS),
+        ("ck_source_match_bundles_state", BUNDLE_STATES),
     ):
         with upgraded.connect() as conn:
             definition = conn.scalar(
@@ -253,7 +275,14 @@ def test_the_models_declare_what_the_migration_creates(upgraded: sa.Engine) -> N
     )
     tables = [
         Base.metadata.tables[model.__tablename__]
-        for model in (SourceMatchResult, SourceMatchEvidence, SourceMatchReview)
+        for model in (
+            SourceMatchResult,
+            SourceMatchEvidence,
+            SourceMatchReview,
+            SourceMatchItem,
+            SourceMatchDecision,
+            SourceMatchBundle,
+        )
     ]
 
     def described(conn: sa.Connection) -> dict[str, set[tuple[str, str]]]:
@@ -267,8 +296,73 @@ def test_the_models_declare_what_the_migration_creates(upgraded: sa.Engine) -> N
         migrated = described(conn)
         assert all(migrated.values())
         for table in tables:
-            conn.execute(sa.text(f'DROP TABLE "{table.name}"'))
+            # With the foreign keys of the others; only checks and indexes are compared.
+            conn.execute(sa.text(f'DROP TABLE "{table.name}" CASCADE'))
             conn.execute(sa.text(str(sa.schema.CreateTable(table).compile(conn))))
             for index in table.indexes:
                 conn.execute(sa.text(str(sa.schema.CreateIndex(index).compile(conn))))
         assert described(conn) == migrated
+
+
+_MATCHED = f"""
+{_SEED};
+INSERT INTO source_match_results
+    (scan_id, status, generation, host, included_count, review_count, evidence)
+VALUES ('{SCAN}', 'verified', 1, 'h', 1, 1, '{{"carried": [{{"purl": "pkg:a/b@1"}}]}}');
+INSERT INTO source_match_evidence
+    (project_id, ref, origin, components, scan_id, scan_created_at, generation)
+VALUES ('{PROJECT}', 'main', 'branch', '[{{"purl": "pkg:a/b@1"}}]', '{SCAN}', now(), 1);
+INSERT INTO source_match_reviews (project_id, scan_id, ref, origin, files, total_bytes)
+VALUES ('{PROJECT}', '{SCAN}', 'main', 'branch', '{{}}', 5)
+"""
+
+
+def test_what_the_previous_release_stored_reads_as_not_decided() -> None:
+    """Every row of 0159 is there afterwards, with the new columns saying nothing."""
+    with database_after("_source_match_decisions.py", "previous", _MATCHED) as engine:
+        with engine.connect() as conn:
+            result = conn.execute(sa.select(SourceMatchResult.__table__)).mappings().one()
+            evidence = conn.execute(sa.select(SourceMatchEvidence.__table__)).mappings().one()
+            review = conn.execute(sa.select(SourceMatchReview.__table__)).mappings().one()
+        assert (result["bundle_id"], result["review_outcome"], result["review_detail"]) == (
+            None,
+            "none",
+            None,
+        )
+        assert result["evidence"] == {"carried": [{"purl": "pkg:a/b@1"}]}
+        assert (evidence["excluded"], evidence["components"]) == ([], [{"purl": "pkg:a/b@1"}])
+        assert (review["problem"], review["total_bytes"]) == (None, 5)
+
+
+@pytest.mark.parametrize("state", ["effective", "pending_approval"])
+def test_one_bundle_of_a_kind_for_each_place(state: str) -> None:
+    from core.config import database_url_sync
+
+    values: dict[str, Any] = {
+        "project_id": PROJECT,
+        "ref": None,
+        "origin": "branch",
+        "generation": 1,
+        "last_sequence": 1,
+        "input_sha256": {},
+        "document": {},
+        "premises": {},
+        "pinned_sha256": "a" * 64,
+        "state": state,
+    }
+    engine = sa.create_engine(database_url_sync())
+    try:
+        with engine.connect() as conn:
+            conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+            insert = sa.insert(SourceMatchBundle)
+            conn.execute(insert.values(**values))
+            for other in ({"ref": "x"}, {"origin": "upload"}, {"generation": 2}):
+                conn.execute(insert.values(**{**values, **other}))
+            for _ in range(2):
+                conn.execute(insert.values(**{**values, "state": "superseded"}))
+            with pytest.raises(
+                sa.exc.IntegrityError, match=f"uq_source_match_bundles_one_{state}"
+            ):
+                conn.execute(insert.values(**values))
+    finally:
+        engine.dispose()
