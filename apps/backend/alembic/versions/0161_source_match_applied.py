@@ -19,8 +19,8 @@ What:
     ``security_finding_episodes`` allows ``identification_review``.
 
 Notes:
-  - The CHECKs are added NOT VALID and validated afterwards, as in 0129;
-    ``lock_timeout`` is 10 seconds.
+  - The CHECKs are added NOT VALID, and 0162 validates them once this revision is
+    committed. ``lock_timeout`` is 10 seconds.
 """
 
 from __future__ import annotations
@@ -57,9 +57,6 @@ def upgrade() -> None:
         "ALTER TABLE source_match_items ADD CONSTRAINT ck_source_match_items_first_state CHECK ("
         "first_state IN ('decide', 'recheck', 'decided', 'auto', 'reference')) NOT VALID"
     )
-    op.execute(
-        "ALTER TABLE source_match_items VALIDATE CONSTRAINT ck_source_match_items_first_state"
-    )
     op.add_column(
         "source_match_evidence",
         sa.Column("excluded_scan_id", postgresql.UUID(as_uuid=True), nullable=True),
@@ -74,9 +71,6 @@ def upgrade() -> None:
         "'initial_calc', 'superseded', 'advisory_withdrawn', 'identification_review')) NOT VALID"
     )
     op.execute(
-        "ALTER TABLE security_findings VALIDATE CONSTRAINT ck_security_findings_resolution_context"
-    )
-    op.execute(
         "ALTER TABLE security_finding_episodes "
         "DROP CONSTRAINT ck_security_finding_episodes_resolution_context"
     )
@@ -86,10 +80,6 @@ def upgrade() -> None:
         "CHECK (resolution_context IS NULL OR resolution_context IN ('general', "
         "'tool_version_changed', 'rules_listing_hold', 'drop_hold', 'unit_retired_hold', "
         "'initial_calc', 'superseded', 'advisory_withdrawn', 'identification_review')) NOT VALID"
-    )
-    op.execute(
-        "ALTER TABLE security_finding_episodes "
-        "VALIDATE CONSTRAINT ck_security_finding_episodes_resolution_context"
     )
     # Later revisions in the same run keep the server's setting.
     op.execute("RESET lock_timeout")
