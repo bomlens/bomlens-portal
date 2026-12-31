@@ -2623,7 +2623,7 @@
             "title": "Group Id"
           },
           "in_force": {
-            "description": "False when it has expired, or when the policy forbids the license and the exception has no expiry within the limit for a forbidden one.",
+            "description": "False when it has expired, when it names an expression instead of one license, or when the policy forbids the license and the exception has no expiry within the limit for a forbidden one.",
             "title": "In Force",
             "type": "boolean"
           },
@@ -2631,6 +2631,8 @@
             "anyOf": [
               {
                 "enum": [
+                  "expression",
+                  "unreadable",
                   "expired",
                   "no_expiry",
                   "expiry_too_far"
@@ -2641,7 +2643,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why it is not in force; null when it is. `no_expiry` and `expiry_too_far`: the policy forbids the license, which asks for an expiry within the limit counted from when the exception was added.",
+            "description": "Why it is not in force; null when it is. `expression`: it names an expression, and an exception applies to one license. `unreadable`: the name cannot be read as a license expression, so no license matches it. `no_expiry` and `expiry_too_far`: the policy forbids the license, which asks for an expiry within the limit counted from when the exception was added.",
             "title": "Not In Force Reason"
           },
           "reason": {
@@ -5499,6 +5501,14 @@
             ],
             "description": "How this license sits against the project's declared outbound license. Null when the project declares none: nothing was assessed, which is NOT the same as no conflict. Advisory: a documentation aid, never a legal determination."
           },
+          "exception_licenses": {
+            "description": "The single licenses that make a forbidden row forbidden. An exception names one license, not an expression. Empty for a row of another category, for an expression that the policy in force does not forbid, and for a name that cannot be read as a license expression. A row with a single license names it also where the policy in force allows it.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Exception Licenses",
+            "type": "array"
+          },
           "kind": {
             "description": "Classification kind on the representative finding (declared / concluded / detected).",
             "enum": [
@@ -5525,6 +5535,22 @@
             "title": "License Name",
             "type": "string"
           },
+          "no_exception_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unreadable",
+                  "not_forbidden"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a row has no ``exception_licenses`` where one would be expected. ``unreadable``: the build gate forbids it, and its name cannot be read as a license expression, so only the ``unknown_license_category`` of the policy decides. ``not_forbidden``: its category is forbidden, but the policy in force does not forbid it. That is given for an expression or an unreadable name only, not for a single license.",
+            "title": "No Exception Reason"
+          },
           "notice_required": {
             "default": false,
             "description": "True when this license carries an ``attribution`` or ``notice`` obligation — the project owes a NOTICE entry for it. Derived from ``obligations`` so the grid can flag rows without a second trip.",
@@ -5550,6 +5576,14 @@
             ],
             "description": "SPDX short identifier (MIT, Apache-2.0, GPL-3.0-only, ...). Null for custom licenses (LicenseRef-*).",
             "title": "Spdx Id"
+          },
+          "sufficient_exception_licenses": {
+            "description": "Those of ``exception_licenses`` for which an exception alone is enough, as where a license can be chosen. Empty when two or more are needed.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Sufficient Exception Licenses",
+            "type": "array"
           }
         },
         "required": [

@@ -78,9 +78,15 @@ from models import (
 )
 from models import License as LicenseModel
 from services.license_conflict import CONFLICT_VERDICT_VALUES, ConflictVerdict
+from services.license_expression import license_ids as names_in
 from services.license_service import judge_scan_licenses
 from services.license_translations import obligation_text_ko
 from services.obligation_service import persist_catalog_obligations
+from services.policy_gate import (
+    applied_license_policies,
+    exception_licenses,
+    no_exception_reason,
+)
 from services.project_detail_service import _license_rank_case
 from services.project_service import ProjectError, ProjectForbidden, ProjectNotFound
 from services.scan_resolution import resolve_snapshot_scan_id
@@ -475,8 +481,17 @@ async def list_project_compliance(
         session, scan_id=scan_id, license_ids=license_ids
     )
 
+    policy = None
+    if any(str(r.category) == "forbidden" or not names_in(r.spdx_id or "") for r in rows):
+        policy = (await applied_license_policies(session, [project_id]))[project_id]
+
     items: list[dict[str, Any]] = []
     for r in rows:
+        excepted = (
+            exception_licenses(r.spdx_id, str(r.category), policy)
+            if r.spdx_id is not None and str(r.category) == "forbidden"
+            else None
+        )
         lic_id = uuid.UUID(str(r.license_id))
         obligations = obligations_by_license.get(lic_id, [])
         judged_row = verdicts.get(lic_id)
@@ -496,6 +511,9 @@ async def list_project_compliance(
                     o["kind"] in _NOTICE_REQUIRING_KINDS for o in obligations
                 ),
                 "category_override_source": None,
+                "exception_licenses": list(excepted.names) if excepted else [],
+                "sufficient_exception_licenses": list(excepted.sufficient) if excepted else [],
+                "no_exception_reason": no_exception_reason(r.spdx_id, str(r.category), policy),
                 "conflict": (
                     {
                         "verdict": judged_row.verdict,

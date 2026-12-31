@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -174,6 +175,34 @@ class ComplianceRow(BaseModel):
             "version. Use ``affected_component_count`` for the true total — the "
             "preview is capped so the grid row stays compact. The License drawer "
             "renders the full list."
+        ),
+    )
+    exception_licenses: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The single licenses that make a forbidden row forbidden. An exception "
+            "names one license, not an expression. Empty for a row of another "
+            "category, for an expression that the policy in force does not forbid, and "
+            "for a name that cannot be read as a license expression. A row with a "
+            "single license names it also where the policy in force allows it."
+        ),
+    )
+    sufficient_exception_licenses: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Those of ``exception_licenses`` for which an exception alone is enough, "
+            "as where a license can be chosen. Empty when two or more are needed."
+        ),
+    )
+    no_exception_reason: Literal["unreadable", "not_forbidden"] | None = Field(
+        default=None,
+        description=(
+            "Why a row has no ``exception_licenses`` where one would be expected. "
+            "``unreadable``: the build gate forbids it, and its name cannot be read as a "
+            "license expression, so only the ``unknown_license_category`` of the policy "
+            "decides. ``not_forbidden``: its category is forbidden, but the policy in "
+            "force does not forbid it. That is given for an expression or an unreadable "
+            "name only, not for a single license."
         ),
     )
     obligations: list[ComplianceObligation] = Field(

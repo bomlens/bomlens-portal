@@ -88,6 +88,7 @@ vi.mock("react-virtuoso", () => ({
   ),
 }));
 
+import { getTeamLicenseExceptions } from "@/lib/licensePoliciesApi";
 import { listProjectCompliance } from "@/features/projects/api/complianceApi";
 
 const mockedList = vi.mocked(listProjectCompliance);
@@ -140,6 +141,13 @@ function row(
     obligations: overrides.obligations ?? [],
     notice_required: overrides.notice_required ?? false,
     category_override_source: overrides.category_override_source ?? null,
+    exception_licenses:
+      overrides.exception_licenses ??
+      (overrides.category === "forbidden" ? [spdxId] : []),
+    no_exception_reason: overrides.no_exception_reason ?? null,
+    sufficient_exception_licenses:
+      overrides.sufficient_exception_licenses ??
+      (overrides.category === "forbidden" ? [spdxId] : []),
     conflict: overrides.conflict ?? null,
   };
 }
@@ -519,6 +527,127 @@ describe("ComplianceTab unified grid", () => {
     expect(targets.map((el) => el.getAttribute("data-component-purl"))).toEqual(
       ["pkg:pypi/pyphen@0.14.0", "pkg:pypi/chardet@5.2.0"],
     );
+  });
+
+  it("offers the licenses of an expression, each with the exception it has", async () => {
+    const purl = "pkg:npm/two@1.0.0";
+    vi.mocked(getTeamLicenseExceptions).mockResolvedValueOnce({
+      team_id: "t",
+      license_exceptions: [
+        {
+          spdx_id: "GPL-2.0-only",
+          reason: "cleared",
+          expires_at: null,
+          component_purl: purl,
+          group_id: "t",
+          source: "group",
+          in_force: true,
+          not_in_force_reason: null,
+        },
+        {
+          spdx_id: "GPL-2.0-only AND AGPL-3.0-only AND MIT",
+          reason: "earlier",
+          expires_at: null,
+          component_purl: purl,
+          group_id: "t",
+          source: "policy",
+          in_force: false,
+          not_in_force_reason: "expression",
+        },
+      ],
+    });
+    mockedList.mockResolvedValue(
+      response([
+        row("GPL-2.0-only AND AGPL-3.0-only AND MIT", {
+          category: "forbidden",
+          affected_components: [
+            { component_version_id: "cv-two", name: "two", version: "1.0.0", purl },
+          ],
+          exception_licenses: ["GPL-2.0-only", "AGPL-3.0-only"],
+          sufficient_exception_licenses: [],
+        }),
+      ]),
+    );
+    renderTabAsTeamAdmin();
+
+    expect(await screen.findByTestId("license-waived-count")).toBeVisible();
+    await userEvent.click(screen.getByTestId("license-waive-open"));
+    expect(
+      screen
+        .getAllByTestId("license-waive-license")
+        .map((el) => el.getAttribute("value")),
+    ).toEqual(["GPL-2.0-only", "AGPL-3.0-only"]);
+    const state = () => screen.getByTestId("license-waive-state");
+    expect(state()).toHaveAttribute("data-waived", "true");
+    await userEvent.click(screen.getByRole("radio", { name: "AGPL-3.0-only" }));
+    expect(state()).toHaveAttribute("data-waived", "false");
+    expect(state()).toHaveAttribute("data-spdx-id", "AGPL-3.0-only");
+    // The one stored for the whole expression is shown, and why it does nothing.
+    expect(screen.getByTestId("license-waive-lapsed")).toHaveTextContent(
+      "it names an expression",
+    );
+  });
+
+  it("says why a blocked row takes no exception and what to do instead", async () => {
+    const none = { exception_licenses: [], sufficient_exception_licenses: [] };
+    mockedList.mockResolvedValue(
+      response([
+        row("GPL-2.0-only, MIT", {
+          ...none,
+          category: "forbidden",
+          no_exception_reason: "unreadable",
+        }),
+        row("GPL-2.0-only OR MIT", {
+          ...none,
+          category: "forbidden",
+          no_exception_reason: "not_forbidden",
+        }),
+      ]),
+    );
+    renderTabAsTeamAdmin();
+    const cells = await screen.findAllByTestId("compliance-no-exception");
+    expect(cells.map((el) => el.textContent)).toEqual([
+      "No exception possible",
+      "Not blocked by policy",
+    ]);
+    expect(screen.queryByTestId("license-waive-open")).toBeNull();
+    const help = screen.getByTestId("compliance-no-exception-help");
+    expect(help).toHaveTextContent("Uncataloged license posture");
+    expect(help).toHaveTextContent("scan again");
+  });
+
+  it("gives no such help where every blocked row can take an exception", async () => {
+    mockedList.mockResolvedValue(
+      response([
+        row("GPL-2.0-only", {
+          category: "forbidden",
+          affected_components: [
+            {
+              component_version_id: "cv-one",
+              name: "one",
+              version: "1.0.0",
+              purl: "pkg:npm/one@1.0.0",
+            },
+          ],
+        }),
+      ]),
+    );
+    renderTabAsTeamAdmin();
+    expect(await screen.findByTestId("license-waive-open")).toBeVisible();
+    expect(screen.queryByTestId("compliance-no-exception-help")).toBeNull();
+  });
+
+  it("shows a forbidden row captured without the licenses of an exception", async () => {
+    const old: Partial<ComplianceRow> = row("GPL-2.0-only", {
+      category: "forbidden",
+    });
+    delete old.exception_licenses;
+    delete old.sufficient_exception_licenses;
+    delete old.no_exception_reason;
+    mockedList.mockResolvedValue(response([old as ComplianceRow]));
+    renderTabAsTeamAdmin();
+    expect(await screen.findByTestId("compliance-row")).toBeVisible();
+    expect(screen.queryByTestId("license-waive-open")).toBeNull();
   });
 
   it("clicks inside the waive dialog do not open the licence drawer", async () => {

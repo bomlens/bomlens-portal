@@ -56,7 +56,13 @@ export interface AppliedLicenseException {
   /** False once it has expired or no longer covers a forbidden license. */
   in_force: boolean;
   /** Why it is not in force; null when it is. */
-  not_in_force_reason: "expired" | "no_expiry" | "expiry_too_far" | null;
+  not_in_force_reason:
+    | "expression"
+    | "unreadable"
+    | "expired"
+    | "no_expiry"
+    | "expiry_too_far"
+    | null;
 }
 
 /** The exceptions on a team, its own first. */

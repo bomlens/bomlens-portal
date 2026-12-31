@@ -65,6 +65,13 @@ export interface LicenseWaiveTarget {
   lapsed?: AppliedLicenseException["not_in_force_reason"];
 }
 
+export interface LicenseWaiveChoice {
+  spdxId: string;
+  targets: LicenseWaiveTarget[];
+  /** Whether an exception for this one alone lets a component past. */
+  isEnough: boolean;
+}
+
 export interface LicenseWaiveActionProps {
   projectId: string;
   /** Owning team of the project. ``null`` when not yet resolved: disabled. */
@@ -74,7 +81,13 @@ export interface LicenseWaiveActionProps {
   /** SPDX id of the license being waived (e.g. ``GPL-2.0-only``). */
   spdxId: string | null;
   /** Components of this license row that a waiver can be scoped to. */
-  targets: LicenseWaiveTarget[];
+  targets?: LicenseWaiveTarget[];
+  /**
+   * For a license expression, instead of ``targets``: the single licenses in it
+   * that can have an exception, each with its components. ``spdxId`` is then the
+   * expression. One is chosen in the dialog.
+   */
+  licenses?: LicenseWaiveChoice[];
   /**
    * Whether an expiry is mandatory. A waiver on a FORBIDDEN license relaxes
    * the build gate, so the backend requires a capped expiry and rejects an
@@ -91,20 +104,29 @@ export function LicenseWaiveAction({
   projectId,
   teamId,
   projectRole,
-  spdxId,
-  targets,
+  spdxId: rowSpdxId,
+  targets: rowTargets = [],
+  licenses,
   requireExpiry = false,
   readOnly = false,
   className,
 }: LicenseWaiveActionProps) {
   const { t } = useTranslation("project_detail");
   const [open, setOpen] = useState(false);
+  const [license, setLicense] = useState(0);
+  const choices: (
+    | LicenseWaiveChoice
+    | { spdxId: string | null; targets: LicenseWaiveTarget[] }
+  )[] = licenses?.length ? licenses : [{ spdxId: rowSpdxId, targets: rowTargets }];
+  const { spdxId, targets } = choices[license] ?? choices[0];
   const [selectedPurl, setSelectedPurl] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
   const reasonId = useId();
   const expiresId = useId();
   const targetGroupName = useId();
+  const licenseGroupName = useId();
+  const licenseHintId = useId();
 
   // The earliest selectable expiry. A past date is a dead-on-arrival waiver.
   const todayISO = new Date().toISOString().slice(0, 10);
@@ -117,7 +139,9 @@ export function LicenseWaiveAction({
   const canWaive =
     roleAllows && !readOnly && teamId != null && targets.length > 0;
 
-  const waivedTargets = targets.filter((tg) => tg.existing != null);
+  const waivedTargets = choices.flatMap((choice) =>
+    choice.targets.filter((tg) => tg.existing != null),
+  );
   const openTargets = targets.filter((tg) => tg.existing == null);
   // The choice only counts while it still points at a component that can be
   // waived; a stale selection (waived since) falls back to nothing.
@@ -145,6 +169,14 @@ export function LicenseWaiveAction({
     } else {
       resetForm();
     }
+  }
+
+  function handleLicense(index: number) {
+    setLicense(index);
+    const open = choices[index].targets.find((tg) => tg.existing == null);
+    setSelectedPurl(open?.purl ?? null);
+    waive.reset();
+    unwaive.reset();
   }
 
   function handleSubmit() {
@@ -221,7 +253,7 @@ export function LicenseWaiveAction({
         onClick={() => handleOpenChange(true)}
         title={gateTitle}
         aria-label={t("waive.waive_button_aria", {
-          spdx_id: spdxId ?? t("compliance.row.no_spdx_id"),
+          spdx_id: rowSpdxId ?? t("compliance.row.no_spdx_id"),
         })}
         data-testid="license-waive-open"
         data-role-gated={!canWaive ? "true" : undefined}
@@ -263,6 +295,48 @@ export function LicenseWaiveAction({
         }
       >
         <div className="flex flex-col gap-4">
+          {spdxId !== rowSpdxId || choices.length > 1 ? (
+            <fieldset
+              className="flex flex-col gap-1.5"
+              aria-describedby={licenseHintId}
+              data-testid="license-waive-licenses"
+            >
+              <legend className="mb-1.5 text-xs text-muted-foreground">
+                {t("waive.license_label")}
+              </legend>
+              {choices.map((choice, index) => (
+                <label
+                  key={choice.spdxId}
+                  className="flex items-center gap-2 font-mono text-xs"
+                >
+                  <Radio
+                    name={licenseGroupName}
+                    value={choice.spdxId ?? ""}
+                    checked={choice.spdxId === spdxId}
+                    onChange={() => handleLicense(index)}
+                    data-testid="license-waive-license"
+                  />
+                  {choice.spdxId}
+                  {"isEnough" in choice && choice.isEnough ? (
+                    <span className="font-sans text-muted-foreground">
+                      {t("waive.license_enough")}
+                    </span>
+                  ) : null}
+                </label>
+              ))}
+              <p
+                id={licenseHintId}
+                className="text-xs text-muted-foreground"
+              >
+                {t(
+                  licenses?.some((choice) => choice.isEnough)
+                    ? "waive.license_hint_enough"
+                    : "waive.license_hint_several",
+                  { expression: rowSpdxId },
+                )}
+              </p>
+            </fieldset>
+          ) : null}
           <fieldset
             className="flex flex-col gap-1.5"
             data-testid="license-waive-targets"

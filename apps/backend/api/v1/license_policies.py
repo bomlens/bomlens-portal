@@ -47,6 +47,7 @@ from schemas.license_policy import (
     TeamLicensePolicyOut,
 )
 from services.license_policy_service import (
+    LicenseExceptionNotOneLicense,
     LicensePolicyError,
     add_license_exception,
     delete_team_policy,
@@ -70,6 +71,8 @@ log = structlog.get_logger("license_policies.api")
 
 def _problem_for_policy_error(request: Request, exc: LicensePolicyError) -> Response:
     extensions: dict[str, Any] = {}
+    if isinstance(exc, LicenseExceptionNotOneLicense):
+        extensions["exception_licenses"] = list(exc.licenses)
     return problem_response(
         status_code=exc.status_code,
         title=exc.title,
@@ -143,8 +146,9 @@ async def upsert_team_policy_endpoint(
         409: {"description": "The team's own license policy is disabled."},
         422: {
             "description": (
-                "Malformed exception, or no expiry within the limit for a license "
-                "that the policy the team is under forbids."
+                "Malformed exception, one for an expression instead of one license "
+                "(`exception_licenses` lists the names in it), or no expiry within the limit for a "
+                "license that the policy the team is under forbids."
             )
         },
     },

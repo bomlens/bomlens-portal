@@ -83,7 +83,7 @@ const NONE: TeamLicensePolicyOut = {
   updated_at: "2026-05-01T00:00:00Z",
   applied_exceptions: [],
   own_malicious_exceptions: [],
-      policy_in_effect: true,
+  policy_in_effect: true,
 };
 
 function renderAction(
@@ -142,6 +142,84 @@ describe("LicenseWaiveAction", () => {
       "Disjunctive license, MPL chosen",
     );
     expect(screen.getByTestId("license-waive-submit")).toBeEnabled();
+  });
+
+  it("offers each license of an expression, and adds the exception for the chosen one", async () => {
+    const user = userEvent.setup();
+    mockedAdd.mockResolvedValue(NONE);
+    const excepted = target(PURL, "pyphen@0.14.0", {
+      spdx_id: "GPL-2.0-only",
+      reason: "cleared",
+      expires_at: null,
+      component_purl: PURL,
+      group_id: TEAM_ID,
+      source: "group",
+      in_force: true,
+      not_in_force_reason: null,
+    });
+    renderAction({
+      spdxId: "GPL-2.0-only AND AGPL-3.0-only",
+      targets: undefined,
+      licenses: [
+        { spdxId: "GPL-2.0-only", targets: [excepted], isEnough: false },
+        { spdxId: "AGPL-3.0-only", targets: ONE_TARGET, isEnough: false },
+      ],
+    });
+    expect(screen.getAllByTestId("license-waive-open")).toHaveLength(1);
+    expect(screen.getByTestId("license-waived-count")).toHaveTextContent("1");
+    await user.click(screen.getByTestId("license-waive-open"));
+
+    const licenses = screen.getByTestId("license-waive-licenses");
+    expect(licenses).toHaveTextContent("GPL-2.0-only AND AGPL-3.0-only");
+    // Read out with the group, by its name.
+    expect(screen.getByRole("group", { name: "License" })).toBe(licenses);
+    expect(licenses).toHaveAccessibleDescription(/needs exceptions for two or more/);
+    // The first one has its exception, so there is nothing to add for it.
+    expect(stateFor(PURL)).toHaveAttribute("data-waived", "true");
+    await user.click(screen.getByRole("radio", { name: "AGPL-3.0-only" }));
+    expect(stateFor(PURL)).toHaveAttribute("data-waived", "false");
+    expect(screen.getByTestId("license-waive-target")).toBeChecked();
+
+    await user.type(screen.getByTestId("license-waive-reason"), "cleared too");
+    await user.click(screen.getByTestId("license-waive-submit"));
+    await waitFor(() => expect(mockedAdd).toHaveBeenCalledTimes(1));
+    expect(mockedAdd.mock.calls[0][1]).toMatchObject({
+      spdx_id: "AGPL-3.0-only",
+      component_purl: PURL,
+    });
+  });
+
+  it("marks each license whose exception is enough on its own", async () => {
+    const user = userEvent.setup();
+    renderAction({
+      spdxId: "(GPL-2.0-only AND AGPL-3.0-only) OR GPL-3.0-only",
+      licenses: [
+        { spdxId: "GPL-2.0-only", targets: ONE_TARGET, isEnough: false },
+        { spdxId: "AGPL-3.0-only", targets: ONE_TARGET, isEnough: false },
+        { spdxId: "GPL-3.0-only", targets: ONE_TARGET, isEnough: true },
+      ],
+    });
+    await user.click(screen.getByTestId("license-waive-open"));
+    // The mark is part of the name a screen reader says.
+    expect(
+      screen.getAllByTestId("license-waive-license").map((el) => {
+        const label = el.closest("label");
+        return label?.textContent?.includes("enough on its own");
+      }),
+    ).toEqual([false, false, true]);
+    expect(
+      screen.getByRole("radio", { name: /GPL-3\.0-only\s*enough on its own/ }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByTestId("license-waive-licenses"),
+    ).toHaveAccessibleDescription(/marked as enough on its own/);
+  });
+
+  it("does not ask which license where there is one", async () => {
+    const user = userEvent.setup();
+    renderAction();
+    await user.click(screen.getByTestId("license-waive-open"));
+    expect(screen.queryByTestId("license-waive-licenses")).toBeNull();
   });
 
   it("blocks submit until an expiry is set when requireExpiry (forbidden waiver)", async () => {

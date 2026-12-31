@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -67,6 +67,7 @@ from services.group_service import (
     group_scoped_subquery_predicate,
     subtree_scope_filter,
 )
+from services.license_expression import license_ids
 
 log = structlog.get_logger("license_policy.service")
 
@@ -114,6 +115,18 @@ class LicensePolicyValidationError(LicensePolicyError):
 
     status_code = 422
     title = "License Policy Validation Error"
+
+
+class LicenseExceptionNotOneLicense(LicensePolicyValidationError):
+    """422 for a new exception that names an expression. The gate looks for an
+    exception by each license of it, so one for the whole would never apply."""
+
+    def __init__(self, spdx_id: str) -> None:
+        self.licenses = license_ids(spdx_id)
+        super().__init__(
+            f"an exception names one license, and '{spdx_id}' is an expression; "
+            f"add one for each license that needs it: {', '.join(self.licenses)}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -322,6 +335,34 @@ def _enforce_forbidden_ttl(
             )
 
 
+def _never_applies(spdx_id: str) -> Literal["expression", "unreadable"] | None:
+    """Why the gate finds no exception with this name for any license: it looks for
+    one by each license of an expression, and for none where it cannot read one, as
+    in ``Apache License 2.0``."""
+    names = license_ids(spdx_id)
+    if not names:
+        return "unreadable"
+    return None if names == (spdx_id,) else "expression"
+
+
+def _reject_new_expressions(
+    exceptions: Iterable[LicenseException], stored: Iterable[Any] = ()
+) -> None:
+    """Reject an exception for an expression, except one that is *stored*: a
+    save of the whole policy sends those back, and one must not block a change
+    of something else."""
+    known = {
+        (entry.get("spdx_id"), entry.get("component_purl"))
+        for entry in stored
+        if isinstance(entry, dict)
+    }
+    for exc in exceptions:
+        if (exc.spdx_id, exc.component_purl) in known:
+            continue
+        if _never_applies(exc.spdx_id) == "expression":
+            raise LicenseExceptionNotOneLicense(exc.spdx_id)
+
+
 def _owner_of(policy: LicensePolicy) -> str:
     return f"group {policy.team_id}" if policy.team_id is not None else "the organization"
 
@@ -478,6 +519,24 @@ async def _upsert_team_policy_locked(
         )
     ).scalar_one_or_none()
 
+    besides = list(
+        await session.scalars(
+            select(GroupLicenseException)
+            .where(GroupLicenseException.group_id == team_id)
+            .with_for_update()
+        )
+    )
+    # The editor starts a first policy of the team from the one it is under.
+    above = await get_effective_policy(session, team_id=team_id)
+    _reject_new_expressions(
+        payload.license_exceptions,
+        [
+            *(existing.license_exceptions if existing is not None else ()),
+            *map(_as_entry, besides),
+            *(above.license_exceptions if above is not None else ()),
+        ],
+    )
+
     created = existing is None
     if existing is None:
         row = LicensePolicy(
@@ -494,11 +553,7 @@ async def _upsert_team_policy_locked(
 
     # A PUT replaces the team's exceptions as a whole, also those added while it
     # had no policy: one left out of the request must not go on applying.
-    for beside in await session.scalars(
-        select(GroupLicenseException)
-        .where(GroupLicenseException.group_id == team_id)
-        .with_for_update()
-    ):
+    for beside in besides:
         await session.delete(beside)
 
     try:
@@ -605,6 +660,7 @@ async def add_license_exception(
     """
     spdx_id, purl = exception.spdx_id, exception.component_purl
     org_id = await _require_exception_write(session, actor, team_id, spdx_id, "add")
+    _reject_new_expressions([exception])
     await _lock_group(session, team_id)
     row = await _own_policy_for_update(session, org_id, team_id)
     if row is not None and not row.enabled:
@@ -742,6 +798,10 @@ def _listed(scope: _Scope) -> list[AppliedLicenseException]:
     policy = scope.policy
     for entry in (policy.license_exceptions or []) if policy is not None else []:
         if isinstance(entry, dict) and isinstance(entry.get("spdx_id"), str):
+            lapsed: Literal["expression", "unreadable", "expired"] | None
+            lapsed = _never_applies(entry["spdx_id"])
+            if lapsed is None and _is_expired(entry.get("expires_at"), now):
+                lapsed = "expired"
             items.append(
                 AppliedLicenseException(
                     spdx_id=entry["spdx_id"],
@@ -750,8 +810,8 @@ def _listed(scope: _Scope) -> list[AppliedLicenseException]:
                     component_purl=entry.get("component_purl"),
                     group_id=policy.team_id if policy is not None else None,
                     source="policy",
-                    in_force=not (over := _is_expired(entry.get("expires_at"), now)),
-                    not_in_force_reason="expired" if over else None,
+                    in_force=lapsed is None,
+                    not_in_force_reason=lapsed,
                 )
             )
     return items
@@ -849,6 +909,11 @@ async def upsert_org_policy(
             .with_for_update()
         )
     ).scalar_one_or_none()
+
+    _reject_new_expressions(
+        payload.license_exceptions,
+        existing.license_exceptions if existing is not None else (),
+    )
 
     created = existing is None
     if existing is None:
@@ -1143,10 +1208,12 @@ async def _load_scopes(
 
 def _why_not_under(
     exception: GroupLicenseException, scope: _Scope, now: datetime
-) -> Literal["expired", "no_expiry", "expiry_too_far"] | None:
+) -> Literal["expression", "unreadable", "expired", "no_expiry", "expiry_too_far"] | None:
     """Why an exception stored beside the policy of *scope* does not apply under it
     now; None when it applies."""
     policy = scope.policy
+    if (never := _never_applies(exception.spdx_id)) is not None:
+        return never
     if exception.expires_at is not None and exception.expires_at < now:
         return "expired"
     if exception.time_limited:

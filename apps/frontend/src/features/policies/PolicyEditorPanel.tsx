@@ -34,6 +34,7 @@ import {
 import {
   policyErrorMessageKey,
   policyErrorToken,
+  policyErrorValues,
 } from "@/features/policies/policyErrorMessage";
 import {
   emptyPolicyDraft,
@@ -131,7 +132,7 @@ export function PolicyEditorPanel({ scope, targetId, canManage, notify }: Props)
       }
       notify(t("policies.toast.saved"), "success", "saved");
     } catch (err) {
-      notify(t(policyErrorMessageKey(err)), "error", policyErrorToken(err));
+      notify(t(policyErrorMessageKey(err), policyErrorValues(err)), "error", policyErrorToken(err));
     }
   }
 
@@ -141,7 +142,7 @@ export function PolicyEditorPanel({ scope, targetId, canManage, notify }: Props)
       setDraft(emptyPolicyDraft());
       notify(t("policies.toast.reset"), "success", "reset");
     } catch (err) {
-      notify(t(policyErrorMessageKey(err)), "error", policyErrorToken(err));
+      notify(t(policyErrorMessageKey(err), policyErrorValues(err)), "error", policyErrorToken(err));
     }
   }
 

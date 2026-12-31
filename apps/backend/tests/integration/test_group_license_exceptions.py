@@ -44,6 +44,7 @@ from services.dependency_scope import EXCLUDED_SCOPE, SCOPE_RULE_KEY, scope_mark
 from services.group_service import GroupHierarchyBusy
 from services.license_policy_service import (
     AppliedPolicy,
+    LicenseExceptionNotOneLicense,
     LicensePolicyBusy,
     LicensePolicyConflict,
     LicensePolicyForbidden,
@@ -1158,3 +1159,175 @@ async def test_the_routes(session: AsyncSession, client: AsyncClient) -> None:
     conflict = await call("POST", url, headers=auth, json=body)
     assert conflict.status_code == 409
     assert conflict.headers["content-type"].startswith("application/problem+json")
+
+
+# ---------------------------------------------------------------------------
+# An exception names one license, not an expression
+# ---------------------------------------------------------------------------
+
+EXPRESSION = "GPL-2.0-only AND MIT"
+
+
+def _beside(group: Team, spdx_id: str) -> GroupLicenseException:
+    return GroupLicenseException(
+        group_id=group.id, spdx_id=spdx_id, reason="r", time_limited=False
+    )
+
+
+def _entry(spdx_id: str, purl: str | None = None, days: float = 30) -> dict[str, Any]:
+    ends = _soon(days).isoformat()
+    return {"spdx_id": spdx_id, "reason": "r", "expires_at": ends, "component_purl": purl}
+
+
+@pytest.mark.parametrize(
+    ("spdx_id", "names"),
+    [
+        (EXPRESSION, ("GPL-2.0-only", "MIT")),
+        ("GPL-2.0-only OR MIT", ("GPL-2.0-only", "MIT")),
+        (
+            "GPL-2.0-only WITH Classpath-exception-2.0",
+            ("GPL-2.0-only", "Classpath-exception-2.0"),
+        ),
+        ("(MIT)", ("MIT",)),
+        ("MIT", None),
+        ("MIT/X11", None),
+        ("Apache License 2.0", None),
+    ],
+)
+async def test_a_new_exception_names_one_license(
+    session: AsyncSession, spdx_id: str, names: tuple[str, ...] | None
+) -> None:
+    world = await _world(session)
+    (group,) = world.groups
+    root = principal_for(await make_user(session, is_superuser=True))
+    entry = _entry(spdx_id)
+
+    async def org(values: dict[str, Any]) -> Any:
+        return await upsert_org_policy(
+            session, root, organization_id=world.org_id,
+            payload=LicensePolicyUpsertIn(license_exceptions=[LicenseException(**values)]),
+        )  # fmt: skip
+
+    async def team(values: dict[str, Any]) -> Any:
+        return await upsert_team_policy(
+            session, world.actor(group), team_id=group.id,
+            payload=LicensePolicyUpsertIn(license_exceptions=[LicenseException(**values)]),
+        )  # fmt: skip
+
+    async def one(values: dict[str, Any]) -> Any:
+        return await world.add(group, **values)
+
+    for write in (one, team, org):
+        if names is None:
+            assert await write(entry)
+            continue
+        with pytest.raises(LicenseExceptionNotOneLicense) as refused:
+            await write(entry)
+        assert refused.value.status_code == 422
+        assert refused.value.licenses == names
+        assert ", ".join(names) in str(refused.value)
+
+
+@pytest.mark.parametrize("place", ["own policy", "beside it", "the policy above", "disabled"])
+async def test_a_save_takes_an_expression_that_is_stored(session: AsyncSession, place: str) -> None:
+    """The editor sends back what the team is shown, also from the policy above."""
+    world = await _world(session)
+    (group,) = world.groups
+    stored = _entry(EXPRESSION)
+    if place == "beside it":
+        session.add(_beside(group, EXPRESSION))
+        await session.commit()
+    else:
+        await world.policy(
+            None if place == "the policy above" else group,
+            license_exceptions=[stored],
+            enabled=place != "disabled",
+        )
+
+    async def save(*entries: dict[str, Any]) -> LicensePolicy:
+        return await upsert_team_policy(
+            session, world.actor(group), team_id=group.id,
+            payload=LicensePolicyUpsertIn(name="n", license_exceptions=list(entries)),
+        )  # fmt: skip
+
+    for new in (_entry("MIT AND ISC"), _entry(EXPRESSION, "pkg:npm/a@1")):
+        with pytest.raises(LicenseExceptionNotOneLicense):
+            await save(stored, new)
+    # Another expiry is still the same entry.
+    later = _entry(EXPRESSION, days=40)
+    row = await save(later, _entry("MIT"))
+    assert [e["spdx_id"] for e in row.license_exceptions] == [EXPRESSION, "MIT"]
+    # Added on its own it is refused, stored or not, and it can be removed.
+    with pytest.raises(LicenseExceptionNotOneLicense):
+        await world.add(group, EXPRESSION)
+    await world.remove(group, EXPRESSION)
+    with pytest.raises(LicenseExceptionNotOneLicense):
+        await save(later)
+
+
+async def test_a_stored_expression_is_that_of_its_component(session: AsyncSession) -> None:
+    world = await _world(session)
+    (group,) = world.groups
+    stored, bracketed = _entry(EXPRESSION, "pkg:npm/a@1"), _entry("(MIT)")
+    await world.policy(group, license_exceptions=[stored, bracketed])
+    actor = world.actor(group)
+    group_id = group.id
+
+    async def save(*entries: dict[str, Any]) -> LicensePolicy:
+        given = [LicenseException(**entry) for entry in entries]
+        payload = LicensePolicyUpsertIn(license_exceptions=given)
+        return await upsert_team_policy(session, actor, team_id=group_id, payload=payload)
+
+    with pytest.raises(LicenseExceptionNotOneLicense):
+        await save(_entry(EXPRESSION))
+    assert len((await save(stored, bracketed)).license_exceptions) == 2
+
+
+async def test_a_stored_expression_is_shown_as_not_in_force(session: AsyncSession) -> None:
+    world = await _world(session, depth=2)
+    above, below = world.groups
+    stored = [_entry(name) for name in (EXPRESSION, "MIT", "GPL, MIT")]
+    await world.policy(None, license_exceptions=stored)
+    session.add(_beside(above, "MIT OR ISC"))
+    session.add(_beside(below, "ISC"))
+    session.add(_beside(below, "Apache License 2.0"))
+    await session.commit()
+    found = await list_license_exceptions(session, world.actor(below), team_id=below.id)
+    assert {e.spdx_id: (e.in_force, e.not_in_force_reason) for e in found.license_exceptions} == {
+        EXPRESSION: (False, "expression"),
+        "MIT": (True, None),
+        "MIT OR ISC": (False, "expression"),
+        "ISC": (True, None),
+        "GPL, MIT": (False, "unreadable"),
+        "Apache License 2.0": (False, "unreadable"),
+    }
+
+
+async def test_the_route_names_the_licenses_after_it_checks_the_permission(
+    session: AsyncSession, client: AsyncClient
+) -> None:
+    world = await _world(session)
+    (group,) = world.groups
+    admin, member = world.admin, await make_user(session)
+    await make_membership(session, user=admin, team=group, role="group_admin")
+    await make_membership(session, user=member, team=group, role="developer")
+    outsider = await make_user(session)
+    body = {"spdx_id": EXPRESSION, "reason": "r"}
+    exceptions = f"/v1/license-policies/teams/{group.id}/exceptions"
+    policy = f"/v1/license-policies/teams/{group.id}"
+
+    async def codes(user: User) -> list[int]:
+        headers = {"Authorization": f"Bearer {create_access_token(subject=str(user.id))}"}
+        added = await client.post(exceptions, json=body, headers=headers)
+        saved = await client.put(policy, json={"license_exceptions": [body]}, headers=headers)
+        if added.status_code == 422:
+            for answer in (added, saved):
+                assert answer.json()["exception_licenses"] == ["GPL-2.0-only", "MIT"]
+        return [added.status_code, saved.status_code]
+
+    assert await codes(admin) == [422, 422]
+    assert await codes(member) == [403, 403]
+    assert await codes(outsider) == [403, 403]
+    gone = f"/v1/license-policies/teams/{uuid.uuid4()}/exceptions"
+    headers = {"Authorization": f"Bearer {create_access_token(subject=str(admin.id))}"}
+    assert (await client.post(gone, json=body, headers=headers)).status_code == 404
