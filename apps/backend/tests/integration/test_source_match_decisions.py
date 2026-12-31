@@ -435,6 +435,19 @@ async def test_input_that_is_refused(
     assert _rows(world) == []
 
 
+async def test_a_contested_file_is_not_a_declared_package(
+    db_factory: Any, world: MatchWorld
+) -> None:
+    review_id = _review(world, _scan(world, "contest"))
+    contest = _items(review_id)["src/shared/x.c"].item_number
+    async with db_factory() as session:
+        await _register(session)
+        actor = await _person(session, world, "developer")
+        entry = DecisionInput(contest, "declared", None, "lodash")
+        refusal = await _refusal(_save(session, actor, world, review_id, entry))
+    assert isinstance(refusal, SourceMatchInvalid) and refusal.field == "decision"
+
+
 async def test_how_many_at_once(
     db_factory: Any, world: MatchWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
