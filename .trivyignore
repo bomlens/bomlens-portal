@@ -4,7 +4,14 @@
 #   Each entry MUST include the CVE ID, the bundled artifact + Trivy
 #   target path, the upstream fix status, and a reach analysis explaining
 #   why the vulnerable code path is unreachable in our usage. CVEs that
-#   ARE reachable do NOT belong here — they block the merge until fixed.
+#   ARE reachable do NOT belong here: they block the merge until fixed. The
+#   one exception is an acceptance for a limited time, marked "ACCEPTED" in
+#   the entry, when all of these hold:
+#     - it affects availability only
+#     - no version that fixes it can be used yet
+#     - it expires within 60 days
+#     - a maintainer approved it
+#     - follow-up work is planned before it expires
 #
 # Acceptable categories (development-velocity policy):
 #   (1) Upstream-unpatched / no-fix CVEs in vendored tool dependencies.
@@ -705,8 +712,8 @@ CVE-2026-96958 exp:2027-04-13
 CVE-2026-96959 exp:2027-04-13
 CVE-2026-96960 exp:2027-04-13
 
-# CVE-2026-97044 / CVE-2026-97048 / CVE-2026-97049 / CVE-2026-97053 -
-#   Go stdlib 1.27.3 -> 1.26.12 / 1.27.5 - HIGH x4
+# CVE-2026-97044 / CVE-2026-97047 / CVE-2026-97048 / CVE-2026-97049 /
+#   CVE-2026-97053 - Go stdlib 1.27.3 -> 1.26.12 / 1.27.5 - HIGH x5
 # Target: usr/local/bin/cosign (gobinary) ONLY. The Go fixes shipped
 #   2026-12-08. The pinned v3.1.7 (2026-12-17) is the newest cosign release
 #   and is built with go1.27.3 (checked with `go version -m` on the release
@@ -717,16 +724,18 @@ CVE-2026-96960 exp:2027-04-13
 #   (run 49936870539) reported these IDs on cosign and nowhere else. Ignore
 #   entries match by ID across the whole image, so that run is the evidence
 #   that nothing else still needs them.
-# CVSS: HIGH x4. CVE-2026-97044: CPU exhaustion converting a long, invalid
-#   Unicode hostname to ASCII.
+# CVSS: HIGH x5. CVE-2026-97044: CPU exhaustion converting a long, invalid
+#   Unicode hostname to ASCII. CVE-2026-97047: trailer deduplication cost in
+#   the net/http server when a ReverseProxy backend returns many trailers.
 #   CVE-2026-97048 / CVE-2026-97049: crafted Content-Type or
 #   Content-Disposition headers. CVE-2026-97053: with an https:// proxy
 #   configured, a plain-HTTP request through the proxy pools the proxy
 #   connection under the target host, so a later HTTPS request to that host
 #   goes to the proxy unencrypted.
-# Reach: in the default key mode (integrations/cosign.py, `--key`) cosign
-#   signs a local file and makes no
-#   network connection, so none of the four is reached. Only the opt-in
+# Reach: cosign runs as a CLI subprocess and never serves HTTP or runs a
+#   ReverseProxy, so CVE-2026-97047 is not reached. In the default key mode
+#   (integrations/cosign.py, `--key`) cosign signs a local file and makes no
+#   network connection, so none of the five is reached. Only the opt-in
 #   keyless mode talks to the network, over HTTPS, to the configured Sigstore
 #   endpoints and OIDC provider, not to hosts or headers a scanned repository
 #   chooses. CVE-2026-97053 additionally needs an https:// proxy and a
@@ -739,6 +748,7 @@ CVE-2026-96960 exp:2027-04-13
 #   (check `go version -m /usr/local/bin/cosign`) or
 #   2027-06-15, whichever is sooner.
 CVE-2026-97044 exp:2027-06-15
+CVE-2026-97047 exp:2027-06-15
 CVE-2026-97048 exp:2027-06-15
 CVE-2026-97049 exp:2027-06-15
 CVE-2026-97053 exp:2027-06-15
@@ -897,25 +907,25 @@ CVE-2026-56865 exp:2027-02-16
 #   @cdxgen/cdxgen 13.12.0 depends on tar 8 and needs Node 24. Category-2.
 # Reach, cdxgen: it calls tar only for container image and .tar inputs
 #   (lib/managers/docker.js); we always pass a source directory. UNREACHED.
-# Reach, npm: generating a lock file (_prepare_npm in
-#   integrations/build_prep.py) unpacks a dependency that is a tarball file or
-#   URL, or that has bundled dependencies or a shrinkwrap.
+# Reach, npm: it unpacks packages in two places. Generating a lock file
+#   (_prepare_npm in integrations/build_prep.py) unpacks a dependency that is
+#   a tarball file or URL, or that has bundled dependencies or a shrinkwrap.
+#   For a project without a lock file and with at most two package.json
+#   files, cdxgen fetches and unpacks every package through npm itself
+#   (lib/cli/index.js). Both run without package scripts.
 #   - Links (CVE-2026-140118, -140119, -140230, -140244 to -140251): npm drops
 #     every link entry before it is unpacked (the filter in pacote's
-#     lib/fetcher.js). Checked with archives of nested, very deep and
-#     self-referencing links: tar alone makes the links, runs out of memory or
-#     stops early; with npm's filter they are skipped and the lock file is
-#     written. UNREACHED.
+#     lib/fetcher.js, used in both places). Checked with archives of nested,
+#     very deep and self-referencing links. UNREACHED.
 #   - CVE-2026-140252 is in the synchronous extractor, which npm does not use.
 #     UNREACHED.
 #   - Entry names and sizes read differently than by other tar programs
-#     (CVE-2026-140234, -140235, -140236, -140238, -140239): npm runs without
-#     package scripts and unpacks to a temporary folder, from which it reads
-#     the package's own dependency list. Whoever wrote the archive chooses
-#     that list anyway.
-#   - The rest (CVE-2026-140229, -140231, -140240, -140241): only while npm
-#     reads such an archive in the lock file step. Accepted until the date
-#     below.
+#     (CVE-2026-140234, -140235, -140236, -140238, -140239): npm takes the
+#     package's own files and dependency list from the archive. Whoever wrote
+#     the archive chooses those anyway.
+#   - Availability (CVE-2026-140229, -140231, -140240, -140241, and the early
+#     end that CVE-2026-140234 also describes): both places above. ACCEPTED
+#     until the date below, under the conditions at the top of this file.
 # Re-evaluate: when npm ships with tar >= 8 (npm/pacote#549), when cdxgen
 #   moves to 13.x, or at expiry.
 CVE-2026-140118 exp:2027-02-25

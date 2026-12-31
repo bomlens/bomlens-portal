@@ -297,8 +297,8 @@ them.
 | Trivy | 0.72.0 | Apache-2.0 |
 | cosign | 3.1.7 | Apache-2.0 |
 | govulncheck (`golang.org/x/vuln`) | v1.5.0 | BSD-3-Clause |
-| Docker CLI (client only) | 29.9.0 | Apache-2.0 |
-| Go toolchain | 1.26.9 | BSD-3-Clause |
+| Docker CLI (client only) | 29.10.2 | Apache-2.0 |
+| Go toolchain | 1.26.12 | BSD-3-Clause |
 | Node.js | 20.x (NodeSource `nodejs`) | MIT |
 | npm | 11.18.0 | Artistic-2.0 |
 | Gradle | 8.14.9 | Apache-2.0 |

@@ -318,6 +318,7 @@ RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
     # time (integrations/build_prep.py), and an ignore would mask the CVE id on
     # the copy in cdxgen's tree too, overridden separately below.
     && npm pack tar@7.5.24 --pack-destination /tmp \
+    && node -e "const h='sha512-'+require('crypto').createHash('sha512').update(require('fs').readFileSync('/tmp/tar-7.5.24.tgz')).digest('base64');if(h!=='sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w=='){throw new Error('tar integrity mismatch: '+h)}" \
     && rm -rf /usr/lib/node_modules/npm/node_modules/tar \
     && mkdir -p /usr/lib/node_modules/npm/node_modules/tar \
     && tar -xzf /tmp/tar-7.5.24.tgz --strip-components=1 \
@@ -421,6 +422,7 @@ RUN npm install -g --omit=dev --omit=optional "@cyclonedx/cdxgen@${CDXGEN_VERSIO
     # cdxgen pin moves past a release that bundles the fix (the §7 cdxgen
     # bump will obsolete it).
     && npm pack tar@7.5.24 --pack-destination /tmp \
+    && node -e "const h='sha512-'+require('crypto').createHash('sha512').update(require('fs').readFileSync('/tmp/tar-7.5.24.tgz')).digest('base64');if(h!=='sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w=='){throw new Error('tar integrity mismatch: '+h)}" \
     && rm -rf /usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/tar \
     && mkdir -p /usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/tar \
     && tar -xzf /tmp/tar-7.5.24.tgz --strip-components=1 \
