@@ -659,70 +659,6 @@ CVE-2026-50151 exp:2027-01-30
 #   Trivy re-bundles it — this entry must not outlive an available fix.
 CVE-2026-50163 exp:2027-01-30
 
-# CVE-2026-27145 — Go stdlib crypto/x509 — 1.25.11 / 1.26.4 — HIGH
-# Target: usr/local/bin/cosign ONLY. cosign v3.1.1 (latest, 2026-06-09)
-#   was released before go1.26.4 existed and is built with go1.26.3
-#   (verified via `go version -m`). After this triage's bumps every other
-#   Go binary on the image carries a fixed stdlib (opt/go toolchain +
-#   locally-built govulncheck = 1.25.11; trivy 0.72.0 and docker 29.6.1
-#   = go1.26.4), so this global suppression currently masks exactly one
-#   binary.
-# CVSS: HIGH (DoS via excessive processing of DNS names during
-#   certificate parsing — availability only, no integrity/confidentiality
-#   impact).
-# Reach: the default key-based sign/attest/verify flows
-#   (apps/backend/integrations/cosign.py) operate on a local key file and
-#   local blob — no attacker-supplied certificate chain is parsed. The
-#   keyless flow (opt-in) exchanges certificates with the deployment-
-#   configured Fulcio/Rekor endpoints. Worst case is a DoS of the cosign
-#   subprocess, which _run_cosign already bounds with a timeout and maps
-#   to the graceful-skip path. UNREACHED in the default flow / DoS-bounded
-#   in the opt-in flow.
-# Re-evaluate: on the next cosign release built with Go ≥1.26.4 (check
-#   `go version -m /usr/local/bin/cosign | head -1`) or 2026-12-29,
-#   whichever is sooner.
-CVE-2026-27145 exp:2027-01-30
-
-# CVE-2026-78661 - golang.org/x/net v0.61.0 -> 0.62.0 - HIGH
-# Target: usr/local/bin/cosign ONLY (Trivy reads the module version from the
-#   binary's build info).
-# Upstream fix status: x/net 0.62.0 carries the fix. cosign v3.1.4
-#   (2026-10-20) is the newest release and is built against x/net v0.61.0
-#   (`go version -m`, both architectures), so no cosign release has it yet.
-#   Category (2).
-# CVSS: HIGH (denial of service through crafted HTML input to
-#   golang.org/x/net/html; availability only).
-# Reach: the advisory is in the html package. The cosign v3.1.4 linux-amd64
-#   and linux-arm64 binaries (checksums as pinned in Dockerfile.worker) link
-#   no golang.org/x/net/html symbol: `strings -a` finds none, while http2,
-#   idna and dnsmessage from the same module are present. Trivy matches on
-#   the module version, not on the packages that were linked in.
-#   UNREACHED.
-# Re-evaluate: on the next cosign release (check `go version -m
-#   /usr/local/bin/cosign | grep x/net`) or 2027-05-12, whichever is sooner.
-CVE-2026-78661 exp:2027-05-12
-
-# CVE-2026-39822 — Go stdlib os.Root — 1.25.12 / 1.26.5 — HIGH
-# Target: usr/local/bin/cosign (go1.26.3) + usr/local/bin/docker (go1.26.4)
-#   ONLY. The 2026-07-16 toolchain bump moved opt/go + the locally-built
-#   govulncheck to 1.25.12 (fixed); cosign v3.1.1 and docker CLI 29.6.1 are
-#   both the LATEST upstream releases and were built before go1.26.5 existed
-#   (verified: cosign latest = v3.1.1 2026-06-09; download.docker.com static
-#   stable tops out at 29.6.1).
-# CVSS: HIGH (os.Root symlink following allows directory traversal — affects
-#   programs that sandbox attacker-influenced relative paths with os.Root).
-# Reach: neither binary processes attacker-controlled filesystem paths here.
-#   cosign signs/verifies portal-GENERATED local blobs at portal-constructed
-#   paths (integrations/cosign.py) — no untrusted path input. The docker CLI
-#   exists solely for the opt-in local_docker scan executor (default
-#   SCAN_EXECUTOR=inprocess leaves it unused); even when enabled it receives
-#   fixed, portal-constructed arguments (pinned image refs, workspace-only
-#   mounts), not archive-derived paths. UNREACHED.
-# Re-evaluate: on the next cosign / docker CLI releases built with Go >=1.26.5
-#   (check `go version -m <binary> | head -1`) or 2026-11-16, whichever is
-#   sooner — this entry must not outlive an available upstream rebuild.
-CVE-2026-39822 exp:2027-01-30
-
 # CVE-2026-47302 / CVE-2026-47304 / CVE-2026-50525 / CVE-2026-50527 /
 # CVE-2026-50648 — .NET System.Security.Cryptography.Xml 8.0.3 — HIGH (5x)
 # Target: the dotnet SDK layer in Dockerfile.worker (dotnet-install.sh,
@@ -737,7 +673,7 @@ CVE-2026-39822 exp:2027-01-30
 #   CLI" block). No portal code loads System.Security.Cryptography.Xml or
 #   processes signed XML; the assembly just sits in the SDK layer. The
 #   DoS-class payloads require a SignedXml consumer, which never executes.
-#   Category-3 UNREACHED (same class as the cosign/docker Go entries above).
+#   Category-3 UNREACHED.
 # Re-evaluate: on the next 8.0-channel SDK release (a rebuild drops the
 #   finding automatically once the bundled assembly reaches >= 8.0.4) or
 #   2026-10-24, whichever is sooner — this entry must not outlive an
@@ -784,105 +720,28 @@ CVE-2026-96958 exp:2027-04-13
 CVE-2026-96959 exp:2027-04-13
 CVE-2026-96960 exp:2027-04-13
 
-# GHSA-hrxh-6v49-42gf — google.golang.org/grpc v1.81.1 xDS RBAC / HTTP2 —
-#   HIGH
-# Target: usr/local/bin/cosign (gobinary) ONLY. cosign v3.1.1 is the LATEST
-#   upstream release (same situation as the Go stdlib entries above) and was
-#   built before grpc 1.82.1 existed — there is no fixed binary to bump to.
-# CVSS: HIGH (server-side xDS RBAC bypass and HTTP/2 handling flaws in
-#   gRPC-Go SERVERS).
-# Reach: cosign here signs/verifies portal-generated local blobs
-#   (integrations/cosign.py) via CLI invocations; it never runs a gRPC
-#   server, never serves xDS, and takes no network input in our use. The
-#   vulnerable code paths require operating as a gRPC/xDS server.
-#   Category-3 UNREACHED.
-# Re-evaluate: on the next cosign release built with grpc >= 1.82.1
-#   (check `go version -m /usr/local/bin/cosign | grep grpc`) or
-#   2026-10-24, whichever is sooner.
-GHSA-hrxh-6v49-42gf exp:2027-01-30
-
-# CVE-2026-56852 — golang.org/x/text v0.38.0 norm.Iter infinite loop — HIGH
-# Target: usr/local/bin/cosign (gobinary) ONLY. Fixed version is x/text
-#   0.39.0, and there is no cosign release built against it: v3.1.2
-#   (2026-07-17, the newest upstream release) still pins
-#   `golang.org/x/text v0.38.0 // indirect` in its go.mod, as does the
-#   pinned v3.1.1. Bumping the binary does not clear the finding.
-# CVSS: HIGH (denial of service — `norm.Iter` can spin forever on certain
-#   malformed UTF-8 input; no memory disclosure, no code execution).
-# Reach: cosign is invoked here as a CLI, once per scan, to sign a blob the
-#   worker itself just wrote — `cosign sign-blob` over the portal-generated
-#   CycloneDX SBOM (integrations/cosign.py). The input is our own output,
-#   not attacker-controlled text arriving over a network, and x/text is an
-#   indirect dependency of cosign that our invocation gives no untrusted
-#   string to normalise. Even granting reachability, the blast radius is
-#   one subprocess: `sign_blob` runs under a hard wall-clock limit
-#   (COSIGN_TIMEOUT_SECONDS, default 120s, core/config.py) after which the
-#   signing step is skipped and recorded — a hung cosign cannot consume the
-#   scan budget, let alone the worker.
-#   Category-2 UNRELEASED-UPSTREAM (same situation as the grpc entry above).
-# Re-evaluate: on the next cosign release built with x/text >= 0.39.0
-#   (check `go version -m /usr/local/bin/cosign | grep x/text`) or
-#   2026-10-29, whichever is sooner.
-CVE-2026-56852 exp:2027-01-30
-
-# CVE-2026-78667 / CVE-2026-78669 / CVE-2026-97031 - Go stdlib 1.26.4 ->
-#   1.26.9 / 1.27.2 (CVE-2026-78669 also through golang.org/x/net v0.56.0 ->
-#   0.60.0) - HIGH x3
+# CVE-2026-97044 / CVE-2026-97048 / CVE-2026-97049 / CVE-2026-97053 -
+#   Go stdlib 1.27.3 -> 1.26.12 / 1.27.5 - HIGH x4
 # Target: usr/local/bin/cosign (gobinary) ONLY. The Go fixes shipped
-#   2026-10-08, and the newest cosign release (v3.1.3, 2026-08-06) is built
-#   with go1.26.4 and x/net v0.56.0 (checked with `go version -m` on the
-#   release binary), the same as the pinned v3.1.2, so bumping cosign does
-#   not clear them. The other binaries that carried these findings were
-#   upgraded in the same change: Go 1.26.9 for the opt/go binaries and
-#   govulncheck, Docker CLI 29.9.0 (built with go1.26.9). The PR's first CI
-#   run, without this entry, reported these IDs on cosign and nowhere else.
-#   Ignore entries match by ID across the whole image, so that run is the
-#   evidence that nothing else still needs them.
-# CVSS: HIGH x3, all denial of service (CVE-2026-78667: crafted Range
-#   headers in net/http; CVE-2026-78669: excessive HTTP/2 SETTINGS frames;
-#   CVE-2026-97031: repeated ECH outer extension references in crypto/tls).
-# Reach: cosign runs as a CLI subprocess and never serves HTTP, so the Range
-#   handling and the server-side ECH parsing are not reached. In the default
-#   key mode (integrations/cosign.py, `--key`) cosign signs a local file and
-#   makes no network connection at all. Only the opt-in keyless mode talks
-#   to the network, over TLS, to the configured Sigstore endpoints and the
-#   OIDC provider, not to anything a scanned repository chooses. Even
-#   granting a hostile peer there, the result is one hung or crashed
-#   subprocess bounded by COSIGN_TIMEOUT_SECONDS (default 120s,
-#   core/config.py), after which signing is skipped and recorded.
-#   Category-2 UNRELEASED-UPSTREAM (same situation as the entries above).
-# Re-evaluate: on the next cosign release built with Go >= 1.26.9 (check
-#   `go version -m /usr/local/bin/cosign`) or 2027-04-09, whichever is
-#   sooner.
-CVE-2026-78667 exp:2027-04-09
-CVE-2026-78669 exp:2027-04-09
-CVE-2026-97031 exp:2027-04-09
-
-# CVE-2026-97044 / CVE-2026-97047 / CVE-2026-97048 / CVE-2026-97049 /
-#   CVE-2026-97053 - Go stdlib 1.27.3 -> 1.26.12 / 1.27.5 (CVE-2026-97044
-#   also through golang.org/x/net v0.61.0 -> 0.64.0) - HIGH x5
-# Target: usr/local/bin/cosign (gobinary) ONLY. The Go fixes shipped
-#   2026-12-08. The newest cosign release (v3.1.6, 2026-11-25) is built with
-#   go1.27.3 and x/net v0.62.0 (checked with `go version -m` on the release
-#   binary), so bumping cosign from the pinned v3.1.4 does not clear them.
+#   2026-12-08. The pinned v3.1.7 (2026-12-17) is the newest cosign release
+#   and is built with go1.27.3 (checked with `go version -m` on the release
+#   binary), so there is no version to bump to.
 #   The other binaries that carried these findings were upgraded in the same
 #   change: Go 1.26.12 for the opt/go binaries and govulncheck, Docker CLI
 #   29.10.2 (built with go1.27.5). The branch's CI run without this entry
 #   (run 49936870539) reported these IDs on cosign and nowhere else. Ignore
 #   entries match by ID across the whole image, so that run is the evidence
 #   that nothing else still needs them.
-# CVSS: HIGH x5. CVE-2026-97044: CPU exhaustion converting a long, invalid
-#   Unicode hostname to ASCII. CVE-2026-97047: trailer deduplication cost in
-#   the net/http server when a ReverseProxy backend returns many trailers.
+# CVSS: HIGH x4. CVE-2026-97044: CPU exhaustion converting a long, invalid
+#   Unicode hostname to ASCII.
 #   CVE-2026-97048 / CVE-2026-97049: crafted Content-Type or
 #   Content-Disposition headers. CVE-2026-97053: with an https:// proxy
 #   configured, a plain-HTTP request through the proxy pools the proxy
 #   connection under the target host, so a later HTTPS request to that host
 #   goes to the proxy unencrypted.
-# Reach: cosign runs as a CLI subprocess and never serves HTTP or runs a
-#   ReverseProxy, so CVE-2026-97047 is not reached. In the default key mode
-#   (integrations/cosign.py, `--key`) cosign signs a local file and makes no
-#   network connection, so none of the five is reached. Only the opt-in
+# Reach: in the default key mode (integrations/cosign.py, `--key`) cosign
+#   signs a local file and makes no
+#   network connection, so none of the four is reached. Only the opt-in
 #   keyless mode talks to the network, over HTTPS, to the configured Sigstore
 #   endpoints and OIDC provider, not to hosts or headers a scanned repository
 #   chooses. CVE-2026-97053 additionally needs an https:// proxy and a
@@ -890,25 +749,21 @@ CVE-2026-97031 exp:2027-04-09
 #   send. A hostile peer could at most hang or crash one subprocess, bounded
 #   by COSIGN_TIMEOUT_SECONDS (default 120s, core/config.py), after which
 #   signing is skipped and recorded.
-#   Category-2 UNRELEASED-UPSTREAM (same situation as the entry above).
+#   Category-2 UNRELEASED-UPSTREAM.
 # Re-evaluate: on the next cosign release built with Go >= 1.26.12 / 1.27.5
-#   and x/net >= 0.64.0 (check `go version -m /usr/local/bin/cosign`) or
+#   (check `go version -m /usr/local/bin/cosign`) or
 #   2027-06-15, whichever is sooner.
 CVE-2026-97044 exp:2027-06-15
-CVE-2026-97047 exp:2027-06-15
 CVE-2026-97048 exp:2027-06-15
 CVE-2026-97049 exp:2027-06-15
 CVE-2026-97053 exp:2027-06-15
 
 # CVE-2026-97050 - Go stdlib encoding/json 1.27.3 -> 1.27.5 - HIGH
-# Target: usr/local/bin/cosign (gobinary) ONLY. The newest cosign release
-#   (v3.1.7, 2026-12-17) is still built with go1.27.3 (checked with
-#   `go version -m` on both release binaries after verifying them against
-#   cosign_checksums.txt), so bumping cosign from the pinned v3.1.4 does not
-#   clear it. A local Trivy scan of v3.1.7 reports the same six stdlib IDs
-#   as v3.1.4 (this one plus the five in the entry above). CI run
-#   50139671875 on main reported this ID on cosign and nowhere else, so this
-#   image-wide ID match currently masks only cosign.
+# Target: usr/local/bin/cosign (gobinary) ONLY. The pinned v3.1.7
+#   (2026-12-17) is the newest cosign release and is built with go1.27.3
+#   (checked with `go version -m` on the release binary), so there is no
+#   version to bump to. A local Trivy scan of the binary reports this ID and
+#   the four in the entry above, and nothing else.
 # CVSS: HIGH (denial of service: with the legacy error semantics that
 #   encoding/json always uses, crafted JSON makes the decoder build a large
 #   number of error values, costing CPU and memory out of proportion to the
@@ -924,7 +779,7 @@ CVE-2026-97053 exp:2027-06-15
 #   peer there, the result is one slow or killed subprocess bounded by
 #   COSIGN_TIMEOUT_SECONDS (default 120s, core/config.py), after which
 #   signing is skipped and recorded.
-#   Category-2 UNRELEASED-UPSTREAM (same situation as the entries above).
+#   Category-2 UNRELEASED-UPSTREAM (same situation as the entry above).
 # Re-evaluate: on the next cosign release built with Go >= 1.27.5 (check
 #   `go version -m /usr/local/bin/cosign`) or 2027-06-15, whichever is
 #   sooner.
@@ -1008,165 +863,6 @@ CVE-2026-97687 exp:2027-04-09
 CVE-2026-97689 exp:2027-04-09
 
 
-# ============================================================================
-# Go stdlib 1.26.4 in the two prebuilt binaries we do not build ourselves
-# ============================================================================
-# Go 1.25.13 / 1.26.6 shipped 2026-08-13. Our own toolchain took the patch the
-# same day (GO_VERSION in apps/backend/Dockerfile.worker), so the nine
-# `opt/go/**` binaries and `usr/local/go-bin/govulncheck` are FIXED rather
-# than ignored. Two binaries are left, both installed as upstream release
-# artifacts carrying a Go 1.26.4 stdlib:
-#
-#   usr/local/bin/cosign  (COSIGN_VERSION 3.1.2; latest 3.1.3 is 2026-08-06)
-#   usr/local/bin/docker  (DOCKER_CLI_VERSION 29.6.1; latest 29.7.2 is
-#                          2026-08-05)
-#
-# Every release either project has cut predates the Go patch, so there is no
-# version to bump to. Category (2).
-#
-# MEASURED RESIDUAL SET, from the failing gate run of 2026-08-15 (run
-# 31855578355, the last scan before this entry existed). These two IDs were
-# reported on exactly twelve targets and no others:
-#   CVE-2026-39821: the nine opt/go binaries, govulncheck, cosign, docker
-#   CVE-2026-46600: cosign and docker (both carry a 1.26.4 stdlib; the
-#                   1.25.x toolchain was never in this CVE's range)
-# After the GO_VERSION bump the ten 1.25.12 targets drop out, leaving the two
-# named above. Re-measure with `trivy rootfs` on a rebuilt image before
-# trusting this list again. The entries below are ID-scoped, not path-scoped,
-# so this list is the only thing that says what they actually cover.
-#
-# BLAST RADIUS, stated plainly because this file's format cannot enforce it.
-# These IDs are suppressed image-wide. The binary that would matter most if
-# it ever picked them up is `usr/bin/trivy`, because it is the one Go binary
-# in the image handed a hostname a user chose: a container scan passes
-# `metadata.image_ref` through to `trivy image <ref>` with no registry
-# allow-list (schemas/scan.py:814-821, integrations/trivy.py:216).
-#
-# Read its absence from the measured set carefully: `usr/bin/trivy` was not
-# reported as a gobinary target AT ALL in that run, for any ID. That is not
-# the same as being clean, and it is worth knowing that Trivy 0.72.0 carries
-# x/net 0.55.0, which is the module-side fix for CVE-2026-39821 but NOT for
-# CVE-2026-46600 (that one wants 0.56.0). Settle it at review time with
-# `go version -m /usr/bin/trivy`: a go1.26.4 answer means the binary is
-# affected and merely unscanned, and the response is to bump TRIVY_VERSION
-# (0.74.0 of 2026-08-14 postdates the Go patch), never to widen this entry.
-#
-# REACH for the two binaries covered here: both CVEs need a hostname or a DNS
-# response that an attacker supplies, and neither binary is handed one.
-#   - cosign runs `sign-blob` / `attest-blob` over a LOCAL file. All four
-#     argv lists in integrations/cosign.py are fixed; the only variable parts
-#     are workspace paths and a module-constant predicate type. Keyless mode
-#     talks to Sigstore endpoints that come from the operator allowlist in
-#     integrations/_subprocess_env.py:360-374. Nothing from a scanned project
-#     reaches a hostname. The signing stage is best-effort besides: a cosign
-#     failure is logged and skipped, never fatal (tasks/scan_source.py:1649-
-#     1660).
-#   - the docker CLI is reached only through the `local_docker` scan executor
-#     (SCAN_EXECUTOR=local_docker, off by default), and talks to the daemon on
-#     the inherited DOCKER_HOST, which is operator configuration
-#     (scan_executor/local_docker.py:293). The sidecar image name and the
-#     volume arguments are operator env as well, and an unpinned image falls
-#     back to the in-process path instead of running docker at all
-#     (local_docker.py:216-225).
-#
-# Re-evaluate: on the first cosign or docker CLI release built with Go
-# >= 1.25.13 / 1.26.6, or 2026-11-13, whichever is sooner. Check with
-# `go version -m /usr/local/bin/cosign` inside the image, and re-measure the
-# residual set at the same time.
-
-# CVE-2026-39821: Go stdlib golang.org/x/net/idna, privilege escalation via
-#   incorrect Punycode label processing. Fixed in stdlib 1.25.13 / 1.26.6 /
-#   1.27.0-rc.3, and in the golang.org/x/net module at 0.55.0, so this ID
-#   also matches binaries that vendor x/net below that version, independently
-#   of the toolchain they were built with.
-# Target: usr/local/bin/cosign and usr/local/bin/docker (gobinary) ONLY.
-CVE-2026-39821 exp:2027-02-11
-
-# CVE-2026-46600: Go stdlib golang.org/x/net/dns/dnsmessage, denial of
-#   service via invalid DNS record parsing. Fixed in 1.26.6 / 1.27.0-rc.3.
-#   The 1.25.x line was never affected; its stdlib range starts at 1.26.0.
-#   The golang.org/x/net module fix for this one is 0.56.0, one minor above
-#   the 0.55.0 that fixes CVE-2026-39821. A binary can be clear of the first
-#   and still carry the second.
-# Target: usr/local/bin/cosign and usr/local/bin/docker (gobinary) ONLY.
-CVE-2026-46600 exp:2027-02-11
-
-# ============================================================================
-# Go stdlib 1.26.4, second wave
-# ============================================================================
-# Six more stdlib IDs became visible to the gate between 00:33 and 04:09 on
-# 2026-08-16: main's CI was green at the first time and red at the second, on
-# an unrelated frontend branch. Their publication dates are not recorded here
-# because they were not checked; what was checked is when this gate started
-# reporting them. All six are fixed in 1.25.13 / 1.26.6 /
-# 1.27.0-rc.3, so our own toolchain (GO_VERSION 1.25.13, set by the entry
-# above) already carries the fix. The same two prebuilt binaries are left.
-#
-# MEASURED RESIDUAL SET, from the failing gate run of 2026-08-16 (run
-# 31925842207, job 95113182596). The scan reported exactly two targets and no
-# others, six findings each:
-#   usr/local/bin/cosign  (gobinary, stdlib v1.26.4)
-#   usr/local/bin/docker  (gobinary, stdlib v1.26.4)
-# Re-measure with `trivy rootfs` on a rebuilt image before trusting this list.
-# These entries are ID-scoped, not path-scoped, so this list is the only thing
-# that records what they actually cover.
-#
-# NO VERSION TO BUMP TO. Checked on 2026-08-16:
-#   cosign  pinned 3.1.2; latest 3.1.3 published 2026-08-06
-#   docker  pinned 29.6.1; latest 29.7.2 published 2026-08-06
-# Go 1.26.6 shipped 2026-08-13, so even the newest upstream artifact of either
-# project was built before the patch existed. Category (2).
-#
-# BLAST RADIUS: suppressed image-wide, as with the entries above. The binary
-# that would matter is `usr/bin/trivy`, the one Go binary handed a hostname a
-# user chose (schemas/scan.py container image_ref into integrations/trivy.py, no
-# registry allow-list). It was not reported as a gobinary target at all in the
-# measured run, which is not the same as being clean. Settle it at review time
-# with `go version -m /usr/bin/trivy`; a go1.26.4 answer means bump
-# TRIVY_VERSION (currently 0.72.0; 0.74.0 of 2026-08-14 postdates the patch),
-# never widen these entries.
-#
-# REACH. Five of the six are denial of service and one is cross-site
-# scripting. Neither binary serves HTTP or renders a template, and neither is
-# handed input from a scanned artifact:
-#   - cosign signs and verifies portal-GENERATED local blobs at
-#     portal-constructed paths (integrations/cosign.py). The subprocess is
-#     bounded by `cosign_timeout_seconds()` and a timeout maps to the
-#     graceful-skip path, so a DoS in the child degrades to a skipped
-#     signature rather than a stuck worker. The opt-in keyless flow is the
-#     only one that parses a certificate chain or opens a TLS session it did
-#     not construct, and its peers are the deployment-configured Fulcio and
-#     Rekor endpoints.
-#   - the docker CLI runs only under SCAN_EXECUTOR=local_docker, which is off
-#     by default (core/config.py returns "inprocess"). When it is on, the
-#     daemon address, the sidecar image and the mount arguments are all
-#     operator configuration, not archive-derived.
-#
-# What that argument does NOT establish, stated so the next reader does not
-# assume more than was checked: nobody has traced whether either binary can be
-# driven into cleartext HTTP/2 (CVE-2026-56853) or made to decode XML
-# (CVE-2026-56859) through some path not listed above. The claim here is the
-# narrower one: the portal never hands either binary attacker-controlled
-# input, and every one of these six needs exactly that.
-#
-# CVE-2026-33818, encoding/asn1: DoS via excessive recursion in Unmarshal
-# CVE-2026-56853, net/http: DoS on unencrypted HTTP/2 connections
-# CVE-2026-56858, html/template: XSS via pathological input
-# CVE-2026-56859, encoding/xml: DoS via decoding recursion depth
-# CVE-2026-56860, net/url: DoS from quadratic complexity in path handling
-# CVE-2026-56862, crypto/tls: DoS via indefinite KeyUpdate messages
-#
-# Re-evaluate: on the first cosign or docker CLI release built with Go
-# >= 1.25.13 / 1.26.6, or 2026-11-16, whichever is sooner. Check with
-# `go version -m /usr/local/bin/cosign` inside the image, and re-measure the
-# residual set at the same time.
-CVE-2026-33818 exp:2027-02-12
-CVE-2026-56853 exp:2027-02-12
-CVE-2026-56858 exp:2027-02-12
-CVE-2026-56859 exp:2027-02-12
-CVE-2026-56860 exp:2027-02-12
-CVE-2026-56862 exp:2027-02-12
-
 # ----------------------------------------------------------------------------
 # govulncheck v1.5.0 — golang.org/x/mod sumdb advisories
 # Target: usr/local/go-bin/govulncheck (gobinary) ONLY.
@@ -1205,154 +901,73 @@ CVE-2026-56862 exp:2027-02-12
 CVE-2026-56864 exp:2027-02-16
 CVE-2026-56865 exp:2027-02-16
 
-# CVE-2026-56854 (GO-2026-6303) — golang.org/x/crypto/ssh unenforced
-#   source-address restriction on a certificate-restricted key — HIGH
-# Target: usr/local/bin/cosign (gobinary) ONLY. Fixed version is x/crypto
-#   0.55.0, and there is no cosign release built against it: v3.1.3 (latest,
-#   published 2026-08-06) still carries v0.53.0 (verified: `go version -m`
-#   on the v3.1.3 linux-amd64 release binary shows
-#   `dep golang.org/x/crypto v0.53.0`). Bumping the binary does not clear
-#   the finding. Category-2 UNRELEASED-UPSTREAM (same situation as the
-#   x/text entry above).
-# CVSS: 7.5 HIGH (AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N) — an SSH server's
-#   auth-callback (PasswordCallback / KeyboardInteractiveCallback /
-#   NoClientAuthCallback / GSSAPIWithMICConfig.AllowLogin) can return
-#   Permissions with a source-address CriticalOption that the package never
-#   checks, so a certificate-restricted key authenticates from a
-#   disallowed address.
-# Reach: this is a SERVER-side auth-callback bug (GO-2026-6303 names
-#   `NewServerConn` / `connection.serverAuthenticate` as the vulnerable
-#   symbols), not a client-side one. `go tool nm` on the v3.1.3 release
-#   binary confirms neither symbol is linked, nor is `NewClientConn` /
-#   `Dial` / any handshake or authenticate routine — cosign links only
-#   ssh key/certificate parsing utilities (`Certificate.Verify`,
-#   `NewPublicKey`, per-key-type `Verify`, `FingerprintSHA256`), used for
-#   its SSH-format signing-key support. No SSH connection code — server or
-#   client — is compiled into the binary at all. Independently, cosign is
-#   invoked here only as `sign-blob` / `attest-blob` / `verify-blob` over
-#   local, portal-generated files plus the deployment's configured
-#   Fulcio/Rekor HTTPS endpoints (integrations/cosign.py: _sign_key_based,
-#   _sign_keyless, _attest_key_based, _attest_keyless, verify_blob) — every
-#   argv list is fixed, and scrubbed_env_for_cosign
-#   (integrations/_subprocess_env.py) passes neither SSH_AUTH_SOCK nor
-#   GIT_SSH_COMMAND to the subprocess.
-# Re-evaluate: on the first cosign release built against x/crypto >= 0.55.0
-#   (check `go version -m /usr/local/bin/cosign | grep x/crypto`) or
-#   2026-12-01, whichever is sooner.
-CVE-2026-56854 exp:2027-02-28
-
-# CVE-2026-84304 (GHSA-vp52-pcj8-j9qc) — google.golang.org/grpc v1.82.0
-#   heap memory exhaustion via HTTP/2 DATA frame fragmentation — HIGH
-# Target: usr/local/bin/cosign (gobinary) ONLY. cosign v3.1.3 is the LATEST
-#   upstream release (2026-08-06) and its go.mod still pins
-#   google.golang.org/grpc v1.82.0 (indirect), below the 1.83.1 fix — there
-#   is no fixed binary to bump to. Same situation as GHSA-hrxh-6v49-42gf
-#   above, which is the previous grpc advisory against this same binary.
-# CVSS: HIGH (unauthenticated remote attacker fragments a payload into
-#   millions of 1-byte DATA frames; per-frame allocation overhead exhausts
-#   heap while staying inside flow-control limits).
-# Reach: the advisory's precondition is a gRPC-Go SERVER accepting inbound
-#   HTTP/2 streams. cosign here signs / verifies portal-generated local
-#   blobs through CLI invocations (integrations/cosign.py); it never runs a
-#   gRPC server, never listens on a socket, and takes no network input in
-#   our use. Category-3 UNREACHED.
-# Re-evaluate: on the first cosign release built with grpc >= 1.83.1
-#   (check `go version -m /usr/local/bin/cosign | grep grpc`) or
-#   2026-12-01, whichever is sooner.
-CVE-2026-84304 exp:2027-03-01
-
-# CVE-2026-84445 (GHSA-2v4p-qf9q-27wj) — google.golang.org/grpc v1.82.0 xDS
-#   server panic via missing :authority/Host headers — HIGH
-# Target: usr/local/bin/cosign (gobinary) ONLY. cosign v3.1.3 remains the
-#   LATEST upstream release and its go.mod still pins
-#   google.golang.org/grpc v1.82.0 (indirect), below the 1.82.2/1.83.2 fix —
-#   there is no fixed binary to bump to. Fourth grpc advisory against this
-#   same pinned dependency, after GHSA-hrxh-6v49-42gf and CVE-2026-84304
-#   above.
-# CVSS: HIGH (a request missing both the :authority and Host header panics
-#   the xDS routing interceptor installed by `xds.NewGRPCServer()`,
-#   crashing the process; requires a completed HTTP/2 transport handshake).
-# Reach: the advisory's precondition is a gRPC-Go server constructed with
-#   `xds.NewGRPCServer()`. cosign here signs / verifies portal-generated
-#   local blobs through CLI invocations (integrations/cosign.py); it never
-#   constructs a gRPC server of any kind, xDS or otherwise, and takes no
-#   network input in our use. Category-3 UNREACHED.
-# Re-evaluate: on the first cosign release built with grpc >= 1.82.2 (check
-#   `go version -m /usr/local/bin/cosign | grep grpc`) or 2026-12-09,
-#   whichever is sooner.
-CVE-2026-84445 exp:2027-03-09
-
-# CVE-2026-56851 - golang.org/x/text v0.38.0 -> 0.41.0 (usr/local/bin/cosign)
-# CVSS: HIGH (the Nickname profile of secure/precis can panic with an
-#   out-of-bounds slice).
-# Reach: cosign v3.1.3 (latest) carries golang.org/x/text v0.38.0 as a
-#   dependency, but its binary links no symbol from
-#   golang.org/x/text/secure/precis (`go tool nm` lists none), so the
-#   vulnerable code is not in the executable. Category-3 UNREACHED.
-# Re-evaluate: on the first cosign release built with x/text >= 0.41.0
-#   (check `go version -m /usr/local/bin/cosign | grep x/text`) or 2026-11-01,
-#   whichever is sooner.
-CVE-2026-56851 exp:2026-11-01
-
-# node-tar 7.5.22: 22 HIGH advisories published 2026-12, CVE-2026-140118,
-# CVE-2026-140119 and CVE-2026-140229..140252
+# node-tar 7.5.24: 21 HIGH advisories published 2026-11 and 2026-12,
+# CVE-2026-140118, CVE-2026-140119 and CVE-2026-140229..140252
 # Targets: node_modules/tar inside @cyclonedx/cdxgen and inside npm.
-# Fix: tar 8.x (CVE-2026-140242 also 7.5.24). tar 8 requires Node >= 22 (this
-#   image runs Node 20), and neither the latest cdxgen (@cdxgen/cdxgen 13.9.0)
-#   nor the latest npm (12.2.3) depends on it yet. Category-2.
-# Reach: cdxgen calls tar only for container image and .tar inputs
-#   (lib/managers/docker.js); we always pass a source directory. npm's copy is
-#   NOT fully unreached: lockfile generation (`npm install --package-lock-only`)
-#   unpacks a dependency that is declared as a tarball file or URL. Accepted
-#   for a short period only, hence the 30 day expiry.
-#   CVE-2026-140118 / -140119 (heap exhaustion from a deeply nested linkpath
-#   during extraction, fixed only in 8.0.0) are denial of service only and
-#   have the same reach.
-# Re-evaluate: when cdxgen or npm ships with tar >= 8, or at expiry.
-CVE-2026-140118 exp:2027-01-07
-CVE-2026-140119 exp:2027-01-07
-CVE-2026-140229 exp:2027-01-07
-CVE-2026-140230 exp:2027-01-07
-CVE-2026-140231 exp:2027-01-07
-CVE-2026-140234 exp:2027-01-07
-CVE-2026-140235 exp:2027-01-07
-CVE-2026-140236 exp:2027-01-07
-CVE-2026-140238 exp:2027-01-07
-CVE-2026-140239 exp:2027-01-07
-CVE-2026-140240 exp:2027-01-07
-CVE-2026-140241 exp:2027-01-07
-CVE-2026-140242 exp:2027-01-07
-CVE-2026-140244 exp:2027-01-07
-CVE-2026-140245 exp:2027-01-07
-CVE-2026-140246 exp:2027-01-07
-CVE-2026-140247 exp:2027-01-07
-CVE-2026-140248 exp:2027-01-07
-CVE-2026-140249 exp:2027-01-07
-CVE-2026-140250 exp:2027-01-07
-CVE-2026-140251 exp:2027-01-07
-CVE-2026-140252 exp:2027-01-07
-
-# CVE-2026-116591 - github.com/klauspost/compress 1.20.1 -> 1.20.2 - HIGH
-#   Denial of service via crafted zstd input.
-# Target: usr/local/bin/cosign (cosign 3.1.4).
-# No fix to take yet: the latest cosign release (3.1.6) is also built with
-#   1.20.1. Category-2.
-# Reach: cosign runs only attest-blob, sign-blob and verify-blob on files the
-#   worker wrote (integrations/cosign.py); none of them is given a zstd stream.
-# Re-evaluate: on the first cosign release built with compress >= 1.20.2, or at
-#   expiry.
-CVE-2026-116591 exp:2027-01-07
+# Fix: tar 8.0.0 (CVE-2026-140240: 8.0.2). 7.5.24, which both copies are
+#   pinned to, is the last 7.x and clears CVE-2026-140242 only. tar 8 cannot
+#   be put in place of tar 7: its extract() returns a promise and no stream,
+#   and npm 11 fails to unpack with it, on Node 20 and on Node 22. The newest
+#   npm (12.2.3) and @cyclonedx/cdxgen (12.9.4) still depend on tar 7.
+#   @cdxgen/cdxgen 13.12.0 depends on tar 8 and needs Node 24. Category-2.
+# Reach, cdxgen: it calls tar only for container image and .tar inputs
+#   (lib/managers/docker.js); we always pass a source directory. UNREACHED.
+# Reach, npm: generating a lock file (_prepare_npm in
+#   integrations/build_prep.py) unpacks a dependency that is a tarball file or
+#   URL, or that has bundled dependencies or a shrinkwrap.
+#   - Links (CVE-2026-140118, -140119, -140230, -140244 to -140251): npm drops
+#     every link entry before it is unpacked (the filter in pacote's
+#     lib/fetcher.js). Checked with archives of nested, very deep and
+#     self-referencing links: tar alone makes the links, runs out of memory or
+#     stops early; with npm's filter they are skipped and the lock file is
+#     written. UNREACHED.
+#   - CVE-2026-140252 is in the synchronous extractor, which npm does not use.
+#     UNREACHED.
+#   - Entry names and sizes read differently than by other tar programs
+#     (CVE-2026-140234, -140235, -140236, -140238, -140239): npm runs without
+#     package scripts and unpacks to a temporary folder, from which it reads
+#     the package's own dependency list. Whoever wrote the archive chooses
+#     that list anyway.
+#   - The rest (CVE-2026-140229, -140231, -140240, -140241): only while npm
+#     reads such an archive in the lock file step. Accepted until the date
+#     below.
+# Re-evaluate: when npm ships with tar >= 8 (npm/pacote#549), when cdxgen
+#   moves to 13.x, or at expiry.
+CVE-2026-140118 exp:2027-02-25
+CVE-2026-140119 exp:2027-02-25
+CVE-2026-140229 exp:2027-02-25
+CVE-2026-140230 exp:2027-02-25
+CVE-2026-140231 exp:2027-02-25
+CVE-2026-140234 exp:2027-02-25
+CVE-2026-140235 exp:2027-02-25
+CVE-2026-140236 exp:2027-02-25
+CVE-2026-140238 exp:2027-02-25
+CVE-2026-140239 exp:2027-02-25
+CVE-2026-140240 exp:2027-02-25
+CVE-2026-140241 exp:2027-02-25
+CVE-2026-140244 exp:2027-02-25
+CVE-2026-140245 exp:2027-02-25
+CVE-2026-140246 exp:2027-02-25
+CVE-2026-140247 exp:2027-02-25
+CVE-2026-140248 exp:2027-02-25
+CVE-2026-140249 exp:2027-02-25
+CVE-2026-140250 exp:2027-02-25
+CVE-2026-140251 exp:2027-02-25
+CVE-2026-140252 exp:2027-02-25
 
 # CVE-2026-133245 - parse5 7.3.0 -> 8.1.1 - HIGH
-#   Denial of service via malformed input.
+#   An uncaught exception on two consecutive low surrogates in the input.
 # Target: usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/parse5.
-# No fix to take yet: parse5 is pulled in by cheerio 1.2.0, the latest cheerio,
-#   which requires parse5 ^7. parse5 8 is outside that range and ESM-only, and
-#   the matching tree adapter 8.x requires domhandler 6 where cheerio uses 5,
-#   so an in-place swap is not a safe patch. Category-2.
-# Reach: cdxgen calls cheerio only to read go.dev license pages while license
-#   fetching runs (FETCH_LICENSE, integrations/cdxgen.py) on Go projects. The
-#   parsed input is a go.dev response, not content from the scanned
-#   repository. Accepted for a short period only.
-# Re-evaluate: when a cdxgen release moves cheerio to parse5 8, or at expiry.
-CVE-2026-133245 exp:2027-01-07
+# No fix to take yet: parse5 is pulled in by cheerio 1.2.0, the latest
+#   release, which requires parse5 ^7, and @cyclonedx/cdxgen 12.9.4 still pins
+#   that cheerio. cheerio's main branch has moved to parse5 8 together with
+#   domhandler 6, so a swap of parse5 alone is not a safe patch.
+#   @cdxgen/cdxgen 13.12.0 has no cheerio and needs Node 24. Category-2.
+# Reach: cdxgen calls cheerio in two functions only (getGoPkgLicense and
+#   getGoPkgVCSUrl, lib/helpers/utils.js), to read a go.dev page. Both calls
+#   are inside a try block whose catch returns nothing, so the exception does
+#   not end the process. Checked with the cheerio of the worker image: that
+#   input raises a RangeError, which a try block catches. UNREACHED.
+# Re-evaluate: when a cheerio release has parse5 8, when cdxgen moves to 13.x,
+#   or at expiry.
+CVE-2026-133245 exp:2027-02-25

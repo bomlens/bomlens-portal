@@ -295,7 +295,7 @@ them.
 | scancode-toolkit | 32.4.0 | Apache-2.0 AND CC-BY-4.0 |
 | scanoss.py | 1.53.1 | MIT |
 | Trivy | 0.72.0 | Apache-2.0 |
-| cosign | 3.1.2 | Apache-2.0 |
+| cosign | 3.1.7 | Apache-2.0 |
 | govulncheck (`golang.org/x/vuln`) | v1.5.0 | BSD-3-Clause |
 | Docker CLI (client only) | 29.9.0 | Apache-2.0 |
 | Go toolchain | 1.26.9 | BSD-3-Clause |

@@ -312,21 +312,18 @@ RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
         -C /usr/lib/node_modules/npm/node_modules/brace-expansion \
     && rm -f /tmp/brace-expansion-5.0.12.tgz \
     && node -e "const p=require('/usr/lib/node_modules/npm/node_modules/brace-expansion/package.json');if(p.version!=='5.0.12'){throw new Error('brace-expansion override failed: '+p.version)}" \
-    # tar under npm's OWN node_modules (CVE-2026-73566 HIGH, DoS via a
-    # crafted long-path tar archive — npm 11.18.0 bundles tar 7.5.19,
-    # fixed in 7.5.21). Same build-time-only reachability rationale as
-    # brace-expansion above (npm is invoked here at image-build time only;
-    # the celery worker runtime never shells to npm) and the same
-    # replace-not-ignore reasoning (an ignore would also mask this CVE id
-    # on the copy in cdxgen's tree, overridden separately below — that copy
-    # IS runtime-reachable since cdxgen extracts archives it did not author).
-    && npm pack tar@7.5.22 --pack-destination /tmp \
+    # tar under npm's OWN node_modules (CVE-2026-73566 HIGH, fixed in 7.5.21,
+    # and CVE-2026-140242 HIGH, fixed in 7.5.24; npm 11.18.0 bundles tar
+    # 7.5.19). Replaced rather than ignored: npm also writes lock files at scan
+    # time (integrations/build_prep.py), and an ignore would mask the CVE id on
+    # the copy in cdxgen's tree too, overridden separately below.
+    && npm pack tar@7.5.24 --pack-destination /tmp \
     && rm -rf /usr/lib/node_modules/npm/node_modules/tar \
     && mkdir -p /usr/lib/node_modules/npm/node_modules/tar \
-    && tar -xzf /tmp/tar-7.5.22.tgz --strip-components=1 \
+    && tar -xzf /tmp/tar-7.5.24.tgz --strip-components=1 \
         -C /usr/lib/node_modules/npm/node_modules/tar \
-    && rm -f /tmp/tar-7.5.22.tgz \
-    && node -e "const p=require('/usr/lib/node_modules/npm/node_modules/tar/package.json');if(p.version!=='7.5.22'){throw new Error('tar override failed: '+p.version)}" \
+    && rm -f /tmp/tar-7.5.24.tgz \
+    && node -e "const p=require('/usr/lib/node_modules/npm/node_modules/tar/package.json');if(p.version!=='7.5.24'){throw new Error('tar override failed: '+p.version)}" \
     # undici under npm's OWN node_modules (CVE-2026-19534 HIGH, DoS via an
     # unrequested WebSocket subprotocol; npm 11.18.0 bundles 6.27.0, fixed in
     # 6.28.1, and the newest npm, 11.21.0, still bundles 6.28.0, so bumping
@@ -413,25 +410,23 @@ ENV CDXGEN_VERSION=12.3.3
 RUN npm install -g --omit=dev --omit=optional "@cyclonedx/cdxgen@${CDXGEN_VERSION}" \
     && find /usr/lib/node_modules/@cyclonedx/cdxgen -path '*/@cdxgen/*' \
         -name '*.cdx.json' -print -delete \
-    # Force node-tar >= 7.5.22 inside cdxgen's own tree (CVE-2026-59873
+    # Force node-tar >= 7.5.24 inside cdxgen's own tree (CVE-2026-59873
     # CRITICAL gzip-bomb DoS / CVE-2026-59874 HIGH malformed-header DoS —
     # cdxgen 12.3.3 pins 7.5.13; CVE-2026-73566 HIGH added 2026-08, fixed
-    # in 7.5.21 — we go to 7.5.22, the current patch on the 7.5 line, so
-    # this does not need re-bumping for the next tooling-only patch
-    # release). cdxgen DOES feed archives it did not author through tar,
-    # so this is not suppressible as unreached. The swap is a verbatim
+    # in 7.5.21; CVE-2026-140242 HIGH, fixed in 7.5.24, the last 7.x. tar 8
+    # is no replacement: its extract() returns a promise, no stream). The swap is a verbatim
     # npm-pack extract over cdxgen/node_modules/tar — every nested require
-    # resolves there, and no npm dependency re-resolution runs (7.5.22 is a
+    # resolves there, and no npm dependency re-resolution runs (7.5.24 is a
     # patch on the same 7.5 line, dep ranges unchanged). Drop this once the
     # cdxgen pin moves past a release that bundles the fix (the §7 cdxgen
     # bump will obsolete it).
-    && npm pack tar@7.5.22 --pack-destination /tmp \
+    && npm pack tar@7.5.24 --pack-destination /tmp \
     && rm -rf /usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/tar \
     && mkdir -p /usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/tar \
-    && tar -xzf /tmp/tar-7.5.22.tgz --strip-components=1 \
+    && tar -xzf /tmp/tar-7.5.24.tgz --strip-components=1 \
         -C /usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/tar \
-    && rm -f /tmp/tar-7.5.22.tgz \
-    && node -e "const p=require('/usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/tar/package.json');if(p.version!=='7.5.22'){throw new Error('tar override failed: '+p.version)}" \
+    && rm -f /tmp/tar-7.5.24.tgz \
+    && node -e "const p=require('/usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/tar/package.json');if(p.version!=='7.5.24'){throw new Error('tar override failed: '+p.version)}" \
     # Force jsonata >= 2.2.2 inside cdxgen's own tree (CVE-2026-77413 /
     # CVE-2026-77414 / CVE-2026-77415, all CRITICAL — arbitrary code
     # execution via crafted JSONata expressions; cdxgen 12.3.3 pins
@@ -1101,7 +1096,7 @@ EOF
 #     (govulncheck) adds its OWN binary in a SEPARATE block; keep the two
 #     apart so a sequential merge has no overlapping context.
 # ===========================================================================
-# ---- cosign 3.1.1 (Apache-2.0). --------------------------------------------
+# ---- cosign 3.1.7 (Apache-2.0). --------------------------------------------
 # Sigstore cosign signs the generated CycloneDX SBOM (v2.3-s1). Installed from
 # the upstream GitHub release binary (sigstore/cosign) with a per-arch SHA256
 # pinned IN-REPO as a build ARG (no `:latest`, CLAUDE.md rule #9 — the version
@@ -1159,10 +1154,14 @@ EOF
 # klauspost/compress 1.18.6 (CVE-2026-63209, HIGH). v3.1.4 is built with
 # go1.27.3 and embeds klauspost/compress 1.20.1 and x/text 0.43.0 (verified via
 # `go version -m` on the release binary).
-# Hashes from cosign v3.1.4 cosign_checksums.txt (amd64 also self-verified).
-ENV COSIGN_VERSION=3.1.4
-ARG COSIGN_SHA256_AMD64=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
-ARG COSIGN_SHA256_ARM64=ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2
+# CVE triage 2026-12-31 (image-scan gate): bumped 3.1.4 -> 3.1.7, which embeds
+# klauspost/compress 1.20.3 (CVE-2026-116591) and x/net 0.64.0
+# (CVE-2026-78661). It is still built with go1.27.3.
+# Hashes from cosign v3.1.7 cosign_checksums.txt (its signature and both files
+# checked).
+ENV COSIGN_VERSION=3.1.7
+ARG COSIGN_SHA256_AMD64=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+ARG COSIGN_SHA256_ARM64=c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
