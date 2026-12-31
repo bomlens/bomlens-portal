@@ -52,6 +52,16 @@ The body is JSON:
   GitHub `github.repository`). When given, it must be the repository the
   status is posted to, compared without regard to case, so a pipeline that
   sends another project's id is refused before anything is written.
+- `ref`: the full name of the ref the pipeline runs for (`refs/heads/main`,
+  `refs/tags/v1.2.0`; GitHub `github.ref`). It is stored with the verdict, and a
+  [re-evaluation](#reevaluation) judges the commit for the same ref. A bare name
+  or a malformed one is not refused: the verdict is then for no ref, and the
+  `ref` of the response is null. A commit has one status, so once it is asked
+  for as two different refs, or once without a ref, it is judged for no single
+  ref: `ref` is null and decisions approved for one ref do not count. The ref of
+  each earlier verdict stays with it, and the audit log has the ref of a request
+  that was judged this way (`requested_ref`). On a pull request or a merged
+  results pipeline, approved decisions do not count.
 
 The repository a status goes to is fixed by the project: its code host
 connection, or without one its repository address. `repository` is a
@@ -67,13 +77,16 @@ pipeline, and the status only ever reflects the project's gates for that
 commit. It cannot make a failing commit pass, and the verdict records the
 user or key that asked for it.
 
+The example is for a branch pipeline. On a tag pipeline, send
+`refs/tags/${CI_COMMIT_TAG}`.
+
 <!-- docs-uat: id=gate-verdicts-request kind=manual tier=manual -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -fsS -X POST \
     "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-verdicts" \
     -H "Content-Type: application/json" \
-    -d "{\"commit_sha\":\"${CI_COMMIT_SHA}\",\"pipeline_id\":${CI_PIPELINE_ID},\"repository\":\"${CI_PROJECT_PATH}\"}"
+    -d "{\"commit_sha\":\"${CI_COMMIT_SHA}\",\"pipeline_id\":${CI_PIPELINE_ID},\"repository\":\"${CI_PROJECT_PATH}\",\"ref\":\"refs/heads/${CI_COMMIT_BRANCH}\"}"
 ```
 
 ## What the status says {#status}
@@ -196,6 +209,7 @@ A stored verdict answers `201 Created`:
   "id": "0b6e…",
   "project_id": "5d1a…",
   "commit_sha": "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64",
+  "ref": "refs/heads/main",
   "status_name": "bomlens-portal/payments-api",
   "overall": "fail",
   "target_state": "failure",

@@ -361,9 +361,9 @@
  "gitlab-attach-409": {
   "code": 0,
   "curl": [
-   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7}}",
    "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-0",
-   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=feature/x",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/heads/feature/x",
    "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-0/post-pr-comment -d {\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
   ],
   "files": {
@@ -371,7 +371,7 @@
   },
   "requests": [
    {
-    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7}}",
     "headers": {
      "Accept": "application/json",
      "Authorization": "Bearer tos_abc_S3cr3t-value.1",
@@ -399,7 +399,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=feature%2Fx"
+    "query": "ref=refs%2Fheads%2Ffeature%2Fx"
    },
    {
     "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -419,9 +419,9 @@
  "gitlab-container": {
   "code": 0,
   "curl": [
-   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"container\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7,\"image_ref\":\"registry.example/a:1\"}}",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"container\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7,\"image_ref\":\"registry.example/a:1\"}}",
    "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=feature/x",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/heads/feature/x",
    "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
   ],
   "files": {
@@ -429,7 +429,7 @@
   },
   "requests": [
    {
-    "body": "{\"kind\":\"container\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7,\"image_ref\":\"registry.example/a:1\"}}",
+    "body": "{\"kind\":\"container\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7,\"image_ref\":\"registry.example/a:1\"}}",
     "headers": {
      "Accept": "application/json",
      "Authorization": "Bearer tos_abc_S3cr3t-value.1",
@@ -457,7 +457,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=feature%2Fx"
+    "query": "ref=refs%2Fheads%2Ffeature%2Fx"
    },
    {
     "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -477,9 +477,9 @@
  "gitlab-mr-fail": {
   "code": 1,
   "curl": [
-   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7}}",
    "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=feature/x",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/heads/feature/x",
    "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
   ],
   "files": {
@@ -487,7 +487,7 @@
   },
   "requests": [
    {
-    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7}}",
     "headers": {
      "Accept": "application/json",
      "Authorization": "Bearer tos_abc_S3cr3t-value.1",
@@ -515,7 +515,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=feature%2Fx"
+    "query": "ref=refs%2Fheads%2Ffeature%2Fx"
    },
    {
     "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -535,9 +535,9 @@
  "gitlab-mr-fail-advisory": {
   "code": 0,
   "curl": [
-   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7}}",
    "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=feature/x",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/heads/feature/x",
    "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
   ],
   "files": {
@@ -545,7 +545,7 @@
   },
   "requests": [
    {
-    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7}}",
     "headers": {
      "Accept": "application/json",
      "Authorization": "Bearer tos_abc_S3cr3t-value.1",
@@ -573,7 +573,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=feature%2Fx"
+    "query": "ref=refs%2Fheads%2Ffeature%2Fx"
    },
    {
     "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -593,9 +593,9 @@
  "gitlab-mr-pass": {
   "code": 0,
   "curl": [
-   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7}}",
    "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=feature/x",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/heads/feature/x",
    "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
   ],
   "files": {
@@ -603,7 +603,7 @@
   },
   "requests": [
    {
-    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7}}",
     "headers": {
      "Accept": "application/json",
      "Authorization": "Bearer tos_abc_S3cr3t-value.1",
@@ -631,7 +631,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=feature%2Fx"
+    "query": "ref=refs%2Fheads%2Ffeature%2Fx"
    },
    {
     "body": "{\"provider\":\"gitlab\",\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -651,16 +651,16 @@
  "gitlab-push-pass": {
   "code": 0,
   "curl": [
-   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7}}",
    "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=feature/x"
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/heads/feature/x"
   ],
   "files": {
    "trustedoss.env": "TRUSTEDOSS_SCAN_ID=scan-1\nTRUSTEDOSS_GATE=pass\nTRUSTEDOSS_COMPONENT_OUTCOME=\nTRUSTEDOSS_GATE_CRITICAL=0\nTRUSTEDOSS_GATE_FORBIDDEN=0\nTRUSTEDOSS_GATE_REASON=\n"
   },
   "requests": [
    {
-    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7}}",
     "headers": {
      "Accept": "application/json",
      "Authorization": "Bearer tos_abc_S3cr3t-value.1",
@@ -688,7 +688,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=feature%2Fx"
+    "query": "ref=refs%2Fheads%2Ffeature%2Fx"
    }
   ],
   "stderr": "",
@@ -697,14 +697,14 @@
  "gitlab-trigger-422": {
   "code": 1,
   "curl": [
-   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}"
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7}}"
   ],
   "files": {
    "trustedoss.env": "<absent>"
   },
   "requests": [
    {
-    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"feature/x\",\"merge_request_iid\":7}}",
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"gitlab-ci\",\"ref\":\"refs/heads/feature/x\",\"merge_request_iid\":7}}",
     "headers": {
      "Accept": "application/json",
      "Authorization": "Bearer tos_abc_S3cr3t-value.1",

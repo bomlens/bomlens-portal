@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import delete, event, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
@@ -34,6 +35,7 @@ from services.source_match_files import (
     review_dir,
     reviews_root,
 )
+from services.source_match_retention import _delete_evidence_of_gone_refs
 from tasks._scan_pipeline import mark_failed, mark_succeeded
 from tasks.scan_source import _reset_scan_for_rerun
 from tasks.scan_source_cleaner import _default_branch_scan_id
@@ -521,6 +523,49 @@ def test_the_stored_origin_answers_as_the_baseline_rule(case: BaselineCase) -> N
         )
         name = source_match.default_branch_name(default_branch, None)
         assert source_match.on_default_branch(origin, kept_ref, name) is expected
+
+
+@pytest.mark.parametrize("name", ["v1.2.0", "main"])
+def test_a_tag_asked_for_by_its_bare_name(world: MatchWorld, name: str) -> None:
+    """Its evidence is the tag's. How its scans take each other's place is by the name
+    alone, as before."""
+    fetched = {"fetched_ref": f"refs/tags/{name}"}
+    branch = world.scan(verified(LODASH), name, fetched_ref=f"refs/heads/{name}")
+    bare = world.scan(verified(OPENSSL), name, hour=1, **fetched)
+    rows = world.evidence_rows()
+    assert (rows[name, "branch"], rows[name, "other_ref"]) == ([LODASH], [OPENSSL])
+
+    full = world.scan(verified(ZLIB), f"refs/tags/{name}", hour=2, **fetched)
+    assert world.evidence_rows()[name, "other_ref"] == [ZLIB]
+    with sync_session_scope() as session:
+        scans = [session.get(Scan, scan_id) for scan_id in (branch, bare, full)]
+        assert [scan.ref for scan in scans if scan] == [name] * 3
+        assert [scan.superseded_at is not None for scan in scans if scan] == [True, True, False]
+    # One scan of a name at a time.
+    world.start_scan(name, hour=3, **fetched)
+    with pytest.raises(IntegrityError, match="ix_scans_project_active"):
+        world.start_scan(f"refs/tags/{name}", hour=4)
+    world.s.rollback()
+
+
+@pytest.mark.parametrize("named", ["pr-12", "refs/tags/pr-12"])
+def test_a_tag_called_like_a_change_request_has_its_own_evidence(
+    world: MatchWorld, named: str
+) -> None:
+    asked = {"fetched_ref": "refs/pull/12/merge"}
+    world.scan(verified(LODASH), "refs/pull/12/merge", **asked)
+    tag = world.scan(verified(OPENSSL), named, hour=1, fetched_ref="refs/tags/pr-12")
+    rows = world.evidence_rows()
+    assert rows["pr-12", "other_ref"] == [LODASH]
+    assert rows["refs/tags/pr-12", "other_ref"] == [OPENSSL]
+    # How its scans are kept is by the name, as before.
+    with sync_session_scope() as session:
+        scan = session.get(Scan, tag)
+        assert scan is not None and scan.ref == "pr-12"
+    assert world.judged_on(world.scan(unverified(), "refs/tags/pr-12", hour=2)) == [OPENSSL]
+    # It is there as long as a scan of the tag is.
+    _delete_evidence_of_gone_refs(datetime.now(UTC))
+    assert "refs/tags/pr-12" in {ref for ref, _origin in world.evidence_rows()}
 
 
 #: One name, composed and decomposed: two branches to git.

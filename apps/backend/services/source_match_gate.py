@@ -58,7 +58,7 @@ from models.source_match import (
     ORIGIN_OTHER_REF,
     SourceMatchResult,
 )
-from services.baseline_scan import baseline_scan_condition
+from services.baseline_scan import TAGS, baseline_scan_condition, is_shared_tag_name
 from services.license_expression import license_ids
 from services.malicious import malicious_catalog
 from services.portal_finding_identity import portal_identity
@@ -269,13 +269,26 @@ def approved_in(row: Any) -> ColumnElement[bool]:
     )
 
 
+#: The origin of a tag whose name change requests share. Never stored.
+ORIGIN_TAG: Final = "tag"
+
+
 def origin_named(ref: str | None) -> str | None:
     """The origin (``models.source_match.SCAN_ORIGINS``) of a ref as a caller names
     it. ``None`` for a bare name, which a branch and a tag can both have."""
     name = (ref or "").strip()
     if name.startswith("refs/heads/"):
         return ORIGIN_BRANCH
+    if is_shared_tag_name(name):
+        return ORIGIN_TAG
     return ORIGIN_OTHER_REF if name.startswith("refs/") else None
+
+
+def asked_key(ref: str | None, origin: str | None) -> list[str | None]:
+    """The key (``services.source_match.evidence_key``) of a ref as a caller names it."""
+    if origin == ORIGIN_TAG:
+        return [f"{TAGS}{ref}", ORIGIN_OTHER_REF]
+    return [ref, origin]
 
 
 def approved_key(row: Any) -> ColumnElement[Any]:
@@ -289,11 +302,14 @@ def approvals_left_out(
 ) -> bool:
     """Whether a scan is judged without its approvals (:func:`approved_key`) for who
     asks about ``ref``. Asked by a commit (``commit``), only those of that ref count.
-    Else the scan is that ref's or was named itself, and they count unless ``ref`` is
-    a branch and they are of a tag of its name, or the other way round."""
-    if not approved or list(key or ()) == [ref, origin]:
+    Else the scan is that ref's or was named itself, and they count unless ``ref`` was
+    given in full and they are of something else of its name: a tag for a branch or the
+    other way round, an upload, or the default branch's code in place of a ref that was
+    gone (``models.source_match.SCAN_ORIGINS``)."""
+    of = list(key or ())
+    if not approved or of == asked_key(ref, origin):
         return False
-    return commit or (origin is not None and list(key or ())[:1] == [ref])
+    return commit or (origin is not None and of[:1] in ([ref], [f"{TAGS}{ref}"]))
 
 
 async def left_out_for(

@@ -48,6 +48,15 @@ API 키나 사용자의 액세스 토큰을 받습니다. 호출자는 SARIF 업
 - `repository`: 잡이 실행된 저장소입니다(GitLab `CI_PROJECT_PATH`, GitHub
   `github.repository`). 값을 보내면 대소문자를 구분하지 않고 상태를 게시할 저장소와
   비교합니다. 다른 프로젝트의 id를 보낸 파이프라인은 아무것도 쓰기 전에 거절됩니다.
+- `ref`: 파이프라인이 실행된 ref의 전체 이름입니다(`refs/heads/main`,
+  `refs/tags/v1.2.0`, GitHub `github.ref`). 판정과 함께 저장하며,
+  [재평가](#reevaluation)도 같은 ref로 그 커밋을 판정합니다. 이름만 보내거나 형식이
+  맞지 않아도 거절하지 않습니다. 이때는 어느 ref의 판정도 아니며 응답의 `ref`가
+  null입니다. 커밋의 상태는 하나이므로, 한 커밋을 서로 다른 ref로 묻거나 한 번이라도
+  ref 없이 물으면 어느 한 ref의 것으로 판정하지 않습니다. `ref`는 null이고 한 ref에
+  승인된 결정은 세지 않습니다. 이전 판정의 ref는 그 판정에 남고, 이렇게 판정한 요청의
+  ref는 감사 로그(`requested_ref`)에 남습니다. 풀 리퀘스트와 병합 결과
+  파이프라인에서는 승인된 결정을 세지 않습니다.
 
 상태를 게시할 저장소는 프로젝트가 정합니다. 프로젝트의 코드 호스트 연결이, 연결이
 없으면 프로젝트의 저장소 주소가 그 저장소입니다. `repository`는 프로젝트 id를 잘못
@@ -60,13 +69,16 @@ API 키나 사용자의 액세스 토큰을 받습니다. 호출자는 SARIF 업
 파이프라인을 실패시킬 수 있고, 상태는 언제나 그 커밋에 대한 프로젝트 게이트의 결과만
 나타냅니다. 실패하는 커밋을 통과시킬 수는 없고, 판정에는 요청한 사용자나 키가 남습니다.
 
+이 예시는 브랜치 파이프라인용입니다. 태그 파이프라인에서는
+`refs/tags/${CI_COMMIT_TAG}`를 보냅니다.
+
 <!-- docs-uat: id=gate-verdicts-request kind=manual tier=manual -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -fsS -X POST \
     "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-verdicts" \
     -H "Content-Type: application/json" \
-    -d "{\"commit_sha\":\"${CI_COMMIT_SHA}\",\"pipeline_id\":${CI_PIPELINE_ID},\"repository\":\"${CI_PROJECT_PATH}\"}"
+    -d "{\"commit_sha\":\"${CI_COMMIT_SHA}\",\"pipeline_id\":${CI_PIPELINE_ID},\"repository\":\"${CI_PROJECT_PATH}\",\"ref\":\"refs/heads/${CI_COMMIT_BRANCH}\"}"
 ```
 
 ## 상태가 말하는 것 {#status}
@@ -173,6 +185,7 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
   "id": "0b6e…",
   "project_id": "5d1a…",
   "commit_sha": "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64",
+  "ref": "refs/heads/main",
   "status_name": "bomlens-portal/payments-api",
   "overall": "fail",
   "target_state": "failure",

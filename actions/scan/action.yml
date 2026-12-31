@@ -868,6 +868,7 @@ runs:
         TOS_VERDICT_SHA: ${{ steps.trigger.outputs.verdict_sha }}
         TOS_PIN_SHA: ${{ steps.trigger.outputs.pin_sha }}
         TOS_REPOSITORY: ${{ github.repository }}
+        TOS_REF: ${{ github.ref }}
         VERDICT_TIMEOUT: ${{ inputs.verdict-timeout-seconds }}
         POLL_INTERVAL: ${{ inputs.poll-interval-seconds }}
       run: |
@@ -878,9 +879,11 @@ runs:
           --arg scan "$TOS_SCAN_ID" \
           --arg pinned "$TOS_PIN_SHA" \
           --arg repo "$TOS_REPOSITORY" \
+          --arg ref "$TOS_REF" \
           '{commit_sha: $sha}
             + (if $pinned == "" then {} else {scan_id: $scan} end)
-            + (if $repo == "" then {} else {repository: $repo} end)')
+            + (if $repo == "" then {} else {repository: $repo} end)
+            + (if $ref == "" then {} else {ref: $ref} end)')
         headers="$(mktemp)"
         trap 'rm -f "${headers}"' EXIT
         # Checked in the trigger step; checked again here because this step
@@ -1005,6 +1008,17 @@ runs:
                 ??????*) wait_for=99999 ;;
               esac
               echo "::warning::Rate-limited by the portal; asking again in ${wait_for}s"
+              ;;
+            422)
+              # A portal of an earlier release does not know `ref`: asked once
+              # more without it.
+              if [ "$(problem_text "${json_body}")" = "Invalid Request: invalid field(s): ref" ] &&
+                [ "$(echo "$body" | jq 'has("ref")')" = "true" ]; then
+                body=$(echo "$body" | jq -c 'del(.ref)')
+                continue
+              fi
+              echo "::error::gate-verdicts refused the request (HTTP 422): $(problem_text "${json_body}")"
+              exit 1
               ;;
             404)
               echo "::error::gate-verdicts answered 404. Either GATE_VERDICTS_ENABLED is off on the portal, or the project id and API key do not match."

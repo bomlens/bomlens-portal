@@ -156,6 +156,7 @@ from services.gate_verdict_service import (
     carry_delivery,
     carry_window,
     check_record,
+    full_ref,
     head_verdict,
     hold_head_lock,
     lacks_evidence,
@@ -163,6 +164,7 @@ from services.gate_verdict_service import (
     mark_sending,
     record_delivery,
     record_verdict,
+    ref_key,
     release_session_locks,
     repository_key,
     status_name_for,
@@ -885,6 +887,7 @@ async def submit_verdict(
     scan_id: uuid.UUID | None = None,
     pipeline_id: int | None = None,
     repository: str | None = None,
+    ref: str | None = None,
     created_by_user_id: uuid.UUID | None = None,
     created_by_api_key_id: uuid.UUID | None = None,
     resolver: PublisherResolver | None = None,
@@ -896,12 +899,18 @@ async def submit_verdict(
     ``engine``. The caller must not hold a connection of the same pool
     while it waits. On a :class:`VerdictRequestError` nothing is written.
 
+    ``ref`` is stored with the verdict when it is a full name (:func:`full_ref`),
+    and the commit is judged for it. A commit has one status, so once it was asked
+    for as something else (no ref included), its verdicts are for no ref: what was
+    approved for one ref then does not count. The ref asked for is in the audit log.
+
     ``resolver``, ``adapter_factory`` and ``http_client`` are the code host
     seams; ``after_lock`` runs once the head lock is held, for tests that
     interleave two writers."""
     sha = normalize_commit_sha(commit_sha)
     if sha is None:  # pragma: no cover - the route always passes one
         raise ValueError("commit_sha is required")
+    ref = requested_ref = full_ref(ref)
     async with _pinned_session(engine) as session:
         project = await session.get(Project, project_id)
         if project is None:  # pragma: no cover - the route authorised it
@@ -940,6 +949,11 @@ async def submit_verdict(
         await session.commit()
         if after_lock is not None:
             await after_lock()
+        previous = await head_verdict(session, project_id, sha, status_name)
+        if previous is not None and previous.ref != ref:
+            ref = None
+        judged_ref, origin = ref_key(ref)
+        await session.commit()
 
         # The snapshot begins only now, after the lock: a later writer of
         # this commit reads a state at least as new as this one.
@@ -950,7 +964,7 @@ async def submit_verdict(
             ):
                 raise VerdictScanNotSelectable()
             evaluation = await evaluate_checks_in_snapshot(
-                session, project_id, commit_sha=sha, scan_id=scan_id
+                session, project_id, commit_sha=sha, scan_id=scan_id, ref=judged_ref, origin=origin
             )
             rejection_codes = await recent_rejection_codes(session, project_id)
             violations, remaining = await top_violations(
@@ -967,6 +981,7 @@ async def submit_verdict(
                     session,
                     project_id=project_id,
                     commit_sha=sha,
+                    ref=ref,
                     status_name=status_name,
                     checks=list(checks),
                     overall=enforced_overall(checks),
@@ -979,6 +994,9 @@ async def submit_verdict(
                     delivery_pipeline_id=pipeline_id,
                     delivery_description=plan.description,
                     exception_ids=verdict_exception_ids(checks),
+                    audit_extras=(
+                        {"requested_ref": requested_ref} if requested_ref != ref else None
+                    ),
                 )
             except EvidenceMissing as exc:
                 raise VerdictEvidenceChanged() from exc
@@ -1291,6 +1309,8 @@ class _Head:
     description: str | None
     result: tuple[str, str, str, tuple[uuid.UUID, ...]]
     pipeline_id: int | None
+    #: The full name of the ref the head was asked for.
+    ref: str | None
     pinned: uuid.UUID | None
     carried: list[int]
     checks: list[dict[str, Any]]
@@ -1438,7 +1458,9 @@ async def _reevaluate_head(
             carried=carried_rejection_codes(row.delivery_description),
             checks=[dict(c) for c in row.checks],
             sha_source=row.sha_source,
+            ref=row.ref,
         )
+        judged_ref, origin = ref_key(head.ref)
         await session.commit()
         extras = {"reevaluation_cause": cause[:200], "previous_verdict_id": str(head.id)}
         seams = (resolver, adapter_factory, http_client)
@@ -1453,7 +1475,12 @@ async def _reevaluate_head(
                     None
                     if appeared
                     else await evaluate_checks_in_snapshot(
-                        session, project_id, commit_sha=sha, scan_id=head.pinned
+                        session,
+                        project_id,
+                        commit_sha=sha,
+                        scan_id=head.pinned,
+                        ref=judged_ref,
+                        origin=origin,
                     )
                 )
         except ChecksScanNotFound:
@@ -1516,6 +1543,7 @@ async def _reevaluate_head(
                     session,
                     project_id=project_id,
                     commit_sha=sha,
+                    ref=head.ref,
                     status_name=status_name,
                     checks=list(checks),
                     overall=overall,
@@ -1610,6 +1638,7 @@ async def _evidence_removed(
             session,
             project_id=project_id,
             commit_sha=sha,
+            ref=head.ref,
             status_name=status_name,
             # As stored: the scan and runs it names are dropped from the
             # evidence where they are gone.

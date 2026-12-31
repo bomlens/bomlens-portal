@@ -117,6 +117,7 @@ describe("GateVerdictPage", () => {
     expect(within(page).getByTestId("verdict-delivery").textContent).toContain(
       "the host refused the status",
     );
+    expect(within(page).getByTestId("verdict-ref").textContent).toContain("no single ref");
     const row = within(page).getByTestId("verdict-gate");
     expect(row.getAttribute("data-failed")).toBe("true");
     expect(within(row).getByTestId("verdict-excepted").getAttribute("data-count")).toBe("1");

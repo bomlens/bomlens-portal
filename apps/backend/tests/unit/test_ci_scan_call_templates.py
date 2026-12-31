@@ -342,6 +342,30 @@ def test_jenkins_applies_the_setting_in_the_verdict_stage() -> None:
 
 
 @pytest.mark.parametrize(
+    ("path", "variable"),
+    [
+        ("templates/Jenkinsfile.example", "TRUSTEDOSS_REF"),
+        ("docs-site/docs/ci-integration/jenkins.md", "SCAN_REF"),
+        (
+            "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/ci-integration/jenkins.md",
+            "SCAN_REF",
+        ),
+    ],
+)
+def test_jenkins_names_the_ref_in_full(path: str, variable: str) -> None:
+    """Read, not run: which variable of Jenkins becomes which ref."""
+    text = (repo_root() / path).read_text(encoding="utf-8")
+    chosen = re.findall(rf"if \(env\.(\w+)\) \{{\s+env\.{variable} = \"([^\"]+)\"", text)
+    assert chosen == [
+        ("CHANGE_ID", "refs/pull/${env.CHANGE_ID}/merge"),
+        ("TAG_NAME", "refs/tags/${env.TAG_NAME}"),
+        ("BRANCH_NAME", "refs/heads/${env.BRANCH_NAME}"),
+    ]
+    [otherwise] = re.findall(rf"\}} else \{{\s+env\.{variable} = (.+)", text)
+    assert otherwise == "(env.GIT_BRANCH ?: '').replaceFirst(/^origin\\//, 'refs/heads/')"
+
+
+@pytest.mark.parametrize(
     "placed",
     [
         "exit 0\n",

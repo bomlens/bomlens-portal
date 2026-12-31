@@ -57,14 +57,16 @@ these query parameters:
   it, the SCA gate reads the current result (of `ref`, when given) and the
   upload gates read the commit that scan recorded.
 - `ref`, `scan_id` and `release`: as before, with one restriction on the
-  last two (see [Pinning a scan](#pinning)).
+  last two (see [Pinning a scan](#pinning)). Give `ref` its full name
+  (`refs/heads/main`, `refs/tags/v1.2.0`): a branch and a tag can share a bare
+  one.
 
 <!-- docs-uat: id=gate-checks-request kind=manual tier=manual -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -fsS --get \
     "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-result" \
-    --data-urlencode "ref=main" --data-urlencode "commit_sha=${CI_COMMIT_SHA}"
+    --data-urlencode "ref=refs/heads/main" --data-urlencode "commit_sha=${CI_COMMIT_SHA}"
 ```
 
 ## Response {#response}

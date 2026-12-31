@@ -42,7 +42,7 @@ scan #3 on main  ──► live, scan #2 대체됨 ──► 유예 기간 뒤 �
 | `refs/merge-requests/7/head` | `mr-7` | GitLab MR ref는 `mr-<iid>`가 됩니다. |
 | `main`, `release/2.0` | `main`, `release/2.0` | bare 브랜치명은 그대로 유지합니다. |
 
-[GitHub Action](../ci-integration/github-actions.md#how-the-ref-becomes-a-retention-key)은 `github.ref`(또는 PR 번호)를, [GitLab CI 템플릿](../ci-integration/gitlab-ci.md#how-the-ref-becomes-a-retention-key)은 `CI_COMMIT_REF_NAME` / MR IID를 전달하므로 설정 없이 올바르게 그룹화됩니다. [Jenkinsfile 스니펫](../ci-integration/jenkins.md#quick-start)도 동일하게 `BRANCH_NAME`을 전달합니다.
+[GitHub Action](../ci-integration/github-actions.md#how-the-ref-becomes-a-retention-key)은 `github.ref`(또는 PR 번호)를, [GitLab CI 템플릿](../ci-integration/gitlab-ci.md#how-the-ref-becomes-a-retention-key)은 브랜치나 태그의 전체 이름과 MR IID를 전달하므로 설정 없이 올바르게 그룹화됩니다. [Jenkinsfile 스니펫](../ci-integration/jenkins.md#quick-start)도 동일하게 `refs/heads/<BRANCH_NAME>`을 전달합니다.
 
 ## 보존 정책 변수 {#retention-policy-variables}
 

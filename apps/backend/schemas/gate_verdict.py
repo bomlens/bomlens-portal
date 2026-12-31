@@ -70,6 +70,24 @@ class GateVerdictCreate(BaseModel):
             "is refused before anything is written."
         ),
     )
+    ref: str | None = Field(
+        default=None,
+        description=(
+            "Optional: the full name of the ref the pipeline runs for "
+            "(`refs/heads/main`, `refs/tags/v1.2.0`). Decisions on the source match "
+            "that were approved for this ref then count, here and when the verdict is "
+            "judged again. The refs of pull and merge requests are taken too; the "
+            "decisions do not count for a pull request or a merged result. Any other "
+            "value, a bare branch name included, is not an error and counts as none."
+        ),
+    )
+
+
+_REF_DESCRIPTION = (
+    "The ref the commit was judged for. Null when no full name was given, or when the "
+    "commit was asked for as something else before: a commit has one status, which is "
+    "then judged for no single ref, without the decisions approved for one."
+)
 
 
 class GateVerdictOut(BaseModel):
@@ -78,6 +96,10 @@ class GateVerdictOut(BaseModel):
     id: uuid.UUID
     project_id: uuid.UUID
     commit_sha: str
+    ref: str | None = Field(
+        default=None,
+        description=_REF_DESCRIPTION,
+    )
     status_name: str = Field(
         description=(
             "The commit status name, `bomlens-portal/<project slug>`; with an id "
@@ -236,6 +258,7 @@ class GateVerdictSummaryOut(BaseModel):
 class GateVerdictDetailOut(GateVerdictSummaryOut):
     """One stored verdict with its gates and evidence."""
 
+    ref: str | None = Field(default=None, description=_REF_DESCRIPTION)
     description: str | None = Field(description="The status description as posted.")
     sha_source: str | None
     evidence_scan_id: uuid.UUID | None

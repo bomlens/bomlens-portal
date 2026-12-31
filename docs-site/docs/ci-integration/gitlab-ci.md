@@ -234,7 +234,7 @@ The template is [`templates/gitlab-ci.yml`](https://github.com/bomlens/bomlens-p
 
 ## How the ref becomes a retention key
 
-The template forwards the pipeline's ref as scan metadata: `CI_COMMIT_REF_NAME`, which is the branch name on a branch pipeline and the *source branch* name on a `merge_request_event`. The portal normalizes that ref — `refs/heads/main` → `main`, `refs/merge-requests/7/head` → `mr-7`, a bare name passes through — and uses `(project, normalized ref)` as the **retention key**: the latest successful scan for a key stays live and supersedes the previous one.
+The template forwards the pipeline's ref as scan metadata under its full name: `refs/heads/<branch>` on a branch pipeline, `refs/heads/<source branch>` on a `merge_request_event`, and `refs/tags/<tag>` on a tag pipeline. For a merge request from a fork it sends the bare name of the source branch, or `refs/merge-requests/<IID>/head` when that name itself starts with `refs/`, and the commit status verdict names no ref. The portal normalizes that ref (`refs/heads/main` → `main`, `refs/merge-requests/7/head` → `mr-7`, a bare name passes through) and uses `(project, normalized ref)` as the **retention key**: the latest successful scan for a key stays live and supersedes the previous one.
 
 That ref is also what the worker checks out, so the scan sees the code on that branch rather than the repository's default HEAD. If it has disappeared by the time a worker starts — the branch deleted after a merge, say — the scan falls back to the default branch and records `metadata.ref_fallback` with the ref it wanted.
 

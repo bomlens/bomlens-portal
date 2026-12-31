@@ -42,7 +42,7 @@ The retention target uses a **normalized** form of the ref so that the same logi
 | `refs/merge-requests/7/head` | `mr-7` | GitLab MR refs become `mr-<iid>`. |
 | `main`, `release/2.0` | `main`, `release/2.0` | A bare branch name is kept as-is. |
 
-The [GitHub Action](../ci-integration/github-actions.md#how-the-ref-becomes-a-retention-key) forwards `github.ref` (or the PR number) and the [GitLab CI template](../ci-integration/gitlab-ci.md#how-the-ref-becomes-a-retention-key) forwards `CI_COMMIT_REF_NAME` / the MR IID, so you get correct grouping without configuration. The [Jenkinsfile snippet](../ci-integration/jenkins.md#quick-start) forwards `BRANCH_NAME` the same way.
+The [GitHub Action](../ci-integration/github-actions.md#how-the-ref-becomes-a-retention-key) forwards `github.ref` (or the PR number) and the [GitLab CI template](../ci-integration/gitlab-ci.md#how-the-ref-becomes-a-retention-key) forwards the full name of the branch or tag and the MR IID, so you get correct grouping without configuration. The [Jenkinsfile snippet](../ci-integration/jenkins.md#quick-start) forwards `refs/heads/<BRANCH_NAME>` the same way.
 
 ## Retention policy variables
 

@@ -76,6 +76,8 @@ from models.gate_verdict import (
     GateVerdictStatusName,
 )
 from services.gate_checks import CheckResult, SeverityCounts, normalize_commit_sha
+from services.scan_service import normalize_ref
+from services.source_match_gate import origin_named
 
 #: ``pg_advisory_xact_lock`` class of the head and status name locks
 #: ("GVDT"); distinct from the security check judgment lock class.
@@ -699,6 +701,24 @@ async def _lock_evidence(
     return found_scan, kept, scan_gone, gone, [r for r in kept if r in pruned]
 
 
+#: The refs a verdict can be asked for. A branch and a tag can share a bare name.
+_REF_KINDS = ("refs/heads/", "refs/tags/", "refs/pull/", "refs/merge-requests/")
+
+
+def full_ref(raw: str | None) -> str | None:
+    """``raw`` when it is the full name of a ref by the rule for a scan's ref
+    (:func:`services.scan_service.normalize_ref`), else ``None``."""
+    name = (raw or "").strip()
+    return name if name.startswith(_REF_KINDS) and normalize_ref(name) is not None else None
+
+
+def ref_key(ref: str | None) -> tuple[str | None, str | None]:
+    """The ``ref`` and ``origin`` that ``services.gate_checks`` takes, for a
+    verdict's stored ref. Without one, nothing approved for a ref counts."""
+    name = full_ref(ref)
+    return (None, None) if name is None else (normalize_ref(name), origin_named(name))
+
+
 async def record_verdict(
     session: AsyncSession,
     *,
@@ -708,6 +728,7 @@ async def record_verdict(
     checks: Sequence[CheckResult | dict[str, Any]],
     overall: str,
     target_state: str,
+    ref: str | None = None,
     evidence_scan_id: uuid.UUID | None = None,
     evidence_run_ids: Sequence[uuid.UUID] = (),
     sha_source: str | None = None,
@@ -736,6 +757,8 @@ async def record_verdict(
     sha = normalize_commit_sha(commit_sha)
     assert sha is not None
     validate_status_name(status_name)
+    if ref != full_ref(ref):
+        raise ValueError("ref must be the full name of a ref")
     _one_of(overall, GATE_VERDICT_OVERALL_VALUES, "overall")
     _one_of(target_state, GATE_VERDICT_TARGET_STATES, "target_state")
     if sha_source is not None:
@@ -783,6 +806,7 @@ async def record_verdict(
             session,
             project=project,
             sha=sha,
+            ref=ref,
             status_name=status_name,
             records=records,
             overall=overall,
@@ -806,6 +830,7 @@ async def _write_verdict(
     *,
     project: Project,
     sha: str,
+    ref: str | None,
     status_name: str,
     records: list[dict[str, Any]],
     overall: str,
@@ -838,6 +863,7 @@ async def _write_verdict(
     verdict = GateVerdict(
         project_id=project_id,
         commit_sha=sha,
+        ref=ref,
         status_name=status_name,
         is_head=True,
         checks=records,

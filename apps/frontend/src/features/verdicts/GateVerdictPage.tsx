@@ -267,6 +267,14 @@ export function GateVerdictPage() {
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">{t("verdicts.field.commit")}</dt>
           <dd className="break-all font-mono">{verdict.commit_sha}</dd>
+          <dt className="text-muted-foreground">{t("verdicts.field.ref")}</dt>
+          <dd className="break-all" data-testid="verdict-ref">
+            {verdict.ref ? (
+              <span className="font-mono">{verdict.ref}</span>
+            ) : (
+              t("verdicts.no_ref")
+            )}
+          </dd>
           <dt className="text-muted-foreground">{t("verdicts.field.status_name")}</dt>
           <dd className="break-all font-mono">{verdict.status_name}</dd>
           <dt className="text-muted-foreground">{t("verdicts.field.posted")}</dt>
