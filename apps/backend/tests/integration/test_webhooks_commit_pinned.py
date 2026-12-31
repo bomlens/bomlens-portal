@@ -31,8 +31,11 @@ from sqlalchemy import select
 
 from core.crypto import encrypt_secret
 from models import Project, Scan
+from models.auth import AuditLog
 from models.source_match import SourceMatchBundle
+from services import webhook_service
 from services.engine_login import CHANGE_REQUEST_KEY
+from services.source_match_preview import end_bundles_of_deleted_ref
 from tests._db_required import migrate_to_head
 from tests._helpers import make_organization, make_project, make_team, unique_suffix
 
@@ -99,7 +102,13 @@ async def _scan(client: AsyncClient, result: dict[str, Any]) -> Scan:
         return scan
 
 
-async def _github(client: AsyncClient, event: str, payload: dict[str, Any], secret: str) -> Any:
+async def _github(
+    client: AsyncClient,
+    event: str,
+    payload: dict[str, Any],
+    secret: str,
+    delivery: str | None = None,
+) -> Any:
     body = json.dumps(payload).encode()
     digest = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
     response = await client.post(
@@ -109,14 +118,20 @@ async def _github(client: AsyncClient, event: str, payload: dict[str, Any], secr
             "Content-Type": "application/json",
             "X-Hub-Signature-256": f"sha256={digest}",
             "X-GitHub-Event": event,
-            "X-GitHub-Delivery": str(uuid.uuid4()),
+            "X-GitHub-Delivery": delivery or str(uuid.uuid4()),
         },
     )
     assert response.status_code == 200, response.text
     return response.json()
 
 
-async def _gitlab(client: AsyncClient, event: str, payload: dict[str, Any], secret: str) -> Any:
+async def _gitlab(
+    client: AsyncClient,
+    event: str,
+    payload: dict[str, Any],
+    secret: str,
+    delivery: str | None = None,
+) -> Any:
     response = await client.post(
         "/v1/webhooks/gitlab",
         content=json.dumps(payload).encode(),
@@ -124,7 +139,7 @@ async def _gitlab(client: AsyncClient, event: str, payload: dict[str, Any], secr
             "Content-Type": "application/json",
             "X-Gitlab-Token": secret,
             "X-Gitlab-Event": event,
-            "X-Gitlab-Webhook-UUID": str(uuid.uuid4()),
+            "X-Gitlab-Webhook-UUID": delivery or str(uuid.uuid4()),
         },
     )
     assert response.status_code == 200, response.text
@@ -361,3 +376,104 @@ async def test_a_deleted_ref_ends_its_source_match_decisions(
     ended |= {("gone", "other_ref", state) for state in ("superseded", "failed")}
     after = {x for x in live if x[0] != "gone"} | ended
     assert await deliver("refs/tags/gone") == after
+    async with factory() as session:
+        rows = await session.scalars(
+            select(AuditLog)
+            .where(AuditLog.action == "source_match.ref_deleted")
+            .where(AuditLog.target_id == str(project_id))
+        )
+        audited = [(x.target_table, x.group_id, x.diff) for x in rows]
+        team_id = await session.scalar(select(Project.team_id).where(Project.id == project_id))
+    # One for each ref that had something, and none for the other.
+    assert sorted(
+        (table, group, x["ref"], x["origin"], len(x["bundles"])) for table, group, x in audited
+    ) == [
+        ("source_match_bundles", team_id, "gone", origin, 2) for origin in ("branch", "other_ref")
+    ]
+
+
+@pytest.mark.parametrize("broken", ["ending", "commit"])
+@pytest.mark.parametrize("provider", ["github", "gitlab"])
+async def test_a_deleted_ref_whose_delivery_failed_is_sent_again(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, provider: str, broken: str
+) -> None:
+    url, secret = await _project(client, provider)
+    factory = await _factory(client)
+    delivery = str(uuid.uuid4())
+
+    async def add(state: str) -> uuid.UUID:
+        async with factory() as session:
+            project_id = await session.scalar(select(Project.id).where(Project.git_url == url))
+            empty: dict[str, Any] = {
+                x: []
+                for x in (
+                    "before_libraries",
+                    "base_libraries",
+                    "after_libraries",
+                    "allowed",
+                    "newly_blocking",
+                    "recheck",
+                )
+            }
+            row = SourceMatchBundle(
+                project_id=project_id,
+                ref="gone",
+                origin="branch",
+                generation=1,
+                last_sequence=1,
+                input_sha256={},
+                document=[],
+                premises={},
+                pinned_sha256="a" * 64,
+                approval_settings={},
+                state=state,
+                **empty,
+            )
+            session.add(row)
+            await session.commit()
+            return row.id
+
+    async def state(bundle_id: uuid.UUID) -> str | None:
+        async with factory() as session:
+            found: str | None = await session.scalar(
+                select(SourceMatchBundle.state).where(SourceMatchBundle.id == bundle_id)
+            )
+            return found
+
+    async def deliver() -> str:
+        ref = "refs/heads/gone"
+        if provider == "github":
+            push = {**_github_push(url, "0" * 40), "ref": ref, "deleted": True}
+            answer = await _github(client, "push", push, secret, delivery)
+        else:
+            push = {**_gitlab_push(url, None), "ref": ref, "after": "0" * 40}
+            answer = await _gitlab(client, "Push Hook", push, secret, delivery)
+        return str(answer["status"])
+
+    bundle_id = await add("effective")
+    real = end_bundles_of_deleted_ref
+
+    async def fails(session: Any, *given: Any, **named: Any) -> int:
+        if broken == "ending":
+            raise RuntimeError("no")
+        ended = await real(session, *given, **named)
+
+        async def commit() -> None:
+            raise RuntimeError("no")
+
+        session.commit = commit
+        return ended
+
+    with monkeypatch.context() as patched:
+        patched.setattr(webhook_service, "end_bundles_of_deleted_ref", fails)
+        # The host is told, so that it can send it again.
+        with pytest.raises((RuntimeError, AssertionError)):
+            await deliver()
+    assert await state(bundle_id) == "effective"
+
+    # Somebody made the branch again, and decided about it, before that.
+    later = await add("queued")
+    assert await deliver() == "ignored"
+    assert (await state(bundle_id), await state(later)) == ("superseded", "queued")
+    assert await deliver() == "duplicate"
+    assert await state(later) == "queued"

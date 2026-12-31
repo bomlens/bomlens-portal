@@ -23,7 +23,7 @@ import json
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Final
 
 import structlog
@@ -41,8 +41,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.audit import get_audit_context
 from core.security import CurrentUser
-from models.scan import Scan
+from models.auth import AuditLog
+from models.scan import Project, Scan
 from models.source_match import (
     BUNDLE_COMPUTING,
     BUNDLE_EFFECTIVE,
@@ -98,6 +100,7 @@ NOT_STARTED: Final = "not_started"
 STOPPED: Final = "stopped"
 RESCAN_NEEDED: Final = "rescan_needed"
 RESULT_DIFFERS: Final = "result_differs"
+INPUT_TOO_LARGE: Final = "input_too_large"
 ENGINE_FAILED: Final = "engine_failed"
 ENGINE_DIFFERS: Final = "engine_differs"
 INTERNAL_ERROR: Final = "internal_error"
@@ -111,6 +114,8 @@ FAILURE_REASONS: Final = (
     RESCAN_NEEDED,
     # Without a decision, the libraries are not those the scan stored.
     RESULT_DIFFERS,
+    # The kept files and the decisions are more than the worker has memory for.
+    INPUT_TOO_LARGE,
     ENGINE_FAILED,
     # The engine left out something else than Portal expects.
     ENGINE_DIFFERS,
@@ -178,29 +183,47 @@ def effective_bundle(
 
 
 async def end_bundles_of_deleted_ref(
-    session: AsyncSession, project_id: uuid.UUID, ref: str | None
+    session: AsyncSession, project: Project, ref: str | None, *, at: datetime
 ) -> int:
-    """The host says that ``ref`` (as it names it) was deleted. One made again under
-    the name starts without the decisions. Does not commit."""
+    """The host said ``at`` that ``ref`` (as it names it) was deleted. One made again
+    under the name starts without the decisions of before. Does not commit."""
     scan = Scan(kind="source", ref=normalize_ref(ref), scan_metadata={"ref": ref})
     name, origin = evidence_key(scan)
     if ref is None or name is None:
         return 0
     row = SourceMatchBundle
-    await session.execute(lock_project(project_id, exclusive=True))
-    ended = await session.scalars(
+    await session.execute(lock_project(project.id, exclusive=True))
+    found = await session.scalars(
         update(row)
         .where(
-            row.project_id == project_id,
+            row.project_id == project.id,
             row.ref == name,
             row.origin == origin,
+            row.queued_at <= at,
             row.state.in_((*OPEN_BUNDLE_STATES, BUNDLE_EFFECTIVE)),
         )
         .values(state=BUNDLE_SUPERSEDED)
         .returning(row.id)
         .execution_options(synchronize_session=False)
     )
-    return len(ended.all())
+    ended = sorted(str(bundle_id) for bundle_id in found)
+    if ended:
+        # The listener has no rows of bundles: they hold thousands of file keys.
+        context = get_audit_context()
+        session.add(
+            AuditLog(
+                actor_user_id=None,
+                group_id=project.team_id,
+                action="source_match.ref_deleted",
+                target_table=row.__tablename__,
+                target_id=str(project.id),
+                request_id=context.get("request_id"),
+                ip=context.get("ip"),
+                user_agent=context.get("user_agent"),
+                diff={"ref": name, "origin": origin, "bundles": ended},
+            )
+        )
+    return len(ended)
 
 
 @dataclass(frozen=True)
@@ -344,6 +367,7 @@ __all__ = [
     "ENGINE_DIFFERS",
     "ENGINE_FAILED",
     "FAILURE_REASONS",
+    "INPUT_TOO_LARGE",
     "INTERNAL_ERROR",
     "LEASE",
     "MAX_ATTEMPTS",
