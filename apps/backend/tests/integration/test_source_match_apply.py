@@ -868,7 +868,7 @@ async def test_what_is_carried_on_is_compared_as_before_the_decisions(
     first = await _scan(world, "matched")
     await _confirmed(db_factory, world, first, ("openssl", "ours", None))
     # The declared lodash has not the licence of this one, but openssl is counted.
-    also = [{"name": "lodash", "version": None, "licenses": []}]
+    also: list[dict[str, Any]] = [{"name": "lodash.js", "version": None, "licenses": []}]
     in_evidence(
         lambda found: [x | ({"also": also} if x["purl"] == OPENSSL else {}) for x in found]
     )
