@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -20,6 +21,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, text
 
 from core.security import NO_PASSWORD
+from integrations.oauth.github import GitHubOAuthProvider
 from models import OAuthIdentity, RefreshToken, User
 from services import oauth_service
 from tests._db_required import migrate_to_head
@@ -149,7 +151,8 @@ async def test_both_sign_ins_open_a_session_of_one_account(
     await _expect_one_account(factory, email, sessions=2)
 
 
-async def test_an_account_made_another_way_meanwhile_is_linked(factory: Any, email: str) -> None:
+async def _sign_in_while_an_account_is_made(factory: Any, email: str) -> httpx.Response:
+    """The account for ``email`` commits while the sign-in waits to make one."""
     async with factory() as other:
         other.add(_user(email))
         await other.flush()
@@ -157,8 +160,39 @@ async def test_an_account_made_another_way_meanwhile_is_linked(factory: Any, ema
         signing_in = asyncio.create_task(_callback())
         await _until_blocked_by(pid, factory)
         await other.commit()
-        answer = await asyncio.wait_for(signing_in, 20)
+        return await asyncio.wait_for(signing_in, 20)
+
+
+async def test_an_account_made_another_way_meanwhile_is_linked(factory: Any, email: str) -> None:
+    answer = await _sign_in_while_an_account_is_made(factory, email)
 
     assert answer.status_code == 302, answer.text
     assert "refresh_token" in answer.cookies
     await _expect_one_account(factory, email, sessions=1)
+
+
+async def test_an_address_the_provider_does_not_vouch_for_is_not_linked(
+    factory: Any, email: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same rule as for an account that was there before the sign-in.
+
+    The providers here refuse an address they have not verified themselves, so
+    the answer of one that does not vouch for it is made by hand.
+    """
+    fetch = GitHubOAuthProvider.fetch_user_info
+
+    async def not_vouched_for(self: Any, **options: Any) -> Any:
+        info = await fetch(self, **options)
+        return replace(info, email_can_link_existing_account=False)
+
+    monkeypatch.setattr(GitHubOAuthProvider, "fetch_user_info", not_vouched_for)
+    answer = await _sign_in_while_an_account_is_made(factory, email)
+
+    assert answer.status_code == 302, answer.text
+    query = parse_qs(urlsplit(answer.headers["location"]).query)
+    assert query["error"] == ["oauth_failed"]
+    assert "refresh_token" not in answer.cookies
+    async with factory() as session:
+        [user] = (await session.scalars(select(User).where(User.email == email))).all()
+        for row in (OAuthIdentity, RefreshToken):
+            assert (await session.scalars(select(row).where(row.user_id == user.id))).all() == []
