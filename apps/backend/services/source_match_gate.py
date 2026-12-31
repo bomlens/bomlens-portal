@@ -174,8 +174,9 @@ class EvidenceVerdict:
             return "release_pending"
         if self.reason is not None:
             return "unconfirmed"
-        by_decision = all(b.hidden_by == EXCLUDED_BY_DECISION for b in self.blocking)
-        return "excluded_by_decision" if by_decision else "hidden_by_declaration"
+        if {b.hidden_by for b in self.blocking} == {EXCLUDED_BY_DECISION}:
+            return "excluded_by_decision"
+        return "hidden_by_declaration"
 
     @property
     def how_to_resolve(self) -> str:

@@ -525,17 +525,23 @@ def _record_result_completeness(
     )
     if enrichment is not None:
         metadata[scan_outcome.LICENSE_ENRICHMENT_KEY] = enrichment
-    components = sbom.get("components")
-    scope = records.scope_filter_record(
-        sbom, kept=len(components) if isinstance(components, list) else 0
-    )
-    if scope is not None:
-        metadata[records.SCOPE_FILTER_KEY] = scope
     if license_scan.problem is not None:
         metadata = scan_outcome.add_stage_outcome(
             metadata, stage="scancode", reason=license_scan.problem
         )
     scan.scan_metadata = metadata
+    _record_scope(session, scan_uuid, sbom)
+
+
+def _record_scope(session: Session, scan_uuid: uuid.UUID, sbom: dict[str, Any]) -> None:
+    """The folders the engine left out, and how many components there are."""
+    scan = session.get(Scan, scan_uuid)
+    components = sbom.get("components")
+    scope = records.scope_filter_record(
+        sbom, kept=len(components) if isinstance(components, list) else 0
+    )
+    if scan is not None and scope is not None:
+        scan.scan_metadata = {**(scan.scan_metadata or {}), records.SCOPE_FILTER_KEY: scope}
 
 
 def _first_failed_step(result: EngineResult) -> str | None:
@@ -778,13 +784,7 @@ def apply_bomlens_result(
             persist_matched_components(
                 session, scan_uuid=scan_uuid, libraries=chosen.applied.matched
             )
-            _record_result_completeness(
-                session,
-                scan_uuid=scan_uuid,
-                result=result,
-                sbom=stored_as(chosen),
-                license_scan=license_scan,
-            )
+            _record_scope(session, scan_uuid, stored_as(chosen))
             gone = _addresses(sbom.document) - _addresses(chosen.sbom)
             nonlocal inserted
             inserted = persist_trivy_findings(

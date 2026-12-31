@@ -309,6 +309,12 @@ def _states(
         }
 
 
+def _evidence(world: MatchWorld, scan_id: uuid.UUID) -> dict[str, Any]:
+    result = world.result(scan_id)
+    assert result is not None
+    return result.evidence or {}
+
+
 def _excluded_names(world: MatchWorld, scan_id: uuid.UUID) -> set[str]:
     result = world.result(scan_id)
     assert result is not None
@@ -369,6 +375,10 @@ async def test_a_scan_is_what_the_preview_said(
         assert shown is not None and shown.evidence is not None
         assert [x["name"] for x in shown.evidence["left_out"]] == ["Lodash"]
         assert "left_out" not in (result.evidence or {})
+    assert result.included_count == sum(
+        "carried" not in x and not x.get("declared")
+        for x in world.evidence()["main"].components
+    )
     names = _excluded_names(world, second)
     assert names == (set() if case == "same-name" else gone)
     # The kept files are of what the scan has.
@@ -678,6 +688,52 @@ async def test_outages_and_taking_a_decision_back(
     assert world.evidence()["main"].excluded == []
 
 
+async def test_what_a_scan_says_of_itself(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """The licences the engine did not look up are the same ones after the decisions."""
+
+    def left_out(sbom: dict[str, Any]) -> None:
+        properties = sbom["metadata"].setdefault("properties", [])
+        properties.append({"name": "bomlens:excluded-paths", "value": "test"})
+
+    def told(folder: Path) -> None:
+        _change(folder, "sbom.cyclonedx", left_out)
+        path = folder / "bomlens-result.json"
+        manifest = json.loads(path.read_bytes())
+        for step in manifest["steps"]:
+            if step["id"] == "license-registry":
+                step |= {"status": "ok", "counts": {"candidates": 5, "budget_reached": 3}}
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    def run(hour: int) -> uuid.UUID:
+        scan_id, folder = _start(world, "matched", hour=hour)
+        told(folder)
+        _save(scan_id, folder)
+        mark_succeeded(scan_id)
+        return scan_id
+
+    def said(scan_id: uuid.UUID) -> dict[str, Any]:
+        with sync_session_scope() as session:
+            return dict(session.get_one(Scan, scan_id).scan_metadata or {})
+
+    first = await asyncio.to_thread(run, 0)
+    await _confirmed(db_factory, world, first, ("openssl", "ours", None))
+
+    def answer(folder: Path) -> None:
+        if any(folder.glob("*.reviewed.json")):
+            _change(folder, "sbom.cyclonedx.reviewed", left_out)
+
+    recorded.change = answer
+    second = await asyncio.to_thread(run, 1)
+    result = world.result(second)
+    assert result is not None and result.review_outcome == "applied"
+    before, after = said(first), said(second)
+    assert before["license_enrichment"]["not_looked_up"] == 3
+    assert after["license_enrichment"] == before["license_enrichment"]
+    assert after["scope_filter"]["kept"] == before["scope_filter"]["kept"] - 1
+
+
 async def test_a_scan_that_runs_again(
     db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
 ) -> None:
@@ -781,6 +837,8 @@ async def test_a_library_of_earlier_evidence(
                 row.excluded = [{**item, "licenses": ["GPL-2.0-only"]}]
             session.commit()
 
+    assert "left_out" not in (result.evidence or {})
+
     third = await _scan(world, "same-name", hour=3, between=another_scan)
     result = world.result(third)
     assert result is not None and "excluded" not in (result.evidence or {})
@@ -792,6 +850,42 @@ async def test_a_library_of_earlier_evidence(
     fourth = await _scan(world, "same-name", hour=4)
     verdict = await _gate(db_factory, world, fourth)
     assert [x.purl for x in verdict.source_match.blocking] == [copy]
+
+
+async def test_what_is_carried_on_is_compared_as_before_the_decisions(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    def in_evidence(edit: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]) -> None:
+        with sync_session_scope() as session:
+            for row in session.scalars(
+                select(SourceMatchEvidence).where(
+                    SourceMatchEvidence.project_id == world.project_id
+                )
+            ):
+                row.components = edit(row.components)
+            session.commit()
+
+    first = await _scan(world, "matched")
+    await _confirmed(db_factory, world, first, ("openssl", "ours", None))
+    # The declared lodash has not the licence of this one, but openssl is counted.
+    also = [{"name": "lodash", "version": None, "licenses": []}]
+    in_evidence(
+        lambda found: [x | ({"also": also} if x["purl"] == OPENSSL else {}) for x in found]
+    )
+    second = await _scan(world, "matched", hour=1)
+    evidence = _evidence(world, second)
+    assert [(x["purl"], x["allowed"]) for x in evidence["excluded"]] == [(OPENSSL, [])]
+    assert "carried" not in evidence
+
+    # Another scan leaves a library that this one carries on, after the decisions.
+    copy = {"purl": "pkg:npm/lodash@4.0.0", "name": "lodash", "version": "4.0.0"}
+    more = {**copy, "licenses": ["GPL-3.0-only"], "critical_cves": []}
+    third = await _scan(
+        world, "matched", hour=2, between=lambda: in_evidence(lambda found: [*found, more])
+    )
+    evidence = _evidence(world, third)
+    assert [(x["purl"], x["allowed"]) for x in evidence["excluded"]] == [(OPENSSL, None)]
+    assert [x["purl"] for x in evidence["carried"]] == [copy["purl"]]
 
 
 async def test_a_second_preview_starts_from_the_scan_without_decisions(
@@ -890,6 +984,9 @@ async def test_a_branch_gets_the_decisions_that_let_nothing_go(
     result = world.result(branch)
     assert result is not None and result.review_outcome == "applied"
     assert _excluded_names(world, branch) == {"onename"}
+    # What the other one was allowed there has the same package URL.
+    [excluded] = (result.evidence or {})["excluded"]
+    assert excluded["allowed"] == []
     assert result.review_detail is not None and len(result.review_detail["proposals"]) == 1
     assert (await _gate(db_factory, world, branch)).forbidden_license_count == 1
 

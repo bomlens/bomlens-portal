@@ -556,6 +556,13 @@ async def test_together_they_are_no_more_than_can_be_read(
         assert refusal.reason == "too_many_decisions" and len(_rows(world)) == 1
         # What another decision has replaced no longer counts.
         await _save(session, actor, world, review_id, OURS(ALPHA), expected="1.1")
+        # Nor is one more than a preview would keep, though the row is less.
+        monkeypatch.setattr(source_match_decisions, "MAX_TOTAL_BYTES", size - 1)
+        refusal = await _refusal(
+            _save(session, actor, world, review_id, OURS(ALPHA), expected="1.2")
+        )
+        assert isinstance(refusal, SourceMatchConflict)
+        assert refusal.reason == "too_many_decisions"
     assert len(_rows(world)) == 2
 
 
