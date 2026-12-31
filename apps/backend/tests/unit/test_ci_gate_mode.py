@@ -1229,10 +1229,11 @@ def test_the_guide_warns_before_switching() -> None:
 
 
 def test_the_nightly_yaml_install_updates_the_package_list_first() -> None:
+    """The script does, which tests/unit/test_ci_apt_install.py checks."""
     root = Path(__file__).resolve().parents[4]
     workflow = (root / ".github/workflows/docs-uat.yml").read_text()
     line = next(x for x in workflow.splitlines() if "python3-yaml" in x)
-    assert line.index("apt-get update") < line.index("apt-get install")
+    assert line.rstrip().endswith("|| scripts/ci/apt-install.sh python3-yaml")
 
 
 # ---------------------------------------------------------------------------
