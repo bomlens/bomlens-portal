@@ -1544,7 +1544,9 @@ async def test_the_comment_names_what_the_verdict_stands_on(
     assert (blocked.evidence_scan_id, blocked.target_state) == (later, "failure")
     state, found = await named()
     assert state == "failure" and found > 0
-    # Its scan is gone, and there is an older one.
+    # Its scan is gone, and another of the commit has something of its own.
+    another = await asyncio.to_thread(world.scan, verified(OPENSSL), "main", hour=2)
+    world.critical_cve(another, OPENSSL)
     with sync_session_scope() as session:
         session.execute(sa.delete(Scan).where(Scan.id == later))
         session.commit()
