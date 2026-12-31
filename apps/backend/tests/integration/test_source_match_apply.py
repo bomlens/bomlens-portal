@@ -50,9 +50,11 @@ from services.purl_build import purl_without_version
 from services.source_match_decisions import decisions_tag
 from services.source_match_files import repository_digest
 from services.source_match_items import digests_of
+from services.vulnerability_matching import persist_trivy_findings
 from tasks import source_match_apply, source_match_compute
 from tasks._scan_pipeline import mark_succeeded
 from tasks.bomlens_result import AppliedBomLensResult, apply_bomlens_result
+from tasks.scan_source import _reset_scan_for_rerun
 from tests._db_required import migrate_to_head
 from tests._source_match_settings import one_registration  # noqa: F401
 from tests._source_match_world import MatchWorld, remove_worlds, unverified, verified
@@ -97,47 +99,65 @@ def _start(
     ref: str | None = "main",
     *,
     cve: tuple[str, str] | None = None,
+    undeclared: bool = False,
     **scan: Any,
 ) -> tuple[uuid.UUID, Path]:
     folder = world.folder / uuid.uuid4().hex
     shutil.copytree(MATCH / case, folder)
     if cve is not None:
         _report_cve(folder, *cve)
+    if undeclared:
+        _without_lodash(folder)
     return world.start_scan(ref, **scan), folder
+
+
+def _change(folder: Path, role: str, edit: Callable[[dict[str, Any]], None]) -> None:
+    """Edit a file of the engine's output and what its manifest says of it."""
+    manifest = json.loads((folder / "bomlens-result.json").read_bytes())
+    [path] = {x["path"] for x in manifest["outputs"] if x["role"] == role}
+    document = json.loads((folder / path).read_bytes())
+    edit(document)
+    data = json.dumps(document).encode()
+    (folder / path).write_bytes(data)
+    for output in manifest["outputs"]:
+        if output["path"] == path:
+            output |= {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+    (folder / "bomlens-result.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
 def _report_cve(folder: Path, purl: str, cve: str) -> None:
     """Let the engine's vulnerability report have a critical one of ``purl``."""
-    manifest = json.loads((folder / "bomlens-result.json").read_bytes())
-    [output] = [x for x in manifest["outputs"] if x["role"] == "vulnerabilities.trivy"]
-    report = json.loads((folder / output["path"]).read_bytes())
     # The SBOM has its address without the version.
     address, _, version = purl.partition("@")
     name = address.rpartition("/")[2]
     identifier = {"PURL": address}
-    report["Results"].append(
-        {
-            "Target": "",
-            "Class": "lang-pkgs",
-            "Type": "github",
-            "Packages": [{"Name": name, "Identifier": identifier, "Version": version}],
-            "Vulnerabilities": [
-                {
-                    "VulnerabilityID": cve,
-                    "PkgName": name,
-                    "PkgIdentifier": identifier,
-                    "InstalledVersion": version,
-                    "Severity": "CRITICAL",
-                }
-            ],
-        }
-    )
-    data = json.dumps(report).encode()
-    (folder / output["path"]).write_bytes(data)
-    for other in manifest["outputs"]:
-        if other["path"] == output["path"]:
-            other |= {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
-    (folder / "bomlens-result.json").write_text(json.dumps(manifest), encoding="utf-8")
+    found = {
+        "Target": "",
+        "Class": "lang-pkgs",
+        "Type": "github",
+        "Packages": [{"Name": name, "Identifier": identifier, "Version": version}],
+        "Vulnerabilities": [
+            {
+                "VulnerabilityID": cve,
+                "PkgName": name,
+                "PkgIdentifier": identifier,
+                "InstalledVersion": version,
+                "Severity": "CRITICAL",
+            }
+        ],
+    }
+    _change(folder, "vulnerabilities.trivy", lambda report: report["Results"].append(found))
+
+
+def _without_lodash(folder: Path) -> None:
+    """Nothing declares lodash any more."""
+
+    def edit(sbom: dict[str, Any]) -> None:
+        sbom["components"] = [
+            x for x in sbom["components"] if x.get("purl") != "pkg:npm/lodash@4.17.21"
+        ]
+
+    _change(folder, "sbom.cyclonedx", edit)
 
 
 def _save(scan_id: uuid.UUID, folder: Path) -> AppliedBomLensResult:
@@ -623,6 +643,63 @@ async def test_outages_and_taking_a_decision_back(
     assert world.evidence()["main"].excluded == []
 
 
+async def test_a_scan_that_runs_again(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """A worker that ended after the decisions were applied. The scan starts over."""
+    cve = f"CVE-2099-{uuid.uuid4().int % 10**9}"
+    first = await _scan(world, "matched", cve=(OPENSSL, cve))
+    await _confirmed(db_factory, world, first, ("openssl", "ours", None))
+    second = await _scan(world, "matched", hour=1, cve=(OPENSSL, cve))
+
+    def run() -> uuid.UUID:
+        scan_id, folder = _start(world, "matched", hour=2, cve=(OPENSSL, cve))
+        _save(scan_id, folder)
+        with sync_session_scope() as session:
+            _reset_scan_for_rerun(session, session.get_one(Scan, scan_id))
+            session.commit()
+        shutil.rmtree(folder.with_name(f"{folder.name}.verified"))
+        applied = _save(scan_id, folder)
+        assert {x.get("purl") for x in applied.sbom["components"]}.isdisjoint(
+            {purl_without_version(OPENSSL)}
+        )
+        # As the periodic check for new vulnerabilities does it, with any report.
+        report = json.loads(next(folder.glob("*_security.json")).read_bytes())
+        with sync_session_scope() as session:
+            again = persist_trivy_findings(session, scan_uuid=scan_id, trivy_report=report)
+            session.commit()
+        assert again == applied.findings_persisted == 2
+        mark_succeeded(scan_id)
+        return scan_id
+
+    third = await asyncio.to_thread(run)
+    assert _stored(third) == _stored(second) and _files(third) == _files(second)
+    assert _excluded_names(world, third) == {"openssl"}
+
+
+async def test_a_declaration_that_is_gone(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """The library was said to be the declared package."""
+    first = await _scan(world, "matched")
+    await _confirmed(db_factory, world, first, ("openssl", "declared", "lodash"))
+    recorded.calls.clear()
+    branch = await _scan(world, "matched", "feature", hour=1, undeclared=True)
+    result = world.result(branch)
+    assert result is not None and OPENSSL in _purls(branch)
+    # Not even a proposal.
+    assert (result.review_outcome, result.review_detail) == ("none", None)
+    assert recorded.calls == ["carry"]
+
+    main = await _scan(world, "matched", hour=2, undeclared=True)
+    result = world.result(main)
+    assert result is not None and OPENSSL in _purls(main)
+    assert result.review_outcome == "none" and result.review_detail is not None
+    [recheck] = result.review_detail["recheck"]
+    assert _states(world, main)[recheck["item_number"]] == "recheck"
+    assert result.review_count == len(_states(world, main, tier="decide"))
+
+
 async def test_a_library_of_earlier_evidence(
     db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
 ) -> None:
@@ -764,6 +841,20 @@ async def test_a_branch_does_not_get_what_was_approved(
     assert _stored(branch) == _stored(first)
     assert set(_states(world, branch).values()) <= {"decide", "confirm", None}
     assert (await _gate(db_factory, world, branch)).forbidden_license_count == 3
+
+
+async def test_an_outage_on_a_branch_without_evidence(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """It is judged on what the default branch has, but not by its approvals."""
+    first = await _scan(world, "contest-copies")
+    await _confirmed(db_factory, world, first, ("*", "coincidence", None))
+    main = await _scan(world, "contest-copies", hour=1)
+    assert (await _gate(db_factory, world, main)).gate == "pass"
+    for ref, blocked in (("main", set()), ("feature", {"alpha"})):
+        outage = await asyncio.to_thread(world.scan, unverified(), ref, hour=2)
+        verdict = await _gate(db_factory, world, outage)
+        assert {x.name for x in verdict.source_match.blocking} == blocked
 
 
 async def test_an_older_commit_is_not_of_its_ref(
