@@ -51,6 +51,7 @@ from bomlens_runner import (
     Timeouts,
     Volume,
     run_image_scan,
+    run_match_review,
     run_source_scan,
 )
 from bomlens_runner import (
@@ -1001,6 +1002,33 @@ def run_image(
         )
     finally:
         _finish(on_finish, record)
+
+
+def run_review(
+    *, action: str, run_id: uuid.UUID, work_dir: Path, inputs_dir: Path, **decisions: Any
+) -> Path:
+    """Run one review action on the kept files of a source match in ``inputs_dir``,
+    and return the folder of its result.
+
+    One container without a network. ``run_id`` is no scan's, so the reaper leaves
+    the container to its own deadline. ``work_dir`` is this run's alone.
+    """
+    policy, options = build_policy(deep_license=False, include_non_shipped=False)
+    output = _Output(None)
+    try:
+        result = run_match_review(
+            policy,
+            _recording_backend(options),
+            action=action,
+            scan_id=run_id.hex,
+            scan_dir=work_dir,
+            result_dir=inputs_dir,
+            on_log=output,
+            **decisions,
+        )
+    except PackageError as exc:
+        raise _failure(exc, output) from None
+    return Path(result.output_dir)
 
 
 def take_ownership(scan_dir: Path, scan_id: str, backend: Any | None = None) -> bool:

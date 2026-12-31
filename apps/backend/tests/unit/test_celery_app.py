@@ -401,8 +401,9 @@ def test_436_every_other_default_queue_task_gets_the_fallback_time_limit() -> No
             # test_commit_status_guard.py.
             "trustedoss.commit_status_pending",
             "trustedoss.commit_status_guard",
-            # A short pair of its own, asserted below.
+            # Pairs of their own, asserted below.
             "trustedoss.operator_alert_check",
+            "trustedoss.source_match_preview",
         }
     )
     others = [n for n in celery_app.tasks if n.startswith("trustedoss.") and n not in exceptions]
@@ -412,6 +413,17 @@ def test_436_every_other_default_queue_task_gets_the_fallback_time_limit() -> No
         cls = celery_app.tasks[name]
         assert cls.time_limit == default_task_time_limit_seconds(), name
         assert cls.soft_time_limit == default_task_soft_time_limit_seconds(), name
+
+
+def test_a_source_match_preview_ends_before_its_lease_does() -> None:
+    """The sweep takes one whose lease has ended for stopped."""
+    from services.source_match_preview import LEASE
+
+    _register_tasks_the_way_a_worker_would()
+
+    cls = celery_app.tasks["trustedoss.source_match_preview"]
+    assert (cls.soft_time_limit, cls.time_limit) == (1500, 1620)
+    assert cls.time_limit < LEASE.total_seconds()
 
 
 def test_the_operator_alert_check_ends_before_the_next_one_is_due() -> None:

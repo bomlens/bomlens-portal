@@ -328,6 +328,11 @@ def _tier_to_judge(finding: Any, project_id: uuid.UUID) -> ColumnElement[Any]:
     return tier
 
 
+def tier_to_judge(finding: Any, project_id: uuid.UUID) -> ColumnElement[Any]:
+    """:func:`_tier_to_judge`, for the reader of :func:`open_rows`."""
+    return _tier_to_judge(finding, project_id)
+
+
 def _counted_tiers(block_priority: str) -> list[str]:
     return [
         t for t in CHECK_POLICY_BLOCK_PRIORITY_VALUES if priority_counts_against(t, block_priority)
@@ -621,6 +626,12 @@ def _sca_open_rows(stmt: Any, scan_id: Any, identity: Any, relax: Any) -> Any:
     return _sca_gate_rows(stmt, scan_id, identity, relax).where(
         *not_excluded(finding.scan_id, finding.component_version_id)
     )
+
+
+def open_rows(stmt: Any, scan_id: uuid.UUID, identity: Any) -> Any:
+    """``stmt`` over every row the SCA check and the gate count, before the
+    reachable-only relaxation (``services.source_match_effect``)."""
+    return _sca_open_rows(stmt, scan_id, identity, False)
 
 
 def _sca_gate_rows(stmt: Any, scan_id: Any, identity: Any, relax: Any) -> Any:
@@ -1771,11 +1782,13 @@ __all__ = [
     "excepted_and_held",
     "newest_scan_of_commit",
     "normalize_commit_sha",
+    "open_rows",
     "overall_verdict",
     "priority_counts_against",
     "priority_threshold",
     "reflect_exceptions",
     "sca_blockers",
+    "tier_to_judge",
     "top_violations",
     "verdict_of",
 ]

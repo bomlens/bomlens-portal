@@ -104,6 +104,7 @@ ALWAYS_ON: dict[str, str] = {
     "security_check_reclaim": "puts back uploads whose worker was stopped",
     "security_check_retention": "each table's own period decides",
     "source_archive_cleaner": "frees disk space",
+    "source_match_preview_sweep": "closes previews whose worker was stopped",
     "stale_scan_reaper": "closes scans whose worker was stopped",
     "vulnerability_rematch_enqueue": "finds new vulnerabilities in stored SBOMs",
     "workspace_cleaner": "frees disk space",

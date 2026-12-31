@@ -1,0 +1,55 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [],
+  "dependencies": [],
+  "metadata": {
+    "authors": [
+      {
+        "name": "BomLens 1.19.2"
+      }
+    ],
+    "component": {
+      "name": "demo",
+      "type": "application",
+      "version": "1.0.0"
+    },
+    "lifecycles": [
+      {
+        "phase": "pre-build"
+      }
+    ],
+    "properties": [
+      {
+        "name": "bomlens:undeclared-fields",
+        "value": "unknown-to-author"
+      },
+      {
+        "name": "bomlens:sbom-author-source",
+        "value": "tool"
+      }
+    ],
+    "timestamp": "2026-12-30T23:57:23Z",
+    "tools": {
+      "components": [
+        {
+          "name": "bomlens-merge",
+          "type": "application",
+          "version": "unknown"
+        },
+        {
+          "name": "BomLens",
+          "publisher": "SK Telecom",
+          "type": "application",
+          "version": "1.19.2"
+        }
+      ]
+    }
+  },
+  "specVersion": "1.6",
+  "version": 2,
+  "compositions": [
+    {
+      "aggregate": "unknown"
+    }
+  ]
+}

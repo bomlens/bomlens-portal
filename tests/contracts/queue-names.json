@@ -46,6 +46,7 @@
   "engine_task_names": [
     "trustedoss.scan_source_engine",
     "trustedoss.scan_container_engine",
-    "trustedoss.bomlens_engine_reaper"
+    "trustedoss.bomlens_engine_reaper",
+    "trustedoss.source_match_preview"
   ]
 }

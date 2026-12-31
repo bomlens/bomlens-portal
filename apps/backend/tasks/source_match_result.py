@@ -446,6 +446,18 @@ def _most_common(values: Iterable[str]) -> str | None:
     return max(counts, key=lambda value: (counts[value], value)) if counts else None
 
 
+def _answered_purl(match: dict[str, Any]) -> str:
+    purls = match.get("purl")
+    first = purls[0] if isinstance(purls, list) and purls else None
+    return first if isinstance(first, str) else ""
+
+
+def answered_name(match: dict[str, Any]) -> str:
+    """The name of the library an answer is about, as the engine takes it."""
+    name = match.get("component")
+    return name if isinstance(name, str) else re.sub(r"^pkg:[^/]+/", "", _answered_purl(match))
+
+
 def _answered_libraries(answers: dict[str, Any] | None) -> list[MatchedLibrary]:
     """The libraries the answers name, put together as the engine does: by name,
     from two files on, with the version and package URL most of them give."""
@@ -454,12 +466,7 @@ def _answered_libraries(answers: dict[str, Any] | None) -> list[MatchedLibrary]:
         for match in matches if isinstance(matches, list) else ():
             if not isinstance(match, dict) or match.get("id") != "file":
                 continue
-            purls = match.get("purl")
-            first = purls[0] if isinstance(purls, list) and purls else None
-            purl = first if isinstance(first, str) else ""
-            name = match.get("component")
-            if not isinstance(name, str):
-                name = re.sub(r"^pkg:[^/]+/", "", purl)
+            purl, name = _answered_purl(match), answered_name(match)
             if not _text(name, _NAME_MAX):
                 continue
             version = match.get("version")

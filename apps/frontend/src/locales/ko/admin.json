@@ -1370,6 +1370,7 @@
         "security-finding-sla-refresh-hourly": "보안 발견 항목의 조치 기한을 채우고 갱신합니다.",
         "security-finding-sla-sweep-daily": "조치 기한이 지난 보안 발견 항목을 담당자에게 알립니다.",
         "source-archive-cleaner-six-hourly": "방치된 업로드 소스 압축 파일을 삭제합니다.",
+        "source-match-preview-sweep-ten-minutely": "중단되었거나 시작되지 못한 소스 매칭 미리보기를 실패로 처리합니다.",
         "stale-scan-reaper-half-hourly": "실행 중 작업자가 멈춘 스캔을 종료 처리합니다.",
         "toolchain-cache-cleaner-default-six-hourly": "기본 작업자의 의존성 캐시를 크기 한도 안으로 유지합니다.",
         "toolchain-cache-cleaner-scan-six-hourly": "스캔 작업자의 의존성 캐시를 크기 한도 안으로 유지합니다.",

@@ -1370,6 +1370,7 @@
         "security-finding-sla-refresh-hourly": "Fills and updates the deadlines of security findings.",
         "security-finding-sla-sweep-daily": "Alerts people about security findings that passed their deadline.",
         "source-archive-cleaner-six-hourly": "Deletes uploaded source archives that were abandoned.",
+        "source-match-preview-sweep-ten-minutely": "Closes source match previews that stopped or never started.",
         "stale-scan-reaper-half-hourly": "Closes scans whose worker stopped while they were running.",
         "toolchain-cache-cleaner-default-six-hourly": "Keeps the dependency cache of the default worker under its size limit.",
         "toolchain-cache-cleaner-scan-six-hourly": "Keeps the dependency cache of the scan worker under its size limit.",

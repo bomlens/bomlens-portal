@@ -1,0 +1,160 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2.0-only"
+          }
+        }
+      ],
+      "name": "delta",
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/delta"
+        },
+        {
+          "name": "bomlens:layer",
+          "value": "layer-1"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "strong-copyleft"
+        },
+        {
+          "name": "bomlens:contested",
+          "value": "pending"
+        },
+        {
+          "name": "bomlens:review",
+          "value": "pending"
+        }
+      ],
+      "purl": "pkg:github/example/delta",
+      "type": "library",
+      "version": "1.0.0",
+      "bom-ref": "pkg:github/example/delta"
+    },
+    {
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2.0-only"
+          }
+        }
+      ],
+      "name": "gamma",
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/gamma"
+        },
+        {
+          "name": "bomlens:layer",
+          "value": "layer-1"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "strong-copyleft"
+        },
+        {
+          "name": "bomlens:contested",
+          "value": "pending"
+        },
+        {
+          "name": "bomlens:review",
+          "value": "pending"
+        }
+      ],
+      "purl": "pkg:github/example/gamma",
+      "type": "library",
+      "version": "1.0.0",
+      "bom-ref": "pkg:github/example/gamma"
+    }
+  ],
+  "dependencies": [],
+  "metadata": {
+    "authors": [
+      {
+        "name": "BomLens 1.19.2"
+      }
+    ],
+    "component": {
+      "name": "demo",
+      "type": "application",
+      "version": "1.0.0"
+    },
+    "lifecycles": [
+      {
+        "phase": "pre-build"
+      }
+    ],
+    "properties": [
+      {
+        "name": "bomlens:undeclared-fields",
+        "value": "unknown-to-author"
+      },
+      {
+        "name": "bomlens:sbom-author-source",
+        "value": "tool"
+      }
+    ],
+    "timestamp": "2026-12-30T23:56:07Z",
+    "tools": {
+      "components": [
+        {
+          "name": "bomlens-merge",
+          "type": "application",
+          "version": "unknown"
+        },
+        {
+          "name": "BomLens",
+          "publisher": "SK Telecom",
+          "type": "application",
+          "version": "1.19.2"
+        }
+      ]
+    }
+  },
+  "specVersion": "1.6",
+  "version": 2,
+  "compositions": [
+    {
+      "aggregate": "unknown"
+    }
+  ]
+}
