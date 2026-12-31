@@ -472,7 +472,8 @@ def _save(scan_uuid: uuid.UUID, worked: _Worked, swap: Swap) -> bool:
         )
         result.review_detail = detail or None
         _start_items(session, worked, result, applied=held is None)
-        changes = held is None and applied.libraries != worked.before
+        # Also where only what is said of a hidden library is different.
+        changes = held is None and bool(applied.gone)
         if changes:
             _note(session, scan, result, worked, facts, seen)
             swap(session, worked.chosen)

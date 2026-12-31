@@ -15,6 +15,7 @@ from services.source_match import SameAddress
 from services.source_match_premises import (
     Item,
     Now,
+    connected,
     declared_packages,
     left_out,
     to_recheck,
@@ -148,6 +149,15 @@ def test_what_is_connected_with_one_that_does_not_hold_is_not_used() -> None:
     """a is tied to x, x to b, b to y. d is tied to none of them."""
     now = _now(_changed("g:a", files=[["9", ""]]))
     assert _recheck(now, "g:a", "g:d", "c:y", "c:x") == {0: "files", 2: "depends", 3: "depends"}
+
+
+def test_decisions_in_groups_that_depend_on_each_other() -> None:
+    pinned = [_pin(number) for number in ("g:a", "g:d", "c:y", "c:x")]
+    decisions, document = [d for d, _ in pinned], [e for _, e in pinned]
+    items = {item.number: item for item in ITEMS}
+    assert connected(decisions, document, items, range(4)) == [[0, 2, 3], [1]]
+    # Without x, which is not asked about, nothing ties the first and the third.
+    assert connected(decisions, document, items, [0, 1, 2]) == [[0], [1], [2]]
 
 
 def test_a_new_candidate_ties_decisions_too() -> None:

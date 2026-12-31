@@ -113,9 +113,10 @@ def test_a_library_decisions_took_out(
 ) -> None:
     """It blocks for what was not allowed, in its scan and in one without an answer."""
     record = _record(reason=reason)
-    assert record.evidence is not None
+    evidence = record.evidence
+    assert evidence is not None
     excluded = [_item(allowed=allowed, decisions=[], **more)]
-    record = replace(record, evidence={**record.evidence, "excluded": excluded})
+    record = replace(record, evidence={**evidence, "excluded": excluded})
     facts = LibraryFacts(malicious=frozenset({PURL}))
     match = _judge(record, facts, forbidden={("GPL-3.0-only", PURL)})
     if blocks is None:
@@ -130,7 +131,7 @@ def test_a_library_decisions_took_out(
     kev = {"rule": "kev", "purl": PURL, "value": "CVE-2099-2"}
     excluded = [_item(allowed=[*(allowed or ()), kev], decisions=[], critical_cves=[])]
     record = replace(
-        record, evidence={**record.evidence, "excluded": excluded}, without_approvals=True
+        record, evidence={**evidence, "excluded": excluded}, without_approvals=True
     )
     (library,) = _judge(record, facts, forbidden={("GPL-3.0-only", PURL)}).blocking
     assert library.critical_cves == ("CVE-2099-2",)

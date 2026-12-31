@@ -44,7 +44,7 @@ from models.source_match import (
     SourceMatchItem,
     SourceMatchResult,
 )
-from services import gate_checks
+from services import gate_checks, source_match
 from services.policy_gate import evaluate_gate
 from services.purl_build import purl_without_version
 from services.source_match_decisions import decisions_tag
@@ -161,12 +161,15 @@ def _without_lodash(folder: Path) -> None:
 
 
 def _save(scan_id: uuid.UUID, folder: Path) -> AppliedBomLensResult:
-    return apply_bomlens_result(
+    applied = apply_bomlens_result(
         scan_uuid=scan_id,
         output_dir=folder,
         judge_source_match=JUDGE,
         repository_sha256=repository_digest(None),
     )
+    # What the scan signs and keeps with the source next.
+    assert applied.sbom_path.read_bytes() == _files(scan_id)["sbom_cyclonedx"]
+    return applied
 
 
 async def _scan(
@@ -362,6 +365,10 @@ async def test_a_scan_is_what_the_preview_said(
     if case == "same-name":
         # A declared name hid it, so that it was not judged as a component.
         assert after == before
+        shown = world.result(first)
+        assert shown is not None and shown.evidence is not None
+        assert [x["name"] for x in shown.evidence["left_out"]] == ["Lodash"]
+        assert "left_out" not in (result.evidence or {})
     names = _excluded_names(world, second)
     assert names == (set() if case == "same-name" else gone)
     # The kept files are of what the scan has.
@@ -373,9 +380,7 @@ async def test_a_scan_is_what_the_preview_said(
     if not gone:
         assert after == before and files == _files(first)
     states = _states(world, second)
-    decided = {
-        x["item_number"] for x in bundle.premises["decisions"]
-    }
+    decided = {x["item_number"] for x in bundle.premises["decisions"]}
     assert {number for number, state in states.items() if state == "decided"} == decided
     assert result.review_count == sum(
         state != "decided" for state in _states(world, second, tier="decide").values()
@@ -553,7 +558,7 @@ async def test_a_changed_bundle_is_looked_at_once_more(
     # And when it changes each time.
     _set(bundle_id, state="effective")
     monkeypatch.setattr(source_match_apply, "_work_out", real)
-    real_carried = source_match_apply.carried_now
+    real_carried = source_match.carried_now
     calls: list[int] = []
 
     def other(*given: Any) -> Any:
@@ -841,6 +846,22 @@ async def test_a_branch_does_not_get_what_was_approved(
     assert _stored(branch) == _stored(first)
     assert set(_states(world, branch).values()) <= {"decide", "confirm", None}
     assert (await _gate(db_factory, world, branch)).forbidden_license_count == 3
+
+
+async def test_a_branch_gets_the_decisions_that_let_nothing_go(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """One of two. The other one takes out a forbidden licence."""
+    first = await _scan(world, "same-purl")
+    await _confirmed(
+        db_factory, world, first, ("onename", "ours", None), ("othername", "coincidence", None)
+    )
+    branch = await _scan(world, "same-purl", "feature", hour=1)
+    result = world.result(branch)
+    assert result is not None and result.review_outcome == "applied"
+    assert _excluded_names(world, branch) == {"onename"}
+    assert result.review_detail is not None and len(result.review_detail["proposals"]) == 1
+    assert (await _gate(db_factory, world, branch)).forbidden_license_count == 1
 
 
 async def test_an_outage_on_a_branch_without_evidence(
