@@ -215,7 +215,7 @@ async def end_bundles_of_deleted_ref(
                 actor_user_id=None,
                 group_id=project.team_id,
                 action="source_match.ref_deleted",
-                target_table=row.__tablename__,
+                target_table=SourceMatchBundle.__tablename__,
                 target_id=str(project.id),
                 request_id=context.get("request_id"),
                 ip=context.get("ip"),
