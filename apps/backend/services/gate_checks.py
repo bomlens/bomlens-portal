@@ -132,6 +132,7 @@ from models import Vulnerability as VulnerabilityModel
 from models.scan import COMMIT_SHA_PATTERN, VULN_SEVERITY_VALUES
 from models.security_check_vocab import CHECK_POLICY_BLOCK_PRIORITY_VALUES, CHECK_TYPE_VALUES
 from models.security_finding_vocab import HUMAN_CLOSED_STATUSES, PACKAGE_CHECK_TYPES
+from models.source_match import SourceMatchResult
 from services.dependency_scope import excluded_component_version_ids, not_excluded
 from services.epss_gate_outcome import epss_gate_blocks
 from services.gate_axis_outcome import axis_blocks
@@ -156,7 +157,7 @@ from services.security_finding_read_service import (
     gate_occurrence_released,
     gate_occurrence_releasing_ids,
 )
-from services.source_match_gate import SOURCE_MATCH_UNVERIFIED, VerdictState
+from services.source_match_gate import SOURCE_MATCH_UNVERIFIED, VerdictState, approved_in
 
 log = structlog.get_logger("services.gate_checks")
 
@@ -507,6 +508,8 @@ class _ScaScan:
     scan_id: uuid.UUID | None = None
     scanned_sha: str | None = None
     sha_source: str | None = None
+    #: What was approved for its source match does not count (:func:`_scan_of_commit`).
+    without_approvals: bool = False
 
 
 async def _scan_row(session: AsyncSession, scan_id: uuid.UUID) -> Any:
@@ -517,24 +520,49 @@ async def _scan_row(session: AsyncSession, scan_id: uuid.UUID) -> Any:
     ).one()
 
 
-async def newest_scan_of_commit(
-    session: AsyncSession, project_id: uuid.UUID, commit_sha: str
-) -> uuid.UUID | None:
-    """The newest succeeded scan whose worker-verified ``scanned_sha`` is
-    ``commit_sha``: the scan the SCA gate judges a commit on (D4-1), and the
-    only scan of that commit a caller may pin (unit 4-09)."""
-    return (
+async def _scan_of_commit(
+    session: AsyncSession, project_id: uuid.UUID, commit_sha: str, ref: str | None
+) -> tuple[uuid.UUID | None, bool]:
+    """The scan a commit is judged on, and whether to judge it as if nothing had been
+    approved for its source match.
+
+    An approval is for one ref, and several can hold the commit. So where a scan of
+    it has something approved, that of ``ref`` goes first. Without one it is the
+    newest that has nothing approved, and when there is none either, what was
+    approved does not count. For every other project it is the newest scan."""
+    approved = func.coalesce(approved_in(SourceMatchResult), False)
+    of_ref = false() if ref is None else func.coalesce(Scan.ref == ref, False)
+    named = and_(func.bool_or(approved).over(), of_ref)
+    row = (
         await session.execute(
-            select(Scan.id)
+            select(Scan.id, and_(approved, ~named))
+            .outerjoin(SourceMatchResult, SourceMatchResult.scan_id == Scan.id)
             .where(
                 Scan.project_id == project_id,
                 cast(Scan.status, String) == "succeeded",
                 Scan.scanned_sha == commit_sha,
             )
-            .order_by(Scan.created_at.desc(), Scan.completed_at.desc(), Scan.id.desc())
+            .order_by(
+                case((named, 0), (~approved, 1), else_=2),
+                Scan.created_at.desc(),
+                Scan.completed_at.desc(),
+                Scan.id.desc(),
+            )
             .limit(1)
         )
-    ).scalar_one_or_none()
+    ).one_or_none()
+    return (None, False) if row is None else (row[0], bool(row[1]))
+
+
+async def newest_scan_of_commit(
+    session: AsyncSession, project_id: uuid.UUID, commit_sha: str, *, ref: str | None = None
+) -> uuid.UUID | None:
+    """The newest succeeded scan whose worker-verified ``scanned_sha`` is
+    ``commit_sha``: the scan the SCA gate judges a commit on (D4-1), and the
+    only scan of that commit a caller may pin (unit 4-09). ``ref`` (normalised)
+    matters only where something was approved for one of its scans
+    (:func:`_scan_of_commit`)."""
+    return (await _scan_of_commit(session, project_id, commit_sha, ref))[0]
 
 
 async def _resolve_sca_scan(
@@ -561,10 +589,12 @@ async def _resolve_sca_scan(
             "baseline_sha_mismatch" if mismatch else None, row.id, row.scanned_sha, row.sha_source
         )
     if commit_sha is not None:
-        newest = await newest_scan_of_commit(session, project_id, commit_sha)
+        newest, without_approvals = await _scan_of_commit(session, project_id, commit_sha, ref)
         if newest is not None:
             found = await _scan_row(session, newest)
-            return _ScaScan(None, found.id, found.scanned_sha, found.sha_source)
+            return _ScaScan(
+                None, found.id, found.scanned_sha, found.sha_source, without_approvals
+            )
         in_flight = (
             await session.execute(
                 select(Scan.id)
@@ -743,10 +773,17 @@ async def _sca_check(
             **base,
         )
     assert resolved.scan_id is not None
-    if evaluated is not None and evaluated.scan_id == resolved.scan_id:
+    without_approvals = resolved.without_approvals
+    if (
+        evaluated is not None
+        and evaluated.scan_id == resolved.scan_id
+        and not without_approvals
+    ):
         gate = evaluated
     else:
-        gate = await evaluate_gate(session, project_id, scan_id=resolved.scan_id)
+        gate = await evaluate_gate(
+            session, project_id, scan_id=resolved.scan_id, without_approvals=without_approvals
+        )
     current = await latest_succeeded_scan_id(session, project_id)
     threshold = priority_threshold(policy)
     rows_read = {
@@ -1690,9 +1727,11 @@ async def evaluate_checks(
     (both: the scan must have scanned that commit), in one read-only
     REPEATABLE READ snapshot. See the module docstring.
 
-    ``ref`` (normalised) matters only when neither is given: the SCA scan
+    ``ref`` (normalised) matters when neither is given: the SCA scan
     is then that ref's current result instead of the project's, and a ref
-    with none is ``no_run`` (no other branch's scan stands in)."""
+    with none is ``no_run`` (no other branch's scan stands in). With a commit
+    alone it matters where something was approved for a scan of it
+    (:func:`_scan_of_commit`)."""
     project_id = project.id if isinstance(project, Project) else project
     commit = normalize_commit_sha(commit_sha)
     async with checks_snapshot(session):

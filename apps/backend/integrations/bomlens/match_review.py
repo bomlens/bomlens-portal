@@ -14,7 +14,12 @@ from pathlib import Path
 from typing import Any, Final
 
 from integrations.bomlens import engine
-from integrations.bomlens.contract import BomLensContractError, load_manifest, read_output
+from integrations.bomlens.contract import (
+    BomLensContractError,
+    VerifiedOutput,
+    load_manifest,
+    read_output,
+)
 
 ROLE_CARRY: Final = "match-review.carry"
 ROLE_REVIEWED: Final = "sbom.cyclonedx.reviewed"
@@ -30,7 +35,9 @@ class ReviewFolders:
     inputs: Path
 
 
-def _run(action: str, folders: ReviewFolders, role: str, **given: Any) -> dict[str, Any] | None:
+def _run(
+    action: str, folders: ReviewFolders, role: str, **given: Any
+) -> VerifiedOutput | None:
     folder = engine.run_review(
         action=action,
         run_id=uuid.uuid4(),
@@ -45,7 +52,7 @@ def _run(action: str, folders: ReviewFolders, role: str, **given: Any) -> dict[s
     output = manifest.output(role)
     if step is None or step.status != "ok" or output is None:
         raise BomLensContractError(f"the engine did not finish the review action {action}")
-    return read_output(folder, output).document
+    return read_output(folder, output)
 
 
 def not_carried(
@@ -53,9 +60,10 @@ def not_carried(
 ) -> dict[int, str]:
     """Which of the ``count`` decisions do not hold for the review, by their place
     in ``document``, and the engine's reason."""
-    answer = _run(
+    output = _run(
         "carry", folders, ROLE_CARRY, previous_decisions=document, carry_source_id=source_id
     )
+    answer = output.document if output is not None else None
     entries, missed = (
         (answer.get("entries"), answer.get("notCarried")) if answer is not None else (None, None)
     )
@@ -73,7 +81,7 @@ def not_carried(
     return found
 
 
-def reviewed_sbom(folders: ReviewFolders, document: bytes) -> dict[str, Any] | None:
+def reviewed_sbom(folders: ReviewFolders, document: bytes) -> VerifiedOutput | None:
     """The SBOM with the decisions applied, or ``None`` when they change nothing."""
     return _run("apply", folders, ROLE_REVIEWED, decisions=document)
 

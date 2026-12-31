@@ -56,6 +56,7 @@ from services.source_match_preview import (
 )
 from services.source_match_retention import sweep
 from services.source_match_switch import lock_project
+from tasks import source_match_compute as compute
 from tasks import source_match_preview as task
 from tasks.source_match_before import read_before
 from tests._db_required import migrate_to_head
@@ -288,7 +289,8 @@ async def test_what_the_decisions_leave_out(
     before, after = _names(bundle.before_libraries), _names(bundle.after_libraries)
     assert set(before) >= gone and after == [x for x in before if x not in gone]
     assert bundle.recheck == []
-    assert recorded.calls == ["carry", "apply"]
+    # The engine is not told of a decision that has to wait.
+    assert recorded.calls == (["carry", "apply"] if gone else ["carry"])
     # Nothing but the bundle, and nothing left in the workspace.
     assert _rows_beside(world) == beside
     root = Path(workspace_root())
@@ -308,7 +310,7 @@ async def test_the_list_before_is_what_the_scan_stored(
     bundle_id = await _request(db_factory, world, review_id, tag)
     # Without the engine: no decision holds.
     monkeypatch.setattr(
-        task,
+        compute,
         "not_carried",
         lambda _folders, _document, count, source_id: dict.fromkeys(range(count), "files_changed"),
     )
@@ -497,7 +499,7 @@ async def test_a_list_that_is_not_the_stored_one(
         first, *rest = before.libraries
         return replace(before, libraries=(replace(first, version="0.0.1"), *rest))
 
-    monkeypatch.setattr(task, "read_before", other)
+    monkeypatch.setattr(compute, "read_before", other)
     assert await _run(asked[1]) == "result_differs"
     assert recorded.calls == []
 

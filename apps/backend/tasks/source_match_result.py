@@ -33,7 +33,7 @@ from urllib.parse import quote
 
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from core.config import eol_enabled, malicious_enabled
@@ -46,7 +46,7 @@ from integrations.bomlens.contract import (
     read_output,
     storable_text,
 )
-from models import ComponentVersion, ScanComponent
+from models import ComponentVersion, LicenseFinding, ScanComponent
 from models.source_match import (
     MATCH_UNVERIFIED,
     MATCH_VERIFIED,
@@ -612,12 +612,14 @@ def complete_libraries(
 
 def persist_matched_components(
     session: Session, *, scan_uuid: uuid.UUID, libraries: Iterable[MatchedLibrary]
-) -> None:
+) -> dict[uuid.UUID, str | None]:
     """Store what the match added, after the scan's declared components.
 
     A library the package manager also declared stays one component, with the
-    match noted on it.
+    match noted on it. Returns the scope each of those had
+    (:func:`forget_matched_components`).
     """
+    noted: dict[uuid.UUID, str | None] = {}
     stored: list[ComponentVersion] = []
     licensed: dict[uuid.UUID, set[str]] = {}
 
@@ -652,6 +654,7 @@ def persist_matched_components(
                 .limit(1)
             ).first()
             if row is not None:
+                noted.setdefault(row.id, row.dependency_scope)
                 row.raw_data = {
                     **(row.raw_data if isinstance(row.raw_data, dict) else {}),
                     "fingerprint_match": {
@@ -701,6 +704,37 @@ def persist_matched_components(
         stored.append(component_version)
     session.flush()
     _stamp_catalogs(scan_uuid, stored)
+    return noted
+
+
+def forget_matched_components(
+    session: Session, *, scan_uuid: uuid.UUID, noted: Mapping[uuid.UUID, str | None]
+) -> None:
+    """Undo :func:`persist_matched_components` of the same scan, but for what it left
+    in the catalogue. ``noted`` is what it returned."""
+    session.execute(
+        delete(LicenseFinding)
+        .where(
+            LicenseFinding.scan_id == scan_uuid,
+            LicenseFinding.raw_data["source"].astext == _SCANOSS_SOURCE,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    session.execute(
+        delete(ScanComponent)
+        .where(
+            ScanComponent.scan_id == scan_uuid,
+            ScanComponent.raw_data["source"].astext == _SCANOSS_SOURCE,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    for component_id, scope in noted.items():
+        row = session.get(ScanComponent, component_id)
+        if row is not None:
+            row.dependency_scope = scope
+            data = row.raw_data if isinstance(row.raw_data, dict) else {}
+            row.raw_data = {k: v for k, v in data.items() if k != "fingerprint_match"}
+    session.flush()
 
 
 def _stamp_catalogs(scan_uuid: uuid.UUID, stored: list[ComponentVersion]) -> None:
@@ -882,9 +916,29 @@ def judge_source_match(
             status=MATCH_UNVERIFIED, reason=reason, generation=generation, host=host
         )
 
+    return outcome_of(
+        libraries,
+        matched.digests,
+        generation=generation,
+        host=host,
+        review_count=matched.review_count,
+    )
+
+
+def outcome_of(
+    libraries: Iterable[MatchedLibrary],
+    digests: Mapping[str, str],
+    *,
+    generation: int,
+    host: str,
+    review_count: int | None,
+) -> SourceMatchOutcome:
+    """A confirmed match that found ``libraries``."""
+    libraries = tuple(libraries)
+
     def files_of(name: str) -> str | None:
         # The engine groups files by the name in lower case.
-        return matched.digests.get(name.lower())
+        return digests.get(name.lower())
 
     return SourceMatchOutcome(
         status=MATCH_VERIFIED,
@@ -923,7 +977,7 @@ def judge_source_match(
             for library in libraries
             if library.declared_purl is not None and library.absent is None
         ),
-        review_count=matched.review_count,
+        review_count=review_count,
     )
 
 
@@ -934,7 +988,9 @@ __all__ = [
     "complete_libraries",
     "declared_names",
     "is_matched",
+    "forget_matched_components",
     "judge_source_match",
+    "outcome_of",
     "persist_matched_components",
     "read_matched",
     "split_matched",

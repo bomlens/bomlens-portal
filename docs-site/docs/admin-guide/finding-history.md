@@ -174,7 +174,8 @@ remediation window, or a finding the remediation clock does not track) unless
 its chain has one (below), for a close by a baseline source switch
 (`closed_by_config`), for a close the record did not see (`closed_unrecorded`),
 or for a resolution the remediation time leaves out (`initial_calc`,
-`unit_retired_hold`, `superseded`, `advisory_withdrawn`).
+`unit_retired_hold`, `superseded`, `advisory_withdrawn`,
+`identification_review`).
 
 An episode that opened as a recurrence or by the seeding when its deadline had
 already passed is `missed` with the mark `overdue_at_start`: no time to fix it

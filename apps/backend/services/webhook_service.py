@@ -68,6 +68,7 @@ from services.scan_service import (
     enqueue_system_triggered_scan_async,
     system_requested_sha,
 )
+from services.source_match_preview import end_bundles_of_deleted_ref
 
 log = structlog.get_logger("webhook.service")
 
@@ -873,6 +874,11 @@ async def process_github_webhook(
     # Step 5: event whitelist, then the per-action filter for pull requests.
     # Recorded first so an ignored delivery still leaves an audit trail.
     if not _github_event_is_scannable(payload, event_type):
+        if event_type == "push":
+            # The only push there is nothing to scan of: its ref was deleted.
+            await end_bundles_of_deleted_ref(
+                session, project.id, _github_ref(payload, event_type)
+            )
         log.info(
             "webhook.github.ignored",
             project_id=project_id_str,
@@ -1229,6 +1235,10 @@ async def process_gitlab_webhook(
         return WebhookProcessResult(status="duplicate", delivery=delivery)
 
     if not _gitlab_event_is_scannable(payload, event_header):
+        if names_no_commit(payload.get("after")):
+            await end_bundles_of_deleted_ref(
+                session, project.id, _gitlab_ref(payload, event_header)
+            )
         log.info(
             "webhook.gitlab.ignored",
             project_id=project_id_str,

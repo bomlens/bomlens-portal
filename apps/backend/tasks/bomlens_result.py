@@ -29,6 +29,9 @@ Order matters, and follows the in-process pipeline:
 5. A vulnerability scan that did not produce a trusted result fails the scan
    (:class:`~integrations.bomlens.contract.BomLensVulnerabilityScanFailed`).
    An empty report is never persisted as "no vulnerabilities" in its place.
+6. What people decided about a source match is applied to the stored scan last, in
+   one transaction (:mod:`tasks.source_match_apply`). When that fails the scan stays
+   as it was stored.
 
 The caller maps every :class:`~integrations.bomlens.contract.BomLensError` to a
 terminal scan failure; ``tasks.scan_source`` already does.
@@ -38,6 +41,8 @@ from __future__ import annotations
 
 import copy
 import errno
+import hashlib
+import json
 import os
 import uuid
 from collections.abc import Callable
@@ -49,6 +54,7 @@ from typing import Any, Final
 
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from core.config import scancode_max_detections, scancode_max_result_bytes
@@ -71,7 +77,7 @@ from integrations.bomlens.contract import (
     storable_text,
 )
 from integrations.bomlens.stage1_names import LicenseEntryNames
-from models import Scan
+from models import Scan, ScanArtifact
 from models.source_match import REVIEW_UNREADABLE
 from services import sbom_component_walk, scan_outcome, source_match
 from services.purl_build import purl_without_qualifiers
@@ -89,6 +95,7 @@ from tasks.source_match_before import portal_before
 from tasks.source_match_result import (
     MatchedLibraries,
     declared_names,
+    forget_matched_components,
     is_matched,
     persist_matched_components,
     read_matched,
@@ -681,6 +688,7 @@ def apply_bomlens_result(
             repository_sha256,
         )
     detected_failed = False
+    noted: dict[uuid.UUID, str | None] = {}
     with sync_session_scope() as session:
         persist_sbom_components(
             session,
@@ -690,7 +698,7 @@ def apply_bomlens_result(
             engine_result=True,
         )
         if matched.libraries:
-            persist_matched_components(
+            noted = persist_matched_components(
                 session, scan_uuid=scan_uuid, libraries=matched.libraries
             )
         if license_scan.detections:
@@ -734,7 +742,7 @@ def apply_bomlens_result(
         raise BomLensVulnerabilityScanFailed(problem or "the run recorded no Trivy report")
 
     trivy_report = go_stdlib.portal_trivy_report(trivy.document, sbom.document)
-    _keep_artifact(scan_uuid, keep_dir, "trivy_sbom_report", trivy)
+    trivy_path = _keep_artifact(scan_uuid, keep_dir, "trivy_sbom_report", trivy)
 
     def save_findings() -> int:
         with sync_session_scope() as session:
@@ -755,6 +763,55 @@ def apply_bomlens_result(
     # again from the start (stage 2b, plan 4.4).
     inserted = run_save_step(scan_uuid, save_findings)
     log.info("bomlens_findings_persisted", stage="persist", findings_persisted=inserted)
+
+    if kept_review is not None and kept_review.review.problem is None:
+        # They import this module.
+        from tasks.source_match_apply import Chosen, apply_decisions
+
+        def stored_as(chosen: Chosen) -> dict[str, Any]:
+            document, _ = sbom_for_persistence(chosen.sbom, container_image=container_image)
+            return restore_listed_names(document, stage1_names or {})
+
+        def swap(session: Session, chosen: Chosen) -> None:
+            """Put the scan with the decisions in the place of the one just stored."""
+            forget_matched_components(session, scan_uuid=scan_uuid, noted=noted)
+            persist_matched_components(
+                session, scan_uuid=scan_uuid, libraries=chosen.applied.matched
+            )
+            _record_result_completeness(
+                session,
+                scan_uuid=scan_uuid,
+                result=result,
+                sbom=stored_as(chosen),
+                license_scan=license_scan,
+            )
+            gone = _addresses(sbom.document) - _addresses(chosen.sbom)
+            nonlocal inserted
+            inserted = persist_trivy_findings(
+                session, scan_uuid=scan_uuid, trivy_report=_report_without(trivy_report, gone)
+            )
+            _replace_artifact(
+                session,
+                scan_uuid,
+                "sbom_cyclonedx",
+                sbom_path,
+                chosen.data or _as_json(chosen.sbom),
+            )
+            _replace_artifact(
+                session,
+                scan_uuid,
+                "trivy_sbom_report",
+                trivy_path,
+                _as_json(_report_without(trivy.document, gone)),
+            )
+
+        chosen = apply_decisions(scan_uuid, swap)
+        if chosen is None:
+            # A transaction that failed can have left its files.
+            _restore(sbom_path, sbom)
+            _restore(trivy_path, trivy)
+        else:
+            persisted = stored_as(chosen)
     return AppliedBomLensResult(
         result=result,
         sbom_path=sbom_path,
@@ -764,6 +821,66 @@ def apply_bomlens_result(
         detections_persisted=detections_persisted,
         declared_but_empty=declared_but_empty,
     )
+
+
+def _as_json(document: dict[str, Any]) -> bytes:
+    return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _address(purl: Any) -> str | None:
+    return purl_without_qualifiers(purl.strip()) if isinstance(purl, str) and purl else None
+
+
+def _addresses(sbom: dict[str, Any]) -> set[str]:
+    return {
+        address
+        for component in sbom_component_walk.iter_components(sbom.get("components"))
+        if (address := _address(component.get("purl"))) is not None
+    }
+
+
+def _report_without(report: dict[str, Any], gone: set[str]) -> dict[str, Any]:
+    """The Trivy report as if the packages ``gone`` had not been in the SBOM."""
+
+    def stays(entry: Any) -> bool:
+        found = entry if isinstance(entry, dict) else {}
+        # A finding names its package under one key, the package itself under another.
+        identifier = found.get("PkgIdentifier") or found.get("Identifier")
+        purl = identifier.get("PURL") if isinstance(identifier, dict) else None
+        return _address(purl) not in gone
+
+    def without(block: Any) -> Any:
+        if not isinstance(block, dict):
+            return block
+        return {
+            key: [entry for entry in value if stays(entry)]
+            if key in ("Packages", "Vulnerabilities") and isinstance(value, list)
+            else value
+            for key, value in block.items()
+        }
+
+    results = report.get("Results")
+    if not gone or not isinstance(results, list):
+        return report
+    return {**report, "Results": [without(block) for block in results]}
+
+
+def _replace_artifact(
+    session: Session, scan_uuid: uuid.UUID, kind: str, path: Path, data: bytes
+) -> None:
+    """Give the kept file and its row the new content. The caller commits last."""
+    session.execute(
+        update(ScanArtifact)
+        .where(ScanArtifact.scan_id == scan_uuid, ScanArtifact.kind == kind)
+        .values(byte_size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        .execution_options(synchronize_session=False)
+    )
+    path.write_bytes(data)
+
+
+def _restore(path: Path, verified: VerifiedOutput) -> None:
+    if path.read_bytes() != verified.data:
+        path.write_bytes(verified.data)
 
 
 def bomlens_component_outcome(

@@ -2,12 +2,13 @@
 # Copyright 2026 BomLens Portal contributors
 """What the build gate makes of the libraries a source match found earlier.
 
-Two kinds of scan look cleaner than their source is, and are judged on such
+Three kinds of scan look cleaner than their source is, and are judged on such
 libraries as well (:mod:`services.source_match` leaves them with the scan):
 
 * one whose match is not confirmed, on the last confirmed match;
 * one with a confirmed match that found a library again and did not count it, as
-  a package is declared with its name or address, on that library.
+  a package is declared with its name or address, on that library;
+* one that people's decisions took libraries out of, on what was not allowed then.
 
 The build is blocked while any of them still would. That is decided on every read,
 with the license policy, the exceptions, the malicious-package list and the CVE
@@ -32,7 +33,20 @@ from datetime import datetime
 from typing import Any, Final, Literal, NamedTuple
 
 import structlog
-from sqlalchemy import ARRAY, String, Text, and_, case, cast, func, null, or_, select
+from sqlalchemy import (
+    ARRAY,
+    ColumnElement,
+    String,
+    Text,
+    and_,
+    case,
+    cast,
+    func,
+    literal_column,
+    null,
+    or_,
+    select,
+)
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,6 +68,19 @@ _MATCHED_KIND: Final = "source"
 _CLOSED: Final = ("not_affected", "false_positive")
 #: Closes it on a scan of the default branch only, where the fix was seen.
 _FIXED: Final = "fixed"
+
+#: Of what a scan is no longer held to when decisions take a library out
+#: (``services.source_match_effect``), those that are judged here again.
+FORBIDDEN_LICENSE: Final = "forbidden_license"
+MALICIOUS: Final = "malicious"
+CRITICAL_CVE: Final = "critical_cve"
+EPSS: Final = "epss"
+KEV: Final = "kev"
+#: What the per-gate check counts besides: its severity, or a stored priority.
+CHECK_CVE: Final = "check_cve"
+_CVE_RULES: Final = frozenset({CRITICAL_CVE, EPSS, KEV, CHECK_CVE})
+#: ``hidden_by`` of a library that decisions took out.
+EXCLUDED_BY_DECISION: Final = "excluded_by_decision"
 
 #: Blocking libraries a verdict names. It counts them all.
 MAX_NAMED_LIBRARIES: Final = 50
@@ -79,12 +106,20 @@ RESOLVE_HIDDEN: Final = (
     "or package, or record a verdict on a CVE that the project's vulnerabilities list. An "
     "exception needs no new scan."
 )
+RESOLVE_EXCLUDED: Final = (
+    "Preview the decisions about the library and confirm them again, then scan again, or "
+    "take them back, or add an exception for the license or package. An exception needs no "
+    "new scan."
+)
 
 
-VerdictState = Literal["unconfirmed", "hidden_by_declaration", "release_pending"]
+VerdictState = Literal[
+    "unconfirmed", "hidden_by_declaration", "excluded_by_decision", "release_pending"
+]
 _RESOLVE: Final[Mapping[VerdictState, str]] = {
     "unconfirmed": RESOLVE_UNCONFIRMED,
     "hidden_by_declaration": RESOLVE_HIDDEN,
+    "excluded_by_decision": RESOLVE_EXCLUDED,
     "release_pending": RESOLVE_RELEASE_PENDING,
 }
 
@@ -106,7 +141,7 @@ class BlockingLibrary:
     scan_created_at: datetime | None
     #: Set when a later match found it and did not count it: a package of its
     #: name is declared, or its package with other licenses
-    #: (``services.source_match.CARRIED_*``).
+    #: (``services.source_match.CARRIED_*``), or decisions took it out.
     hidden_by: str | None = None
     #: The single licenses that make them forbidden: what an exception can name.
     exception_licenses: tuple[str, ...] = ()
@@ -117,7 +152,7 @@ class EvidenceVerdict:
     """The verdict on the libraries an earlier match found."""
 
     #: ``source_match_results.reason``: why the match is not confirmed. None for
-    #: a confirmed one with a library that a declaration hides.
+    #: a confirmed one with a library that a declaration or a decision hides.
     reason: str | None
     #: Matching is off now, and its evidence waits to be released.
     release_pending: bool
@@ -137,7 +172,10 @@ class EvidenceVerdict:
     def state(self) -> VerdictState:
         if self.release_pending:
             return "release_pending"
-        return "hidden_by_declaration" if self.reason is None else "unconfirmed"
+        if self.reason is not None:
+            return "unconfirmed"
+        by_decision = all(b.hidden_by == EXCLUDED_BY_DECISION for b in self.blocking)
+        return "excluded_by_decision" if by_decision else "hidden_by_declaration"
 
     @property
     def how_to_resolve(self) -> str:
@@ -156,15 +194,50 @@ class MatchRecord:
     #: What the scan is judged on, under ``components``. None without anything,
     #: and once it was released.
     evidence: Mapping[str, Any] | None
+    #: Judge it as if nothing had been allowed when decisions took libraries out.
+    without_approvals: bool = False
 
-    @property
-    def components(self) -> list[dict[str, Any]]:
-        found = (self.evidence or {}).get("components")
+    def _list(self, name: str) -> list[dict[str, Any]]:
+        found = (self.evidence or {}).get(name)
         return found if isinstance(found, list) else []
 
     @property
+    def components(self) -> list[dict[str, Any]]:
+        return self._list("components")
+
+    @property
+    def excluded(self) -> list[dict[str, Any]]:
+        """What decisions took out."""
+        return self._list("excluded")
+
+    @property
+    def libraries(self) -> list[dict[str, Any]]:
+        return [*self.components, *self.excluded]
+
+    @property
     def license_pairs(self) -> set[tuple[str, str]]:
-        return {(name, item["purl"]) for item in self.components for name in item["licenses"]}
+        return {(name, item["purl"]) for item in self.libraries for name in item["licenses"]}
+
+    def cves_of(self, item: Mapping[str, Any]) -> list[str]:
+        """The CVEs it is judged on. Where what was approved does not count, also the
+        others the gate blocked on then."""
+        found = set(item["critical_cves"])
+        if self.without_approvals:
+            allowed = item.get("allowed") or ()
+            found |= {entry["value"] for entry in allowed if entry["rule"] in _CVE_RULES}
+        return sorted(found)
+
+    def allowed_of(self, item: Mapping[str, Any]) -> set[tuple[str, str | None]] | None:
+        """The rule and value of all that was allowed when decisions took ``item``
+        out. ``None``: it is judged as if they never had."""
+        allowed = item.get("allowed")
+        if self.without_approvals or allowed is None or (self.evidence or {}).get("borrowed"):
+            return None
+        return {
+            (entry["rule"], entry["value"])
+            for entry in allowed
+            if entry["rule"] in (FORBIDDEN_LICENSE, MALICIOUS)
+        }
 
 
 @dataclass(frozen=True)
@@ -177,6 +250,14 @@ class LibraryFacts:
     #: ``(project, purl, CVE)`` a person closed, and those they called fixed.
     closed: frozenset[tuple[uuid.UUID, str, str]] = frozenset()
     fixed: frozenset[tuple[uuid.UUID, str, str]] = frozenset()
+
+
+def approved_in(row: Any) -> ColumnElement[bool]:
+    """Whether something was allowed for a library that decisions took out of a scan,
+    by its ``source_match_results`` row."""
+    return func.jsonb_path_exists(
+        row.evidence, literal_column("'$.excluded[*].allowed[*]'::jsonpath")
+    )
 
 
 def _array(values: Collection[Any], kind: Any) -> Any:
@@ -193,7 +274,11 @@ async def matched_scans(
     rows = await session.execute(
         select(
             row.scan_id,
-            or_(row.status != MATCH_VERIFIED, row.evidence.has_key("carried")),
+            or_(
+                row.status != MATCH_VERIFIED,
+                row.evidence.has_key("carried"),
+                row.evidence.has_key("excluded"),
+            ),
             func.coalesce(func.pg_column_size(row.evidence), 0),
         )
         .join(Scan, Scan.id == row.scan_id)
@@ -225,7 +310,7 @@ def batches(stored: Mapping[uuid.UUID, int]) -> Iterator[list[uuid.UUID]]:
 
 
 async def load_records(
-    session: AsyncSession, scan_ids: Collection[uuid.UUID]
+    session: AsyncSession, scan_ids: Collection[uuid.UUID], *, without_approvals: bool = False
 ) -> dict[uuid.UUID, MatchRecord]:
     """The source match of each scan that has one, in one statement."""
     row = SourceMatchResult
@@ -236,8 +321,17 @@ async def load_records(
             row.evidence,
         ),
         (
-            and_(kept, row.status == MATCH_VERIFIED, row.evidence.has_key("carried")),
-            func.jsonb_build_object("components", row.evidence["carried"]),
+            and_(
+                kept,
+                row.status == MATCH_VERIFIED,
+                or_(row.evidence.has_key("carried"), row.evidence.has_key("excluded")),
+            ),
+            func.jsonb_build_object(
+                "components",
+                func.coalesce(row.evidence["carried"], func.jsonb_build_array()),
+                "excluded",
+                func.coalesce(row.evidence["excluded"], func.jsonb_build_array()),
+            ),
         ),
         else_=null(),
     )
@@ -265,7 +359,12 @@ async def load_records(
     return await asyncio.to_thread(
         lambda: {
             scan_id: MatchRecord(
-                project_id, reason, on, on_default, None if text is None else json.loads(text)
+                project_id,
+                reason,
+                on,
+                on_default,
+                None if text is None else json.loads(text),
+                without_approvals,
             )
             for scan_id, project_id, reason, on, on_default, text in found
         }
@@ -279,11 +378,11 @@ def _verdict_keys(
     is kept. That is the finding's identity, so it outlives the scan."""
     asked: dict[tuple[uuid.UUID, str], set[tuple[uuid.UUID, str, str]]] = {}
     for record in records:
-        for item in record.components:
+        for item in record.libraries:
             stored = known.get(item["purl"])
             if stored is None:
                 continue
-            for cve in item["critical_cves"]:
+            for cve in record.cves_of(item):
                 identity = portal_identity(
                     check_type,
                     purl_with_version=item["purl"],
@@ -302,7 +401,7 @@ def _verdict_keys(
 
 async def load_facts(session: AsyncSession, records: Collection[MatchRecord]) -> LibraryFacts:
     """In at most two statements, whatever the number of scans."""
-    purls = {item["purl"] for record in records for item in record.components}
+    purls = {item["purl"] for record in records for item in record.libraries}
     if not purls:
         return LibraryFacts()
     version = ComponentVersion
@@ -388,20 +487,31 @@ def blocking_items(
     waived: Collection[str],
 ) -> list[BlockingItem]:
     """Every one of them, in the order of the evidence. :func:`judge` names only
-    the first few, so a comparison of two verdicts starts from here."""
+    the first few, so a comparison of two verdicts starts from here.
+
+    A library that decisions took out does not block by what was allowed then. Its
+    CVEs were judged with it, and no scan looks for new ones without it."""
     settled = facts.closed | facts.fixed if record.on_default_branch else facts.closed
     blocking = []
-    for item in record.components:
+    taken_out = [(item, record.allowed_of(item)) for item in record.excluded]
+    for item, allowed in [*((item, None) for item in record.components), *taken_out]:
         purl = item["purl"]
         licenses = tuple(name for name in item["licenses"] if (name, purl) in forbidden)
         cves = tuple(
-            cve for cve in item["critical_cves"] if (record.project_id, purl, cve) not in settled
+            cve for cve in record.cves_of(item) if (record.project_id, purl, cve) not in settled
         )
         malicious = (
             malicious_blocks
             and purl in facts.malicious
             and malicious_catalog.base_purl(purl) not in waived
         )
+        if allowed is not None:
+            licenses = tuple(x for x in licenses if (FORBIDDEN_LICENSE, x) not in allowed)
+            cves = ()
+            # A declared package is there without the match, and is judged as itself.
+            malicious = (
+                malicious and (MALICIOUS, None) not in allowed and not item.get("declared")
+            )
         if licenses or cves or malicious:
             blocking.append(BlockingItem(item, licenses, cves, malicious))
     return blocking
@@ -420,7 +530,7 @@ def judge(
     nothing left to be judged on."""
     pending = not record.matching_on
     evidence = record.evidence
-    if pending and not record.components:
+    if pending and not record.libraries:
         # Nothing is left to release, nor to judge.
         return None
     if evidence is None:
@@ -454,7 +564,7 @@ def judge(
             malicious=malicious,
             scan_id=_scan(found.get("scan_id")),
             scan_created_at=_when(found.get("scan_created_at")),
-            hidden_by=carried.get("why"),
+            hidden_by=EXCLUDED_BY_DECISION if "allowed" in item else carried.get("why"),
         )
 
     if record.reason is None and not blocking:
@@ -484,6 +594,11 @@ def blocking_clause(match: EvidenceVerdict) -> str:
             f"source matching is off, and {libraries} an earlier match found still {blocks} "
             "this build until the evidence is released"
         )
+    if match.state == "excluded_by_decision":
+        return (
+            f"{libraries} left out by a review of the source match {blocks} this build for a "
+            "reason the review did not cover"
+        )
     if match.reason is None:
         return (
             f"{libraries} source matching found again {'is' if count == 1 else 'are'} hidden by "
@@ -503,6 +618,14 @@ def note(match: EvidenceVerdict) -> str:
 
 
 __all__ = [
+    "CHECK_CVE",
+    "CRITICAL_CVE",
+    "EPSS",
+    "KEV",
+    "approved_in",
+    "EXCLUDED_BY_DECISION",
+    "FORBIDDEN_LICENSE",
+    "MALICIOUS",
     "SOURCE_MATCH_UNVERIFIED",
     "BlockingItem",
     "BlockingLibrary",

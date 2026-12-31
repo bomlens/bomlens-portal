@@ -67,8 +67,9 @@ def _index_where(table: str, name: str) -> str:
 
 
 def test_resolution_contexts(m: ModuleType) -> None:
-    assert m._RESOLUTION_CONTEXTS == vocab.RESOLUTION_CONTEXT_VALUES
-    assert _quoted(m._RESOLUTION_CONTEXT_CHECK) == list(vocab.RESOLUTION_CONTEXT_VALUES)
+    # 0161 adds one more (test_security_finding_vocab_contract).
+    assert (*m._RESOLUTION_CONTEXTS, "identification_review") == vocab.RESOLUTION_CONTEXT_VALUES
+    assert _quoted(m._RESOLUTION_CONTEXT_CHECK) == list(m._RESOLUTION_CONTEXTS)
     assert "advisory_withdrawn" in vocab.RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR
     assert set(vocab.RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR) <= set(vocab.RESOLUTION_CONTEXT_VALUES)
 

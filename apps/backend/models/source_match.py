@@ -15,7 +15,7 @@
 * ``source_match_decisions``: what people decided about the items of a ref and
   origin. Only added to (:mod:`services.source_match_decisions`).
 * ``source_match_bundles``: decisions that are previewed, approved and applied
-  together. Nothing makes one yet.
+  together. Nothing confirms one yet.
 
 The worker writes the first four. A scan without a source match has no row in
 any of them.
@@ -112,7 +112,19 @@ ITEM_CONTEST: Final = "contest"
 ITEM_KINDS: tuple[str, ...] = (ITEM_GROUP, ITEM_CONTEST)
 #: Whether the engine wants a person to decide, put it into the SBOM by itself,
 #: or only mentions it.
-ITEM_TIERS: tuple[str, ...] = ("decide", "auto", "reference")
+TIER_DECIDE: Final = "decide"
+ITEM_TIERS: tuple[str, ...] = (TIER_DECIDE, "auto", "reference")
+STATE_RECHECK: Final = "recheck"
+STATE_DECIDED: Final = "decided"
+#: Where an item starts in a review: its tier, or what became of a decision that
+#: was made before about it.
+ITEM_FIRST_STATES: tuple[str, ...] = (
+    TIER_DECIDE,
+    STATE_RECHECK,
+    STATE_DECIDED,
+    "auto",
+    "reference",
+)
 
 BLOCKED_NO_KEY: Final = "no_key"
 BLOCKED_FILE_TOO_LARGE: Final = "file_too_large"
@@ -175,7 +187,18 @@ BUNDLE_STATES: tuple[str, ...] = (
 )
 
 #: What became of the decisions in a scan.
-REVIEW_OUTCOMES: tuple[str, ...] = ("none", "applied", "held", "failed")
+OUTCOME_NONE: Final = "none"
+OUTCOME_APPLIED: Final = "applied"
+#: What disappeared goes beyond what was confirmed. The scan has no decision.
+OUTCOME_HELD: Final = "held"
+#: They could not be worked out. The scan has no decision either.
+OUTCOME_FAILED: Final = "failed"
+REVIEW_OUTCOMES: tuple[str, ...] = (
+    OUTCOME_NONE,
+    OUTCOME_APPLIED,
+    OUTCOME_HELD,
+    OUTCOME_FAILED,
+)
 
 
 def _json(*, nullable: bool = False) -> Any:
@@ -208,7 +231,9 @@ class SourceMatchResult(Base):
     #: engine kept out for having the name of a declared package, and ``differs``,
     #: those declared with other licences than the match gives, if there are any.
     #: A confirmed match also has ``carried``: the evidence it kept from before
-    #: for being one of either, in full.
+    #: for being one of either, in full. ``excluded`` are the libraries decisions
+    #: took out, of the scan itself or in a copy, where ``borrowed`` says that what
+    #: was allowed for them does not count for this scan.
     evidence: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True),  # type: ignore[no-untyped-call]
         nullable=True,
@@ -294,6 +319,9 @@ class SourceMatchEvidence(Base):
     excluded: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
+    #: The scan ``excluded`` is of. An older release replaces the rest of the row
+    #: only, so the list counts while this is ``scan_id``.
+    excluded_scan_id: Mapped[uuid.UUID | None] = mapped_column(UUID_PK, nullable=True)
 
     __table_args__ = (
         CheckConstraint(
@@ -393,8 +421,14 @@ class SourceMatchItem(Base):
     files: Mapped[list[dict[str, Any]]] = _json()
     #: One of ``ITEM_BLOCKS`` when nobody can decide about it.
     blocked: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: One of ``ITEM_FIRST_STATES``. NULL: an older release wrote the row.
+    first_state: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     __table_args__ = (
+        CheckConstraint(
+            f"first_state IN {sql_in_list(ITEM_FIRST_STATES)}",
+            name="ck_source_match_items_first_state",
+        ),
         CheckConstraint(f"kind IN {sql_in_list(ITEM_KINDS)}", name="ck_source_match_items_kind"),
         CheckConstraint(f"tier IN {sql_in_list(ITEM_TIERS)}", name="ck_source_match_items_tier"),
         CheckConstraint(
@@ -611,6 +645,7 @@ __all__ = [
     "EVIDENCE_RELEASE_PENDING",
     "EVIDENCE_STATES",
     "ITEM_BLOCKS",
+    "ITEM_FIRST_STATES",
     "ITEM_CONTEST",
     "ITEM_GROUP",
     "ITEM_KINDS",
@@ -619,6 +654,10 @@ __all__ = [
     "MATCH_VERIFIED",
     "MATCH_WITHDRAWN",
     "OPEN_BUNDLE_STATES",
+    "OUTCOME_APPLIED",
+    "OUTCOME_FAILED",
+    "OUTCOME_HELD",
+    "OUTCOME_NONE",
     "ORIGIN_BRANCH",
     "ORIGIN_FALLBACK",
     "ORIGIN_OTHER_REF",
@@ -633,6 +672,9 @@ __all__ = [
     "SCAN_ORIGINS",
     "SOURCE_MATCH_DECISIONS",
     "SOURCE_MATCH_STATUSES",
+    "STATE_DECIDED",
+    "STATE_RECHECK",
+    "TIER_DECIDE",
     "UNVERIFIED_REASONS",
     "WITHDRAWN_REASONS",
     "SourceMatchBundle",

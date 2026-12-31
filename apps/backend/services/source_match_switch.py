@@ -133,7 +133,13 @@ def follow_switch(project_id: uuid.UUID | None = None) -> tuple[Delete, Update]:
         exists()
         .where(
             other.project_id == row.project_id,
-            other.components != literal_column("'[]'::jsonb"),
+            or_(
+                other.components != literal_column("'[]'::jsonb"),
+                and_(
+                    other.excluded_scan_id == other.scan_id,
+                    other.excluded != literal_column("'[]'::jsonb"),
+                ),
+            ),
         )
         .correlate_except(other)
     )

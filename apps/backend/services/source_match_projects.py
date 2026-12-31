@@ -45,7 +45,14 @@ from core.security import CurrentUser, _has_at_least
 from models import ComponentVersion, Project, Scan, Team
 from models.auth import AuditLog
 from models.change_request import ChangeRequest
-from models.source_match import SourceMatchEvidence, SourceMatchResult
+from models.source_match import (
+    BUNDLE_EFFECTIVE,
+    BUNDLE_SUPERSEDED,
+    OPEN_BUNDLE_STATES,
+    SourceMatchBundle,
+    SourceMatchEvidence,
+    SourceMatchResult,
+)
 from models.source_match_registration import (
     PROJECT_ENABLED,
     PROJECT_EXCLUDED,
@@ -77,7 +84,7 @@ from services.project_check_changes import (
     unappliable,
 )
 from services.project_service import main_line_changed
-from services.source_match import copied, digest_of, last_fetched_branch
+from services.source_match import copied, digest_of, evidence_held, excluded_of, last_fetched_branch
 from services.source_match_access import (
     SourceMatchConflict,
     SourceMatchForbidden,
@@ -238,7 +245,7 @@ async def _evidence(session: AsyncSession, project_id: uuid.UUID) -> tuple[Evide
             row.scan_id,
             row.scan_created_at,
             row.generation,
-            func.jsonb_array_length(row.components),
+            func.jsonb_array_length(evidence_held),
         )
         .where(row.project_id == project_id)
         .order_by(row.scan_created_at.desc(), row.id)
@@ -419,14 +426,14 @@ async def _only_in_copies(
     """Those whose content is in no evidence row."""
     if not copies:
         return []
-    held = set(
+    in_rows = set(
         await session.scalars(
-            select(digest_of(SourceMatchEvidence.components)).where(
+            select(digest_of(evidence_held)).where(
                 SourceMatchEvidence.project_id == project_id
             )
         )
     )
-    return [copy for copy in copies if copy.digest not in held]
+    return [copy for copy in copies if copy.digest not in in_rows]
 
 
 class _Released:
@@ -495,7 +502,8 @@ def _digest_of_all(copies: list[_Copy]) -> str:
 def _identity(row: SourceMatchEvidence) -> dict[str, Any]:
     """What a request was made about. A later scan of the ref changes it, and so
     does a CVE added to what an earlier one found."""
-    content = json.dumps(row.components, sort_keys=True, ensure_ascii=False)
+    libraries = [*row.components, *excluded_of(row)]
+    content = json.dumps(libraries, sort_keys=True, ensure_ascii=False)
     return {
         "id": str(row.id),
         "ref": row.ref,
@@ -533,7 +541,7 @@ async def _describe(
         read = await _read(session, held.only_copies)
     released = read.libraries
     for row in held.rows:
-        released.add(row.components)
+        released.add([*row.components, *excluded_of(row)])
     named, licenses, cves = released.named, released.licenses, released.cves
     pairs = {(name, purl) for purl, names in licenses.items() for name in names}
     policy = await get_applied_policy(session, project.team_id)
@@ -617,6 +625,17 @@ async def _release(
         .where(*_judged_on_a_copy(project.id))
         # The copy itself is left as it is: writing to it would unpack every one.
         .values(copy_released=True)
+        .execution_options(synchronize_session=False)
+    )
+    # Decisions are not taken up again by a match that is turned on later.
+    bundle = SourceMatchBundle
+    await session.execute(
+        update(bundle)
+        .where(
+            bundle.project_id == project.id,
+            bundle.state.in_((*OPEN_BUNDLE_STATES, BUNDLE_EFFECTIVE)),
+        )
+        .values(state=BUNDLE_SUPERSEDED)
         .execution_options(synchronize_session=False)
     )
     # A deleted evidence row asks for this by itself (gate_verdict_triggers); a

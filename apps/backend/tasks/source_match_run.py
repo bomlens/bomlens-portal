@@ -52,6 +52,7 @@ from services.source_match import (
     default_branch_name,
     evidence_key,
     last_fetched_branch,
+    of_another_commit,
     on_default_branch,
 )
 from services.source_match_plan import KEY_CHANGED, QUERY_SECONDS, MatchLeftOut, plan_match
@@ -112,9 +113,7 @@ def _place(scan_uuid: uuid.UUID) -> tuple[str | None, uuid.UUID | None]:
             if scan is not None:
                 ref, origin = evidence_key(scan)
                 default = on_default_branch(origin, ref, _default_branch(session, scan.project_id))
-                if scan.requested_sha is not None and (
-                    scan.scanned_sha is None or scan.scanned_sha != scan.ref_tip_sha
-                ):
+                if of_another_commit(scan):
                     # Of a commit that is not what the ref holds now, whatever its name.
                     origin, default = f"{origin}@commit", False
                 return (

@@ -1,0 +1,590 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""Apply the decisions about a source match to the scan that has just been stored.
+
+The scan is stored without any decision first, and is still running: nobody reads
+it. Then the same steps a preview does (:mod:`tasks.source_match_compute`) say what
+stays, and one transaction puts that in the place of the first result. Whatever
+goes wrong leaves the scan as it was stored: it succeeds, and is stricter.
+
+Which decisions:
+
+* those of the bundle in force for the scan's own ref and origin, when it has one;
+* else those in force for the default branch that hold here and let nothing go that
+  is held against the project. An approval is for the ref it was given for.
+
+An own bundle is judged again. What disappears has to be among what was allowed when
+it was confirmed. One that nobody approved must not need an approval by today's
+settings. Otherwise none of it is applied (``held``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Final
+
+import structlog
+from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
+
+from core.config import scan_soft_time_limit_seconds
+from core.db import build_engine, sync_session_scope
+from integrations.bomlens.contract import BomLensContractError
+from integrations.bomlens.engine import BomLensEngineError
+from integrations.bomlens.match_review import ReviewFolders
+from models import Organization, Project, Scan, Team
+from models.source_match import (
+    MATCH_VERIFIED,
+    ORIGIN_BRANCH,
+    ORIGIN_UNREADABLE,
+    OUTCOME_APPLIED,
+    OUTCOME_FAILED,
+    OUTCOME_HELD,
+    OUTCOME_NONE,
+    STATE_DECIDED,
+    STATE_RECHECK,
+    TIER_DECIDE,
+    SourceMatchBundle,
+    SourceMatchItem,
+    SourceMatchResult,
+    SourceMatchReview,
+)
+from services.purl_build import purl_without_version
+from services.source_match import (
+    EvidenceTooLarge,
+    carried_now,
+    evidence_key,
+    fits,
+    found_by,
+    known_default_branch,
+    left_out_entry,
+    note_decisions,
+    of_another_commit,
+    with_critical_cves,
+)
+from services.source_match_effect import (
+    NOT_MATCHED,
+    Facts,
+    Hit,
+    approval_needed,
+    entries,
+    gone_purls,
+    hits_in,
+    hits_of,
+    kept_findings,
+    load,
+)
+from services.source_match_premises import connected
+from services.source_match_preview import ENGINE_FAILED, INTERNAL_ERROR, effective_bundle
+from services.source_match_switch import lock_project, lock_registration
+from tasks._scan_pipeline import ScanSaveDeferred, run_save_step
+from tasks.source_match_compute import (
+    Applied,
+    ComputeFailed,
+    Decisions,
+    Inputs,
+    copy_files,
+    inputs_of,
+    rechecks,
+    reviewed_by_engine,
+    to_check,
+    undecided,
+    without,
+    workspace,
+)
+from tasks.source_match_rebuild import MatchFiles, chosen_sbom, library_key, read_files
+from tasks.source_match_result import outcome_of
+
+log = structlog.get_logger("source_match.apply")
+
+#: Seconds the scan has to have left: two runs of the engine at their limit, and the
+#: steps after this one.
+MIN_SECONDS_LEFT: Final = 900.0
+#: How long to look for decisions of the default branch that let nothing go, where
+#: all of them together do.
+_CHOOSING_SECONDS: Final = 60.0
+
+#: ``review_detail["reason"]`` besides ``services.source_match_preview.FAILURE_REASONS``.
+#: Failed:
+NO_TIME_LEFT: Final = "no_time_left"
+TOO_LARGE: Final = "evidence_too_large"
+CHANGED: Final = "changed_meanwhile"
+#: Held:
+NOT_ALLOWED: Final = "not_allowed"
+NEEDS_APPROVAL: Final = "needs_approval"
+NEW_ADDRESS: Final = "new_address"
+
+
+@dataclass(frozen=True)
+class Chosen:
+    """What the scan becomes with the decisions."""
+
+    applied: Applied
+    #: The SBOM the scan has from now on, and its bytes where the engine wrote them.
+    sbom: dict[str, Any]
+    data: bytes | None
+
+
+#: Puts it in the place of what is stored, in the given transaction.
+Swap = Callable[[Session, Chosen], None]
+
+
+class _Changed(Exception):
+    """The bundle or the evidence is not the one the decisions were judged with."""
+
+
+@dataclass(frozen=True)
+class _Given:
+    bundle_id: uuid.UUID
+    decisions: Decisions
+    allowed: Sequence[dict[str, Any]]
+    approved: bool
+    #: Of the scan's own ref and origin, not of the default branch.
+    own: bool
+    place: tuple[str | None, str]
+
+
+@dataclass(frozen=True)
+class _Worked:
+    """What the decisions make of the scan, before the last look at the policies."""
+
+    given: _Given
+    inputs: Inputs
+    before: list[dict[str, Any]]
+    #: The decisions that are applied, by their place.
+    places: Collection[int]
+    recheck: Mapping[int, str]
+    #: Of the default branch: they hold here and would let something go.
+    proposals: Sequence[int]
+    chosen: Chosen
+
+
+def _bundle_for(session: Session, scan: Scan, generation: int) -> _Given | None:
+    """The bundle whose decisions the scan gets."""
+    ref, origin = evidence_key(scan)
+    own = None
+    if not of_another_commit(scan) and (ref is not None or origin != ORIGIN_UNREADABLE):
+        own = (ref, origin)
+    places = [own] if own is not None else []
+    # The name of the branch as somebody or git gave it. Nothing is applied by a guess.
+    default = known_default_branch(session, scan.project_id)
+    if default is not None and (default, ORIGIN_BRANCH) != own:
+        places.append((default, ORIGIN_BRANCH))
+    for place in places:
+        bundle_id = session.scalar(effective_bundle(scan.project_id, *place, generation))
+        bundle = session.get(SourceMatchBundle, bundle_id) if bundle_id is not None else None
+        if bundle is not None:
+            return _Given(
+                bundle.id,
+                Decisions.of(bundle),
+                bundle.allowed or (),
+                bundle.approved,
+                place == own,
+                place,
+            )
+    return None
+
+
+def _mode(session: Session, project_id: uuid.UUID) -> str:
+    return session.scalars(
+        select(Organization.policy_change_approval)
+        .join(Team, Team.organization_id == Organization.id)
+        .join(Project, Project.team_id == Team.id)
+        .where(Project.id == project_id)
+        .execution_options(populate_existing=True)
+    ).one()
+
+
+def _load(scan_uuid: uuid.UUID) -> tuple[_Given, Inputs, str] | None:
+    """The decisions for the scan and what they are about. ``None`` without any."""
+    with sync_session_scope() as session:
+        scan = session.get(Scan, scan_uuid)
+        result = session.get(SourceMatchResult, scan_uuid)
+        if scan is None or result is None or result.status != MATCH_VERIFIED:
+            return None
+        review = session.scalar(
+            select(SourceMatchReview).where(SourceMatchReview.scan_id == scan_uuid)
+        )
+        given = _bundle_for(session, scan, result.generation) if review is not None else None
+        if review is None or given is None or review.problem is not None:
+            return None
+        ref, origin = given.place
+        inputs = inputs_of(
+            session,
+            review,
+            generation=result.generation,
+            carried=carried_now(session, scan, result.evidence or {}),
+            new=given.decisions,
+            scope=None if given.own else {"ref": ref, "origin": origin},
+        )
+        mode = _mode(session, scan.project_id)
+        session.expunge_all()
+    return given, inputs, mode
+
+
+def _facts(
+    project_id: uuid.UUID, scan_id: uuid.UUID, lists: Sequence[list[dict[str, Any]]]
+) -> Facts:
+    async def read() -> Facts:
+        engine = build_engine()
+        try:
+            async with AsyncSession(engine) as session:
+                return await load(
+                    session,
+                    project_id=project_id,
+                    scan_id=scan_id,
+                    lists=lists,
+                    now=datetime.now(UTC),
+                )
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(read())
+
+
+def _let_go(
+    before: list[dict[str, Any]], after: list[dict[str, Any]], facts: Facts
+) -> tuple[set[Hit], set[str]]:
+    """What is no longer held against the scan, and package URLs nothing is known of."""
+    first, second = (hits_of(libraries, before, facts) for libraries in (before, after))
+    new = {hit.purl or "" for hit in second - first if hit.rule == NOT_MATCHED}
+    return first - second, new
+
+
+def _harmless(
+    inputs: Inputs,
+    given: Decisions,
+    valid: Sequence[int],
+    files: MatchFiles,
+    kept: Any,
+    before: list[dict[str, Any]],
+) -> list[int]:
+    """The decisions that let nothing go: all, or as many as can be found in time,
+    always with those they depend on."""
+    everything = without(inputs, given, valid, files, kept)
+    facts = _facts(inputs.project_id, inputs.scan_id, (before, everything.libraries))
+
+    def lets_go(places: Sequence[int]) -> bool:
+        after = without(inputs, given, places, files, kept).libraries
+        return any(_let_go(before, after, facts))
+
+    if not lets_go(valid):
+        return list(valid)
+    until = time.monotonic() + _CHOOSING_SECONDS
+    chosen: list[int] = []
+    for group in connected(given.decisions, given.document, inputs.items, valid):
+        if time.monotonic() > until:
+            log.warning("source_match_decisions_not_all_tried", scan_id=str(inputs.scan_id))
+            break
+        # With those before it: one more can take away the last known score.
+        if not lets_go([*chosen, *group]):
+            chosen += group
+    return sorted(chosen)
+
+
+def _work_out(given: _Given, inputs: Inputs, mode: str) -> _Worked:
+    decisions = given.decisions
+    with workspace() as folder:
+        folders = ReviewFolders(work=folder, inputs=folder / "inputs")
+        kept = copy_files(inputs.review, folders.inputs)
+        files = read_files(folders.inputs, kept)
+        before = undecided(inputs, files, kept)
+        recheck = to_check(inputs, decisions, kept, folders)
+        valid = [place for place in range(len(decisions.document)) if place not in recheck]
+        places = valid
+        if not given.own and valid:
+            # Under ``all`` every confirmation needs an approval, and this one has none.
+            places = (
+                [] if mode == "all" else _harmless(inputs, decisions, valid, files, kept, before)
+            )
+        applied = without(inputs, decisions, places, files, kept)
+        reviewed = reviewed_by_engine(inputs, decisions, places, applied.gone, files, folders)
+    engine_sbom = files.sbom if reviewed is None else reviewed.document
+    sbom = chosen_sbom(files, engine_sbom, applied.gone) if applied.gone else engine_sbom
+    data = reviewed.data if reviewed is not None and sbom is engine_sbom else None
+    return _Worked(
+        given,
+        inputs,
+        before,
+        places,
+        recheck,
+        sorted(set(valid) - set(places)),
+        Chosen(applied, sbom, data),
+    )
+
+
+def _made_by(worked: _Worked, item: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The decisions about the libraries of ``item``."""
+    names = {library_key(part["name"]) for part in (item, *item.get("also", ()))}
+    found = []
+    for place in worked.places:
+        entry = worked.given.decisions.document[place]
+        decision = worked.given.decisions.decisions[place]
+        if names & set(worked.inputs.items[decision["item_number"]].libraries):
+            found.append(
+                {
+                    "sequence": decision["sequence"],
+                    "item_number": decision["item_number"],
+                    "decision": entry["decision"],
+                }
+            )
+    return found
+
+
+def _excluded(
+    worked: _Worked,
+    of: tuple[str | None, str],
+    before: Sequence[dict[str, Any]],
+    after: Sequence[dict[str, Any]],
+    dropped: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """What the decisions took out of the components (``before`` and ``after`` as the
+    evidence has them) and of the evidence that is carried on (``dropped``)."""
+    stays = {item["purl"]: item for item in after}
+    gone: list[dict[str, Any]] = []
+    for item in before:
+        now = stays.get(item["purl"])
+        if now is None:
+            gone.append(item)
+            continue
+        names = {library_key(part["name"]) for part in (now, *now.get("also", ()))}
+        parts = [
+            part
+            for part in (item, *item.get("also", ()))
+            if library_key(part["name"]) not in names
+        ]
+        if not parts:
+            continue
+        # Another library has the address, and its CVEs. Only what is not there any
+        # more is missing.
+        gone.append(
+            {
+                **{key: value for key, value in parts[0].items() if key != "also"},
+                "purl": item["purl"],
+                "licenses": [x for x in item["licenses"] if x not in now["licenses"]],
+                "critical_cves": [],
+                **({"also": parts[1:]} if parts[1:] else {}),
+            }
+        )
+    return [
+        left_out_entry(
+            item,
+            of=of,
+            bundle_id=worked.given.bundle_id,
+            decisions=_made_by(worked, item),
+            allowed=[
+                entry
+                for entry in (worked.given.allowed if worked.given.own else ())
+                if entry["purl"] in (item["purl"], purl_without_version(item["purl"]))
+            ],
+        )
+        for item in (*gone, *dropped)
+    ]
+
+
+def _numbers(worked: _Worked, places: Collection[int]) -> list[str]:
+    decisions = worked.given.decisions.decisions
+    return [decisions[place]["item_number"] for place in places]
+
+
+def _start_items(
+    session: Session, worked: _Worked, result: SourceMatchResult, *, applied: bool
+) -> None:
+    """Say of each item what became of the decision about it, and count what is
+    left. One that is held is to be decided again."""
+    row = SourceMatchItem
+    review_id = worked.inputs.review.id
+    states = {STATE_DECIDED: _numbers(worked, worked.places) if applied else []}
+    if worked.given.own:
+        everything = range(len(worked.given.decisions.document))
+        states[STATE_RECHECK] = _numbers(worked, worked.recheck if applied else everything)
+    for state, numbers in states.items():
+        if numbers:
+            session.execute(
+                update(row)
+                .where(row.review_id == review_id, row.item_number.in_(numbers))
+                .values(first_state=state)
+                .execution_options(synchronize_session=False)
+            )
+    result.review_count = session.scalar(
+        select(func.count())
+        .select_from(row)
+        .where(
+            row.review_id == review_id,
+            row.tier == TIER_DECIDE,
+            row.first_state.is_distinct_from(STATE_DECIDED),
+        )
+    )
+
+
+def _judge(
+    worked: _Worked, facts: Facts, gone: set[Hit], new: set[str], mode: str
+) -> dict[str, Any] | None:
+    """Why the decisions are held, or ``None``."""
+    if new:
+        return {"reason": NEW_ADDRESS, "purls": sorted(new)}
+    if not worked.given.own:
+        # Chosen because nothing went. A policy has changed since.
+        return {"reason": NOT_ALLOWED, "beyond": entries(gone)} if gone else None
+    beyond = gone - hits_in(worked.given.allowed)
+    if beyond:
+        return {"reason": NOT_ALLOWED, "beyond": entries(beyond)}
+    if not worked.given.approved and approval_needed(gone, mode):
+        return {"reason": NEEDS_APPROVAL, "beyond": entries(gone)}
+    return None
+
+
+def _save(scan_uuid: uuid.UUID, worked: _Worked, swap: Swap) -> bool:
+    """Judge what the decisions do by the policies of now, and put it in place.
+    Whether it was. The locks are held against a confirmation and against another
+    scan that leaves evidence."""
+    applied, inputs = worked.chosen.applied, worked.inputs
+    with sync_session_scope() as session:
+        session.execute(lock_registration(exclusive=False))
+        session.execute(lock_project(inputs.project_id, exclusive=False))
+        scan = session.get(Scan, scan_uuid)
+        result = session.get(SourceMatchResult, scan_uuid)
+        if scan is None or result is None or scan.status != "running":
+            return False
+        now = _bundle_for(session, scan, result.generation)
+        seen = carried_now(session, scan, result.evidence or {})
+        if now is None or now.bundle_id != worked.given.bundle_id or seen != inputs.carried:
+            raise _Changed
+        mode = _mode(session, scan.project_id)
+        facts = _facts(scan.project_id, scan_uuid, (worked.before, applied.libraries))
+        gone, new = _let_go(worked.before, applied.libraries, facts)
+        held = _judge(worked, facts, gone, new, mode)
+        detail: dict[str, Any] = held or {}
+        if worked.given.own and worked.recheck:
+            detail["recheck"] = rechecks(worked.given.decisions, worked.recheck)
+        if worked.proposals:
+            detail["proposals"] = _numbers(worked, worked.proposals)
+        result.bundle_id = worked.given.bundle_id
+        result.review_outcome = (
+            OUTCOME_HELD if held else OUTCOME_APPLIED if worked.places else OUTCOME_NONE
+        )
+        result.review_detail = detail or None
+        _start_items(session, worked, result, applied=held is None)
+        changes = held is None and applied.libraries != worked.before
+        if changes:
+            _note(session, scan, result, worked, facts, seen)
+            swap(session, worked.chosen)
+        session.commit()
+    return changes
+
+
+def _note(
+    session: Session,
+    scan: Scan,
+    result: SourceMatchResult,
+    worked: _Worked,
+    facts: Facts,
+    seen: list[dict[str, Any]],
+) -> None:
+    applied = worked.chosen.applied
+    before = with_critical_cves(session, scan.id, (result.evidence or {})["components"])
+    outcome = outcome_of(
+        applied.matched,
+        worked.inputs.digests,
+        generation=result.generation,
+        host=result.host,
+        review_count=None,
+    )
+    found = found_by(outcome)
+    stay = [item for item in applied.libraries if "carried" in item]
+    kept = [place for place, item in enumerate(seen) if item in stay]
+    excluded = _excluded(
+        worked,
+        evidence_key(scan),
+        before,
+        found["components"],
+        [item for item in seen if item not in stay],
+    )
+    cves = {item["purl"]: item["critical_cves"] for item in before}
+    if not fits(
+        [
+            *({**x, "critical_cves": cves.get(x["purl"], [])} for x in found["components"]),
+            *stay,
+            *excluded,
+        ]
+    ):
+        raise EvidenceTooLarge
+    gone = gone_purls(applied.libraries, worked.before, facts.rules)
+    note_decisions(
+        session,
+        result,
+        components=found["components"],
+        gone=sorted(applied.gone),
+        seen=seen,
+        kept=kept,
+        excluded=excluded,
+        open_findings=kept_findings(facts.findings, gone),
+    )
+    result.included_count = sum(not x.declared for x in outcome.components)
+    session.flush()
+
+
+def _failed(scan_uuid: uuid.UUID, reason: str) -> None:
+    log.warning("source_match_decisions_not_applied", scan_id=str(scan_uuid), reason=reason)
+    with sync_session_scope() as session:
+        session.execute(
+            update(SourceMatchResult)
+            .where(SourceMatchResult.scan_id == scan_uuid)
+            .values(review_outcome=OUTCOME_FAILED, review_detail={"reason": reason})
+            .execution_options(synchronize_session=False)
+        )
+        session.commit()
+
+
+def _seconds_left(scan_uuid: uuid.UUID) -> float:
+    with sync_session_scope() as session:
+        started = session.scalar(select(Scan.started_at).where(Scan.id == scan_uuid))
+    spent = (datetime.now(UTC) - started).total_seconds() if started is not None else 0.0
+    return scan_soft_time_limit_seconds() - spent
+
+
+def _try(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
+    loaded = _load(scan_uuid)
+    if loaded is None:
+        return None
+    if _seconds_left(scan_uuid) < MIN_SECONDS_LEFT:
+        raise ComputeFailed(NO_TIME_LEFT)
+    worked = _work_out(*loaded)
+    changed = run_save_step(scan_uuid, lambda: _save(scan_uuid, worked, swap))
+    return worked.chosen if changed else None
+
+
+def apply_decisions(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
+    """Apply what was decided to the scan. ``None``: it is as it was stored."""
+    try:
+        try:
+            return _try(scan_uuid, swap)
+        except _Changed:
+            return _try(scan_uuid, swap)
+    except (SoftTimeLimitExceeded, ScanSaveDeferred):
+        raise
+    except ComputeFailed as exc:
+        reason = str(exc)
+    except _Changed:
+        reason = CHANGED
+    except EvidenceTooLarge:
+        reason = TOO_LARGE
+    except (BomLensEngineError, BomLensContractError) as exc:
+        log.warning("source_match_apply_engine_failed", error=type(exc).__name__)
+        reason = ENGINE_FAILED
+    except Exception as exc:  # noqa: BLE001 - the scan succeeds without the decisions
+        # The message can quote file names and licences of the source.
+        log.error("source_match_apply_failed", error=type(exc).__name__)
+        reason = INTERNAL_ERROR
+    _failed(scan_uuid, reason)
+    return None
+
+
+__all__ = ["MIN_SECONDS_LEFT", "Chosen", "Swap", "apply_decisions"]

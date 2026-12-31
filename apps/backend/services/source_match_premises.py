@@ -189,6 +189,28 @@ def to_recheck(
     }
 
 
+def connected(
+    decisions: Sequence[Mapping[str, Any]],
+    document: Sequence[Mapping[str, Any]],
+    items: Mapping[str, Item],
+    places: Iterable[int],
+) -> list[list[int]]:
+    """``places`` in groups that depend on each other."""
+    places = list(places)
+    ties = [
+        _ties(decisions[place], document[place], items.get(decisions[place]["item_number"]))
+        for place in places
+    ]
+    found: list[list[int]] = []
+    seen: set[int] = set()
+    for own in range(len(places)):
+        if own not in seen:
+            group = _with_dependents(ties, {own})
+            seen |= group
+            found.append(sorted(places[place] for place in group))
+    return found
+
+
 def left_out(items: Iterable[Item], decided: Collection[str]) -> frozenset[str]:
     """The libraries decisions about the items ``decided`` take out.
 
@@ -208,22 +230,6 @@ def left_out(items: Iterable[Item], decided: Collection[str]) -> frozenset[str]:
     )
 
 
-def engine_left_out(items: Iterable[Item], decided: Collection[str]) -> frozenset[str]:
-    """The libraries the engine takes out of the SBOM for the same decisions."""
-    items = list(items)
-    contests = contests_of(items)
-    groups = {item.libraries[0]: item for item in items if item.kind == ITEM_GROUP}
-    return frozenset(
-        library
-        for library in {*groups, *contests}
-        if (
-            groups[library].number in decided
-            if library in groups
-            else all(contest.number in decided for contest in contests[library])
-        )
-    )
-
-
 __all__ = [
     "BLOCKED",
     "CANDIDATES",
@@ -236,9 +242,9 @@ __all__ = [
     "SCOPE",
     "Item",
     "Now",
+    "connected",
     "contests_of",
     "declared_packages",
-    "engine_left_out",
     "left_out",
     "to_recheck",
 ]

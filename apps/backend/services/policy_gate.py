@@ -1827,6 +1827,8 @@ async def _source_matches(
     policies: Mapping[uuid.UUID, JudgingPolicy | None],
     malicious_blocks: Collection[uuid.UUID],
     now: datetime,
+    *,
+    without_approvals: bool = False,
 ) -> tuple[dict[uuid.UUID, EvidenceVerdict], dict[uuid.UUID, int]]:
     """How each scan is judged on what an earlier source match found, and how many
     of those libraries are past end of life.
@@ -1837,7 +1839,7 @@ async def _source_matches(
     judged: dict[uuid.UUID, EvidenceVerdict] = {}
     past: dict[uuid.UUID, int] = {}
     for batch in batches(stored_bytes):
-        records = await load_records(session, batch)
+        records = await load_records(session, batch, without_approvals=without_approvals)
         facts = await load_facts(session, list(records.values()))
         pairs, unjudged = await asyncio.to_thread(_license_pairs, records, policies)
         stored = await stored_license_categories(session, unjudged)
@@ -1920,6 +1922,8 @@ async def _load_inputs(
     settings: Mapping[uuid.UUID, _Settings],
     axes: _Axes,
     now: datetime,
+    *,
+    without_approvals: bool = False,
 ) -> dict[uuid.UUID, _ScanInputs]:
     """The inputs of each project's scan. The number of statements does not
     depend on how many projects there are."""
@@ -1943,7 +1947,12 @@ async def _load_inputs(
     with_match, stored_bytes = await matched_scans(session, scan_ids)
     malicious = [scans[p] for p in scans if settings[p].malicious_gate_enabled]
     matches, matched_eol = await _source_matches(
-        session, stored_bytes, policies, set(malicious), now
+        session,
+        stored_bytes,
+        policies,
+        set(malicious),
+        now,
+        without_approvals=without_approvals,
     )
     components: dict[uuid.UUID, _ComponentTallies] = {}
     if malicious or axes.eol or axes.incomplete_scan:
@@ -2190,7 +2199,10 @@ def _decide(
 
 
 async def _evaluate(
-    session: AsyncSession, scans: Mapping[uuid.UUID, uuid.UUID | None]
+    session: AsyncSession,
+    scans: Mapping[uuid.UUID, uuid.UUID | None],
+    *,
+    without_approvals: bool = False,
 ) -> dict[uuid.UUID, _Evaluation]:
     """Judge each project on the scan given for it (None: it has none)."""
     if not scans:
@@ -2205,7 +2217,9 @@ async def _evaluate(
     }
     if scanned:
         axes = _read_axes()
-        inputs = await _load_inputs(session, scanned, settings, axes, evaluated_at)
+        inputs = await _load_inputs(
+            session, scanned, settings, axes, evaluated_at, without_approvals=without_approvals
+        )
         for p, scan_id in scanned.items():
             result = _decide(p, scan_id, settings[p], axes, inputs[p], evaluated_at)
             evaluations[p] = _Evaluation(result, inputs[p])
@@ -2322,6 +2336,7 @@ async def evaluate_gate(
     *,
     scan_id: uuid.UUID | None = None,
     ref: str | None = None,
+    without_approvals: bool = False,
 ) -> GateResult:
     """Compute the build-gate verdict for ``project_id``.
 
@@ -2343,6 +2358,9 @@ async def evaluate_gate(
     resolves to ``None``. Without this parameter the two collapse and the gate
     would answer a branch-scoped request with the main line's findings, which is
     the exact confusion the ref anchor exists to prevent.
+
+    ``without_approvals`` judges the libraries a source match review took out of
+    the scan as if nothing had been approved about them.
     """
     if scan_id is None:
         scan_id = await _latest_succeeded_scan_id(session, project_id, ref=ref)
@@ -2350,7 +2368,9 @@ async def evaluate_gate(
             # Unit 4-06: a ref whose only succeeded scans pin older commits is
             # judged on the newest of them rather than passed with no signal.
             scan_id = await gate_fallback_scan_id(session, project_id, ref)
-    evaluation = (await _evaluate(session, {project_id: scan_id}))[project_id]
+    evaluation = (
+        await _evaluate(session, {project_id: scan_id}, without_approvals=without_approvals)
+    )[project_id]
     _log_evaluation(evaluation)
     return evaluation.result
 

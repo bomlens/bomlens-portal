@@ -697,7 +697,7 @@ export interface GateBlockingLibrary {
   scan_id: string | null;
   scan_created_at: string | null;
   /** Set when a later match found it and did not count it. */
-  hidden_by: "name_declared" | "declared_otherwise" | null;
+  hidden_by: "name_declared" | "declared_otherwise" | "excluded_by_decision" | null;
 }
 
 /** The verdict on the libraries an earlier source match found. */
@@ -705,9 +705,14 @@ export interface GateSourceMatch {
   /**
    * `unconfirmed`: this scan's match is not confirmed.
    * `hidden_by_declaration`: it is, and a declared package hides a library.
+   * `excluded_by_decision`: a review took a library out, and it blocks for something else.
    * `release_pending`: matching is off, its evidence is not released yet.
    */
-  state: "unconfirmed" | "hidden_by_declaration" | "release_pending";
+  state:
+    | "unconfirmed"
+    | "hidden_by_declaration"
+    | "excluded_by_decision"
+    | "release_pending";
   /** Why the match is not confirmed; null when it is. */
   reason: string | null;
   evidence_ref: string | null;

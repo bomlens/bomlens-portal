@@ -271,24 +271,31 @@ class GateBlockingLibrary(BaseModel):
         default=None, description="The scan that found it. It may have been deleted since."
     )
     scan_created_at: datetime | None = None
-    hidden_by: Literal["name_declared", "declared_otherwise"] | None = Field(
+    hidden_by: (
+        Literal["name_declared", "declared_otherwise", "excluded_by_decision"] | None
+    ) = Field(
         default=None,
         description="Set when a later match found the library and did not count it: "
         "`name_declared`, a package of its name is declared; `declared_otherwise`, its "
-        "package is declared with other licenses.",
+        "package is declared with other licenses; `excluded_by_decision`, a review of the "
+        "match took it out.",
     )
 
 
 class GateSourceMatch(BaseModel):
     """The verdict on the libraries an earlier source match found."""
 
-    state: Literal["unconfirmed", "hidden_by_declaration", "release_pending"] = Field(
+    state: Literal[
+        "unconfirmed", "hidden_by_declaration", "excluded_by_decision", "release_pending"
+    ] = Field(
         description=(
             "`unconfirmed`: the match could not be confirmed on this scan, which is judged "
             "on the last confirmed one. "
             "`hidden_by_declaration`: the match is confirmed and found a library again that "
             "it does not count, as a package is declared with its name or address; "
             "`hidden_by` says which. "
+            "`excluded_by_decision`: a review took a library out of the match, and it blocks "
+            "for something that was not part of that review. "
             "`release_pending`: source matching is off now, and what an earlier match "
             "found counts until a group administrator releases it."
         )

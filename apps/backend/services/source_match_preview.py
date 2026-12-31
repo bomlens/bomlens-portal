@@ -42,6 +42,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import CurrentUser
+from models.scan import Scan
 from models.source_match import (
     BUNDLE_COMPUTING,
     BUNDLE_EFFECTIVE,
@@ -49,11 +50,14 @@ from models.source_match import (
     BUNDLE_QUEUED,
     BUNDLE_READY,
     BUNDLE_SUPERSEDED,
+    OPEN_BUNDLE_STATES,
     SourceMatchBundle,
     SourceMatchDecision,
     SourceMatchReview,
 )
 from services import change_request_service as crs
+from services.scan_service import normalize_ref
+from services.source_match import evidence_key
 from services.source_match_access import (
     SourceMatchBusy,
     SourceMatchConflict,
@@ -191,6 +195,32 @@ def effective_bundle(
     return select(row.id).where(
         *_of_place(project_id, ref, origin, generation), row.state == BUNDLE_EFFECTIVE
     )
+
+
+async def end_bundles_of_deleted_ref(
+    session: AsyncSession, project_id: uuid.UUID, ref: str | None
+) -> int:
+    """The host says that ``ref`` (as it names it) was deleted. One made again under
+    the name starts without the decisions. Does not commit."""
+    scan = Scan(kind="source", ref=normalize_ref(ref), scan_metadata={"ref": ref})
+    name, origin = evidence_key(scan)
+    if ref is None or name is None:
+        return 0
+    row = SourceMatchBundle
+    await session.execute(lock_project(project_id, exclusive=True))
+    ended = await session.scalars(
+        update(row)
+        .where(
+            row.project_id == project_id,
+            row.ref == name,
+            row.origin == origin,
+            row.state.in_((*OPEN_BUNDLE_STATES, BUNDLE_EFFECTIVE)),
+        )
+        .values(state=BUNDLE_SUPERSEDED)
+        .returning(row.id)
+        .execution_options(synchronize_session=False)
+    )
+    return len(ended.all())
 
 
 @dataclass(frozen=True)
@@ -349,6 +379,7 @@ __all__ = [
     "STOPPED",
     "SWEEP_EVERY",
     "effective_bundle",
+    "end_bundles_of_deleted_ref",
     "fail_stale",
     "pinned_digest",
     "request_preview",

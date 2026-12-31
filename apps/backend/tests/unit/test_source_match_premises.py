@@ -16,7 +16,6 @@ from services.source_match_premises import (
     Item,
     Now,
     declared_packages,
-    engine_left_out,
     left_out,
     to_recheck,
 )
@@ -157,23 +156,21 @@ def test_a_new_candidate_ties_decisions_too() -> None:
 
 
 @pytest.mark.parametrize(
-    ("decided", "portal", "engine"),
+    ("decided", "gone"),
     [
-        (set(), set(), set()),
-        ({"g:d"}, {"d"}, {"d"}),
-        # The engine leaves a out although x waits.
-        ({"g:a"}, set(), {"a"}),
+        (set(), set()),
+        ({"g:d"}, {"d"}),
+        # x waits. The engine would leave a out.
+        ({"g:a"}, set()),
         # b has no files of its own: all it has are x and y.
-        ({"c:x"}, set(), set()),
-        ({"c:y"}, {"c"}, {"c"}),
-        ({"c:x", "c:y"}, {"b", "c"}, {"b", "c"}),
-        ({"g:a", "c:x"}, {"a"}, {"a"}),
+        ({"c:x"}, set()),
+        ({"c:y"}, {"c"}),
+        ({"c:x", "c:y"}, {"b", "c"}),
+        ({"g:a", "c:x"}, {"a"}),
     ],
 )
-def test_the_libraries_that_go(decided: set[str], portal: set[str], engine: set[str]) -> None:
-    assert left_out(ITEMS, decided) == portal
-    assert engine_left_out(ITEMS, decided) == engine
-    assert left_out(ITEMS, decided) <= engine_left_out(ITEMS, decided)
+def test_the_libraries_that_go(decided: set[str], gone: set[str]) -> None:
+    assert left_out(ITEMS, decided) == gone
 
 
 def test_declared_packages_come_in_one_order() -> None:

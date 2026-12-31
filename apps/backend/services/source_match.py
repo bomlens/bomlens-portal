@@ -34,8 +34,19 @@ from typing import Any, Final
 
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import ColumnElement, String, Text, case, cast, delete, func, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import (
+    ColumnElement,
+    String,
+    Text,
+    case,
+    cast,
+    delete,
+    func,
+    literal_column,
+    select,
+    update,
+)
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.selectable import ScalarSelect
 
@@ -108,6 +119,9 @@ _REASONS: Final[Mapping[str, tuple[str | None, ...]]] = {
 #: Why an item of evidence was carried on (:func:`_carried`).
 CARRIED_NAME_DECLARED: Final = "name_declared"
 CARRIED_DECLARED_OTHERWISE: Final = "declared_otherwise"
+#: What a library that decisions took out has in ``excluded`` beside its entry
+#: (:func:`left_out_entry`).
+_MARKS: Final = frozenset({"of", "bundle_id", "decisions", "allowed"})
 _ASCII_LOWER: Final = {ord(c): c.lower() for c in string.ascii_uppercase}
 
 
@@ -265,6 +279,14 @@ def evidence_key(scan: Scan) -> tuple[str | None, str]:
     return ref or scan.fetched_branch, ORIGIN_BRANCH
 
 
+def of_another_commit(scan: Scan) -> bool:
+    """Whether the scan was asked for a commit that its ref did not hold then, so
+    that it does not speak for the ref, whatever its name."""
+    return scan.requested_sha is not None and (
+        scan.scanned_sha is None or scan.scanned_sha != scan.ref_tip_sha
+    )
+
+
 def _branch_scanned(ref: str | None, fetched: str | None, asked: Any) -> str | None:
     """The branch the scan behind a nameless row was of, or ``None`` when git could
     not say: the one it got, or the one it asked for by name."""
@@ -315,6 +337,48 @@ def _versioned(library: MatchedComponent | SameAddress) -> dict[str, Any]:
     return stored
 
 
+def left_out_entry(
+    library: Mapping[str, Any],
+    *,
+    of: tuple[str | None, str],
+    bundle_id: uuid.UUID,
+    decisions: list[dict[str, Any]],
+    allowed: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """A library that decisions took out, as the evidence keeps it.
+
+    ``allowed`` is what it may be without blocking (``services.source_match_effect``);
+    ``None`` in its place: nothing. ``of`` is the key of the scan it was taken out
+    of, as an approval is for one ref."""
+    return {
+        **library,
+        "of": list(of),
+        "bundle_id": str(bundle_id),
+        "decisions": decisions,
+        "allowed": allowed,
+    }
+
+
+def as_found(item: Mapping[str, Any]) -> dict[str, Any]:
+    """An item of ``excluded`` as it was before decisions took it out."""
+    return {key: value for key, value in item.items() if key not in _MARKS}
+
+
+def excluded_of(evidence: SourceMatchEvidence) -> list[dict[str, Any]]:
+    """What decisions took out of the scan the evidence is of. A list an older
+    release left behind is of another one."""
+    return evidence.excluded if evidence.excluded_scan_id == evidence.scan_id else []
+
+
+def carried_before_decisions(evidence: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """What a finished scan would have carried on without any decision."""
+    stored = evidence or {}
+    return [
+        *(stored.get("carried") or ()),
+        *(as_found(item) for item in stored.get("excluded") or () if "carried" in item),
+    ]
+
+
 def _component(component: MatchedComponent) -> dict[str, Any]:
     stored = {
         "purl": storable_text(component.purl),
@@ -334,6 +398,7 @@ def name_key(name: str) -> str:
 
 
 def _within_limits(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The items, without their digests where they do not fit otherwise."""
     if len(components) > MAX_EVIDENCE_COMPONENTS:
         raise EvidenceTooLarge
     if _stored_bytes(components) > MAX_EVIDENCE_BYTES:
@@ -353,6 +418,27 @@ def _without_digests(component: dict[str, Any]) -> dict[str, Any]:
     if "also" in kept:
         kept["also"] = [_without_digests(library) for library in kept["also"]]
     return kept
+
+
+def found_by(outcome: SourceMatchOutcome) -> dict[str, Any]:
+    """What a confirmed match found, as its result keeps it until the scan
+    succeeds. Raises :class:`EvidenceTooLarge`."""
+    return {
+        "components": _within_limits([_component(c) for c in outcome.components]),
+        "left_out": _within_limits([_library(item) for item in outcome.left_out]),
+        "also_declared": _within_limits(
+            [
+                {
+                    "purl": storable_text(item.purl),
+                    "declared_purl": storable_text(item.declared_purl),
+                    "counts": item.counts,
+                    "unread": [storable_text(name) for name in item.declared_unread],
+                    **_library(item),
+                }
+                for item in outcome.also_declared
+            ]
+        ),
+    }
 
 
 def record_result(
@@ -375,22 +461,7 @@ def record_result(
     evidence: dict[str, Any] | None = None
     if status == MATCH_VERIFIED:
         try:
-            evidence = {
-                "components": _within_limits([_component(c) for c in outcome.components]),
-                "left_out": _within_limits([_library(item) for item in outcome.left_out]),
-                "also_declared": _within_limits(
-                    [
-                        {
-                            "purl": storable_text(item.purl),
-                            "declared_purl": storable_text(item.declared_purl),
-                            "counts": item.counts,
-                            "unread": [storable_text(name) for name in item.declared_unread],
-                            **_library(item),
-                        }
-                        for item in outcome.also_declared
-                    ]
-                ),
-            }
+            evidence = found_by(outcome)
         except EvidenceTooLarge:
             status, reason = MATCH_UNVERIFIED, REASON_EVIDENCE_TOO_LARGE
             log.warning(
@@ -461,6 +532,8 @@ def _store_items(
                     "file_count": len({file["path"] for file in item.files}),
                     "files": list(item.files),
                     "blocked": item.blocked,
+                    # Until the scan has looked for decisions.
+                    "first_state": item.tier,
                 }
                 for item in items
             ]
@@ -495,7 +568,7 @@ def _withdrawn_meanwhile(session: Session, scan: Scan) -> SourceMatchResult | No
     """The result of a scan that had no evidence to be judged on when it started,
     and has now: a scan that was still matched ended in between."""
     evidence = evidence_for(session, scan)
-    if evidence is None or not evidence.components:
+    if evidence is None or not (evidence.components or excluded_of(evidence)):
         return None
     host = session.scalar(
         select(SourceMatchRegistration.host).where(
@@ -536,38 +609,141 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
     also_declared = _with_stored_licenses(
         session, scan.id, pending.get("also_declared") or []
     )
+    gone = set(pending.get("gone") or ())
+
+    def stays(item: dict[str, Any]) -> bool:
+        # Decided that it is not that library.
+        return storable_text(item["name"].lower()) not in gone
+
     differs = [
         {key: item[key] for key in ("purl", "declared_purl", "name", "licenses")}
         for item in also_declared
+        if stays(item)
         # A name nobody could read is only shown to be the same one.
         if not licenses_cover([*item["stored"], *(item.get("unread") or ())], item["licenses"])
     ]
-    noted = {"left_out": left_out, "differs": differs}
+    noted = {
+        "left_out": [item for item in left_out if stays(item)],
+        "differs": differs,
+        "open_findings": pending.get("open_findings"),
+    }
     if result.status == MATCH_VERIFIED:
         try:
-            components = _with_critical_cves(session, scan.id, pending.get("components") or [])
-            carried = _carried(evidence_for(session, scan), components, left_out, also_declared)
-            components = _within_limits([*components, *carried])
+            components = with_critical_cves(session, scan.id, pending.get("components") or [])
+            counted = pending["undecided"] if "undecided" in pending else components
+            carried = _carried(evidence_for(session, scan), counted, left_out, also_declared)
+            carried, excluded = _after_decisions(pending, carried)
+            kept = _within_limits([*components, *carried, *excluded])
+            components = kept[: len(kept) - len(excluded)]
+            excluded = kept[len(components) :]
         except EvidenceTooLarge:
             log.warning("source_match_evidence_too_large", scan_id=str(scan.id))
             result.status, result.reason = MATCH_UNVERIFIED, REASON_EVIDENCE_TOO_LARGE
             result.included_count = result.review_count = None
         else:
-            noted["carried"] = carried
+            noted |= {"carried": carried, "excluded": excluded}
             result.evidence = {key: items for key, items in noted.items() if items} or None
-            if current() and _replace_evidence(session, scan, result.generation, components):
+            if current() and _replace_evidence(
+                session, scan, result.generation, components, excluded
+            ):
                 _make_latest_review(session, scan)
     if result.status != MATCH_VERIFIED:
-        copy = _evidence_copy(evidence_for(session, scan)) or {}
+        copy = _evidence_copy(evidence_for(session, scan), scan, result.generation) or {}
         result.evidence = {**copy, **{k: items for k, items in noted.items() if items}} or None
     session.flush()
     _note_copy(session, scan.id)
 
 
+def _after_decisions(
+    pending: Mapping[str, Any], carried: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """What stays of ``carried`` and what decisions took out, by what the scan
+    was given (:func:`note_decisions`).
+
+    When another scan has replaced the evidence since, the decisions were not
+    judged with what is carried on now. All of that stays, and nothing of what
+    was taken out is allowed: the components are gone, but the gate goes on."""
+    excluded = pending.get("excluded") or []
+    if "seen" not in pending:
+        return carried, excluded
+    if carried == pending["seen"]:
+        return [carried[place] for place in pending["kept"]], excluded
+    return carried, [
+        {**item, "allowed": None} for item in excluded if "carried" not in item
+    ]
+
+
+def carried_now(session: Session, scan: Scan, pending: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the scan would carry on if it succeeded now, without a decision.
+    ``pending`` is its evidence as :func:`record_result` wrote it."""
+    return _carried(
+        evidence_for(session, scan),
+        pending["components"],
+        pending["left_out"],
+        _with_stored_licenses(session, scan.id, pending["also_declared"]),
+    )
+
+
+def note_decisions(
+    session: Session,
+    result: SourceMatchResult,
+    *,
+    components: list[dict[str, Any]],
+    gone: list[str],
+    seen: list[dict[str, Any]],
+    kept: list[int],
+    excluded: list[dict[str, Any]],
+    open_findings: dict[str, list[Any]],
+) -> None:
+    """Say in the pending evidence of a scan what decisions left of it. ``seen``
+    is what it carried on when they were judged, and ``kept`` the places of those
+    that stay. ``gone`` are the libraries, as the review's items name them.
+    ``open_findings`` is kept for a later comparison
+    (``services.source_match_effect``). Call it before the licences of the match are
+    changed."""
+    pending = dict(result.evidence or {})
+    also_declared = _with_stored_licenses(session, result.scan_id, pending["also_declared"])
+    result.evidence = {
+        **pending,
+        "also_declared": [{**x, "stored": sorted(x["stored"])} for x in also_declared],
+        "undecided": pending["components"],
+        "components": components,
+        "gone": gone,
+        "seen": seen,
+        "kept": kept,
+        "excluded": excluded,
+        "open_findings": open_findings,
+    }
+
+
+def fits(items: list[dict[str, Any]]) -> bool:
+    """Whether the evidence can hold all of them."""
+    try:
+        _within_limits(items)
+    except EvidenceTooLarge:
+        return False
+    return True
+
+
+_NOTHING: Final = literal_column("'[]'::jsonb", JSONB)
 #: What a finished scan is judged on besides its own components.
-copied: Final[ColumnElement[Any]] = case(
-    (SourceMatchResult.status == MATCH_VERIFIED, SourceMatchResult.evidence["carried"]),
-    else_=SourceMatchResult.evidence["components"],
+copied: Final[ColumnElement[Any]] = func.coalesce(
+    case(
+        (SourceMatchResult.status == MATCH_VERIFIED, SourceMatchResult.evidence["carried"]),
+        else_=SourceMatchResult.evidence["components"],
+    ),
+    _NOTHING,
+    type_=JSONB,
+).concat(func.coalesce(SourceMatchResult.evidence["excluded"], _NOTHING, type_=JSONB))
+#: The same of an evidence row, when a scan is given a copy of it.
+evidence_held: Final[ColumnElement[Any]] = cast(SourceMatchEvidence.components, JSONB).concat(
+    case(
+        (
+            SourceMatchEvidence.excluded_scan_id == SourceMatchEvidence.scan_id,
+            SourceMatchEvidence.excluded,
+        ),
+        else_=_NOTHING,
+    )
 )
 
 
@@ -582,7 +758,7 @@ def _note_copy(session: Session, scan_id: uuid.UUID) -> None:
     row = SourceMatchResult
     session.execute(
         update(row)
-        .where(row.scan_id == scan_id, func.coalesce(func.jsonb_array_length(copied), 0) > 0)
+        .where(row.scan_id == scan_id, func.jsonb_array_length(copied) > 0)
         .values(copy_sha256=digest_of(copied), copy_count=func.jsonb_array_length(copied))
         .execution_options(synchronize_session=False)
     )
@@ -634,8 +810,8 @@ def _with_stored_licenses(
     Read from what the scan stored: a registry can have answered since with
     other licences than the SBOM had.
     """
-    if not also_declared:
-        return []
+    if not also_declared or "stored" in also_declared[0]:
+        return also_declared
     stored: dict[str, set[str]] = defaultdict(set)
     rows = session.execute(
         select(ComponentVersion.purl_with_version, License.spdx_id)
@@ -662,11 +838,13 @@ def _carried(
     What blocked is still in the source. Declaring a package of that name, or
     that package with another licence, is no reason to forget it. Nor is an
     answer that names fewer licences than an earlier one: the declared ones are
-    compared with those of the evidence. Each keeps where it was last counted
+    compared with those of the evidence. Nor is a decision that took it out, which
+    can be taken back. Each keeps where it was last counted
     (``carried``), however often it is carried on.
     """
     if evidence is None:
         return []
+    before = [*evidence.components, *map(as_found, excluded_of(evidence))]
     names = {name_key(item["name"]) for item in left_out}
     counted = {item["purl"]: item["licenses"] for item in components}
 
@@ -686,7 +864,7 @@ def _carried(
         )
 
     found = []
-    for item in evidence.components:
+    for item in before:
         own = {name_key(library["name"]) for library in (item, *item.get("also", ()))}
         if own & names:
             why = CARRIED_NAME_DECLARED
@@ -706,7 +884,7 @@ def _carried(
     return found
 
 
-def _with_critical_cves(
+def with_critical_cves(
     session: Session, scan_id: uuid.UUID, components: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """``components`` with the critical CVEs the scan has for each of them,
@@ -743,7 +921,11 @@ def _critical(item: dict[str, Any], found: Mapping[str, set[str]]) -> set[str]:
 
 
 def _replace_evidence(
-    session: Session, scan: Scan, generation: int, components: list[dict[str, Any]]
+    session: Session,
+    scan: Scan,
+    generation: int,
+    components: list[dict[str, Any]],
+    excluded: list[dict[str, Any]],
 ) -> bool:
     """Whether the evidence of the scan's key is now this scan's.
 
@@ -754,24 +936,30 @@ def _replace_evidence(
     not enough, as the row may be of another branch.
     """
     ref, origin = evidence_key(scan)
-    replaced = _write_evidence(session, scan, ref, origin, generation, components)
+    replaced = _write_evidence(session, scan, ref, origin, generation, components, excluded)
     if ref is not None and _is_the_default_branch(session, scan, ref, origin):
-        _write_evidence(session, scan, None, ORIGIN_BRANCH, generation, components)
+        _write_evidence(session, scan, None, ORIGIN_BRANCH, generation, components, excluded)
     if not replaced:
         log.info("source_match_evidence_kept_newer", scan_id=str(scan.id))
     return replaced
 
 
-def _is_the_default_branch(session: Session, scan: Scan, ref: str, origin: str) -> bool:
-    if origin == ORIGIN_BRANCH and scan.ref is None:
-        return True
+def known_default_branch(session: Session, project_id: uuid.UUID) -> str | None:
+    """The default branch when the project or git named one, and no guess."""
     configured, fetched = session.execute(
-        select(Project.default_branch, last_fetched_branch(scan.project_id)).where(
-            Project.id == scan.project_id
+        select(Project.default_branch, last_fetched_branch(project_id)).where(
+            Project.id == project_id
         )
     ).one()
     known = bool((configured or "").strip(REF_WHITESPACE) or fetched)
-    return known and on_default_branch(origin, ref, default_branch_name(configured, fetched))
+    return default_branch_name(configured, fetched) if known else None
+
+
+def _is_the_default_branch(session: Session, scan: Scan, ref: str, origin: str) -> bool:
+    if origin == ORIGIN_BRANCH and scan.ref is None:
+        return True
+    name = known_default_branch(session, scan.project_id)
+    return name is not None and on_default_branch(origin, ref, name)
 
 
 def _write_evidence(
@@ -781,9 +969,12 @@ def _write_evidence(
     origin: str,
     generation: int,
     components: list[dict[str, Any]],
+    excluded: list[dict[str, Any]],
 ) -> bool:
     values = {
         "components": components,
+        "excluded": excluded,
+        "excluded_scan_id": scan.id,
         "scan_id": scan.id,
         "scan_created_at": scan.created_at,
         "generation": generation,
@@ -905,10 +1096,23 @@ def evidence_for(session: Session, scan: Scan) -> SourceMatchEvidence | None:
     return session.get(SourceMatchEvidence, chosen[0].id, populate_existing=True)
 
 
-def _evidence_copy(evidence: SourceMatchEvidence | None) -> dict[str, Any] | None:
+def _evidence_copy(
+    evidence: SourceMatchEvidence | None, scan: Scan, generation: int
+) -> dict[str, Any] | None:
+    """``borrowed`` says that what was allowed there is not allowed for ``scan``:
+    it is of another ref, of a commit its ref did not hold, or matched under
+    another registration."""
     if evidence is None:
         return None
+    excluded = excluded_of(evidence)
+    own = (
+        not of_another_commit(scan)
+        and evidence.generation == generation
+        and all(item["of"] == list(evidence_key(scan)) for item in excluded)
+    )
     return {
+        **({"excluded": excluded} if excluded else {}),
+        **({"borrowed": True} if excluded and not own else {}),
         "ref": evidence.ref,
         "origin": evidence.origin,
         "scan_id": str(evidence.scan_id),
@@ -937,7 +1141,7 @@ def refresh_critical_cves(session: Session, scan_id: uuid.UUID) -> None:
         return
     # Two rows of one scan hold the same components (_replace_evidence).
     try:
-        components = _with_critical_cves(session, scan_id, rows[0].components)
+        components = with_critical_cves(session, scan_id, rows[0].components)
     except EvidenceTooLarge:
         log.warning("source_match_evidence_not_refreshed", scan_id=str(scan_id))
         return
@@ -948,6 +1152,7 @@ def refresh_critical_cves(session: Session, scan_id: uuid.UUID) -> None:
 
 
 __all__ = [
+    "with_critical_cves",
     "MAX_EVIDENCE_BYTES",
     "MAX_EVIDENCE_COMPONENTS",
     "REPLACED_REVIEW_DAYS",
@@ -957,15 +1162,26 @@ __all__ = [
     "MatchedComponent",
     "SameAddress",
     "SourceMatchOutcome",
+    "as_found",
+    "carried_before_decisions",
+    "carried_now",
     "clear_result",
     "copied",
     "default_branch_name",
     "digest_of",
     "evidence_for",
+    "evidence_held",
     "evidence_key",
+    "found_by",
+    "excluded_of",
+    "fits",
+    "known_default_branch",
     "last_fetched_branch",
     "licenses_cover",
+    "left_out_entry",
     "name_key",
+    "note_decisions",
+    "of_another_commit",
     "on_default_branch",
     "record_result",
     "refresh_critical_cves",

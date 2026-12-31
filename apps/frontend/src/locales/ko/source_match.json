@@ -121,6 +121,7 @@
     "why": {
       "name_declared": "같은 이름의 패키지가 선언되어 있음",
       "declared_otherwise": "해당 패키지가 다른 라이선스로 선언되어 있음",
+      "excluded_by_decision": "검토에서 뺌",
       "not_confirmed": "이 스캔의 매칭이 확인되지 않음"
     },
     "origin": {
