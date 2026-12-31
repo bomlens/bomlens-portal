@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
 # Install Ubuntu packages on a CI runner, with a limit on each download.
 #
 # A mirror that stops answering in the middle of a download can hold apt until

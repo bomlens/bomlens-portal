@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
 # Install postgresql-client-17 on a CI runner from the PGDG repository.
 #
 # The backup round-trip tests run the real pg_dump and psql against the
