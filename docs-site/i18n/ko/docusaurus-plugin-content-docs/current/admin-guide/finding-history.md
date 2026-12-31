@@ -153,7 +153,7 @@ SCA와 컨테이너 결과의 `suppressed`는 조치 기한과 마찬가지로 �
 따지지 않는 결과)는 이어진 구간에 기한이 있을 때(아래)를 빼고 쓰지 않습니다. 기준 소스
 전환이 닫은 구간(`closed_by_config`), 기록이 보지 못한 닫힘(`closed_unrecorded`), 조치
 시간에서 빼는 해결(`initial_calc`, `unit_retired_hold`, `superseded`,
-`advisory_withdrawn`)에도 쓰지 않습니다.
+`advisory_withdrawn`, `identification_review`)에도 쓰지 않습니다.
 
 재발로 열리거나 시작 처리로 열린 구간이 열린 때에 이미 기한이 지나 있었으면 `missed`로
 쓰고 `overdue_at_start`로 표시합니다. 고칠 시간이 주어지지 않았으므로 준수율에서 빼고

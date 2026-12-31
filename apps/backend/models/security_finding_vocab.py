@@ -61,7 +61,9 @@ INITIAL_STATUS = "new"
 #: plan's resolution model names the first six; ``superseded`` is D2-8 (a
 #: version bump that replaces one package finding with another);
 #: ``advisory_withdrawn`` is stage 2b D2b-8 (a rematch no longer matches the
-#: package, because the advisory was withdrawn or narrowed, migration 0110).
+#: package, because the advisory was withdrawn or narrowed, migration 0110);
+#: ``identification_review``: a person decided that the source is not that package
+#: (migration 0161).
 RESOLUTION_CONTEXT_VALUES: tuple[str, ...] = (
     "general",
     "tool_version_changed",
@@ -71,17 +73,19 @@ RESOLUTION_CONTEXT_VALUES: tuple[str, ...] = (
     "initial_calc",
     "superseded",
     "advisory_withdrawn",
+    "identification_review",
 )
 
 #: Resolution contexts excluded from mean time to remediate: the time is not
 #: when the fix happened (``initial_calc``; ``unit_retired_hold``, recorded
 #: when a person released a retired scan target's hold, unit 2a-10) or nothing
-#: was fixed (``superseded``, ``advisory_withdrawn``).
+#: was fixed (``superseded``, ``advisory_withdrawn``, ``identification_review``).
 RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR: tuple[str, ...] = (
     "initial_calc",
     "unit_retired_hold",
     "superseded",
     "advisory_withdrawn",
+    "identification_review",
 )
 
 #: Statuses that count as open only while the finding has no resolution time

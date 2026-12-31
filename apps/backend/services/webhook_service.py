@@ -68,6 +68,7 @@ from services.scan_service import (
     enqueue_system_triggered_scan_async,
     system_requested_sha,
 )
+from services.source_match_preview import end_bundles_of_deleted_ref
 
 log = structlog.get_logger("webhook.service")
 
@@ -640,6 +641,19 @@ async def _finish_delivery(
         )
 
 
+async def _end_deleted_ref(
+    session: AsyncSession, delivery: WebhookDelivery, project: Project, ref: str | None
+) -> None:
+    """Record together that the host deleted ``ref`` and what ends with it. When that
+    fails, the delivery has no outcome and the host is told so: sent again, it is
+    worked on again."""
+    project_id = str(project.id)
+    ended = await end_bundles_of_deleted_ref(session, project, ref, at=delivery.received_at)
+    delivery.outcome = "ignored"
+    await session.commit()
+    log.info("webhook.ref_deleted", project_id=project_id, bundles_ended=ended)
+
+
 async def _queue_followup(
     session: AsyncSession, *, project_id: uuid.UUID, metadata: dict[str, Any]
 ) -> None:
@@ -857,6 +871,12 @@ async def process_github_webhook(
     # See _schedule_capacity_retry's docstring for why this is a plain UUID,
     # not the ORM instance.
     delivery_row_id = delivery.id
+
+    if event_type == "push" and not _github_event_is_scannable(payload, event_type):
+        # The only push there is nothing to scan of: its ref was deleted.
+        if is_new or delivery.outcome is None:
+            await _end_deleted_ref(session, delivery, project, _github_ref(payload, event_type))
+            return WebhookProcessResult(status="ignored", delivery=delivery)
 
     if not is_new:
         log.info(
@@ -1217,6 +1237,14 @@ async def process_gitlab_webhook(
     # See process_github_webhook - capture before _finish_delivery's commit
     # expires ``delivery`` too.
     delivery_row_id = delivery.id
+
+    if names_no_commit(payload.get("after")) and not _gitlab_event_is_scannable(
+        payload, event_header
+    ):
+        # Its ref was deleted.
+        if is_new or delivery.outcome is None:
+            await _end_deleted_ref(session, delivery, project, _gitlab_ref(payload, event_header))
+            return WebhookProcessResult(status="ignored", delivery=delivery)
 
     if not is_new:
         log.info(

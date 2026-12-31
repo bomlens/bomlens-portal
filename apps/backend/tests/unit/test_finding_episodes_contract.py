@@ -44,7 +44,8 @@ def test_the_migration_freezes_the_model_vocabularies() -> None:
     assert set(m._CHECK_TYPES) == set(CHECK_TYPE_VALUES)
     assert m._OPEN_CAUSES == EPISODE_OPEN_CAUSES
     assert m._CLOSE_KINDS == EPISODE_CLOSE_KINDS
-    assert m._RESOLUTION_CONTEXTS == RESOLUTION_CONTEXT_VALUES
+    # 0161 adds one more (test_security_finding_vocab_contract).
+    assert (*m._RESOLUTION_CONTEXTS, "identification_review") == RESOLUTION_CONTEXT_VALUES
     assert (m.revision, m.down_revision) == ("0141", "0140")
 
 
@@ -58,6 +59,7 @@ def test_the_migration_checks_are_the_model_checks() -> None:
     for name, condition in EPISODE_CHECKS.items():
         if name.endswith("_check_type"):
             continue  # same set, possibly another order (above)
+        condition = condition.replace(", 'identification_review'", "")
         assert _normalized(m.CHECKS[name]) == _normalized(condition), name
 
 

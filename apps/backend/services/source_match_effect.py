@@ -21,6 +21,10 @@ package URL, rule and licence or CVE:
 A library is compared by its package URL, never by its name. A library of the
 evidence that is only carried on counts too. Nothing is cut to a number, and nothing
 is written.
+
+A scan that decisions were applied to has no findings of what they took out. It
+keeps which there were (:func:`kept_findings`), so that a later comparison starts
+from the scan as it was without them.
 """
 
 from __future__ import annotations
@@ -52,15 +56,25 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
+from models.source_match import SourceMatchResult
 from services import gate_checks, policy_gate
 from services.epss_gate_outcome import classify_epss_gate_outcome, epss_gate_blocks
 from services.gate_axis_outcome import axis_blocks, classify_axis_outcome
 from services.gate_policy_service import statuses_requiring_approval
 from services.license_expression import license_ids
 from services.malicious import malicious_catalog
+from services.policy_change_gate import needs_request
 from services.purl_build import purl_without_version
 from services.security_check_policy import resolve_check_policy
 from services.source_match_gate import (
+    CHECK_CVE,
+    CRITICAL_CVE,
+    EPSS,
+    EPSS_NO_DATA,
+    FORBIDDEN_LICENSE,
+    KEV,
+    KEV_NO_DATA,
+    MALICIOUS,
     LibraryFacts,
     MatchRecord,
     blocking_items,
@@ -68,15 +82,6 @@ from services.source_match_gate import (
     load_records,
 )
 
-FORBIDDEN_LICENSE: Final = "forbidden_license"
-MALICIOUS: Final = "malicious"
-CRITICAL_CVE: Final = "critical_cve"
-EPSS: Final = "epss"
-KEV: Final = "kev"
-#: What the per-gate check counts besides: its severity, or a stored priority.
-CHECK_CVE: Final = "check_cve"
-EPSS_NO_DATA: Final = "epss_no_data"
-KEV_NO_DATA: Final = "kev_no_data"
 COMPONENT_APPROVAL: Final = "component_approval"
 OPEN_VULNERABILITY: Final = "open_vulnerability"
 #: A package URL the scan did not have, so nothing is known about its CVEs.
@@ -194,6 +199,52 @@ def _applying(library: Mapping[str, Any]) -> Sequence[str]:
     return licenses if _is_carried(library) or library["counts"] else ()
 
 
+def gone_purls(
+    libraries: Sequence[dict[str, Any]], before: Sequence[dict[str, Any]], rules: Rules
+) -> set[str]:
+    """The package URLs of ``before`` of which nothing stays with ``libraries``. Of a
+    declared package only the match goes. Where that alone kept it from being left
+    out, everything about it goes."""
+    present = {x["purl"] for x in _counted(libraries)}
+    return {
+        x["purl"]
+        for x in _counted(before)
+        if x["purl"] not in present
+        and (not x["declared"] or (rules.excluded_scope and x["excluded_scope"]))
+    }
+
+
+def kept_findings(findings: Iterable[Finding], gone: Collection[str]) -> dict[str, list[Any]]:
+    """The CVE, reachability and priority of each open finding of ``gone``: what no
+    catalog says. Read again by :func:`load`."""
+    kept: dict[str, list[Any]] = {}
+    for row in findings:
+        if row.purl in gone:
+            kept.setdefault(row.purl, []).append([row.cve, row.reachable, row.priority])
+    return kept
+
+
+def approval_needed(gone: Collection[Hit], policy_change_approval: str) -> bool:
+    """Whether a person alone may not let go of ``gone``. An open vulnerability is
+    only among them where closing one needs an approval."""
+    rules = {hit.rule for hit in gone}
+    return OPEN_VULNERABILITY in rules or needs_request(policy_change_approval, bool(rules))
+
+
+def hits_in(allowed: Iterable[Mapping[str, Any]]) -> set[Hit]:
+    """The ``allowed`` of a bundle, as :meth:`Hit.entry` wrote it."""
+    return {
+        Hit(
+            entry["rule"],
+            entry["purl"],
+            "\n".join(entry["value"])
+            if entry["rule"] == COMPONENT_APPROVAL
+            else entry["value"],
+        )
+        for entry in allowed
+    }
+
+
 def _finding_hits(rows: Sequence[Finding], rules: Rules) -> set[Hit]:
     hits: set[Hit] = set()
     for row in rows:
@@ -275,19 +326,11 @@ def hits_of(
     those the scan was stored with, which is what its rows in ``facts`` are of."""
     rules = facts.rules
     counted = _counted(libraries)
-    present = {x["purl"] for x in counted}
     # A declared package is there, and as malicious, with or without the match.
     by_match = {x["purl"] for x in counted if not x["declared"]}
     stored = _counted(before)
     known = {x["purl"] for x in stored}
-    # Of a declared package only the match goes. Where that alone kept it from
-    # being left out, everything about it goes.
-    gone = {
-        x["purl"]
-        for x in stored
-        if x["purl"] not in present
-        and (not x["declared"] or (rules.excluded_scope and x["excluded_scope"]))
-    }
+    gone = gone_purls(libraries, before, rules)
 
     licensed = {(name, x["purl"]) for x in counted for name in _applying(x)}
     kept = [
@@ -370,6 +413,67 @@ async def _findings(
     ]
 
 
+async def _taken_out(
+    session: AsyncSession, scan_id: uuid.UUID
+) -> dict[str, dict[str, tuple[bool | None, str | None]]]:
+    """:func:`kept_findings` of the scan, by package URL and CVE."""
+    kept = await session.scalar(
+        select(SourceMatchResult.evidence["open_findings"]).where(
+            SourceMatchResult.scan_id == scan_id
+        )
+    )
+    return {
+        purl: {cve: (reachable, priority) for cve, reachable, priority in rows}
+        for purl, rows in (kept or {}).items()
+    }
+
+
+async def _with_taken_out(
+    session: AsyncSession,
+    findings: Sequence[Finding],
+    taken_out: Mapping[str, Mapping[str, tuple[bool | None, str | None]]],
+    closed: Collection[tuple[str, str]],
+) -> list[Finding]:
+    """``findings`` and those the scan had before decisions, by what is known of
+    their CVEs now. One that a person has closed since is open no longer."""
+    cves = {cve for of_purl in taken_out.values() for cve in of_purl}
+    if not cves:
+        return list(findings)
+    vulnerability = Vulnerability
+    synced = select(KevSyncState.last_synced_at).limit(1).scalar_subquery()
+    known = {
+        row.external_id: row
+        for row in await session.execute(
+            select(
+                vulnerability.external_id,
+                cast(vulnerability.severity, String).label("severity"),
+                vulnerability.epss_score,
+                vulnerability.kev,
+                func.coalesce(vulnerability.created_at <= synced, False).label("kev_known"),
+            ).where(vulnerability.external_id == _purls(cves))
+        )
+    }
+    there = {(row.purl, row.cve) for row in findings}
+    return [
+        *findings,
+        *(
+            Finding(
+                purl,
+                cve,
+                known[cve].severity,
+                reachable,
+                None if known[cve].epss_score is None else float(known[cve].epss_score),
+                known[cve].kev,
+                known[cve].kev_known,
+                priority,
+            )
+            for purl, of_purl in taken_out.items()
+            for cve, (reachable, priority) in of_purl.items()
+            if cve in known and (purl, cve) not in there and (purl, cve) not in closed
+        ),
+    ]
+
+
 async def _licenses(
     session: AsyncSession, scan_id: uuid.UUID, purls: Collection[str]
 ) -> list[LicenseRow]:
@@ -427,12 +531,25 @@ async def load(
     )
     purls = {library["purl"] for library in libraries}
     record = replace((await load_records(session, [scan_id]))[scan_id], evidence=None)
+    taken_out = await _taken_out(session, scan_id)
     # As evidence each library has the CVEs the scan that counted it had.
     asked = replace(
         record,
-        evidence={"components": [{"critical_cves": [], **library} for library in libraries]},
+        evidence={
+            "components": [
+                *({"critical_cves": [], **library} for library in libraries),
+                *({"purl": x, "critical_cves": list(cves)} for x, cves in taken_out.items()),
+            ]
+        },
     )
     known = await load_facts(session, [asked])
+    settled = known.closed | known.fixed if record.on_default_branch else known.closed
+    findings = await _with_taken_out(
+        session,
+        await _findings(session, project_id, scan_id, priority=priority is not None),
+        taken_out,
+        {(purl, cve) for _, purl, cve in settled},
+    )
     rows = await _licenses(session, scan_id, purls)
     pairs = {(row.license, row.purl) for row in rows} | {
         (name, library["purl"]) for library in libraries for name in library["licenses"]
@@ -446,7 +563,7 @@ async def load(
     return Facts(
         rules=rules,
         record=record,
-        findings=await _findings(session, project_id, scan_id, priority=priority is not None),
+        findings=findings,
         licenses=rows,
         categories=stored,
         libraries=known,
@@ -489,7 +606,7 @@ async def _decided(
     )
 
 
-def _sorted(hits: Collection[Hit], decided: Collection[Hit]) -> list[dict[str, Any]]:
+def entries(hits: Collection[Hit], decided: Collection[Hit] = ()) -> list[dict[str, Any]]:
     order = sorted(hits, key=lambda h: (RULES.index(h.rule), h.purl or "", h.value or ""))
     return [hit.entry(decided) for hit in order]
 
@@ -524,7 +641,7 @@ async def compare(
 
     allowed, newly = await asyncio.to_thread(differences, before, base, after, facts)
     decided = await _decided(session, project_id, allowed | newly)
-    return Effect(_sorted(allowed, decided), _sorted(newly, decided))
+    return Effect(entries(allowed, decided), entries(newly, decided))
 
 
 __all__ = [
@@ -546,8 +663,13 @@ __all__ = [
     "Hit",
     "LicenseRow",
     "Rules",
+    "approval_needed",
     "compare",
     "differences",
+    "entries",
+    "gone_purls",
+    "hits_in",
     "hits_of",
+    "kept_findings",
     "load",
 ]

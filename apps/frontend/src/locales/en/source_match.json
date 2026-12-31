@@ -121,6 +121,7 @@
     "why": {
       "name_declared": "A package of the same name is declared",
       "declared_otherwise": "Its package is declared with other licenses",
+      "excluded_by_decision": "A review took it out",
       "not_confirmed": "This scan's match is not confirmed"
     },
     "origin": {

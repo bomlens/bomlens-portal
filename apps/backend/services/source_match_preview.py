@@ -21,9 +21,9 @@ import asyncio
 import hashlib
 import json
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Final
 
 import structlog
@@ -41,7 +41,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.audit import get_audit_context
 from core.security import CurrentUser
+from models.auth import AuditLog
+from models.scan import Project, Scan
 from models.source_match import (
     BUNDLE_COMPUTING,
     BUNDLE_EFFECTIVE,
@@ -49,11 +52,14 @@ from models.source_match import (
     BUNDLE_QUEUED,
     BUNDLE_READY,
     BUNDLE_SUPERSEDED,
+    OPEN_BUNDLE_STATES,
     SourceMatchBundle,
     SourceMatchDecision,
     SourceMatchReview,
 )
 from services import change_request_service as crs
+from services.scan_service import normalize_ref
+from services.source_match import evidence_key
 from services.source_match_access import (
     SourceMatchBusy,
     SourceMatchConflict,
@@ -62,15 +68,12 @@ from services.source_match_access import (
     writing,
 )
 from services.source_match_decisions import (
-    MAX_DOCUMENT_BYTES,
-    MAX_TOTAL_BYTES,
     current_decisions,
     deciding_generation,
-    decision_document,
     decisions_tag,
     last_sequence,
+    pinned_parts,
     reach,
-    too_many_decisions,
 )
 from services.source_match_files import (
     MANIFEST_ROLE,
@@ -97,6 +100,7 @@ NOT_STARTED: Final = "not_started"
 STOPPED: Final = "stopped"
 RESCAN_NEEDED: Final = "rescan_needed"
 RESULT_DIFFERS: Final = "result_differs"
+INPUT_TOO_LARGE: Final = "input_too_large"
 ENGINE_FAILED: Final = "engine_failed"
 ENGINE_DIFFERS: Final = "engine_differs"
 INTERNAL_ERROR: Final = "internal_error"
@@ -110,6 +114,8 @@ FAILURE_REASONS: Final = (
     RESCAN_NEEDED,
     # Without a decision, the libraries are not those the scan stored.
     RESULT_DIFFERS,
+    # The kept files and the decisions are more than the worker has memory for.
+    INPUT_TOO_LARGE,
     ENGINE_FAILED,
     # The engine left out something else than Portal expects.
     ENGINE_DIFFERS,
@@ -126,23 +132,6 @@ def pinned_digest(document: Sequence[Any], premises: dict[str, Any]) -> str:
         {"document": document, "premises": premises}, sort_keys=True, separators=(",", ":")
     )
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-def _premises(decisions: Iterable[SourceMatchDecision]) -> dict[str, Any]:
-    """One entry for each entry of the document, in the same order. The files a
-    decision pins are in the document."""
-    return {
-        "decisions": [
-            {
-                "sequence": row.sequence,
-                "item_number": row.item_number,
-                "item_kind": row.item_kind,
-                "item_name": row.item_name,
-                "premises": row.premises,
-            }
-            for row in decisions
-        ]
-    }
 
 
 def fail_stale(project_id: uuid.UUID | None = None) -> tuple[Update, Update]:
@@ -193,6 +182,50 @@ def effective_bundle(
     )
 
 
+async def end_bundles_of_deleted_ref(
+    session: AsyncSession, project: Project, ref: str | None, *, at: datetime
+) -> int:
+    """The host said ``at`` that ``ref`` (as it names it) was deleted. One made again
+    under the name starts without the decisions of before. Does not commit."""
+    scan = Scan(kind="source", ref=normalize_ref(ref), scan_metadata={"ref": ref})
+    name, origin = evidence_key(scan)
+    if ref is None or name is None:
+        return 0
+    row = SourceMatchBundle
+    await session.execute(lock_project(project.id, exclusive=True))
+    found = await session.scalars(
+        update(row)
+        .where(
+            row.project_id == project.id,
+            row.ref == name,
+            row.origin == origin,
+            row.queued_at <= at,
+            row.state.in_((*OPEN_BUNDLE_STATES, BUNDLE_EFFECTIVE)),
+        )
+        .values(state=BUNDLE_SUPERSEDED)
+        .returning(row.id)
+        .execution_options(synchronize_session=False)
+    )
+    ended = sorted(str(bundle_id) for bundle_id in found)
+    if ended:
+        # The listener has no rows of bundles: they hold thousands of file keys.
+        context = get_audit_context()
+        session.add(
+            AuditLog(
+                actor_user_id=None,
+                group_id=project.team_id,
+                action="source_match.ref_deleted",
+                target_table=SourceMatchBundle.__tablename__,
+                target_id=str(project.id),
+                request_id=context.get("request_id"),
+                ip=context.get("ip"),
+                user_agent=context.get("user_agent"),
+                diff={"ref": name, "origin": origin, "bundles": ended},
+            )
+        )
+    return len(ended)
+
+
 @dataclass(frozen=True)
 class _Pinned:
     document: list[dict[str, Any]]
@@ -201,12 +234,8 @@ class _Pinned:
 
 
 def _pin(decisions: Sequence[SourceMatchDecision]) -> _Pinned:
-    """What the bundle keeps of the decisions. They can be megabytes: not for the
-    event loop."""
-    document, premises = decision_document(decisions), _premises(decisions)
-    size = len(json.dumps(premises, ensure_ascii=False).encode())
-    if len(document) > MAX_DOCUMENT_BYTES or len(document) + size > MAX_TOTAL_BYTES:
-        raise too_many_decisions()
+    """What the bundle keeps of the decisions. Not for the event loop."""
+    document, premises = pinned_parts(decisions)
     entries = json.loads(document)
     return _Pinned(entries, premises, pinned_digest(entries, premises))
 
@@ -338,6 +367,7 @@ __all__ = [
     "ENGINE_DIFFERS",
     "ENGINE_FAILED",
     "FAILURE_REASONS",
+    "INPUT_TOO_LARGE",
     "INTERNAL_ERROR",
     "LEASE",
     "MAX_ATTEMPTS",
@@ -349,6 +379,7 @@ __all__ = [
     "STOPPED",
     "SWEEP_EVERY",
     "effective_bundle",
+    "end_bundles_of_deleted_ref",
     "fail_stale",
     "pinned_digest",
     "request_preview",

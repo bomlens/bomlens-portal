@@ -15,8 +15,8 @@ from services.source_match import SameAddress
 from services.source_match_premises import (
     Item,
     Now,
+    connected,
     declared_packages,
-    engine_left_out,
     left_out,
     to_recheck,
 )
@@ -151,29 +151,36 @@ def test_what_is_connected_with_one_that_does_not_hold_is_not_used() -> None:
     assert _recheck(now, "g:a", "g:d", "c:y", "c:x") == {0: "files", 2: "depends", 3: "depends"}
 
 
+def test_decisions_in_groups_that_depend_on_each_other() -> None:
+    pinned = [_pin(number) for number in ("g:a", "g:d", "c:y", "c:x")]
+    decisions, document = [d for d, _ in pinned], [e for _, e in pinned]
+    items = {item.number: item for item in ITEMS}
+    assert connected(decisions, document, items, range(4)) == [[0, 2, 3], [1]]
+    # Without x, which is not asked about, nothing ties the first and the third.
+    assert connected(decisions, document, items, [0, 1, 2]) == [[0], [1], [2]]
+
+
 def test_a_new_candidate_ties_decisions_too() -> None:
     now = _now(_changed("c:y", candidates=[_candidate("e"), _candidate("c")]))
     assert _recheck(now, "c:y", "c:w") == {0: "candidates", 1: "depends"}
 
 
 @pytest.mark.parametrize(
-    ("decided", "portal", "engine"),
+    ("decided", "gone"),
     [
-        (set(), set(), set()),
-        ({"g:d"}, {"d"}, {"d"}),
-        # The engine leaves a out although x waits.
-        ({"g:a"}, set(), {"a"}),
+        (set(), set()),
+        ({"g:d"}, {"d"}),
+        # x waits. The engine would leave a out.
+        ({"g:a"}, set()),
         # b has no files of its own: all it has are x and y.
-        ({"c:x"}, set(), set()),
-        ({"c:y"}, {"c"}, {"c"}),
-        ({"c:x", "c:y"}, {"b", "c"}, {"b", "c"}),
-        ({"g:a", "c:x"}, {"a"}, {"a"}),
+        ({"c:x"}, set()),
+        ({"c:y"}, {"c"}),
+        ({"c:x", "c:y"}, {"b", "c"}),
+        ({"g:a", "c:x"}, {"a"}),
     ],
 )
-def test_the_libraries_that_go(decided: set[str], portal: set[str], engine: set[str]) -> None:
-    assert left_out(ITEMS, decided) == portal
-    assert engine_left_out(ITEMS, decided) == engine
-    assert left_out(ITEMS, decided) <= engine_left_out(ITEMS, decided)
+def test_the_libraries_that_go(decided: set[str], gone: set[str]) -> None:
+    assert left_out(ITEMS, decided) == gone
 
 
 def test_declared_packages_come_in_one_order() -> None:

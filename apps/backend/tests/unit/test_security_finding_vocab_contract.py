@@ -23,6 +23,7 @@ from models import Base
 from models import security_check_vocab as check_vocab
 from models import security_finding_vocab as vocab
 from models.scan import VULN_FINDING_STATUS_VALUES
+from models.source_match import ITEM_FIRST_STATES
 from models.transition_approval import (
     TRANSITION_APPROVAL_NEW_SUBJECT_COLUMNS,
     TRANSITION_APPROVAL_SUBJECT_COLUMNS,
@@ -74,7 +75,7 @@ def test_every_vocab_check_is_paired(migration: ModuleType) -> None:
 
 #: CHECKs of 0105 that a later revision replaced, with the revision's frozen
 #: tuple. The module must equal the latest one.
-_REPLACED_BY_0110 = ("ck_security_findings_resolution_context",)
+_REPLACED_BY_0161 = ("ck_security_findings_resolution_context",)
 
 
 @pytest.fixture(scope="module")
@@ -87,17 +88,27 @@ def migration_0110() -> ModuleType:
     return module
 
 
-def _latest(migration: ModuleType, migration_0110: ModuleType, name: str) -> tuple[str, ...]:
-    if name in _REPLACED_BY_0110:
-        return migration_0110._RESOLUTION_CONTEXTS  # type: ignore[no-any-return]
+@pytest.fixture(scope="module")
+def migration_0161() -> ModuleType:
+    path = _MIGRATION_PATH.with_name("0161_source_match_applied.py")
+    spec = importlib.util.spec_from_file_location("source_match_applied_0161", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _latest(migration: ModuleType, migration_0161: ModuleType, name: str) -> tuple[str, ...]:
+    if name in _REPLACED_BY_0161:
+        return migration_0161._RESOLUTION_CONTEXTS  # type: ignore[no-any-return]
     return migration._VOCAB_CHECKS[name]  # type: ignore[no-any-return]
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
 def test_migration_vocab_equals_module_vocab(
-    migration: ModuleType, migration_0110: ModuleType, name: str
+    migration: ModuleType, migration_0161: ModuleType, name: str
 ) -> None:
-    frozen = _latest(migration, migration_0110, name)
+    frozen = _latest(migration, migration_0161, name)
     assert len(frozen) == len(set(frozen)), f"{name} lists a value twice"
     assert set(frozen) == set(EXPECTED[name]), (
         f"{name}: the latest migration has {sorted(frozen)}, the vocabulary module has "
@@ -105,12 +116,24 @@ def test_migration_vocab_equals_module_vocab(
     )
 
 
-def test_0110_only_widened_the_resolution_contexts(
-    migration: ModuleType, migration_0110: ModuleType
+def test_later_revisions_only_widened_the_resolution_contexts(
+    migration: ModuleType, migration_0110: ModuleType, migration_0161: ModuleType
 ) -> None:
     """A widened CHECK keeps every value existing rows may hold."""
     old = set(migration._VOCAB_CHECKS["ck_security_findings_resolution_context"])
-    assert old < set(migration_0110._RESOLUTION_CONTEXTS)
+    assert old < set(migration_0110._RESOLUTION_CONTEXTS) < set(migration_0161._RESOLUTION_CONTEXTS)
+
+
+def test_0161_writes_its_contexts_into_both_checks(migration_0161: ModuleType) -> None:
+    source = Path(str(migration_0161.__file__)).read_text(encoding="utf-8")
+    contexts = migration_0161._RESOLUTION_CONTEXTS
+    # The SQL is split into string literals: join them first.
+    sql = re.sub(r'"\s*"', "", source)
+    listed = re.findall(r"resolution_context IN \(([^)]*)\)", sql)
+    assert [re.findall(r"'([^']*)'", values) for values in listed] == [list(contexts)] * 2
+    [states] = re.findall(r"first_state IN \(([^)]*)\)", sql)
+    assert tuple(re.findall(r"'([^']*)'", states)) == migration_0161._FIRST_STATES
+    assert migration_0161._FIRST_STATES == ITEM_FIRST_STATES
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))

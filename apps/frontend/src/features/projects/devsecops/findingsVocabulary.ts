@@ -104,6 +104,7 @@ export const RESOLUTION_CONTEXTS = [
   "initial_calc",
   "superseded",
   "advisory_withdrawn",
+  "identification_review",
 ] as const;
 export type ResolutionContext = (typeof RESOLUTION_CONTEXTS)[number];
 

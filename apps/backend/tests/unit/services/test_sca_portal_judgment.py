@@ -264,7 +264,8 @@ SAVE_SITES = {
 
 def _save_step_problems(source: str, call_name: str) -> list[str]:
     """Each call of ``call_name`` must sit in a nested function that the
-    enclosing function hands to ``run_save_step``."""
+    enclosing function hands to ``run_save_step``, or to ``apply_decisions``, which
+    does (:func:`test_decisions_are_saved_through_the_retried_step`)."""
     tree = ast.parse(source)
     problems: list[str] = []
     for outer in ast.walk(tree):
@@ -275,12 +276,12 @@ def _save_step_problems(source: str, call_name: str) -> list[str]:
             for node in ast.walk(outer)
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
-            and node.func.id == "run_save_step"
+            and node.func.id in ("run_save_step", "apply_decisions")
             for arg in node.args
             if isinstance(arg, ast.Name)
         }
-        for inner in outer.body:
-            if not isinstance(inner, ast.FunctionDef):
+        for inner in ast.walk(outer):
+            if not isinstance(inner, ast.FunctionDef) or inner is outer:
                 continue
             calls = [
                 node
@@ -295,8 +296,8 @@ def _save_step_problems(source: str, call_name: str) -> list[str]:
         id(node)
         for outer in ast.walk(tree)
         if isinstance(outer, ast.FunctionDef)
-        for inner in outer.body
-        if isinstance(inner, ast.FunctionDef)
+        for inner in ast.walk(outer)
+        if isinstance(inner, ast.FunctionDef) and inner is not outer
         for node in ast.walk(inner)
     }
     for node in ast.walk(tree):
@@ -315,6 +316,25 @@ def test_each_scan_task_saves_through_the_retried_step(module: str, call_name: s
     source = (BACKEND / module).read_text(encoding="utf-8")
     assert f"{call_name}(" in source
     assert _save_step_problems(source, call_name) == []
+
+
+def test_decisions_are_saved_through_the_retried_step() -> None:
+    """``apply_decisions`` is handed a function that saves findings."""
+    tree = ast.parse((BACKEND / "tasks/source_match_apply.py").read_text(encoding="utf-8"))
+    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+
+    def calls(root: ast.AST, name: str) -> list[ast.Call]:
+        return [
+            node
+            for node in ast.walk(root)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == name
+        ]
+
+    assert len(calls(tree, "swap")) == len(calls(functions["_save"], "swap")) == 1
+    [step] = calls(tree, "run_save_step")
+    assert len(calls(tree, "_save")) == len(calls(step, "_save")) == 1
 
 
 def test_the_save_step_check_sees_a_bare_save() -> None:

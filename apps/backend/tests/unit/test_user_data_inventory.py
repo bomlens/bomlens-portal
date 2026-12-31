@@ -65,6 +65,7 @@ _NOT_A_PERSON = {
     "security_finding_episodes.finding_id": "a finding",
     "security_finding_episodes.group_id": "a group",
     "security_finding_episodes.project_id": "a project",
+    "source_match_evidence.excluded_scan_id": "a scan",
     "source_match_evidence.scan_id": "a scan",
     "vulnerability_finding_verdict_archive.component_version_id": "a component version",
     "vulnerability_finding_verdict_archive.scan_id": "a scan",

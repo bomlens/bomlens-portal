@@ -30,7 +30,7 @@ from models import (
 from services.component_approval_service import _group_license_sets, _license_set_select
 from services.policy_gate import evaluate_gate
 from services.source_match_effect import Effect, compare, hits_of, load
-from tasks import source_match_preview as task
+from tasks import source_match_compute as task
 from tasks.source_match_rebuild import entries_of, libraries_without, read_files
 from tests._db_required import migrate_to_head
 from tests._source_match_settings import one_registration  # noqa: F401
@@ -60,7 +60,7 @@ def _lists(world: MatchWorld, scan_id: uuid.UUID, *gone: str) -> tuple[list[Any]
     review = world.review(scan_id)
     assert review is not None
     folder = world.folder / uuid.uuid4().hex
-    before = task._copy_files(review, folder)
+    before = task.copy_files(review, folder)
     files = read_files(folder, before)
     return tuple(  # type: ignore[return-value]
         entries_of(files, libraries_without(files, names), ()) for names in ((), gone)

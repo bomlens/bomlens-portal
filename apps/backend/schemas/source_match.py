@@ -30,10 +30,13 @@ class SourceMatchLibrary(BaseModel):
     name: str
     version: str | None
     licenses: list[str] = Field(description="Every license the match gave; all of them apply.")
-    hidden_by: Literal["name_declared", "declared_otherwise"] | None = Field(
+    hidden_by: (
+        Literal["name_declared", "declared_otherwise", "excluded_by_decision"] | None
+    ) = Field(
         description="Set when a later match found the library and did not count it: "
         "`name_declared`, a package of its name is declared; `declared_otherwise`, its "
-        "package is declared with other licenses."
+        "package is declared with other licenses; `excluded_by_decision`, a review of the "
+        "match took it out."
     )
     scan_id: uuid.UUID | None = Field(
         description="The scan that found it. It may have been deleted since."

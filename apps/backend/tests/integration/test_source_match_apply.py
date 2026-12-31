@@ -1,0 +1,1263 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""Confirmed source match decisions in the scans that follow.
+
+The scans run through the real save and success steps on output of the published
+engine, and the engine's answers about the decisions are recorded ones
+(``test_source_match_preview``)."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import shutil
+import uuid
+from collections.abc import Callable, Iterator
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from core.db import sync_session_scope
+from integrations.bomlens.engine import BomLensEngineError
+from models import (
+    ComponentVersion,
+    License,
+    LicenseFinding,
+    Organization,
+    Project,
+    Scan,
+    ScanArtifact,
+    ScanComponent,
+    SecurityFinding,
+    Team,
+)
+from models.source_match import (
+    SourceMatchBundle,
+    SourceMatchEvidence,
+    SourceMatchItem,
+    SourceMatchResult,
+)
+from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
+from services import gate_checks, source_match
+from services.policy_gate import evaluate_gate
+from services.purl_build import purl_without_version
+from services.scan_service import normalize_ref
+from services.source_match_decisions import decisions_tag
+from services.source_match_files import repository_digest
+from services.source_match_gate import origin_named
+from services.source_match_items import digests_of
+from services.stated_gate import stated_verdict
+from services.vulnerability_matching import persist_trivy_findings
+from tasks import source_match_apply, source_match_compute
+from tasks._scan_pipeline import mark_succeeded
+from tasks.bomlens_result import AppliedBomLensResult, apply_bomlens_result
+from tasks.scan_source import _reset_scan_for_rerun
+from tests._db_required import migrate_to_head
+from tests._source_match_settings import one_registration  # noqa: F401
+from tests._source_match_world import MatchWorld, remove_worlds, unverified, verified
+from tests.integration.test_source_match_decisions import JUDGE, MATCH, _register, _review
+from tests.integration.test_source_match_preview import (
+    CASES,
+    Engine,
+    Entry,
+    _bundle,
+    _decide,
+    _request,
+    _run,
+    _set,
+    recorded,  # noqa: F401
+)
+
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("one_registration")]
+
+MAIN = "refs/heads/main"
+ALPHA = "pkg:github/example/alpha@1.0.0"
+OPENSSL = "pkg:github/openssl/openssl@1.1.1w"
+#: What ends the matching of a project.
+_SWITCHES: dict[str, Callable[[uuid.UUID], Any]] = {
+    "registration": lambda _id: sa.update(SourceMatchRegistration).values(
+        generation=SourceMatchRegistration.generation + 1
+    ),
+    "paused": lambda _id: sa.update(SourceMatchRegistration).values(enabled=False),
+    "project": lambda project_id: sa.insert(SourceMatchProject).values(
+        project_id=project_id,
+        generation=select(SourceMatchRegistration.generation).scalar_subquery(),
+        state="excluded",
+    ),
+}
+GROUP = [("alpha", "ours", None), ("src/shared/x.c", "ours", None)]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _migrate_once() -> None:
+    migrate_to_head()
+
+
+@pytest.fixture
+def world(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sync_session: Session
+) -> Iterator[MatchWorld]:
+    monkeypatch.setenv("LICENSE_FETCH_ENABLED", "false")
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
+    yield MatchWorld(sync_session, tmp_path, default_branch="main")
+    remove_worlds()
+
+
+def _start(
+    world: MatchWorld,
+    case: str,
+    ref: str | None = "main",
+    *,
+    cve: tuple[str, str] | None = None,
+    severity: str = "CRITICAL",
+    alone: bool = False,
+    undeclared: bool = False,
+    **scan: Any,
+) -> tuple[uuid.UUID, Path]:
+    folder = world.folder / uuid.uuid4().hex
+    shutil.copytree(MATCH / case, folder)
+    if cve is not None:
+        _report_cve(folder, *cve, severity, alone)
+    if undeclared:
+        _without_lodash(folder)
+    return world.start_scan(ref, **scan), folder
+
+
+def _change(folder: Path, role: str, edit: Callable[[dict[str, Any]], None]) -> None:
+    """Edit a file of the engine's output and what its manifest says of it."""
+    manifest = json.loads((folder / "bomlens-result.json").read_bytes())
+    [path] = {x["path"] for x in manifest["outputs"] if x["role"] == role}
+    document = json.loads((folder / path).read_bytes())
+    edit(document)
+    data = json.dumps(document).encode()
+    (folder / path).write_bytes(data)
+    for output in manifest["outputs"]:
+        if output["path"] == path:
+            output |= {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+    (folder / "bomlens-result.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def _report_cve(folder: Path, purl: str, cve: str, severity: str, alone: bool) -> None:
+    """Let the engine's vulnerability report have one of ``purl``, or
+    nothing else."""
+    # The SBOM has its address without the version.
+    address, _, version = purl.partition("@")
+    name = address.rpartition("/")[2]
+    identifier = {"PURL": address}
+    found = {
+        "Target": "",
+        "Class": "lang-pkgs",
+        "Type": "github",
+        "Packages": [{"Name": name, "Identifier": identifier, "Version": version}],
+        "Vulnerabilities": [
+            {
+                "VulnerabilityID": cve,
+                "PkgName": name,
+                "PkgIdentifier": identifier,
+                "InstalledVersion": version,
+                "Severity": severity,
+            }
+        ],
+    }
+
+    def edit(report: dict[str, Any]) -> None:
+        report["Results"] = [*([] if alone else report["Results"]), found]
+
+    _change(folder, "vulnerabilities.trivy", edit)
+
+
+def _without_lodash(folder: Path) -> None:
+    """Nothing declares lodash any more."""
+
+    def edit(sbom: dict[str, Any]) -> None:
+        sbom["components"] = [
+            x for x in sbom["components"] if x.get("purl") != "pkg:npm/lodash@4.17.21"
+        ]
+
+    _change(folder, "sbom.cyclonedx", edit)
+
+
+def _save(scan_id: uuid.UUID, folder: Path) -> AppliedBomLensResult:
+    applied = apply_bomlens_result(
+        scan_uuid=scan_id,
+        output_dir=folder,
+        judge_source_match=JUDGE,
+        repository_sha256=repository_digest(None),
+    )
+    # What it says it saved.
+    assert applied.findings_persisted == len(_stored(scan_id)["findings"])
+    # What the scan signs and keeps with the source next.
+    assert applied.sbom_path.read_bytes() == _files(scan_id)["sbom_cyclonedx"]
+    return applied
+
+
+async def _scan(
+    world: MatchWorld,
+    case: str,
+    ref: str | None = "main",
+    *,
+    between: Callable[[], None] = lambda: None,
+    **scan: Any,
+) -> uuid.UUID:
+    """A scan as a worker does it, which has no event loop of its own."""
+
+    def run() -> uuid.UUID:
+        scan_id, folder = _start(world, case, ref, **scan)
+        _save(scan_id, folder)
+        between()
+        mark_succeeded(scan_id)
+        return scan_id
+
+    return await asyncio.to_thread(run)
+
+
+async def _confirmed(
+    db_factory: Any,
+    world: MatchWorld,
+    scan_id: uuid.UUID,
+    *entries: Entry,
+    tag: str = "1.0",
+    **values: Any,
+) -> uuid.UUID:
+    """The decisions, previewed and in force."""
+    review_id = _review(world, scan_id)
+    tag = await _decide(db_factory, world, review_id, *entries, tag=tag)
+    bundle_id = await _request(db_factory, world, review_id, tag)
+    assert await _run(bundle_id) == "ready", _bundle(bundle_id).failure_reason
+    with sync_session_scope() as session:
+        session.execute(
+            sa.update(SourceMatchBundle)
+            .where(
+                SourceMatchBundle.project_id == world.project_id,
+                SourceMatchBundle.state == "effective",
+                SourceMatchBundle.ref == _bundle(bundle_id).ref,
+            )
+            .values(state="superseded")
+        )
+        session.commit()
+    values = {"state": "effective", "approval_settings": {}, "approved": True, **values}
+    _set(bundle_id, **values)
+    return bundle_id
+
+
+def _organization(world: MatchWorld, mode: str) -> None:
+    with sync_session_scope() as session:
+        session.execute(
+            sa.update(Organization)
+            .where(
+                Organization.id
+                == select(Team.organization_id)
+                .join(Project, Project.team_id == Team.id)
+                .where(Project.id == world.project_id)
+                .scalar_subquery()
+            )
+            .values(policy_change_approval=mode)
+        )
+        session.commit()
+
+
+def _stored(scan_id: uuid.UUID) -> dict[str, Any]:
+    """What a scan has, without anything of the scan itself."""
+    with sync_session_scope() as session:
+        components = session.execute(
+            select(
+                ComponentVersion.purl_with_version,
+                ScanComponent.dependency_scope,
+                ScanComponent.raw_data,
+            )
+            .join(ComponentVersion, ComponentVersion.id == ScanComponent.component_version_id)
+            .where(ScanComponent.scan_id == scan_id)
+        ).all()
+        licenses = session.execute(
+            select(
+                ComponentVersion.purl_with_version,
+                sa.func.coalesce(License.spdx_id, License.name),
+                LicenseFinding.source_path,
+                LicenseFinding.raw_data["source"].astext,
+            )
+            .join(ComponentVersion, ComponentVersion.id == LicenseFinding.component_version_id)
+            .join(License, License.id == LicenseFinding.license_id)
+            .where(LicenseFinding.scan_id == scan_id)
+        ).all()
+        findings = session.execute(
+            sa.text(
+                "SELECT v.purl_with_version, x.external_id FROM vulnerability_findings f"
+                " JOIN component_versions v ON v.id = f.component_version_id"
+                " JOIN vulnerabilities x ON x.id = f.vulnerability_id WHERE f.scan_id = :scan"
+            ),
+            {"scan": scan_id},
+        ).all()
+        scan = session.get(Scan, scan_id)
+        assert scan is not None
+        return {
+            "components": sorted(
+                (a, b or "", json.dumps(c, sort_keys=True)) for a, b, c in components
+            ),
+            "licenses": sorted((a, b, c or "", d or "") for a, b, c, d in licenses),
+            "findings": sorted(map(tuple, findings)),
+        }
+
+
+def _files(scan_id: uuid.UUID) -> dict[str, bytes]:
+    """The kept files, which have to be those their rows describe."""
+    with sync_session_scope() as session:
+        rows = session.scalars(select(ScanArtifact).where(ScanArtifact.scan_id == scan_id)).all()
+        found = {}
+        for row in rows:
+            data = Path(row.storage_path).read_bytes()
+            assert (row.byte_size, row.sha256) == (len(data), hashlib.sha256(data).hexdigest())
+            found[row.kind] = data
+        return found
+
+
+def _purls(scan_id: uuid.UUID) -> set[str]:
+    return {row[0] for row in _stored(scan_id)["components"]}
+
+
+def _states(
+    world: MatchWorld, scan_id: uuid.UUID, tier: str | None = None
+) -> dict[str, str | None]:
+    """The state each item starts with, by its number."""
+    with sync_session_scope() as session:
+        return {
+            row.item_number: row.first_state
+            for row in session.scalars(
+                select(SourceMatchItem).where(SourceMatchItem.review_id == _review(world, scan_id))
+            )
+            if tier in (None, row.tier)
+        }
+
+
+def _evidence(world: MatchWorld, scan_id: uuid.UUID) -> dict[str, Any]:
+    result = world.result(scan_id)
+    assert result is not None
+    return result.evidence or {}
+
+
+def _excluded_names(world: MatchWorld, scan_id: uuid.UUID) -> set[str]:
+    result = world.result(scan_id)
+    assert result is not None
+    return {
+        part["name"]
+        for item in (result.evidence or {}).get("excluded") or ()
+        for part in (item, *item.get("also", ()))
+    }
+
+
+async def _gate(db_factory: Any, world: MatchWorld, scan_id: uuid.UUID, **more: Any) -> Any:
+    async with db_factory() as session:
+        return await evaluate_gate(session, world.project_id, scan_id=scan_id, **more)
+
+
+@pytest.fixture
+async def registered(db_factory: Any) -> None:
+    async with db_factory() as session:
+        await _register(session)
+
+
+# ---------------------------------------------------------------------------
+# What a scan becomes
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", CASES)
+async def test_a_scan_is_what_the_preview_said(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None, name: str  # noqa: F811
+) -> None:
+    case, entries, gone = CASES[name]
+    first = await _scan(world, case)
+    bundle_id = await _confirmed(db_factory, world, first, *entries)
+    second = await _scan(world, case, hour=1)
+
+    bundle, result = _bundle(bundle_id), world.result(second)
+    assert result is not None
+    assert (result.status, result.review_outcome, result.review_detail) == (
+        "verified",
+        "applied",
+        None,
+    )
+    assert result.bundle_id == bundle_id
+    assert bundle.after_libraries is not None
+    before, after = _stored(first), _stored(second)
+    # The licences the match gave, and nothing else is different.
+    counted = [x for x in bundle.after_libraries if "carried" not in x and x["counts"]]
+    assert {x[:2] for x in after["licenses"] if x[3] == "scanoss"} == {
+        (x["purl"], name) for x in counted for name in x["licenses"]
+    }
+    others = [x for x in before["licenses"] if x[3] != "scanoss"]
+    assert [x for x in after["licenses"] if x[3] != "scanoss"] == others
+    assert after["findings"] == before["findings"]
+    if case == "same-name":
+        # A declared name hid it, so that it was not judged as a component.
+        assert after == before
+        shown = world.result(first)
+        assert shown is not None and shown.evidence is not None
+        assert [x["name"] for x in shown.evidence["left_out"]] == ["Lodash"]
+        assert "left_out" not in (result.evidence or {})
+    assert result.included_count == sum(
+        "carried" not in x and not x.get("declared")
+        for x in world.evidence()["main"].components
+    )
+    names = _excluded_names(world, second)
+    assert names == (set() if case == "same-name" else gone)
+    # The kept files are of what the scan has.
+    files = _files(second)
+    listed = json.loads(files["sbom_cyclonedx"])["components"]
+    assert {purl_without_version(purl) for purl in _purls(second)} - {"pkg:generic/nopurl"} == {
+        purl_without_version(x["purl"]) for x in listed if x.get("purl")
+    }
+    if not gone:
+        assert after == before and files == _files(first)
+    states = _states(world, second)
+    decided = {x["item_number"] for x in bundle.premises["decisions"]}
+    assert {number for number, state in states.items() if state == "decided"} == decided
+    assert result.review_count == sum(
+        state != "decided" for state in _states(world, second, tier="decide").values()
+    )
+
+
+# ---------------------------------------------------------------------------
+# When they are not applied
+# ---------------------------------------------------------------------------
+
+
+async def test_without_an_approval_that_is_needed_now(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    first = await _scan(world, "contest")
+    await _confirmed(db_factory, world, first, *GROUP, approved=False)
+    _organization(world, "loosening_only")
+    second = await _scan(world, "contest", hour=1)
+    result = world.result(second)
+    assert result is not None and result.review_outcome == "held"
+    assert result.review_detail is not None
+    assert result.review_detail["reason"] == "needs_approval"
+    assert [(x["rule"], x["purl"]) for x in result.review_detail["beyond"]] == [
+        ("forbidden_license", ALPHA)
+    ]
+    assert _stored(second) == _stored(first) and _files(second) == _files(first)
+    assert _excluded_names(world, second) == set()
+    assert "decided" not in _states(world, second).values()
+    assert list(_states(world, second).values()).count("recheck") == 2
+    assert result.review_count == len(_states(world, second, tier="decide"))
+    assert (await _gate(db_factory, world, second)).gate == "fail"
+
+    _organization(world, "off")
+    third = await _scan(world, "contest", hour=2)
+    applied = world.result(third)
+    assert applied is not None and applied.review_outcome == "applied"
+    assert ALPHA not in _purls(third)
+
+
+async def test_more_goes_than_was_allowed(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """A vulnerability that was not known when the decisions were confirmed."""
+    first = await _scan(world, "matched")
+    await _confirmed(db_factory, world, first, ("openssl", "ours", None))
+    cve = f"CVE-2099-{uuid.uuid4().int % 10**9}"
+    second = await _scan(world, "matched", hour=1, cve=(OPENSSL, cve))
+    result = world.result(second)
+    assert result is not None and result.review_detail is not None
+    assert (result.review_outcome, result.review_detail["reason"]) == ("held", "not_allowed")
+    assert (OPENSSL, cve) in {(x["purl"], x["value"]) for x in result.review_detail["beyond"]}
+    assert OPENSSL in _purls(second) and (OPENSSL, cve) in _stored(second)["findings"]
+
+
+async def test_no_decision_in_force_asks_nothing_of_the_engine(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    first = await _scan(world, "matched")
+    bundle_id = await _confirmed(db_factory, world, first, ("openssl", "ours", None))
+    _set(bundle_id, state="superseded")
+    recorded.calls.clear()
+    second = await _scan(world, "matched", hour=1)
+    result = world.result(second)
+    assert result is not None
+    assert (result.review_outcome, result.review_detail, result.bundle_id) == ("none", None, None)
+    assert recorded.calls == [] and _stored(second) == _stored(first)
+
+
+def _raise(error: BaseException) -> Callable[..., Any]:
+    def fail(*_given: Any, **_named: Any) -> Any:
+        raise error
+
+    return fail
+
+
+@pytest.mark.parametrize(
+    ("broken", "error", "reason"),
+    [
+        ("engine", BomLensEngineError("no"), "engine_failed"),
+        ("time", None, "no_time_left"),
+        ("files", None, "rescan_needed"),
+        ("size", None, "evidence_too_large"),
+        ("memory", None, "input_too_large"),
+        ("differs", None, "engine_differs"),
+        ("swap", RuntimeError("GPL-2.0-only in src/secret.c"), "internal_error"),
+        ("commit", RuntimeError("no"), "internal_error"),
+    ],
+)
+async def test_a_failure_leaves_the_scan_as_it_was(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    broken: str,
+    error: BaseException | None,
+    reason: str,
+) -> None:
+    # A finding that goes with the library.
+    cve = (ALPHA, f"CVE-2099-{uuid.uuid4().int % 10**9}")
+    first = await _scan(world, "contest", cve=cve)
+    assert cve in _stored(first)["findings"]
+    await _confirmed(db_factory, world, first, *GROUP)
+    if broken == "engine":
+        assert error is not None
+        recorded.on_call = _raise(error)
+    elif broken == "time":
+        monkeypatch.setattr(source_match_apply, "seconds_left", lambda _scan: lambda: 899.0)
+    elif broken == "files":
+        monkeypatch.setattr(source_match_compute, "read_kept", lambda *_given: None)
+    elif broken == "size":
+        monkeypatch.setattr(source_match_apply, "fits", lambda _items: False)
+    elif broken == "memory":
+        monkeypatch.setattr(source_match_compute, "MAX_INPUT_BYTES", 1000)
+        monkeypatch.setattr(source_match_apply, "_work_out", _raise(AssertionError()))
+    elif broken == "differs":
+        monkeypatch.setattr(source_match_compute, "engine_agrees", lambda *_given: False)
+    elif broken == "swap":
+        assert error is not None
+        monkeypatch.setattr("tasks.bomlens_result._replace_artifact", _raise(error))
+    else:
+        assert error is not None
+        real = Session.commit
+        failed: list[int] = []
+
+        def commit(session: Session) -> None:
+            if not failed and any(
+                isinstance(row, SourceMatchResult) and row.review_outcome == "applied"
+                for row in session.identity_map.values()
+            ):
+                # The files are written by now.
+                failed.append(1)
+                raise error
+            real(session)
+
+        monkeypatch.setattr(Session, "commit", commit)
+    capsys.readouterr()
+    second = await _scan(world, "contest", hour=1, cve=cve)
+    result = world.result(second)
+    assert result is not None and result.status == "verified"
+    assert (result.review_outcome, result.review_detail) == ("failed", {"reason": reason})
+    assert _stored(second) == _stored(first) and _files(second) == _files(first)
+    assert "decided" not in _states(world, second).values()
+    assert world.evidence()["main"].scan_id == second
+    assert "src/secret.c" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("held", [False, True])
+async def test_a_commit_whose_answer_is_lost(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    monkeypatch: pytest.MonkeyPatch,
+    held: bool,
+) -> None:
+    cve = (ALPHA, f"CVE-2099-{uuid.uuid4().int % 10**9}")
+    first = await _scan(world, "contest", cve=cve)
+    bundle_id = await _confirmed(db_factory, world, first, *GROUP, approved=not held)
+    _organization(world, "loosening_only")
+    real = Session.commit
+    lost: list[int] = []
+
+    def commit(session: Session) -> None:
+        saved = any(
+            isinstance(row, SourceMatchResult) and row.bundle_id is not None
+            for row in session.identity_map.values()
+        )
+        real(session)
+        if saved and not lost:
+            lost.append(1)
+            raise RuntimeError("no")
+
+    monkeypatch.setattr(Session, "commit", commit)
+    second = await _scan(world, "contest", hour=1, cve=cve)
+    result = world.result(second)
+    assert lost == [1] and result is not None and result.bundle_id == bundle_id
+    if held:
+        assert result.review_outcome == "held"
+        assert (result.review_detail or {})["reason"] == "needs_approval"
+        assert _files(second) == _files(first)
+        return
+    assert (result.review_outcome, result.review_detail) == ("applied", None)
+    # The files are of what was saved, not put back.
+    assert ALPHA not in _purls(second)
+    assert b"alpha" not in _files(second)["sbom_cyclonedx"]
+
+
+@pytest.mark.parametrize("change", ["registration", "paused", "project", "approval"])
+async def test_a_setting_that_changes_while_it_is_worked_out(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """The branch gets what lets nothing go, unless each confirmation needs an
+    approval or its matching has ended."""
+    first = await _scan(world, "matched")
+    await _confirmed(db_factory, world, first, ("openssl", "ours", None))
+    real = source_match_apply._work_out
+    seen: list[int] = []
+
+    def changed(*given: Any) -> Any:
+        worked = real(*given)
+        if not seen:
+            if change == "approval":
+                _organization(world, "all")
+            else:
+                with sync_session_scope() as session:
+                    session.execute(_SWITCHES[change](world.project_id))
+                    session.commit()
+        seen.append(1)
+        return worked
+
+    monkeypatch.setattr(source_match_apply, "_work_out", changed)
+    branch = await _scan(world, "matched", "feature", hour=1)
+    result = world.result(branch)
+    assert result is not None and result.review_outcome == "none"
+    assert OPENSSL in _purls(branch) and _files(branch) == _files(first)
+    # Once more under ``all``, and not at all without matching.
+    assert len(seen) == (2 if change == "approval" else 1)
+
+
+async def test_the_time_limit_ends_the_scan(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    first = await _scan(world, "contest")
+    await _confirmed(db_factory, world, first, *GROUP)
+    recorded.on_call = _raise(SoftTimeLimitExceeded())
+    with pytest.raises(SoftTimeLimitExceeded):
+        await _scan(world, "contest", hour=1)
+
+
+async def test_a_changed_bundle_is_looked_at_once_more(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = await _scan(world, "contest")
+    bundle_id = await _confirmed(db_factory, world, first, *GROUP)
+    real, seen = source_match_apply._work_out, []
+
+    def taken_back(*given: Any) -> Any:
+        seen.append(1)
+        worked = real(*given)
+        _set(bundle_id, state="superseded")
+        return worked
+
+    monkeypatch.setattr(source_match_apply, "_work_out", taken_back)
+    second = await _scan(world, "contest", hour=1)
+    result = world.result(second)
+    assert result is not None and (result.review_outcome, seen) == ("none", [1])
+    assert _stored(second) == _stored(first)
+
+    # And when it changes each time.
+    _set(bundle_id, state="effective")
+    monkeypatch.setattr(source_match_apply, "_work_out", real)
+    real_carried = source_match.carried_now
+    calls: list[int] = []
+
+    def other(*given: Any) -> Any:
+        calls.append(1)
+        found = real_carried(*given)
+        return found if len(calls) % 2 else [*found, {"purl": "pkg:github/a/b"}]
+
+    monkeypatch.setattr(source_match_apply, "carried_now", other)
+    third = await _scan(world, "contest", hour=2)
+    result = world.result(third)
+    assert result is not None and len(calls) == 4
+    assert result.review_detail == {"reason": "changed_meanwhile"}
+    assert _stored(third) == _stored(first)
+
+
+async def test_a_bundle_that_takes_the_place_of_another_meanwhile(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = await _scan(world, "same-purl")
+    one = await _confirmed(db_factory, world, first, ("onename", "ours", None))
+    tag = decisions_tag(1, _bundle(one).last_sequence)
+    both = await _confirmed(
+        db_factory, world, first, ("othername", "coincidence", None), tag=tag
+    )
+    _set(both, state="superseded")
+    _set(one, state="effective")
+    real = source_match_apply._work_out
+
+    def replaced(*given: Any) -> Any:
+        worked = real(*given)
+        _set(one, state="superseded")
+        _set(both, state="effective")
+        return worked
+
+    monkeypatch.setattr(source_match_apply, "_work_out", replaced)
+    second = await _scan(world, "same-purl", hour=1)
+    result = world.result(second)
+    assert result is not None and (result.review_outcome, result.bundle_id) == ("applied", both)
+    assert _excluded_names(world, second) == {"onename", "othername"}
+
+
+# ---------------------------------------------------------------------------
+# The gate
+# ---------------------------------------------------------------------------
+
+
+async def test_the_gate_holds_what_was_not_allowed(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    first = await _scan(world, "contest")
+    # The two others have a forbidden licence too.
+    entries: list[Entry] = [
+        ("src/shared/y.c", "ours", None),
+        ("src/shared/z.c", "coincidence", None),
+    ]
+    await _confirmed(db_factory, world, first, *entries)
+    second = await _scan(world, "contest", hour=1)
+    before, after = [await _gate(db_factory, world, x) for x in (first, second)]
+    assert (before.forbidden_license_count, after.forbidden_license_count) == (3, 1)
+    assert after.source_match is None
+
+    strict = await _gate(db_factory, world, second, without_approvals=True)
+    assert strict.source_match is not None
+    assert strict.source_match.state == "excluded_by_decision"
+    assert {x.name for x in strict.source_match.blocking} == {"gamma", "delta"}
+
+    # A licence that is not among what was allowed.
+    with sync_session_scope() as session:
+        session.execute(
+            sa.text(
+                "UPDATE source_match_results SET evidence = jsonb_set(evidence,"
+                " '{excluded,0,allowed}', '[]') WHERE scan_id = :scan"
+            ),
+            {"scan": second},
+        )
+        session.commit()
+    verdict = await _gate(db_factory, world, second)
+    assert verdict.source_match is not None and verdict.source_match.blocking_count == 1
+    assert verdict.source_match.blocking[0].hidden_by == "excluded_by_decision"
+    assert "left out by a review" in (verdict.reason or "")
+
+
+@pytest.mark.parametrize("axis", ["epss", "kev"])
+async def test_the_gate_holds_data_that_was_missing(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    monkeypatch: pytest.MonkeyPatch,
+    axis: str,
+) -> None:
+    """The scan is blocked for having no scores at all, which is of no package."""
+    if axis == "epss":
+        monkeypatch.setenv("GATE_EPSS_THRESHOLD", "0.5")
+        monkeypatch.setenv("GATE_EPSS_ON_MISSING_DATA", "block")
+    else:
+        monkeypatch.setenv("GATE_KEV_ENABLED", "true")
+        monkeypatch.setenv("GATE_KEV_ON_MISSING_DATA", "block")
+    cve = f"CVE-2099-{uuid.uuid4().int % 10**9}"
+    found: dict[str, Any] = {"cve": (OPENSSL, cve), "severity": "MEDIUM", "alone": True}
+    first = await _scan(world, "matched", **found)
+    assert _stored(first)["findings"] == [(OPENSSL, cve)]
+    # The forbidden licences there are stay in each verdict.
+    first_reason = (await _gate(db_factory, world, first)).reason or ""
+    await _confirmed(db_factory, world, first, ("openssl", "ours", None))
+    second = await _scan(world, "matched", hour=1, **found)
+    [excluded] = _evidence(world, second)["excluded"]
+    assert {"rule": f"{axis}_no_data", "purl": OPENSSL, "value": cve} in excluded["allowed"]
+
+    gate = await _gate(db_factory, world, second)
+    assert gate.source_match is None
+    assert axis in first_reason.lower() and axis not in (gate.reason or "").lower()
+    strict = await _gate(db_factory, world, second, without_approvals=True)
+    assert strict.source_match is not None
+    assert [x.name for x in strict.source_match.blocking] == ["openssl"]
+
+
+# ---------------------------------------------------------------------------
+# One scan after another
+# ---------------------------------------------------------------------------
+
+
+async def test_outages_and_taking_a_decision_back(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    first = await _scan(world, "contest")
+    bundle_id = await _confirmed(db_factory, world, first, *GROUP)
+    second = await _scan(world, "contest", hour=1)
+    assert _excluded_names(world, second) == {"alpha"}
+    counted = (await _gate(db_factory, world, second)).forbidden_license_count
+    assert counted == 2
+
+    # Two scans without an answer are judged on the same, and allow the same.
+    for hour in (2, 3):
+        outage = await asyncio.to_thread(world.scan, unverified(), hour=hour)
+        assert _excluded_names(world, outage) == {"alpha"}
+        verdict = await _gate(db_factory, world, outage)
+        assert verdict.source_match is not None
+        assert {x.name for x in verdict.source_match.blocking} == {"gamma", "delta"}
+
+    fourth = await _scan(world, "contest", hour=4)
+    assert _stored(fourth) == _stored(second) and _files(fourth) == _files(second)
+
+    _set(bundle_id, state="superseded")
+    fifth = await _scan(world, "contest", hour=5)
+    assert _stored(fifth) == _stored(first) and _files(fifth) == _files(first)
+    assert _excluded_names(world, fifth) == set()
+    assert world.evidence()["main"].excluded == []
+
+
+async def test_what_a_scan_says_of_itself(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """The licences the engine did not look up are the same ones after the decisions."""
+
+    def left_out(sbom: dict[str, Any]) -> None:
+        properties = sbom["metadata"].setdefault("properties", [])
+        properties.append({"name": "bomlens:excluded-paths", "value": "test"})
+
+    def told(folder: Path) -> None:
+        _change(folder, "sbom.cyclonedx", left_out)
+        path = folder / "bomlens-result.json"
+        manifest = json.loads(path.read_bytes())
+        for step in manifest["steps"]:
+            if step["id"] == "license-registry":
+                step |= {"status": "ok", "counts": {"candidates": 5, "budget_reached": 3}}
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    def run(hour: int) -> uuid.UUID:
+        scan_id, folder = _start(world, "matched", hour=hour)
+        told(folder)
+        _save(scan_id, folder)
+        mark_succeeded(scan_id)
+        return scan_id
+
+    def said(scan_id: uuid.UUID) -> dict[str, Any]:
+        with sync_session_scope() as session:
+            return dict(session.get_one(Scan, scan_id).scan_metadata or {})
+
+    first = await asyncio.to_thread(run, 0)
+    await _confirmed(db_factory, world, first, ("openssl", "ours", None))
+
+    def answer(folder: Path) -> None:
+        if any(folder.glob("*.reviewed.json")):
+            _change(folder, "sbom.cyclonedx.reviewed", left_out)
+
+    recorded.change = answer
+    second = await asyncio.to_thread(run, 1)
+    result = world.result(second)
+    assert result is not None and result.review_outcome == "applied"
+    before, after = said(first), said(second)
+    assert before["license_enrichment"]["not_looked_up"] == 3
+    assert after["license_enrichment"] == before["license_enrichment"]
+    assert after["scope_filter"]["kept"] == before["scope_filter"]["kept"] - 1
+
+
+async def test_a_scan_that_runs_again(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """A worker that ended after the decisions were applied. The scan starts over."""
+    cve = f"CVE-2099-{uuid.uuid4().int % 10**9}"
+    first = await _scan(world, "matched", cve=(OPENSSL, cve))
+    await _confirmed(db_factory, world, first, ("openssl", "ours", None))
+    second = await _scan(world, "matched", hour=1, cve=(OPENSSL, cve))
+
+    def run() -> uuid.UUID:
+        scan_id, folder = _start(world, "matched", hour=2, cve=(OPENSSL, cve))
+        _save(scan_id, folder)
+        with sync_session_scope() as session:
+            _reset_scan_for_rerun(session, session.get_one(Scan, scan_id))
+            session.commit()
+        shutil.rmtree(folder.with_name(f"{folder.name}.verified"))
+        applied = _save(scan_id, folder)
+        assert {x.get("purl") for x in applied.sbom["components"]}.isdisjoint(
+            {purl_without_version(OPENSSL)}
+        )
+        # As the periodic check for new vulnerabilities does it, with any report.
+        report = json.loads(next(folder.glob("*_security.json")).read_bytes())
+        with sync_session_scope() as session:
+            again = persist_trivy_findings(session, scan_uuid=scan_id, trivy_report=report)
+            session.commit()
+        assert again == applied.findings_persisted == 2
+        mark_succeeded(scan_id)
+        return scan_id
+
+    third = await asyncio.to_thread(run)
+    assert _stored(third) == _stored(second) and _files(third) == _files(second)
+    assert _excluded_names(world, third) == {"openssl"}
+
+
+async def test_a_declaration_that_is_gone(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """The library was said to be the declared package."""
+    first = await _scan(world, "matched")
+    await _confirmed(db_factory, world, first, ("openssl", "declared", "lodash"))
+    recorded.calls.clear()
+    branch = await _scan(world, "matched", "feature", hour=1, undeclared=True)
+    result = world.result(branch)
+    assert result is not None and OPENSSL in _purls(branch)
+    # Not even a proposal.
+    assert (result.review_outcome, result.review_detail) == ("none", None)
+    assert recorded.calls == ["carry"]
+
+    main = await _scan(world, "matched", hour=2, undeclared=True)
+    result = world.result(main)
+    assert result is not None and OPENSSL in _purls(main)
+    assert result.review_outcome == "none" and result.review_detail is not None
+    [recheck] = result.review_detail["recheck"]
+    assert _states(world, main)[recheck["item_number"]] == "recheck"
+    assert result.review_count == len(_states(world, main, tier="decide"))
+
+
+async def test_a_library_of_earlier_evidence(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """A declared name hides the copy now. The scan that counted it still holds, until
+    a decision says that the copy is none."""
+    copy = "pkg:github/example/lodash@4.0.0"
+    alike = await _scan(world, "same-name")
+    with sync_session_scope() as session:
+        [digest] = digests_of(
+            session.scalars(
+                select(SourceMatchItem).where(SourceMatchItem.review_id == _review(world, alike))
+            ).all()
+        ).values()
+    counted = verified(copy)
+    [component] = counted.components
+    component = replace(component, files_sha256=digest, licenses=("GPL-3.0-only",))
+    counted = replace(counted, components=(component,))
+    await asyncio.to_thread(world.scan, counted, hour=0)
+    first = await _scan(world, "same-name", hour=1)
+    blocked = await _gate(db_factory, world, first)
+    assert blocked.source_match.state == "hidden_by_declaration"
+    bundle_id = await _confirmed(db_factory, world, first, ("*", "ours", None))
+    assert [(x["purl"], x["value"]) for x in _bundle(bundle_id).allowed or ()] == [
+        (copy, "GPL-3.0-only")
+    ]
+
+    second = await _scan(world, "same-name", hour=2)
+    result = world.result(second)
+    assert result is not None and result.review_outcome == "applied"
+    [excluded] = (result.evidence or {})["excluded"]
+    assert (excluded["purl"], len(excluded["allowed"])) == (copy, 1)
+    assert "carried" not in (result.evidence or {})
+    assert (await _gate(db_factory, world, second)).source_match is None
+
+    def another_scan() -> None:
+        """One that ended after the decisions were judged."""
+        with sync_session_scope() as session:
+            for row in session.scalars(
+                select(SourceMatchEvidence).where(
+                    SourceMatchEvidence.project_id == world.project_id
+                )
+            ):
+                [item] = row.excluded
+                row.excluded = [{**item, "licenses": ["GPL-2.0-only"]}]
+            session.commit()
+
+    assert "left_out" not in (result.evidence or {})
+
+    third = await _scan(world, "same-name", hour=3, between=another_scan)
+    result = world.result(third)
+    assert result is not None and "excluded" not in (result.evidence or {})
+    verdict = await _gate(db_factory, world, third)
+    assert [x.licenses for x in verdict.source_match.blocking] == [("GPL-2.0-only",)]
+
+    # Taken back, it holds again.
+    _set(bundle_id, state="superseded")
+    fourth = await _scan(world, "same-name", hour=4)
+    verdict = await _gate(db_factory, world, fourth)
+    assert [x.purl for x in verdict.source_match.blocking] == [copy]
+
+
+async def test_what_is_carried_on_is_compared_as_before_the_decisions(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    def in_evidence(edit: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]) -> None:
+        with sync_session_scope() as session:
+            for row in session.scalars(
+                select(SourceMatchEvidence).where(
+                    SourceMatchEvidence.project_id == world.project_id
+                )
+            ):
+                row.components = edit(row.components)
+            session.commit()
+
+    first = await _scan(world, "matched")
+    await _confirmed(db_factory, world, first, ("openssl", "ours", None))
+    # The declared lodash has not the licence of this one, but openssl is counted.
+    also: list[dict[str, Any]] = [{"name": "lodash.js", "version": None, "licenses": []}]
+    in_evidence(
+        lambda found: [x | ({"also": also} if x["purl"] == OPENSSL else {}) for x in found]
+    )
+    second = await _scan(world, "matched", hour=1)
+    evidence = _evidence(world, second)
+    assert [(x["purl"], x["allowed"]) for x in evidence["excluded"]] == [(OPENSSL, [])]
+    assert "carried" not in evidence
+
+    # Another scan leaves a library that this one carries on, after the decisions.
+    copy = {"purl": "pkg:npm/lodash@4.0.0", "name": "lodash", "version": "4.0.0"}
+    more = {**copy, "licenses": ["GPL-3.0-only"], "critical_cves": []}
+    third = await _scan(
+        world, "matched", hour=2, between=lambda: in_evidence(lambda found: [*found, more])
+    )
+    evidence = _evidence(world, third)
+    assert [(x["purl"], x["allowed"]) for x in evidence["excluded"]] == [(OPENSSL, None)]
+    assert [x["purl"] for x in evidence["carried"]] == [copy["purl"]]
+
+
+async def test_a_second_preview_starts_from_the_scan_without_decisions(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    cve = f"CVE-2099-{uuid.uuid4().int % 10**9}"
+    first = await _scan(world, "matched", cve=(OPENSSL, cve))
+    bundle_id = await _confirmed(db_factory, world, first, ("openssl", "ours", None))
+    allowed = _bundle(bundle_id).allowed
+    assert allowed and (OPENSSL, cve) in {(x["purl"], x["value"]) for x in allowed}
+
+    second = await _scan(world, "matched", hour=1, cve=(OPENSSL, cve))
+    result = world.result(second)
+    assert result is not None and result.review_outcome == "applied"
+    assert (OPENSSL, cve) not in _stored(second)["findings"]
+    assert cve.encode() not in _files(second)["trivy_sbom_report"]
+    assert cve.encode() in _files(first)["trivy_sbom_report"]
+    context = _contexts(world)
+    assert context[cve] == ("fixed", "identification_review")
+
+    review_id = _review(world, second)
+    tag = decisions_tag(1, _bundle(bundle_id).last_sequence)
+    again = await _request(db_factory, world, review_id, tag)
+    assert await _run(again) == "ready"
+    assert _bundle(again).allowed == allowed
+    assert _bundle(again).before_libraries == _bundle(bundle_id).before_libraries
+
+    # Taken back, the vulnerability is open again.
+    _set(bundle_id, state="superseded")
+    await _scan(world, "matched", hour=2, cve=(OPENSSL, cve))
+    assert _contexts(world)[cve] == ("new", None)
+
+
+def _contexts(world: MatchWorld) -> dict[str, tuple[str | None, str | None]]:
+    with sync_session_scope() as session:
+        return {
+            row.rule_id: (row.status, row.resolution_context)
+            for row in session.scalars(
+                select(SecurityFinding).where(SecurityFinding.project_id == world.project_id)
+            )
+        }
+
+
+# ---------------------------------------------------------------------------
+# Other refs
+# ---------------------------------------------------------------------------
+
+
+async def test_a_branch_gets_what_lets_nothing_go(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    first = await _scan(world, "matched")
+    bundle_id = await _confirmed(db_factory, world, first, ("openssl", "ours", None))
+    branch = await _scan(world, "matched", "feature", hour=1)
+    result = world.result(branch)
+    assert result is not None and (result.review_outcome, result.bundle_id) == (
+        "applied",
+        bundle_id,
+    )
+    assert OPENSSL not in _purls(branch)
+    [excluded] = (result.evidence or {})["excluded"]
+    assert (excluded["allowed"], excluded["of"]) == ([], ["feature", "branch"])
+
+    # Each confirmation needs an approval, and the branch has none.
+    _organization(world, "all")
+    strict = await _scan(world, "matched", "other", hour=2)
+    result = world.result(strict)
+    assert result is not None and result.review_outcome == "none"
+    assert result.review_detail is not None and len(result.review_detail["proposals"]) == 1
+    assert OPENSSL in _purls(strict)
+
+
+async def test_a_branch_does_not_get_what_was_approved(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    first = await _scan(world, "contest")
+    await _confirmed(db_factory, world, first, *GROUP)
+    branch = await _scan(world, "contest", "feature", hour=1)
+    result = world.result(branch)
+    assert result is not None and result.review_outcome == "none"
+    assert result.review_detail is not None and len(result.review_detail["proposals"]) == 2
+    assert _stored(branch) == _stored(first)
+    assert set(_states(world, branch).values()) <= {"decide", "confirm", None}
+    assert (await _gate(db_factory, world, branch)).forbidden_license_count == 3
+
+
+async def test_a_branch_gets_the_decisions_that_let_nothing_go(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """One of two. The other one takes out a forbidden licence."""
+    first = await _scan(world, "same-purl")
+    await _confirmed(
+        db_factory, world, first, ("onename", "ours", None), ("othername", "coincidence", None)
+    )
+    branch = await _scan(world, "same-purl", "feature", hour=1)
+    result = world.result(branch)
+    assert result is not None and result.review_outcome == "applied"
+    assert _excluded_names(world, branch) == {"onename"}
+    # What the other one was allowed there has the same package URL.
+    [excluded] = (result.evidence or {})["excluded"]
+    assert excluded["allowed"] == []
+    assert result.review_detail is not None and len(result.review_detail["proposals"]) == 1
+    assert (await _gate(db_factory, world, branch)).forbidden_license_count == 1
+
+
+async def test_an_outage_on_a_branch_without_evidence(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """It is judged on what the default branch has, but not by its approvals."""
+    first = await _scan(world, "contest-copies")
+    await _confirmed(db_factory, world, first, ("*", "coincidence", None))
+    main = await _scan(world, "contest-copies", hour=1)
+    assert (await _gate(db_factory, world, main)).gate == "pass"
+    for ref, blocked in (("main", set()), ("feature", {"alpha"})):
+        outage = await asyncio.to_thread(world.scan, unverified(), ref, hour=2)
+        verdict = await _gate(db_factory, world, outage)
+        assert {x.name for x in verdict.source_match.blocking} == blocked
+
+
+async def test_an_older_commit_is_not_of_its_ref(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    first = await _scan(world, "contest")
+    await _confirmed(db_factory, world, first, *GROUP)
+    pinned = await _scan(world, "contest", hour=1, pin=("a" * 40, "b" * 40))
+    result = world.result(pinned)
+    assert result is not None and result.review_outcome == "none"
+    assert ALPHA in _purls(pinned)
+
+
+async def test_a_commit_that_two_refs_hold(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """What was approved for one ref does not let the other through."""
+    commit = "c" * 40
+
+    async def judged(
+        ref: str | None, scan_id: uuid.UUID | None = None, at: str | None = commit
+    ) -> tuple[uuid.UUID | None, str]:
+        async with db_factory() as session:
+            result = await gate_checks.evaluate_checks(
+                session,
+                world.project_id,
+                commit_sha=at,
+                scan_id=scan_id,
+                ref=normalize_ref(ref),
+                origin=origin_named(ref),
+            )
+        [sca] = [check for check in result.checks if check.check_type == "sca"]
+        return sca.scan_id, sca.state
+
+    first = await _scan(world, "contest-copies")
+    await _confirmed(db_factory, world, first, ("*", "coincidence", None))
+    assert await judged(None) == await judged(MAIN) == (first, "violation")
+    main = await _scan(world, "contest-copies", hour=1)
+    assert await judged(MAIN) == await judged(MAIN, main) == (main, "pass")
+    # The name alone can be a tag's. The newest scan is judged, not one of before.
+    for other in (None, "main", "refs/tags/main", "refs/heads/feature"):
+        assert await judged(other) == await judged(other, main) == (main, "violation")
+    # Not about a commit: the scan itself, or the newest of the ref.
+    for ref, scan_id in ((None, main), (MAIN, main), (MAIN, None), ("main", None)):
+        assert await judged(ref, scan_id, None) == (main, "pass")
+    for scan_id in (main, None):
+        assert await judged("refs/tags/main", scan_id, None) == (main, "violation")
+        async with db_factory() as session:
+            verdict = await stated_verdict(
+                session, world.project_id, scan_id=scan_id, ref="main", origin="other_ref"
+            )
+        assert verdict.result.gate == "fail"
+
+    branch = await _scan(world, "contest-copies", "feature", hour=2)
+    assert await judged(MAIN) == (main, "pass")
+    assert await judged("refs/heads/feature") == await judged(None) == (branch, "violation")
+    # A newer one of the tag with the branch's name.
+    tag = await _scan(world, "contest-copies", hour=3)
+    with sync_session_scope() as session:
+        session.execute(
+            sa.text(
+                "UPDATE source_match_results SET evidence = jsonb_set(evidence,"
+                " '{excluded,0,of}', '[\"main\", \"other_ref\"]') WHERE scan_id = :scan"
+            ),
+            {"scan": tag},
+        )
+        session.commit()
+    assert await judged("refs/tags/main") == (tag, "pass")
+    for other in (None, "main", MAIN):
+        assert await judged(other) == (tag, "violation")
+    assert await judged(MAIN, main) == (main, "pass")
+
+
+async def test_a_commit_scanned_before_it_was_matched(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """An older scan that knows of no match does not speak for the commit."""
+    basis = await _scan(world, "contest")
+    # The licence of the third stays.
+    entries: list[Entry] = [
+        ("src/shared/y.c", "ours", None),
+        ("src/shared/z.c", "coincidence", None),
+    ]
+    await _confirmed(db_factory, world, basis, *entries)
+    cve = (OPENSSL, f"CVE-2099-{uuid.uuid4().int % 10**9}")
+    clean = await _scan(world, "matched", hour=1, cve=cve, severity="LOW", alone=True)
+    # As it was before: without the match, and nothing against it.
+    with sync_session_scope() as session:
+        session.execute(sa.update(Scan).where(Scan.id == basis).values(scanned_sha="d" * 40))
+        session.execute(
+            sa.delete(SourceMatchResult).where(SourceMatchResult.scan_id == clean)
+        )
+        session.execute(sa.delete(LicenseFinding).where(LicenseFinding.scan_id == clean))
+        session.commit()
+
+    async def judged(ref: str | None) -> tuple[uuid.UUID | None, str]:
+        async with db_factory() as session:
+            result = await gate_checks.evaluate_checks(
+                session,
+                world.project_id,
+                commit_sha="c" * 40,
+                ref=normalize_ref(ref),
+                origin=origin_named(ref),
+            )
+        [sca] = [check for check in result.checks if check.check_type == "sca"]
+        return sca.scan_id, sca.state
+
+    assert await judged(None) == (clean, "pass")
+    newest = await _scan(world, "contest", hour=2)
+    assert (await _gate(db_factory, world, newest)).forbidden_license_count == 1
+    for ref in (None, "main", MAIN, "refs/tags/main", "refs/heads/feature"):
+        assert await judged(ref) == (newest, "violation")

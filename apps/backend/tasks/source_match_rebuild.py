@@ -139,6 +139,23 @@ def libraries_without(files: MatchFiles, gone: Collection[str]) -> tuple[Matched
     return complete_libraries(libraries, listed, answers, declared, files.names)
 
 
+def chosen_sbom(
+    files: MatchFiles, reviewed: dict[str, Any], gone: Collection[str]
+) -> dict[str, Any]:
+    """The engine's SBOM without the libraries ``gone``, with those that take the
+    place of one (:func:`_in_their_place`): the scan has them as components. The same
+    object when there is none."""
+    listed = [c for c in files.listed if library_key(c.get("name")) not in gone]
+    kept = _components(reviewed)
+    left_out = [
+        c
+        for c in _components(files.sbom)
+        if isinstance(c, dict) and is_matched(c) and library_key(c.get("name")) in gone
+    ]
+    placed = _in_their_place(left_out, kept, listed)
+    return {**reviewed, "components": [*kept, *placed]} if placed else reviewed
+
+
 def _tally(sbom: Mapping[str, Any], gone: Collection[str] = ()) -> Counter[tuple[Any, ...]]:
     return Counter(
         (
@@ -252,6 +269,7 @@ def carried_without(
 __all__ = [
     "MatchFiles",
     "carried_without",
+    "chosen_sbom",
     "engine_agrees",
     "entries_of",
     "libraries_without",

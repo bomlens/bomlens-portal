@@ -125,6 +125,7 @@ AuditTargetTable = Literal[
     "security_findings",
     "service_projects",
     "services",
+    "source_match_bundles",
     "source_match_decisions",
     "source_match_evidence",
     "source_match_projects",

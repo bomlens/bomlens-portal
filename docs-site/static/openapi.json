@@ -11745,7 +11745,8 @@
               {
                 "enum": [
                   "name_declared",
-                  "declared_otherwise"
+                  "declared_otherwise",
+                  "excluded_by_decision"
                 ],
                 "type": "string"
               },
@@ -11753,7 +11754,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when a later match found the library and did not count it: `name_declared`, a package of its name is declared; `declared_otherwise`, its package is declared with other licenses.",
+            "description": "Set when a later match found the library and did not count it: `name_declared`, a package of its name is declared; `declared_otherwise`, its package is declared with other licenses; `excluded_by_decision`, a review of the match took it out.",
             "title": "Hidden By"
           },
           "licenses": {
@@ -12912,10 +12913,11 @@
             "title": "Reason"
           },
           "state": {
-            "description": "`unconfirmed`: the match could not be confirmed on this scan, which is judged on the last confirmed one. `hidden_by_declaration`: the match is confirmed and found a library again that it does not count, as a package is declared with its name or address; `hidden_by` says which. `release_pending`: source matching is off now, and what an earlier match found counts until a group administrator releases it.",
+            "description": "`unconfirmed`: the match could not be confirmed on this scan, which is judged on the last confirmed one. `hidden_by_declaration`: the match is confirmed and found a library again that it does not count, as a package is declared with its name or address; `hidden_by` says which. `excluded_by_decision`: a review took a library out of the match, and it blocks for something that was not part of that review. `release_pending`: source matching is off now, and what an earlier match found counts until a group administrator releases it.",
             "enum": [
               "unconfirmed",
               "hidden_by_declaration",
+              "excluded_by_decision",
               "release_pending"
             ],
             "title": "State",
@@ -28415,7 +28417,8 @@
               {
                 "enum": [
                   "name_declared",
-                  "declared_otherwise"
+                  "declared_otherwise",
+                  "excluded_by_decision"
                 ],
                 "type": "string"
               },
@@ -28423,7 +28426,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when a later match found the library and did not count it: `name_declared`, a package of its name is declared; `declared_otherwise`, its package is declared with other licenses.",
+            "description": "Set when a later match found the library and did not count it: `name_declared`, a package of its name is declared; `declared_otherwise`, its package is declared with other licenses; `excluded_by_decision`, a review of the match took it out.",
             "title": "Hidden By"
           },
           "licenses": {
@@ -34925,6 +34928,7 @@
                     "security_findings",
                     "service_projects",
                     "services",
+                    "source_match_bundles",
                     "source_match_decisions",
                     "source_match_evidence",
                     "source_match_projects",
@@ -35257,6 +35261,7 @@
                     "security_findings",
                     "service_projects",
                     "services",
+                    "source_match_bundles",
                     "source_match_decisions",
                     "source_match_evidence",
                     "source_match_projects",
@@ -42663,6 +42668,7 @@
                     "security_findings",
                     "service_projects",
                     "services",
+                    "source_match_bundles",
                     "source_match_decisions",
                     "source_match_evidence",
                     "source_match_projects",
@@ -53448,7 +53454,7 @@
             }
           },
           {
-            "description": "Optional branch anchor: evaluate against the newest succeeded scan of this normalized git ref (``main``, ``pr-12``) instead of the project's main line. A CI job should pass its own ref so its verdict cannot be decided by a scan of a different branch. Exact: a ref with no succeeded scan yields the no-signal pass, never another branch's findings. Ignored when ``scan_id`` is given, which is more specific.",
+            "description": "Optional branch anchor: evaluate against the newest succeeded scan of this normalized git ref (``main``, ``pr-12``) instead of the project's main line. A CI job should pass its own ref so its verdict cannot be decided by a scan of a different branch. Exact: a ref with no succeeded scan yields the no-signal pass, never another branch's findings. Ignored when ``scan_id`` is given, which is more specific. A branch and a tag can share a name, so give the full one (``refs/heads/main``): with ``commit_sha``, only then do decisions on the source match that were approved for the ref count.",
             "in": "query",
             "name": "ref",
             "required": false,
@@ -53462,7 +53468,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional branch anchor: evaluate against the newest succeeded scan of this normalized git ref (``main``, ``pr-12``) instead of the project's main line. A CI job should pass its own ref so its verdict cannot be decided by a scan of a different branch. Exact: a ref with no succeeded scan yields the no-signal pass, never another branch's findings. Ignored when ``scan_id`` is given, which is more specific.",
+              "description": "Optional branch anchor: evaluate against the newest succeeded scan of this normalized git ref (``main``, ``pr-12``) instead of the project's main line. A CI job should pass its own ref so its verdict cannot be decided by a scan of a different branch. Exact: a ref with no succeeded scan yields the no-signal pass, never another branch's findings. Ignored when ``scan_id`` is given, which is more specific. A branch and a tag can share a name, so give the full one (``refs/heads/main``): with ``commit_sha``, only then do decisions on the source match that were approved for the ref count.",
               "title": "Ref"
             }
           },

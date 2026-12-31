@@ -117,6 +117,7 @@ async def stated_verdict(
     *,
     scan_id: uuid.UUID | None = None,
     ref: str | None = None,
+    origin: str | None = None,
     listed: bool = False,
     current: CurrentScan | None = None,
     reflects: bool | None = None,
@@ -132,7 +133,9 @@ async def stated_verdict(
     cannot release a finding in the one and not in the other. ``current``
     saves looking up the project's current scan again for a caller that
     judges several scans of one project in that snapshot."""
-    result = await evaluate_gate(session, project_id, scan_id=scan_id, ref=ref)
+    result = await evaluate_gate(
+        session, project_id, scan_id=scan_id, ref=ref, origin=origin
+    )
     if reflects is None:
         reflects = await reads_exceptions(session, project_id)
     if not reflects:

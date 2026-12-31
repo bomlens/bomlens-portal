@@ -56,6 +56,7 @@ from services.source_match_preview import (
 )
 from services.source_match_retention import sweep
 from services.source_match_switch import lock_project
+from tasks import source_match_compute as compute
 from tasks import source_match_preview as task
 from tasks.source_match_before import read_before
 from tests._db_required import migrate_to_head
@@ -288,7 +289,8 @@ async def test_what_the_decisions_leave_out(
     before, after = _names(bundle.before_libraries), _names(bundle.after_libraries)
     assert set(before) >= gone and after == [x for x in before if x not in gone]
     assert bundle.recheck == []
-    assert recorded.calls == ["carry", "apply"]
+    # The engine is not told of a decision that has to wait.
+    assert recorded.calls == (["carry", "apply"] if gone else ["carry"])
     # Nothing but the bundle, and nothing left in the workspace.
     assert _rows_beside(world) == beside
     root = Path(workspace_root())
@@ -308,7 +310,7 @@ async def test_the_list_before_is_what_the_scan_stored(
     bundle_id = await _request(db_factory, world, review_id, tag)
     # Without the engine: no decision holds.
     monkeypatch.setattr(
-        task,
+        compute,
         "not_carried",
         lambda _folders, _document, count, source_id: dict.fromkeys(range(count), "files_changed"),
     )
@@ -487,6 +489,29 @@ async def test_kept_files_that_are_not_the_scans(
     assert bundle.after_libraries is None
 
 
+@pytest.mark.parametrize("over", [0, 1])
+async def test_the_files_and_the_decisions_have_one_limit(
+    asked: tuple[uuid.UUID, uuid.UUID],
+    recorded: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    over: int,
+) -> None:
+    review_id, bundle_id = asked
+    with sync_session_scope() as session:
+        size = session.scalar(
+            sa.text(
+                "SELECT r.total_bytes + octet_length(b.document::text)"
+                " + octet_length(b.premises::text) FROM source_match_bundles b"
+                " JOIN source_match_reviews r ON r.id = b.review_id WHERE b.id = :id"
+            ),
+            {"id": bundle_id},
+        )
+    assert size
+    monkeypatch.setattr(compute, "MAX_INPUT_BYTES", size - over)
+    assert await _run(bundle_id) == ("input_too_large" if over else "ready")
+    assert bool(recorded.calls) is not bool(over)
+
+
 async def test_a_list_that_is_not_the_stored_one(
     monkeypatch: pytest.MonkeyPatch, asked: tuple[uuid.UUID, uuid.UUID], recorded: Engine
 ) -> None:
@@ -497,7 +522,7 @@ async def test_a_list_that_is_not_the_stored_one(
         first, *rest = before.libraries
         return replace(before, libraries=(replace(first, version="0.0.1"), *rest))
 
-    monkeypatch.setattr(task, "read_before", other)
+    monkeypatch.setattr(compute, "read_before", other)
     assert await _run(asked[1]) == "result_differs"
     assert recorded.calls == []
 
@@ -864,25 +889,20 @@ def test_the_sweep_runs_as_often_as_it_counts_on() -> None:
 
 
 @pytest.mark.parametrize(
-    ("where", "name"),
-    [
-        (source_match_decisions, "MAX_TOTAL_BYTES"),
-        (source_match_preview, "MAX_TOTAL_BYTES"),
-        (source_match_preview, "MAX_DOCUMENT_BYTES"),
-    ],
+    ("name", "reads"), [("MAX_TOTAL_BYTES", 0), ("MAX_DOCUMENT_BYTES", 1)]
 )
 async def test_decisions_that_are_too_large_together(
     db_factory: Any,
     world: MatchWorld,
     asked: tuple[uuid.UUID, uuid.UUID],
     monkeypatch: pytest.MonkeyPatch,
-    where: Any,
     name: str,
+    reads: int,
 ) -> None:
     """By the database's count before they are read, and by what is stored."""
     review_id, first = asked
     _set(first, state="failed")
-    monkeypatch.setattr(where, name, 100)
+    monkeypatch.setattr(source_match_decisions, name, 100)
     read: list[str] = []
 
     def note(_c: Any, _cursor: Any, statement: str, *_: Any) -> None:
@@ -896,7 +916,7 @@ async def test_decisions_that_are_too_large_together(
     finally:
         sa.event.remove(sa.Engine, "before_cursor_execute", note)
     assert refused.value.reason == "too_many_decisions"
-    assert len(read) == int(where is source_match_preview)
+    assert len(read) == reads
     with sync_session_scope() as session:
         of_project = SourceMatchBundle.project_id == world.project_id
         assert session.scalars(select(SourceMatchBundle.id).where(of_project)).all() == [first]
@@ -911,7 +931,7 @@ async def test_a_large_document_is_not_worked_on_in_the_event_loop(
     review_id, first = asked
     _set(first, state="failed")
     threads: list[int] = []
-    for name in ("decision_document", "pinned_digest", "_premises"):
+    for name in ("pinned_parts", "pinned_digest"):
         original = getattr(source_match_preview, name)
 
         def noted(*args: Any, _original: Any = original) -> Any:
@@ -920,7 +940,7 @@ async def test_a_large_document_is_not_worked_on_in_the_event_loop(
 
         monkeypatch.setattr(source_match_preview, name, noted)
     await _request(db_factory, world, review_id, "1.1")
-    assert len(threads) == 3 and threading.get_ident() not in threads
+    assert len(threads) == 2 and threading.get_ident() not in threads
 
 
 async def test_a_project_computes_one_at_a_time(

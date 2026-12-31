@@ -577,7 +577,7 @@ def test_the_time_counts_from_the_start_of_the_scan(sync_session: Session) -> No
     assert scan is not None
     scan.started_at = datetime.now(UTC) - timedelta(seconds=1000)
     sync_session.commit()
-    assert 2590 < source_match_run._seconds_left(scan_id)() <= 2600
+    assert 2590 < source_match_run.seconds_left(scan_id)() <= 2600
 
 
 @pytest.mark.parametrize("reason", ["project_disabled", "registration_deleted"])
@@ -916,7 +916,7 @@ def test_a_database_that_does_not_answer_does_not_fail_the_scan(
     source_match_run._record_failure(generation, uuid.uuid4())
     assert source_match_run._expected_seconds(uuid.uuid4()) is None
     # Without knowing the time that is left, no match is started.
-    assert source_match_run._seconds_left(uuid.uuid4())() == 0
+    assert source_match_run.seconds_left(uuid.uuid4())() == 0
     assert source_match_run._place(uuid.uuid4()) == (None, None)
 
 

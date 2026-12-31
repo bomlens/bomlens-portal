@@ -508,7 +508,8 @@
       "unit_retired_hold": "Released by a Team Admin (retired scan target)",
       "initial_calc": "Resolved by the first state calculation",
       "superseded": "Replaced by a newer finding",
-      "advisory_withdrawn": "The advisory no longer applies to the package"
+      "advisory_withdrawn": "The advisory no longer applies to the package",
+      "identification_review": "A review found that the source is not this package"
     },
     "unit_state": {
       "present": "Reported",

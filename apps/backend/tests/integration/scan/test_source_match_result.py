@@ -54,7 +54,13 @@ from services.vulnerability_matching import _load_matched_component_index
 from tasks._scan_pipeline import mark_succeeded
 from tasks.bomlens_result import apply_bomlens_result
 from tasks.scan_source import _auto_create_conditional_approvals
-from tasks.source_match_result import judge_source_match
+from tasks.source_match_result import (
+    MatchedLibrary,
+    forget_matched_components,
+    judge_source_match,
+    persist_matched_components,
+    split_matched,
+)
 from tests._db_required import migrate_to_head
 from tests._source_match_world import MatchWorld, purls, remove_worlds
 
@@ -311,6 +317,40 @@ def test_a_matched_library_is_not_excluded(world: MatchWorld, matching: bool) ->
             .where(ScanComponent.scan_id == scan_id, ComponentVersion.purl_with_version == LODASH)
         ).one()
     assert scope == (None if matching else "excluded")
+
+
+def test_forgetting_the_matched_libraries_leaves_the_scan_as_it_was(world: MatchWorld) -> None:
+    """For a scan that is stored again without some of them."""
+    edits = _lodash(licenses=[], scope="excluded", match="GPL-3.0-only")
+    libraries: list[MatchedLibrary] = []
+
+    def declared_only(document: dict[str, Any]) -> None:
+        edits["sbom.cyclonedx"](document)
+        rest, matched = split_matched(document)
+        libraries.extend(matched)
+        document["components"] = rest["components"]
+
+    scan_id = _scan(world, matching=False, edits={"sbom.cyclonedx": declared_only})
+
+    def rows() -> tuple[Any, ...]:
+        with sync_session_scope() as session:
+            scopes = session.execute(
+                select(ScanComponent.id, ScanComponent.dependency_scope)
+                .where(ScanComponent.scan_id == scan_id)
+                .order_by(ScanComponent.id)
+            ).all()
+        return _stored(scan_id), scopes, _licenses(scan_id, LODASH), _forbidden(scan_id)
+
+    before = rows()
+    with sync_session_scope() as session:
+        noted = persist_matched_components(session, scan_uuid=scan_id, libraries=libraries)
+        session.commit()
+    assert list(noted.values()) == ["excluded"]
+    assert "lodash" in _forbidden(scan_id) and OPENSSL in _stored(scan_id)
+    with sync_session_scope() as session:
+        forget_matched_components(session, scan_uuid=scan_id, noted=noted)
+        session.commit()
+    assert rows() == before
 
 
 def _without_matches(

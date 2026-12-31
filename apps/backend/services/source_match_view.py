@@ -38,10 +38,12 @@ from schemas.source_match import (
     SourceMatchScanResult,
 )
 from services.scan_resolution import resolve_snapshot_scan_id
+from services.source_match import copied, evidence_held
 from services.source_match_access import (
     SourceMatchProjectNotFound,
     reachable_project,
 )
+from services.source_match_gate import EXCLUDED_BY_DECISION
 from services.source_match_switch import matching_on
 
 #: As the component API.
@@ -75,8 +77,9 @@ async def _result(
 ) -> SourceMatchScanResult | None:
     row = SourceMatchResult
     stored = row.evidence
-    # A confirmed match is judged on what it found again and did not count.
-    libraries = case((row.status == MATCH_VERIFIED, stored["carried"]), else_=stored["components"])
+    # A confirmed match is judged on what it found again and did not count. Both
+    # on what decisions took out.
+    copy = case((row.status == MATCH_VERIFIED, stored["carried"]), else_=stored["components"])
     found = (
         await session.execute(
             select(
@@ -89,12 +92,12 @@ async def _result(
                 stored["ref"].astext.label("ref"),
                 stored["scan_id"].astext.label("evidence_scan_id"),
                 stored["scan_created_at"].astext.label("evidence_scan_created_at"),
-                libraries.is_not(None).label("has_evidence"),
+                or_(copy.is_not(None), stored["excluded"].is_not(None)).label("has_evidence"),
                 matching_on(project_id).label("on"),
                 *(
                     column.label(name)
                     for names, items in (
-                        (("libraries", "library_count"), libraries),
+                        (("libraries", "library_count"), copied),
                         (("left_out", "left_out_count"), stored["left_out"]),
                         (("differs", "differs_count"), stored["differs"]),
                     )
@@ -120,7 +123,7 @@ async def _result(
             name=item["name"],
             version=item["version"],
             licenses=item["licenses"],
-            hidden_by=carried.get("why"),
+            hidden_by=EXCLUDED_BY_DECISION if "allowed" in item else carried.get("why"),
             scan_id=carried.get("scan_id") or found.evidence_scan_id,
             scan_created_at=carried.get("scan_created_at") or found.evidence_scan_created_at,
         )
@@ -164,7 +167,7 @@ async def project_source_match(
                 row.state,
                 row.scan_id,
                 row.scan_created_at,
-                func.jsonb_array_length(row.components).label("library_count"),
+                func.jsonb_array_length(evidence_held).label("library_count"),
                 func.count().over().label("total"),
             )
             .where(

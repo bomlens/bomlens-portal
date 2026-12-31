@@ -1,0 +1,309 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""What a scan's source match is with some decisions, for a preview and for the
+scan itself (:mod:`tasks.source_match_preview`, :mod:`tasks.source_match_apply`).
+
+Everything comes from the review's row and its kept files, so both work out the
+same. Nothing is written."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import uuid
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Final
+
+from sqlalchemy import Text, cast, func, select
+from sqlalchemy.orm import Session
+
+from core.config import workspace_root
+from integrations.bomlens.contract import VerifiedOutput
+from integrations.bomlens.match_review import ReviewFolders, not_carried, reviewed_sbom
+from models.source_match import (
+    ITEM_GROUP,
+    SourceMatchBundle,
+    SourceMatchItem,
+    SourceMatchReview,
+)
+from services.source_match_decisions import scope_of
+from services.source_match_files import PORTAL_BEFORE_ROLE, read_kept
+from services.source_match_items import digests_of, pins
+from services.source_match_premises import Item, Now, left_out, to_recheck
+from services.source_match_preview import (
+    ENGINE_DIFFERS,
+    INPUT_TOO_LARGE,
+    RESCAN_NEEDED,
+    RESULT_DIFFERS,
+)
+from tasks.source_match_before import Before, read_before
+from tasks.source_match_rebuild import (
+    MatchFiles,
+    carried_without,
+    engine_agrees,
+    entries_of,
+    libraries_without,
+)
+from tasks.source_match_result import MatchedLibrary
+
+
+class ComputeFailed(Exception):
+    """With one of ``FAILURE_REASONS``."""
+
+
+@dataclass(frozen=True)
+class Decisions:
+    """The pinned decisions of a bundle: what the engine reads, and beside each
+    entry what it depends on."""
+
+    document: Sequence[dict[str, Any]]
+    decisions: Sequence[dict[str, Any]]
+
+    @classmethod
+    def of(cls, bundle: SourceMatchBundle | None) -> Decisions:
+        if bundle is None:
+            return cls((), ())
+        return cls(bundle.document, bundle.premises["decisions"])
+
+
+@dataclass(frozen=True)
+class Inputs:
+    project_id: uuid.UUID
+    scan_id: uuid.UUID
+    review: SourceMatchReview
+    items: Mapping[str, Item]
+    #: By library, as in the evidence (``services.source_match_items``).
+    digests: Mapping[str, str]
+    scope: dict[str, Any]
+    carried: Sequence[dict[str, Any]]
+    base_id: uuid.UUID | None
+    base: Decisions
+    new: Decisions
+    generation: int
+
+
+@dataclass(frozen=True)
+class Applied:
+    #: As a bundle keeps them (``services.source_match_effect``).
+    libraries: list[dict[str, Any]]
+    #: The decisions that do not hold, by their place, and why.
+    recheck: list[dict[str, Any]]
+    #: The libraries that go (``tasks.source_match_rebuild.library_key``).
+    gone: frozenset[str] = frozenset()
+    #: What the match has without them, as the scan stores it.
+    matched: tuple[MatchedLibrary, ...] = ()
+    #: The engine's SBOM without them. ``None``: it is the one the scan has.
+    reviewed: VerifiedOutput | None = None
+
+
+#: What one run works on: the kept files, and the decisions as JSON. The Compose
+#: file gives the engine's worker 1 GiB and two runs at a time. The worker itself and
+#: each of its processes take about 110 MiB, which leaves some 340 MiB a run. A MiB of
+#: files needs about 10 there and a MiB of decisions 12.5 (measured), so this needs up
+#: to 250 and leaves the rest to what the scan has open.
+MAX_INPUT_BYTES: Final = 20 * 1024 * 1024
+
+
+def check_size(
+    session: Session, review: SourceMatchReview, bundle_ids: Collection[uuid.UUID | None]
+) -> None:
+    """Refuse what the worker has no memory for, before any of it is read."""
+    row = SourceMatchBundle
+    decisions = session.scalar(
+        select(
+            func.sum(
+                func.octet_length(cast(row.document, Text))
+                + func.octet_length(cast(row.premises, Text))
+            )
+        ).where(row.id.in_([x for x in bundle_ids if x is not None]))
+    )
+    if review.total_bytes + int(decisions or 0) > MAX_INPUT_BYTES:
+        raise ComputeFailed(INPUT_TOO_LARGE)
+
+
+def inputs_of(
+    session: Session,
+    review: SourceMatchReview,
+    *,
+    generation: int,
+    carried: Sequence[dict[str, Any]],
+    new: Decisions,
+    base_id: uuid.UUID | None = None,
+    base: Decisions | None = None,
+    scope: Mapping[str, Any] | None = None,
+) -> Inputs:
+    """``scope`` is what differs when the decisions were made for another place."""
+    if review.scan_id is None:
+        raise ComputeFailed(RESCAN_NEEDED)
+    rows = session.scalars(
+        select(SourceMatchItem).where(SourceMatchItem.review_id == review.id)
+    ).all()
+    return Inputs(
+        project_id=review.project_id,
+        scan_id=review.scan_id,
+        review=review,
+        items={
+            row.item_number: Item(
+                row.item_number, row.kind, row.candidates, pins(row.files), row.blocked
+            )
+            for row in rows
+        },
+        digests=digests_of(rows),
+        scope={**scope_of(review, generation), **(scope or {})},
+        carried=carried,
+        base_id=base_id,
+        base=base or Decisions.of(None),
+        new=new,
+        generation=generation,
+    )
+
+
+@contextmanager
+def workspace() -> Iterator[Path]:
+    """A folder of this run alone. ``tasks.workspace_cleaner`` takes one that a
+    killed worker left: its name is an id no scan has."""
+    folder = Path(workspace_root()) / str(uuid.uuid4())
+    folder.mkdir(parents=True, mode=0o700)
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def copy_files(review: SourceMatchReview, target: Path) -> Before:
+    """The files as the row describes them, and Portal's own one read."""
+    target.mkdir()
+    before = None
+    for name, entry in review.files.items():
+        data = read_kept(review.project_id, review, entry["role"])
+        if data is None:
+            raise ComputeFailed(RESCAN_NEEDED)
+        if entry["role"] == PORTAL_BEFORE_ROLE:
+            before = data
+        else:
+            (target / name).write_bytes(data)
+    if before is None:
+        raise ComputeFailed(RESCAN_NEEDED)
+    try:
+        return read_before(before)
+    except (KeyError, ValueError):
+        # Written by a version that kept something else.
+        raise ComputeFailed(RESCAN_NEEDED) from None
+
+
+def _document(entries: Sequence[dict[str, Any]]) -> bytes:
+    return json.dumps(entries, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def undecided(inputs: Inputs, files: MatchFiles, before: Before) -> list[dict[str, Any]]:
+    """The libraries without a decision, which have to be those the scan stored."""
+    libraries = libraries_without(files, ())
+    if libraries != before.libraries:
+        raise ComputeFailed(RESULT_DIFFERS)
+    return entries_of(files, libraries, inputs.carried)
+
+
+def to_check(
+    inputs: Inputs, given: Decisions, before: Before, folders: ReviewFolders
+) -> dict[int, str]:
+    """The decisions that do not hold, by their place, and why."""
+    refused: dict[int, str] = {}
+    if given.document:
+        refused = not_carried(
+            folders,
+            _document(given.document),
+            count=len(given.document),
+            source_id=str(inputs.review.id),
+        )
+    now = Now(items=inputs.items, declared=before.declared, scope=inputs.scope)
+    return to_recheck(given.decisions, given.document, now, refused)
+
+
+def without(
+    inputs: Inputs, given: Decisions, places: Collection[int], files: MatchFiles, before: Before
+) -> Applied:
+    """The libraries with the decisions at ``places``, without asking the engine."""
+    decided = {given.decisions[place]["item_number"] for place in places}
+    gone = left_out(inputs.items.values(), decided)
+    matched = libraries_without(files, gone)
+    return Applied(
+        libraries=entries_of(
+            files,
+            matched,
+            carried_without(inputs.carried, gone, before.libraries, inputs.digests),
+        ),
+        recheck=[],
+        gone=gone,
+        matched=matched,
+    )
+
+
+def reviewed_by_engine(
+    inputs: Inputs,
+    given: Decisions,
+    places: Collection[int],
+    gone: Collection[str],
+    files: MatchFiles,
+    folders: ReviewFolders,
+) -> VerifiedOutput | None:
+    """The engine's SBOM without the libraries ``gone``, and nothing else.
+
+    It takes out a library whose group is decided, also while files it shares with
+    others wait (``services.source_match_premises.left_out``). Such a decision
+    changes nothing yet, so the engine is not told of it."""
+
+    def counts(place: int) -> bool:
+        item = inputs.items[given.decisions[place]["item_number"]]
+        return item.kind != ITEM_GROUP or item.libraries[0] in gone
+
+    told = [place for place in sorted(places) if counts(place)]
+    if not told:
+        return None
+    reviewed = reviewed_sbom(folders, _document([given.document[place] for place in told]))
+    if not engine_agrees(files.sbom, None if reviewed is None else reviewed.document, gone):
+        raise ComputeFailed(ENGINE_DIFFERS)
+    return reviewed
+
+
+def apply(
+    inputs: Inputs, given: Decisions, files: MatchFiles, before: Before, folders: ReviewFolders
+) -> Applied:
+    """The libraries with those decisions that hold, and those that do not."""
+    recheck = to_check(inputs, given, before, folders)
+    valid = [place for place in range(len(given.document)) if place not in recheck]
+    applied = without(inputs, given, valid, files, before)
+    reviewed = reviewed_by_engine(inputs, given, valid, applied.gone, files, folders)
+    return replace(applied, recheck=rechecks(given, recheck), reviewed=reviewed)
+
+
+def rechecks(given: Decisions, recheck: Mapping[int, str]) -> list[dict[str, Any]]:
+    return [
+        {
+            "index": place,
+            "item_number": given.decisions[place]["item_number"],
+            "reason": reason,
+        }
+        for place, reason in recheck.items()
+    ]
+
+
+__all__ = [
+    "Applied",
+    "ComputeFailed",
+    "Decisions",
+    "Inputs",
+    "MAX_INPUT_BYTES",
+    "apply",
+    "check_size",
+    "copy_files",
+    "inputs_of",
+    "rechecks",
+    "reviewed_by_engine",
+    "to_check",
+    "undecided",
+    "without",
+    "workspace",
+]

@@ -36,6 +36,7 @@ from typing import Any, Final
 
 from sqlalchemy import ColumnElement, Text, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from core.audit import get_audit_context
 from core.security import CurrentUser
@@ -191,17 +192,15 @@ async def _decided_before(
     generation = await _matched_generation(session, review)
     if generation is None:
         return {}
-    return {
-        row.item_number: row
-        for row in await current_decisions(
-            session,
-            review.project_id,
-            ref=review.ref,
-            origin=review.origin,
-            generation=generation,
-        )
-        if row.item_number in numbers
-    }
+    last = in_force(review.project_id, review.ref, review.origin, generation)
+    # What it pinned is not needed, and there can be more of that than may be read:
+    # then taking some back is the way out.
+    rows = await session.scalars(
+        select(SourceMatchDecision)
+        .where(*last, SourceMatchDecision.item_number.in_(numbers))
+        .options(defer(SourceMatchDecision.files, raiseload=True))
+    )
+    return {row.item_number: row for row in rows}
 
 
 async def _matched_generation(session: AsyncSession, review: SourceMatchReview) -> int | None:
@@ -327,10 +326,10 @@ async def _declared(
     return found
 
 
-def _pinned(about: SourceMatchItem | SourceMatchDecision) -> tuple[str, str, list[list[str]]]:
+def _named(about: SourceMatchItem | SourceMatchDecision) -> tuple[str, str]:
     if isinstance(about, SourceMatchDecision):
-        return about.item_kind, about.item_name, about.files
-    return about.kind, about.name, pins(about.files)
+        return about.item_kind, about.item_name
+    return about.kind, about.name
 
 
 def _component(about: SourceMatchItem | SourceMatchDecision) -> str:
@@ -402,6 +401,20 @@ async def last_sequence(
     return found or 0
 
 
+def in_force(
+    project_id: uuid.UUID, ref: str | None, origin: str, generation: int
+) -> tuple[ColumnElement[bool], ...]:
+    """The last decision about each item, without those that were taken back."""
+    row = SourceMatchDecision
+    last = (
+        select(row.id)
+        .where(*of_place(project_id, ref, origin, generation))
+        .distinct(row.item_number)
+        .order_by(row.item_number, row.sequence.desc())
+    )
+    return row.id.in_(last), row.decision != DECISION_LATER
+
+
 async def current_decisions(
     session: AsyncSession,
     project_id: uuid.UUID,
@@ -410,28 +423,21 @@ async def current_decisions(
     origin: str,
     generation: int,
 ) -> list[SourceMatchDecision]:
-    """The last decision about each item, in the order they were made, without
-    those that were taken back. Refused before they are read when they are larger
-    than :data:`MAX_TOTAL_BYTES` together."""
+    """The decisions :func:`in_force`, in the order they were made. Refused before
+    they are read when they are larger than :data:`MAX_TOTAL_BYTES` together."""
     row = SourceMatchDecision
-    last = (
-        select(row.id)
-        .where(*of_place(project_id, ref, origin, generation))
-        .distinct(row.item_number)
-        .order_by(row.item_number, row.sequence.desc())
-    )
-    in_force = (row.id.in_(last), row.decision != DECISION_LATER)
+    last = in_force(project_id, ref, origin, generation)
     size = await session.scalar(
         select(
             func.sum(
                 func.octet_length(cast(row.files, Text))
                 + func.octet_length(cast(row.premises, Text))
             )
-        ).where(*in_force)
+        ).where(*last)
     )
     if (size or 0) > MAX_TOTAL_BYTES:
         raise too_many_decisions()
-    return list(await session.scalars(select(row).where(*in_force).order_by(row.sequence)))
+    return list(await session.scalars(select(row).where(*last).order_by(row.sequence)))
 
 
 def too_many_decisions() -> SourceMatchConflict:
@@ -460,6 +466,29 @@ def decision_document(decisions: Iterable[SourceMatchDecision]) -> bytes:
             }
         )
     return json.dumps(entries, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def pinned_parts(decisions: Sequence[SourceMatchDecision]) -> tuple[bytes, dict[str, Any]]:
+    """The decisions as a bundle keeps them: the engine's document, and what each
+    entry of it depends on, in the same order. Refused when they are too large. They
+    can be megabytes: not for the event loop."""
+    document = decision_document(decisions)
+    premises = {
+        "decisions": [
+            {
+                "sequence": row.sequence,
+                "item_number": row.item_number,
+                "item_kind": row.item_kind,
+                "item_name": row.item_name,
+                "premises": row.premises,
+            }
+            for row in decisions
+        ]
+    }
+    size = len(json.dumps(premises, ensure_ascii=False).encode())
+    if len(document) > MAX_DOCUMENT_BYTES or len(document) + size > MAX_TOTAL_BYTES:
+        raise too_many_decisions()
+    return document, premises
 
 
 async def save_decisions(
@@ -505,7 +534,7 @@ async def save_decisions(
             raise SourceMatchInvalid("decisions", f"send 1 to {MAX_AT_ONCE} decisions")
         if len(set(numbers)) != len(numbers):
             raise SourceMatchInvalid("decisions", "one decision for each item")
-        checked = [_checked(entry, _pinned(items[entry.item_number])[0]) for entry in entries]
+        checked = [_checked(entry, _named(items[entry.item_number])[0]) for entry in entries]
         packages = await _declared(review, {name for _, name in checked if name is not None})
         added = []
         pinned = 0
@@ -513,12 +542,13 @@ async def save_decisions(
             zip(entries, checked, strict=True), start=1
         ):
             about = items[entry.item_number]
-            kind, name, files = _pinned(about)
+            kind, name = _named(about)
             if entry.decision == DECISION_LATER or not isinstance(about, SourceMatchItem):
                 # It is never applied, so it depends on nothing, and no limit keeps
                 # somebody from taking a decision back.
                 files, premises = [], {"component": _component(about)}
             else:
+                files = pins(about.files)
                 premises = {
                     "component": about.key,
                     **_premises(
@@ -555,17 +585,16 @@ async def save_decisions(
             )
         session.add_all(added)
         await session.flush()
-        document = decision_document(
-            await current_decisions(
+        # A branch over the limit can still have decisions taken back.
+        if any(entry.decision != DECISION_LATER for entry in entries):
+            decisions = await current_decisions(
                 session,
                 project.id,
                 ref=review.ref,
                 origin=review.origin,
                 generation=generation,
             )
-        )
-        if len(document) > MAX_DOCUMENT_BYTES:
-            raise SourceMatchInvalid("decisions", "the decisions are too large together")
+            await asyncio.to_thread(pinned_parts, decisions)
         _audit(session, project, review, added)
         await session.commit()
     return SavedDecisions(decisions_tag(generation, last + len(added)), tuple(added))
@@ -616,6 +645,7 @@ __all__ = [
     "MAX_PINNED_BYTES",
     "MAX_REASON",
     "MAX_TOTAL_BYTES",
+    "pinned_parts",
     "DecisionInput",
     "SavedDecisions",
     "current_decisions",

@@ -65,7 +65,7 @@ Every change gets one explicit audit row from the system actor (R13).
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Final, Literal
@@ -81,6 +81,8 @@ from core.config import (
     security_finding_states_enabled,
 )
 from models import (
+    Component,
+    ComponentVersion,
     Project,
     ProjectSecurityCheckSetting,
     Scan,
@@ -93,9 +95,11 @@ from models import (
 )
 from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
 from models.security_finding_vocab import INITIAL_STATUS, RESOLVED_STATUS
+from models.source_match import SourceMatchResult
 from services import security_finding_ingest as ingest
 from services import security_finding_judgment as judgment
 from services.baseline_scan import is_baseline_scan
+from services.portal_finding_identity import portal_identity
 from services.portal_unit_key import unit_scan_target
 from services.sca_verdict import verdict_token_bump
 from services.security_check_baseline_source import cut_over_condition, portal_judges
@@ -119,6 +123,8 @@ _RULES_LISTING: Final = "not_applicable"
 AUDIT_REASON: Final = "sca_portal_judged"
 VERDICT_CLEARED_REASON: Final = "sca_portal_fixed_verdict_cleared"
 WITHDRAWN_CONTEXT: Final = "advisory_withdrawn"
+#: A person decided that the source is not the package (``services.source_match``).
+REVIEWED_CONTEXT: Final = "identification_review"
 
 SkipReason = Literal[
     "no_gate",
@@ -370,14 +376,61 @@ def _run_info(run: BaselineRun) -> judgment.RunInfo:
 _OPENING_KINDS = (judgment.TRANSITION_NEW, judgment.TRANSITION_REOPEN)
 
 
+def _taken_out(
+    session: Session,
+    scan_id: uuid.UUID,
+    check_type: str,
+    findings: Mapping[uuid.UUID, judgment.FindingRow],
+) -> frozenset[uuid.UUID]:
+    """Those of ``findings`` that decisions about the scan's source match took out."""
+    kept = session.scalar(
+        select(SourceMatchResult.evidence["open_findings"]).where(
+            SourceMatchResult.scan_id == scan_id
+        )
+    )
+    if not kept:
+        return frozenset()
+    gone = set()
+    for purl, version, package_type, namespace, name in session.execute(
+        select(
+            ComponentVersion.purl_with_version,
+            ComponentVersion.version,
+            Component.package_type,
+            Component.namespace,
+            Component.name,
+        )
+        .join(Component, Component.id == ComponentVersion.component_id)
+        .where(ComponentVersion.purl_with_version.in_(kept))
+    ):
+        for cve, *_ in kept[purl]:
+            identity = portal_identity(
+                check_type,
+                purl_with_version=purl,
+                reported=None,
+                package_type=package_type,
+                namespace=namespace,
+                name=name,
+                version=version,
+                vulnerability_id=cve,
+            )
+            gone.add((identity.package_purl, identity.package_ref, identity.vulnerability_ref))
+    return frozenset(
+        finding_id
+        for finding_id, row in findings.items()
+        if (row.package_purl, row.package_ref, row.vulnerability_ref) in gone
+    )
+
+
 def _with_verdicts(
     transitions: Sequence[judgment.FindingTransition],
     findings: Mapping[uuid.UUID, judgment.FindingRow],
     verdicts: Mapping[uuid.UUID, str | None],
     *,
     rejudged: bool,
+    taken_out: Collection[uuid.UUID] = (),
 ) -> list[judgment.FindingTransition]:
-    """Apply the module docstring's verdict rules to the 2a transitions."""
+    """Apply the module docstring's verdict rules to the 2a transitions.
+    ``taken_out`` are the findings the scan has no longer because of decisions."""
     result: list[judgment.FindingTransition] = []
     for item in transitions:
         row = findings[item.finding_id]
@@ -395,10 +448,13 @@ def _with_verdicts(
                 changes["sla_started_at"] = min(clocks) if clocks else None
             item = replace(item, **changes)
         elif (
-            rejudged
-            and item.kind in judgment.RESOLVING_KINDS
-            and item.resolution_context != judgment.CONTEXT_SUPERSEDED
+            item.kind not in judgment.RESOLVING_KINDS
+            or item.resolution_context == judgment.CONTEXT_SUPERSEDED
         ):
+            pass
+        elif item.finding_id in taken_out:
+            item = replace(item, resolution_context=REVIEWED_CONTEXT)
+        elif rejudged:
             # Gone between two judgments of the same run: the rematch no
             # longer matches it (D2b-8).
             item = replace(item, resolution_context=WITHDRAWN_CONTEXT)
@@ -692,7 +748,13 @@ def _judge(
     outcome.holds_closed = ingest.close_emptied_holds(
         session, unit, ingest._left_holds(result.target_changes, targets), audit
     )
-    transitions = _with_verdicts(result.transitions, findings, verdicts, rejudged=outcome.rejudged)
+    transitions = _with_verdicts(
+        result.transitions,
+        findings,
+        verdicts,
+        rejudged=outcome.rejudged,
+        taken_out=_taken_out(session, facts.scan_id, check_type, findings),
+    )
     for item in transitions:
         outcome.kinds[item.kind] = outcome.kinds.get(item.kind, 0) + 1
     outcome.transitions = ingest.write_finding_transitions(
@@ -811,6 +873,7 @@ __all__ = [
     "AUDIT_REASON",
     "TOOL_FAMILY",
     "VERDICT_CLEARED_REASON",
+    "REVIEWED_CONTEXT",
     "WITHDRAWN_CONTEXT",
     "PortalJudgment",
     "judge_scan",
