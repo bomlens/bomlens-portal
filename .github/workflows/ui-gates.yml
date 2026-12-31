@@ -452,8 +452,7 @@ jobs:
         if: ${{ inputs.capture_screenshots && steps.scope.outputs.run == 'true' }}
         working-directory: docs-site/static/img/screenshots
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq pngquant optipng >/dev/null
+          "$GITHUB_WORKSPACE/scripts/ci/apt-install.sh" pngquant optipng >/dev/null
           raw="$RUNNER_TEMP/screenshots-raw"
           mkdir -p "$raw"
           cp ./*.png "$raw/"

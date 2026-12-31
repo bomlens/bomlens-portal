@@ -450,7 +450,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install shellcheck
-        run: sudo apt-get update && sudo apt-get install -y shellcheck
+        run: scripts/ci/apt-install.sh shellcheck
 
       - name: Show shellcheck version
         run: shellcheck --version
@@ -889,27 +889,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
-      # Marathon bundle 3 (D2): the backup round-trip tests run the real
-      # ``pg_dump`` / ``psql`` binaries against the Postgres 17 service
-      # container. Ubuntu 22.04 ships pg_dump 14, which refuses with
-      # "server version mismatch" against a Postgres 17 server. Add the
-      # PGDG apt repo (fingerprint-pinned, same as the worker / backend
-      # Dockerfiles) and install postgresql-client-17 so pg_dump matches
-      # the server major version. Without this a round-trip test fails
-      # in CI even though it passes locally inside the dev container.
+      # The backup round-trip tests run the real pg_dump and psql against the
+      # Postgres 17 service container. The script says where they come from; it
+      # repeats a download that hangs, and the step limit is for the rest.
       - name: Install postgresql-client-17 (matches Postgres service container)
-        run: |
-          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /tmp/pgdg.asc
-          gpg --show-keys --with-fingerprint --with-colons /tmp/pgdg.asc \
-            | grep '^fpr:' \
-            | grep -q ':B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8:'
-          sudo gpg --dearmor -o /usr/share/keyrings/postgresql.gpg /tmp/pgdg.asc
-          rm /tmp/pgdg.asc
-          echo "deb [signed-by=/usr/share/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
-            | sudo tee /etc/apt/sources.list.d/pgdg.list
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-client-17
-          pg_dump --version
+        timeout-minutes: 12
+        run: scripts/ci/install-postgresql-client.sh
 
       # No per-shard coverage verdict: `--cov-fail-under=0` disables the
       # pyproject `fail_under` here so a shard cannot fail on a number that
@@ -1095,18 +1080,8 @@ jobs:
 
       # See the same step in test-unit-shards.
       - name: Install postgresql-client-17 (matches Postgres service container)
-        run: |
-          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /tmp/pgdg.asc
-          gpg --show-keys --with-fingerprint --with-colons /tmp/pgdg.asc \
-            | grep '^fpr:' \
-            | grep -q ':B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8:'
-          sudo gpg --dearmor -o /usr/share/keyrings/postgresql.gpg /tmp/pgdg.asc
-          rm /tmp/pgdg.asc
-          echo "deb [signed-by=/usr/share/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
-            | sudo tee /etc/apt/sources.list.d/pgdg.list
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-client-17
-          pg_dump --version
+        timeout-minutes: 12
+        run: scripts/ci/install-postgresql-client.sh
 
       # W2: tests/integration/test_helm_notes_connection_budget.py renders
       # charts/trustedoss with `helm install --dry-run` (no cluster touched)
