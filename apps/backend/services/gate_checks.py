@@ -555,14 +555,23 @@ async def _scan_of_commit(
 
 
 async def newest_scan_of_commit(
-    session: AsyncSession, project_id: uuid.UUID, commit_sha: str, *, ref: str | None = None
+    session: AsyncSession, project_id: uuid.UUID, commit_sha: str
 ) -> uuid.UUID | None:
     """The newest succeeded scan whose worker-verified ``scanned_sha`` is
-    ``commit_sha``: the scan the SCA gate judges a commit on (D4-1), and the
-    only scan of that commit a caller may pin (unit 4-09). ``ref`` (normalised)
-    matters only where something was approved for one of its scans
-    (:func:`_scan_of_commit`)."""
-    return (await _scan_of_commit(session, project_id, commit_sha, ref))[0]
+    ``commit_sha``: the only scan of that commit a caller may pin (unit 4-09), and
+    but for :func:`_scan_of_commit` the one the SCA gate judges it on (D4-1)."""
+    return (
+        await session.execute(
+            select(Scan.id)
+            .where(
+                Scan.project_id == project_id,
+                cast(Scan.status, String) == "succeeded",
+                Scan.scanned_sha == commit_sha,
+            )
+            .order_by(Scan.created_at.desc(), Scan.completed_at.desc(), Scan.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
 
 
 async def _resolve_sca_scan(
@@ -575,7 +584,15 @@ async def _resolve_sca_scan(
     if scan_id is not None:
         row = (
             await session.execute(
-                select(Scan.id, Scan.scanned_sha, Scan.sha_source).where(
+                select(
+                    Scan.id,
+                    Scan.scanned_sha,
+                    Scan.sha_source,
+                    Scan.ref,
+                    func.coalesce(approved_in(SourceMatchResult), False).label("approved"),
+                )
+                .outerjoin(SourceMatchResult, SourceMatchResult.scan_id == Scan.id)
+                .where(
                     Scan.id == scan_id,
                     Scan.project_id == project_id,
                     cast(Scan.status, String) == "succeeded",
@@ -585,8 +602,14 @@ async def _resolve_sca_scan(
         if row is None:
             raise ChecksScanNotFound(f"scan {scan_id} is not a succeeded scan of the project")
         mismatch = commit_sha is not None and row.scanned_sha != commit_sha
+        # For a commit, as in _scan_of_commit. Alone, it is the scan that is asked about.
+        of_ref = ref is not None and row.ref == ref
         return _ScaScan(
-            "baseline_sha_mismatch" if mismatch else None, row.id, row.scanned_sha, row.sha_source
+            "baseline_sha_mismatch" if mismatch else None,
+            row.id,
+            row.scanned_sha,
+            row.sha_source,
+            without_approvals=commit_sha is not None and row.approved and not of_ref,
         )
     if commit_sha is not None:
         newest, without_approvals = await _scan_of_commit(session, project_id, commit_sha, ref)

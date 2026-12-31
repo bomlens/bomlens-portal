@@ -25,6 +25,7 @@ from models.source_match import (
     BUNDLE_STATES,
     EVIDENCE_STATES,
     ITEM_BLOCKS,
+    ITEM_FIRST_STATES,
     ITEM_KINDS,
     ITEM_TIERS,
     REVIEW_OUTCOMES,
@@ -74,12 +75,12 @@ def _revisions(file: str) -> tuple[str, str]:
 
 @pytest.fixture(params=["empty", "previous"])
 def upgraded(request: pytest.FixtureRequest) -> Iterator[sa.Engine]:
-    # 0157 replaced one of the constraints, 0159 and 0160 added columns.
+    # 0157 replaced one of the constraints, 0159 to 0161 added columns.
     with database_after(
         "_source_match_storage.py",
         request.param,
         _SEED,
-        through="_source_match_decisions.py",
+        through="_source_match_applied.py",
     ) as engine:
         yield engine
 
@@ -211,6 +212,7 @@ def test_the_constraints_take_exactly_the_names_the_code_uses(upgraded: sa.Engin
         ("ck_source_match_results_review_outcome", REVIEW_OUTCOMES),
         ("ck_source_match_items_kind", ITEM_KINDS),
         ("ck_source_match_items_tier", ITEM_TIERS),
+        ("ck_source_match_items_first_state", ITEM_FIRST_STATES),
         ("ck_source_match_items_blocked", ITEM_BLOCKS),
         ("ck_source_match_decisions_kind", ITEM_KINDS),
         ("ck_source_match_decisions_origin", SCAN_ORIGINS),
@@ -334,7 +336,9 @@ VALUES ('{PROJECT}', '{SCAN}', 'main', 'branch', '{{}}', 5)
 
 def test_what_the_previous_release_stored_reads_as_not_decided() -> None:
     """Every row of 0159 is there afterwards, with the new columns saying nothing."""
-    with database_after("_source_match_decisions.py", "previous", _MATCHED) as engine:
+    with database_after(
+        "_source_match_decisions.py", "previous", _MATCHED, through="_source_match_applied.py"
+    ) as engine:
         with engine.connect() as conn:
             result = conn.execute(sa.select(SourceMatchResult.__table__)).mappings().one()
             evidence = conn.execute(sa.select(SourceMatchEvidence.__table__)).mappings().one()
@@ -345,6 +349,7 @@ def test_what_the_previous_release_stored_reads_as_not_decided() -> None:
             None,
         )
         assert result["evidence"] == {"carried": [{"purl": "pkg:a/b@1"}]}
+        assert evidence["excluded_scan_id"] is None
         assert (evidence["excluded"], evidence["components"]) == ([], [{"purl": "pkg:a/b@1"}])
         assert (review["problem"], review["total_bytes"]) == (None, 5)
 

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from typing import Any, get_args
 
 import pytest
@@ -21,6 +22,7 @@ from services.host_text import TEXT
 from services.source_match import CARRIED_DECLARED_OTHERWISE, CARRIED_NAME_DECLARED
 from services.source_match_gate import (
     BATCH_BYTES,
+    EXCLUDED_BY_DECISION,
     MAX_NAMED_LIBRARIES,
     EvidenceVerdict,
     LibraryFacts,
@@ -79,6 +81,7 @@ def test_the_answer_has_the_words_of_the_model() -> None:
     assert set(get_args(get_args(hidden_by)[0])) == {
         CARRIED_NAME_DECLARED,
         CARRIED_DECLARED_OTHERWISE,
+        EXCLUDED_BY_DECISION,
     }
     states = GateSourceMatch.model_fields["state"].annotation
     assert get_args(states) == get_args(VerdictState)
@@ -86,6 +89,52 @@ def test_the_answer_has_the_words_of_the_model() -> None:
         for state in get_args(VerdictState):
             for key in ("", "title_", "resolve_"):
                 assert text[f"source_match_{key}{state}"]
+
+
+GPL = {"rule": "forbidden_license", "purl": PURL, "value": "GPL-3.0-only"}
+EVIL = {"rule": "malicious", "purl": PURL, "value": None}
+
+
+@pytest.mark.parametrize(
+    ("allowed", "more", "blocks"),
+    [
+        ([GPL, EVIL], {}, None),
+        ([GPL], {}, ((), (), True)),
+        ([EVIL], {}, (("GPL-3.0-only",), (), False)),
+        ([], {}, (("GPL-3.0-only",), (), True)),
+        # The package is declared too, and judged as itself.
+        ([GPL], {"declared": True}, None),
+        (None, {}, (("GPL-3.0-only",), (CVE,), True)),
+    ],
+)
+@pytest.mark.parametrize("reason", [None, "service_unavailable"])
+def test_a_library_decisions_took_out(
+    allowed: Any, more: dict[str, Any], blocks: Any, reason: str | None
+) -> None:
+    """It blocks for what was not allowed, in its scan and in one without an answer."""
+    record = _record(reason=reason)
+    assert record.evidence is not None
+    excluded = [_item(allowed=allowed, decisions=[], **more)]
+    record = replace(record, evidence={**record.evidence, "excluded": excluded})
+    facts = LibraryFacts(malicious=frozenset({PURL}))
+    match = _judge(record, facts, forbidden={("GPL-3.0-only", PURL)})
+    if blocks is None:
+        assert match is None if reason is None else match.blocking == ()
+    else:
+        (library,) = match.blocking
+        found = (library.forbidden_licenses, library.critical_cves, library.malicious)
+        assert found == blocks and library.hidden_by == EXCLUDED_BY_DECISION
+        assert match.state == ("unconfirmed" if reason else "excluded_by_decision")
+
+    # As if nothing had been approved, also what else was open then.
+    kev = {"rule": "kev", "purl": PURL, "value": "CVE-2099-2"}
+    excluded = [_item(allowed=[*(allowed or ()), kev], decisions=[], critical_cves=[])]
+    record = replace(
+        record, evidence={**record.evidence, "excluded": excluded}, without_approvals=True
+    )
+    (library,) = _judge(record, facts, forbidden={("GPL-3.0-only", PURL)}).blocking
+    assert library.critical_cves == ("CVE-2099-2",)
+    assert library.malicious and library.forbidden_licenses == ("GPL-3.0-only",)
 
 
 def test_a_library_blocks_for_each_reason_of_its_own() -> None:

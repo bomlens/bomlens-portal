@@ -11,6 +11,7 @@ Webhook deliveries pin the commit they name (unit 4-06), on real Postgres.
   - With it off, the scan and its metadata are what they were before 4-06.
   - A value that is not a full commit (a deleted branch's all-zero ``after``,
     an option-shaped string) pins nothing and the scan runs unpinned.
+  - A deleted ref ends the source match decisions in force on it.
 """
 
 from __future__ import annotations
@@ -29,7 +30,8 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from core.crypto import encrypt_secret
-from models import Scan
+from models import Project, Scan
+from models.source_match import SourceMatchBundle
 from services.engine_login import CHANGE_REQUEST_KEY
 from tests._db_required import migrate_to_head
 from tests._helpers import make_organization, make_project, make_team, unique_suffix
@@ -301,3 +303,61 @@ async def test_a_push_while_another_commit_scans_leaves_one_follow_up(
     else:
         assert rows == []
         assert dispatched == []
+
+
+@pytest.mark.parametrize("provider", ["github", "gitlab"])
+async def test_a_deleted_ref_ends_its_source_match_decisions(
+    client: AsyncClient, provider: str
+) -> None:
+    url, secret = await _project(client, provider)
+    factory = await _factory(client)
+    places = [("gone", "branch"), ("gone", "other_ref"), ("kept", "branch")]
+    lists = ("before_libraries", "base_libraries", "after_libraries")
+    empty: dict[str, Any] = {x: [] for x in (*lists, "allowed", "newly_blocking", "recheck")}
+    async with factory() as session:
+        project_id = await session.scalar(select(Project.id).where(Project.git_url == url))
+        session.add_all(
+            SourceMatchBundle(
+                project_id=project_id,
+                ref=ref,
+                origin=origin,
+                generation=1,
+                last_sequence=1,
+                input_sha256={},
+                document=[],
+                premises={},
+                pinned_sha256="a" * 64,
+                approval_settings={},
+                state=state,
+                **empty,
+            )
+            for ref, origin in places
+            for state in ("effective", "queued", "failed")
+        )
+        await session.commit()
+
+    async def deliver(ref: str) -> set[tuple[str | None, str, str]]:
+        if provider == "github":
+            push = {**_github_push(url, "0" * 40), "ref": ref, "deleted": True}
+            answer = await _github(client, "push", push, secret)
+        else:
+            push = {**_gitlab_push(url, None), "ref": ref, "after": "0" * 40}
+            event = "Tag Push Hook" if ref.startswith("refs/tags/") else "Push Hook"
+            answer = await _gitlab(client, event, push, secret)
+        assert answer["status"] == "ignored"
+        async with factory() as session:
+            rows = await session.execute(
+                select(SourceMatchBundle.ref, SourceMatchBundle.origin, SourceMatchBundle.state)
+                .where(SourceMatchBundle.project_id == project_id)
+                .distinct()
+            )
+            return {(ref, origin, state) for ref, origin, state in rows}
+
+    live = {(*place, state) for place in places for state in ("effective", "queued", "failed")}
+    assert await deliver("refs/heads/other") == live
+    ended = {("gone", "branch", state) for state in ("superseded", "failed")}
+    after = {x for x in live if x[:2] != ("gone", "branch")} | ended
+    assert await deliver("refs/heads/gone") == after
+    ended |= {("gone", "other_ref", state) for state in ("superseded", "failed")}
+    after = {x for x in live if x[0] != "gone"} | ended
+    assert await deliver("refs/tags/gone") == after

@@ -55,6 +55,7 @@ from services.source_match_decisions import (
     DecisionInput,
     current_decisions,
     decision_document,
+    pinned_parts,
     save_decisions,
 )
 from services.source_match_files import PORTAL_BEFORE_NAME, repository_digest, review_dir
@@ -521,7 +522,8 @@ async def test_together_they_fit_the_engines_file(
         refusal = await _refusal(
             _save(session, actor, world, review_id, OURS(contest), expected="1.1")
         )
-        assert isinstance(refusal, SourceMatchInvalid) and len(_rows(world)) == 1
+        assert isinstance(refusal, SourceMatchConflict) and len(_rows(world)) == 1
+        assert refusal.reason == "too_many_decisions"
         # One that takes the place of another adds nothing.
         await _save(session, actor, world, review_id, OURS(ALPHA), expected="1.1")
     assert len(_rows(world)) == 2
@@ -543,6 +545,9 @@ async def test_together_they_are_no_more_than_can_be_read(
             ).where(SourceMatchDecision.project_id == world.project_id)
         )
         await session.rollback()
+        # As much as a preview would keep of the one, which is more than the row has.
+        parts = pinned_parts(_rows(world))
+        size = max(size, len(parts[0]) + len(json.dumps(parts[1], ensure_ascii=False)))
         monkeypatch.setattr(source_match_decisions, "MAX_TOTAL_BYTES", size)
         refusal = await _refusal(
             _save(session, actor, world, review_id, OURS(contest), expected="1.1")
@@ -552,6 +557,27 @@ async def test_together_they_are_no_more_than_can_be_read(
         # What another decision has replaced no longer counts.
         await _save(session, actor, world, review_id, OURS(ALPHA), expected="1.1")
     assert len(_rows(world)) == 2
+
+
+@pytest.mark.parametrize("name", ["MAX_TOTAL_BYTES", "MAX_DOCUMENT_BYTES"])
+async def test_a_decision_can_be_taken_back_over_the_limit(
+    db_factory: Any, world: MatchWorld, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Also one the latest review has no item for, and only by who may decide."""
+    review_id = _review(world, _scan(world, "contest"))
+    contest = _items(review_id)["src/shared/x.c"].item_number
+    async with db_factory() as session:
+        await _register(session)
+        actor = await _person(session, world, "developer")
+        await _save(session, actor, world, review_id, OURS(ALPHA), OURS(contest))
+        later = _review(world, _scan(world, "matched", hour=1))
+        monkeypatch.setattr(source_match_decisions, name, 10)
+        back = [DecisionInput(x, "later") for x in (ALPHA, contest)]
+        viewer = await _person(session, world, "viewer")
+        refusal = await _refusal(_save(session, viewer, world, later, *back, expected="1.2"))
+        assert isinstance(refusal, SourceMatchForbidden)
+        await _save(session, actor, world, later, *back, expected="1.2")
+    assert [row.decision for row in _rows(world)] == ["ours", "ours", "later", "later"]
 
 
 # ---------------------------------------------------------------------------

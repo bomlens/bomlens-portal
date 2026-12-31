@@ -21,7 +21,7 @@ import asyncio
 import hashlib
 import json
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Final
@@ -66,15 +66,12 @@ from services.source_match_access import (
     writing,
 )
 from services.source_match_decisions import (
-    MAX_DOCUMENT_BYTES,
-    MAX_TOTAL_BYTES,
     current_decisions,
     deciding_generation,
-    decision_document,
     decisions_tag,
     last_sequence,
+    pinned_parts,
     reach,
-    too_many_decisions,
 )
 from services.source_match_files import (
     MANIFEST_ROLE,
@@ -130,23 +127,6 @@ def pinned_digest(document: Sequence[Any], premises: dict[str, Any]) -> str:
         {"document": document, "premises": premises}, sort_keys=True, separators=(",", ":")
     )
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-def _premises(decisions: Iterable[SourceMatchDecision]) -> dict[str, Any]:
-    """One entry for each entry of the document, in the same order. The files a
-    decision pins are in the document."""
-    return {
-        "decisions": [
-            {
-                "sequence": row.sequence,
-                "item_number": row.item_number,
-                "item_kind": row.item_kind,
-                "item_name": row.item_name,
-                "premises": row.premises,
-            }
-            for row in decisions
-        ]
-    }
 
 
 def fail_stale(project_id: uuid.UUID | None = None) -> tuple[Update, Update]:
@@ -231,12 +211,8 @@ class _Pinned:
 
 
 def _pin(decisions: Sequence[SourceMatchDecision]) -> _Pinned:
-    """What the bundle keeps of the decisions. They can be megabytes: not for the
-    event loop."""
-    document, premises = decision_document(decisions), _premises(decisions)
-    size = len(json.dumps(premises, ensure_ascii=False).encode())
-    if len(document) > MAX_DOCUMENT_BYTES or len(document) + size > MAX_TOTAL_BYTES:
-        raise too_many_decisions()
+    """What the bundle keeps of the decisions. Not for the event loop."""
+    document, premises = pinned_parts(decisions)
     entries = json.loads(document)
     return _Pinned(entries, premises, pinned_digest(entries, premises))
 

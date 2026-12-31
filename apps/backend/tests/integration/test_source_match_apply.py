@@ -781,24 +781,34 @@ async def test_a_commit_that_two_refs_hold(
     db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
 ) -> None:
     """What was approved for one ref does not let the other through."""
-    first = await _scan(world, "contest")
-    await _confirmed(db_factory, world, first, *GROUP)
+    commit = "c" * 40
 
-    async def judged(ref: str | None) -> tuple[uuid.UUID | None, bool]:
+    async def judged(
+        ref: str | None, scan_id: uuid.UUID | None = None, at: str | None = commit
+    ) -> tuple[uuid.UUID | None, str]:
         async with db_factory() as session:
-            return await gate_checks._scan_of_commit(session, world.project_id, "c" * 40, ref)
+            result = await gate_checks.evaluate_checks(
+                session, world.project_id, commit_sha=at, scan_id=scan_id, ref=ref
+            )
+        [sca] = [check for check in result.checks if check.check_type == "sca"]
+        return sca.scan_id, sca.state
 
-    assert await judged(None) == (first, False)
-    main = await _scan(world, "contest", hour=1)
+    first = await _scan(world, "contest-copies")
+    await _confirmed(db_factory, world, first, ("*", "coincidence", None))
+    assert await judged(None) == await judged("main") == (first, "violation")
+    main = await _scan(world, "contest-copies", hour=1)
+    assert await judged("main") == await judged("main", main) == (main, "pass")
     # The older scan of the same ref has nothing approved.
-    assert await judged(None) == (first, False)
-    assert await judged("main") == (main, False)
-    assert await judged("feature") == (first, False)
-    branch = await _scan(world, "contest", "feature", hour=2)
-    assert await judged("main") == (main, False)
-    assert await judged("feature") == await judged(None) == (branch, False)
+    assert await judged(None) == await judged("feature") == (first, "violation")
+    assert await judged(None, main) == await judged("feature", main) == (main, "violation")
+    # Not about a commit: the scan itself.
+    assert await judged(None, main, None) == (main, "pass")
+
+    branch = await _scan(world, "contest-copies", "feature", hour=2)
+    assert await judged("main") == (main, "pass")
+    assert await judged("feature") == await judged(None) == (branch, "violation")
     with sync_session_scope() as session:
         session.execute(sa.delete(Scan).where(Scan.id.in_([first, branch])))
         session.commit()
-    assert await judged("main") == (main, False)
-    assert await judged("feature") == await judged(None) == (main, True)
+    assert await judged("main") == (main, "pass")
+    assert await judged("feature") == await judged(None) == (main, "violation")

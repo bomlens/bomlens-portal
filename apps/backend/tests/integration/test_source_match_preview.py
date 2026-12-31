@@ -866,25 +866,20 @@ def test_the_sweep_runs_as_often_as_it_counts_on() -> None:
 
 
 @pytest.mark.parametrize(
-    ("where", "name"),
-    [
-        (source_match_decisions, "MAX_TOTAL_BYTES"),
-        (source_match_preview, "MAX_TOTAL_BYTES"),
-        (source_match_preview, "MAX_DOCUMENT_BYTES"),
-    ],
+    ("name", "reads"), [("MAX_TOTAL_BYTES", 0), ("MAX_DOCUMENT_BYTES", 1)]
 )
 async def test_decisions_that_are_too_large_together(
     db_factory: Any,
     world: MatchWorld,
     asked: tuple[uuid.UUID, uuid.UUID],
     monkeypatch: pytest.MonkeyPatch,
-    where: Any,
     name: str,
+    reads: int,
 ) -> None:
     """By the database's count before they are read, and by what is stored."""
     review_id, first = asked
     _set(first, state="failed")
-    monkeypatch.setattr(where, name, 100)
+    monkeypatch.setattr(source_match_decisions, name, 100)
     read: list[str] = []
 
     def note(_c: Any, _cursor: Any, statement: str, *_: Any) -> None:
@@ -898,7 +893,7 @@ async def test_decisions_that_are_too_large_together(
     finally:
         sa.event.remove(sa.Engine, "before_cursor_execute", note)
     assert refused.value.reason == "too_many_decisions"
-    assert len(read) == int(where is source_match_preview)
+    assert len(read) == reads
     with sync_session_scope() as session:
         of_project = SourceMatchBundle.project_id == world.project_id
         assert session.scalars(select(SourceMatchBundle.id).where(of_project)).all() == [first]

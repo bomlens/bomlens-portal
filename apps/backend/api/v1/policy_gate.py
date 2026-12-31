@@ -389,7 +389,7 @@ async def _scan_selectable(
     This prevents mistakes; it is not a security boundary. A caller who may
     read the project can read every scan of it anyway."""
     if commit_sha is not None and scan_id == await newest_scan_of_commit(
-        session, project_id, commit_sha, ref=ref
+        session, project_id, commit_sha
     ):
         return True
     return await _is_current_result(session, project_id, scan_id, ref=ref)
