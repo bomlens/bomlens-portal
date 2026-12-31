@@ -231,7 +231,8 @@ class GateVerdict(Base):
     commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
     #: The full name of the ref the verdict was asked for (``refs/heads/main``).
     #: Only this verdict, and the ones that judge it again, are judged for it.
-    #: NULL: none was named, or only a bare name.
+    #: NULL: none was named, or only a bare name, or the commit was asked for as
+    #: something else before.
     ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status_name: Mapped[str] = mapped_column(String(STATUS_NAME_MAX_LENGTH), nullable=False)
     is_head: Mapped[bool] = mapped_column(

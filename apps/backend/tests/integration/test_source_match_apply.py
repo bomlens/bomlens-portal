@@ -28,6 +28,7 @@ from api.v1 import policy_gate
 from core.db import sync_session_scope
 from integrations.bomlens.engine import BomLensEngineError
 from models import (
+    AuditLog,
     ComponentVersion,
     GateVerdict,
     License,
@@ -1283,15 +1284,172 @@ async def test_a_verdict_is_judged_for_the_ref_it_was_asked_for(
     again = await _judged_again(db_factory, verdict)
     assert (again.outcome, again.verdict_id) == ("unchanged", verdict.id)
 
-    # The next one of the commit does not take the ref of the one before.
+    # Asked for again as the same ref, it stays that ref's.
+    verdict = await _posted_for(db_factory, world, MAIN, **asked)
+    assert (verdict.ref, verdict.target_state) == (MAIN, "success")
+
     not_full = (None, "main", "refs/tags/main", "refs/heads/feature")
     malformed = ("refs/heads/", "refs/heads/a b", "refs/heads/../main", "refs/heads/main\x00")
     for ref in (*not_full, *malformed, "refs/heads/" + "m" * 255, "refs/notes/main"):
+        _forget_verdicts(world)
         other = await _posted_for(db_factory, world, ref, **asked)
         stored = ref if ref in not_full[2:] else None
         assert (other.ref, other.target_state) == (stored, "failure"), ref
         again = await _judged_again(db_factory, other)
         assert (again.outcome, again.verdict_id) == ("unchanged", other.id), ref
+
+
+def _forget_verdicts(world: MatchWorld) -> None:
+    with sync_session_scope() as session:
+        session.execute(sa.delete(GateVerdict).where(GateVerdict.project_id == world.project_id))
+        session.commit()
+
+
+def _verdicts(world: MatchWorld) -> list[GateVerdict]:
+    with sync_session_scope() as session:
+        rows = session.scalars(
+            sa.select(GateVerdict)
+            .where(GateVerdict.project_id == world.project_id)
+            .order_by(GateVerdict.created_at)
+        ).all()
+        session.expunge_all()
+    return list(rows)
+
+
+async def _approved_on_feature_only(db_factory: Any, world: MatchWorld) -> uuid.UUID:
+    """The commit is on ``main``, where nothing was approved, and on ``feature``,
+    where it was. The scan of ``feature``, which is the newest."""
+    await _scan(world, "contest-copies")
+    first = await _scan(world, "contest-copies", "feature", hour=1)
+    await _confirmed(db_factory, world, first, ("*", "coincidence", None))
+    return await _scan(world, "contest-copies", "feature", hour=2)
+
+
+FEATURE = "refs/heads/feature"
+
+
+@pytest.mark.parametrize("order", [(MAIN, FEATURE), (FEATURE, MAIN), (None, FEATURE)])
+async def test_a_commit_asked_for_as_two_refs_is_judged_for_neither(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    order: tuple[str | None, str],
+) -> None:
+    """It has one status, and what was approved for one does not speak for the other."""
+    newest = await _approved_on_feature_only(db_factory, world)
+    one, other = order
+    first = await _posted_for(db_factory, world, one)
+    assert (first.ref, first.target_state) == (one, "success" if one == FEATURE else "failure")
+    # Also when one of them, or the same twice, asks again.
+    for ref in (other, one, other, other):
+        verdict = await _posted_for(db_factory, world, ref)
+        assert (verdict.ref, verdict.target_state) == (None, "failure"), ref
+        assert verdict.evidence_scan_id == newest
+        again = await _judged_again(db_factory, verdict)
+        assert (again.outcome, again.verdict_id) == ("unchanged", verdict.id)
+
+    # Which refs asked is still to be seen.
+    rows = _verdicts(world)
+    assert [row.ref for row in rows] == [one, None, None, None, None]
+    assert [row.is_head for row in rows] == [False, False, False, False, True]
+    with sync_session_scope() as session:
+        said = {
+            row.target_id: (row.diff or {}).get("requested_ref")
+            for row in session.scalars(
+                sa.select(AuditLog).where(
+                    AuditLog.target_table == "gate_verdicts",
+                    AuditLog.target_id.in_([str(row.id) for row in rows]),
+                    AuditLog.action == "create",
+                )
+            )
+        }
+    assert [said.get(str(row.id)) for row in rows] == [None, other, one, other, other]
+
+
+async def test_a_commit_asked_for_as_two_refs_at_once(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    await _approved_on_feature_only(db_factory, world)
+    for refs in ((MAIN, FEATURE), (FEATURE, MAIN)):
+        _forget_verdicts(world)
+        await asyncio.gather(*(_posted_for(db_factory, world, ref) for ref in refs))
+        first, head = _verdicts(world)
+        assert first.ref in refs
+        assert (head.is_head, head.ref, head.target_state) == (True, None, "failure")
+
+
+async def test_the_scan_a_commit_is_judged_on(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    async def judged(ref: str | None) -> tuple[uuid.UUID | None, str]:
+        _forget_verdicts(world)
+        verdict = await _posted_for(db_factory, world, ref)
+        return verdict.evidence_scan_id, verdict.target_state
+
+    old = await asyncio.to_thread(world.scan, None, "old")
+    first = await _scan(world, "contest-copies", "feature", hour=1)
+    # Nothing is approved: the newest, whoever asks.
+    asked = (None, MAIN, FEATURE, "refs/heads/old", "refs/tags/feature")
+    for ref in asked:
+        assert await judged(ref) == (first, "failure"), ref
+
+    await _confirmed(db_factory, world, first, ("*", "coincidence", None))
+    feature = await _scan(world, "contest-copies", "feature", hour=2)
+    main = await _scan(world, "contest-copies", hour=3)
+    # The one of the ref, where something is approved and that ref asks.
+    assert await judged(FEATURE) == (feature, "success")
+    assert await judged(MAIN) == (main, "failure")
+    # Without a ref the newest; so too for a ref whose own scan has no confirmed match.
+    assert await judged(None) == (main, "failure")
+    assert await judged("refs/heads/old") == (main, "failure")
+    assert old != main
+    # Not an earlier one of the ref either, once its newest has none.
+    outage = await asyncio.to_thread(world.scan, unverified(), "feature", hour=4)
+    newest = await _scan(world, "contest-copies", hour=5)
+    assert await judged(FEATURE) == (newest, "failure")
+    assert outage != newest
+
+
+@pytest.mark.parametrize(
+    ("tag", "request_ref"),
+    [("refs/tags/pr-12", "refs/pull/12/merge"), ("refs/tags/mr-7", "refs/merge-requests/7/head")],
+)
+@pytest.mark.parametrize("approved", ["tag", "request"])
+async def test_a_tag_called_like_a_change_request(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    tag: str,
+    request_ref: str,
+    approved: str,
+) -> None:
+    """What was approved for one is not approved for the other."""
+    own, other = (tag, request_ref) if approved == "tag" else (request_ref, tag)
+    first = await _scan(world, "contest-copies", own)
+    await _confirmed(db_factory, world, first, ("*", "coincidence", None))
+    scan_id = await _scan(world, "contest-copies", own, hour=1)
+
+    async def judged(ref: str, commit: str | None) -> str:
+        async with db_factory() as session:
+            result = await gate_checks.evaluate_checks(
+                session,
+                world.project_id,
+                commit_sha=commit,
+                ref=normalize_ref(ref),
+                origin=origin_named(ref),
+            )
+        [sca] = [check for check in result.checks if check.check_type == "sca"]
+        assert sca.scan_id == scan_id
+        return sca.state
+
+    for commit in ("c" * 40, None):
+        assert await judged(own, commit) == "pass"
+        assert await judged(other, commit) == "violation"
+    assert (await _posted_for(db_factory, world, own)).target_state == "success"
+    _forget_verdicts(world)
+    assert (await _posted_for(db_factory, world, other)).target_state == "failure"
 
 
 async def test_a_verdict_judged_again_keeps_its_ref(
@@ -1343,7 +1501,7 @@ async def test_the_comment_reads_the_gates_for_the_ref_of_the_verdict(
 ) -> None:
     first = await _scan(world, "contest-copies")
     await _confirmed(db_factory, world, first, ("*", "coincidence", None))
-    main = await _scan(world, "contest-copies", hour=1)
+    await _scan(world, "contest-copies", hour=1)
     states: list[str] = []
 
     async def read(*args: Any, **asked: Any) -> Any:
@@ -1352,14 +1510,45 @@ async def test_the_comment_reads_the_gates_for_the_ref_of_the_verdict(
         return result
 
     monkeypatch.setattr(policy_gate, "evaluate_checks_in_snapshot", read)
-    for ref, posted in ((MAIN, "success"), ("main", "failure"), (None, "failure")):
-        await _posted_for(db_factory, world, ref)
+
+    async def named() -> Any:
         async with db_factory() as session:
-            note = await policy_gate._commit_status_note(
-                session, world.project_id, "c" * 40, main
-            )
+            return await policy_gate._commit_status_note(session, world.project_id, "c" * 40)
+
+    for ref, posted in ((MAIN, "success"), ("main", "failure"), (None, "failure")):
+        _forget_verdicts(world)
+        await _posted_for(db_factory, world, ref)
+        note = await named()
         assert note is not None and note.target_state == posted
     assert states == ["pass", "violation", "violation"]
+
+
+async def test_the_comment_names_what_the_verdict_stands_on(
+    db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
+) -> None:
+    """Not what a later scan of the commit found."""
+    clean = await asyncio.to_thread(world.scan, None, "main")
+    verdict = await _posted_for(db_factory, world, MAIN)
+    assert (verdict.evidence_scan_id, verdict.target_state) == (clean, "success")
+
+    async def named() -> tuple[str, int]:
+        async with db_factory() as session:
+            note = await policy_gate._commit_status_note(session, world.project_id, "c" * 40)
+        assert note is not None
+        return note.target_state, len(note.violations) + note.remaining
+
+    later = await asyncio.to_thread(world.scan, verified(), "main", hour=1)
+    world.critical_cve(later, OPENSSL)
+    assert await named() == ("success", 0)
+    blocked = await _posted_for(db_factory, world, MAIN)
+    assert (blocked.evidence_scan_id, blocked.target_state) == (later, "failure")
+    state, found = await named()
+    assert state == "failure" and found > 0
+    # Its scan is gone, and there is an older one.
+    with sync_session_scope() as session:
+        session.execute(sa.delete(Scan).where(Scan.id == later))
+        session.commit()
+    assert await named() == ("failure", 0)
 
 
 async def test_a_commit_scanned_before_it_was_matched(

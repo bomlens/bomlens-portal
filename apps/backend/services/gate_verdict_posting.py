@@ -900,7 +900,9 @@ async def submit_verdict(
     while it waits. On a :class:`VerdictRequestError` nothing is written.
 
     ``ref`` is stored with the verdict when it is a full name (:func:`full_ref`),
-    and the commit is judged for it.
+    and the commit is judged for it. A commit has one status, so once it was asked
+    for as something else (no ref included), its verdicts are for no ref: what was
+    approved for one ref then does not count. The ref asked for is in the audit log.
 
     ``resolver``, ``adapter_factory`` and ``http_client`` are the code host
     seams; ``after_lock`` runs once the head lock is held, for tests that
@@ -908,8 +910,7 @@ async def submit_verdict(
     sha = normalize_commit_sha(commit_sha)
     if sha is None:  # pragma: no cover - the route always passes one
         raise ValueError("commit_sha is required")
-    ref = full_ref(ref)
-    judged_ref, origin = ref_key(ref)
+    ref = requested_ref = full_ref(ref)
     async with _pinned_session(engine) as session:
         project = await session.get(Project, project_id)
         if project is None:  # pragma: no cover - the route authorised it
@@ -948,6 +949,11 @@ async def submit_verdict(
         await session.commit()
         if after_lock is not None:
             await after_lock()
+        previous = await head_verdict(session, project_id, sha, status_name)
+        if previous is not None and previous.ref != ref:
+            ref = None
+        judged_ref, origin = ref_key(ref)
+        await session.commit()
 
         # The snapshot begins only now, after the lock: a later writer of
         # this commit reads a state at least as new as this one.
@@ -988,6 +994,9 @@ async def submit_verdict(
                     delivery_pipeline_id=pipeline_id,
                     delivery_description=plan.description,
                     exception_ids=verdict_exception_ids(checks),
+                    audit_extras=(
+                        {"requested_ref": requested_ref} if requested_ref != ref else None
+                    ),
                 )
             except EvidenceMissing as exc:
                 raise VerdictEvidenceChanged() from exc

@@ -78,6 +78,8 @@ export interface VerdictSummary {
 }
 
 export interface VerdictDetail extends VerdictSummary {
+  /** Null: judged for no single ref. */
+  ref?: string | null;
   description: string | null;
   sha_source: string | null;
   evidence_scan_id: string | null;

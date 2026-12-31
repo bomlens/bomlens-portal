@@ -57,7 +57,7 @@ from models.source_match import (
     SourceMatchItem,
     SourceMatchReview,
 )
-from services.baseline_scan import REF_WHITESPACE
+from services.baseline_scan import REF_WHITESPACE, TAGS
 from services.source_match import default_branch_name, last_fetched_branch, on_default_branch
 from services.source_match_files import TEMP_PREFIX, remove_folder, review_dir, reviews_root
 
@@ -221,6 +221,7 @@ def _no_scan_left(row: type[SourceMatchEvidence] | type[SourceMatchBundle]) -> A
         Scan.project_id == row.project_id,
         or_(
             Scan.ref.is_not_distinct_from(row.ref),
+            literal(TAGS) + Scan.ref == row.ref,
             Scan.fetched_branch == row.ref,
             and_(
                 Scan.ref.is_(None),

@@ -81,7 +81,9 @@ from models.source_match import (
 from models.source_match_registration import SourceMatchRegistration
 from services.baseline_scan import (
     REF_WHITESPACE,
+    TAGS,
     is_baseline_scan,
+    is_shared_tag_name,
     is_uploaded_archive,
     main_line_ref,
 )
@@ -243,7 +245,8 @@ def evidence_key(scan: Scan) -> tuple[str | None, str]:
     were the default branch, and whose name git did not take for a tag's. Its rule
     for a pinned commit is left out: that is about the scan's age, and only a ref's
     current result leaves evidence. One that asked for no ref is of the branch git
-    gave it, when that is known.
+    gave it, when that is known. A tag called like the key of a change request
+    (``pr-12``) keeps its prefix.
     """
     metadata = dict(scan.scan_metadata or {})
     if scan.sha_source is not None:
@@ -268,9 +271,11 @@ def evidence_key(scan: Scan) -> tuple[str | None, str]:
     if ref is not None and scan.ref is None:
         return ref, ORIGIN_UNREADABLE
     fetched = metadata.get(FETCHED_REF_KEY)
-    if isinstance(fetched, str) and fetched.startswith("refs/tags/"):
-        # Asked for by a bare name, which was a tag's.
-        return ref, ORIGIN_OTHER_REF
+    for name in (fetched, asked):
+        # A bare name can be a tag's: git said so.
+        if isinstance(name, str) and name.strip(REF_WHITESPACE).startswith(TAGS):
+            shared = is_shared_tag_name(f"{TAGS}{ref}")
+            return f"{TAGS}{ref}" if shared else ref, ORIGIN_OTHER_REF
     names_its_branch = is_baseline_scan(
         kind=scan.kind,
         metadata=metadata,
@@ -283,6 +288,11 @@ def evidence_key(scan: Scan) -> tuple[str | None, str]:
     if not names_its_branch:
         return ref, ORIGIN_OTHER_REF
     return ref or scan.fetched_branch, ORIGIN_BRANCH
+
+
+def scan_ref_of(ref: str | None) -> str | None:
+    """``Scan.ref`` of the scans whose :func:`evidence_key` has ``ref``."""
+    return None if ref is None else ref.removeprefix(TAGS)
 
 
 def of_another_commit(scan: Scan) -> bool:

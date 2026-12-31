@@ -269,6 +269,13 @@ def test_gitlab_names_no_scan_without_a_pin(
     assert _gate_query(portal) == [("ref", "refs/heads/feature/x")]
 
 
+FORK = {
+    "CI_MERGE_REQUEST_IID": "7",
+    "CI_MERGE_REQUEST_SOURCE_PROJECT_ID": "4",
+    "CI_MERGE_REQUEST_PROJECT_ID": "3",
+}
+
+
 @pytest.mark.parametrize(
     ("values", "sent"),
     [
@@ -279,25 +286,24 @@ def test_gitlab_names_no_scan_without_a_pin(
             "refs/heads/feature/x",
         ),
         # A fork's branch is not one of this project.
-        (
-            {"CI_MERGE_REQUEST_SOURCE_PROJECT_ID": "4", "CI_MERGE_REQUEST_PROJECT_ID": "3"},
-            "feature/x",
-        ),
+        (FORK, "feature/x"),
+        ({**FORK, "CI_COMMIT_REF_NAME": "refs/heads/main"}, "refs/merge-requests/7/head"),
         # The full name would be longer than the portal takes.
         ({"CI_COMMIT_REF_NAME": "f" * 250}, "f" * 250),
     ],
-    ids=["branch", "tag", "merge-request", "fork", "long"],
+    ids=["branch", "tag", "merge-request", "fork", "fork-full-name", "long"],
 )
 def test_gitlab_sends_the_full_name_of_the_ref(
     values: dict[str, str], sent: str, tmp_path: Path, portal: Portal
 ) -> None:
-    """To the scan, the gate and the verdict alike."""
+    """To the scan, the gate and the verdict alike. The verdict names no other."""
     for mode in ("exit_code", "status"):
         run = run_gitlab(tmp_path, portal, TRUSTEDOSS_GATE_MODE=mode, **values)
         assert run.code == 0, run.stdout + run.stderr
     assert [body["metadata"]["ref"] for body in portal.bodies("trigger")] == [sent, sent]
     assert _gate_query(portal) == [("ref", sent)]
-    assert [body["ref"] for body in portal.bodies("verdict")] == [sent]
+    in_verdict = None if values.items() >= FORK.items() or sent[0] == "f" else sent
+    assert [body.get("ref") for body in portal.bodies("verdict")] == [in_verdict]
 
 
 #: What a portal that does not know ``ref`` answers.

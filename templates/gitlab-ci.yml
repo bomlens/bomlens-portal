@@ -131,8 +131,10 @@
       # The full name says whether it is a branch or a tag; the portal groups
       # both forms alike. The source branch of a merge request from a fork is
       # not a branch of this project, and the portal takes 255 characters: then
-      # the bare name goes out.
+      # the bare name goes out, and the verdict names no ref. A fork's branch
+      # whose own name starts with refs/ goes by its merge request.
       TRUSTEDOSS_REF="${CI_COMMIT_REF_NAME:-}"
+      TRUSTEDOSS_VERDICT_REF=""
       if [ -n "${CI_COMMIT_TAG:-}" ]; then
         TRUSTEDOSS_REF="refs/tags/${CI_COMMIT_TAG}"
       elif [ -n "$TRUSTEDOSS_REF" ] &&
@@ -140,6 +142,13 @@
         TRUSTEDOSS_REF="refs/heads/${TRUSTEDOSS_REF}"
       fi
       [ "${#TRUSTEDOSS_REF}" -le 255 ] || TRUSTEDOSS_REF="${CI_COMMIT_REF_NAME:-}"
+      if [ "$TRUSTEDOSS_REF" != "${CI_COMMIT_REF_NAME:-}" ]; then
+        TRUSTEDOSS_VERDICT_REF="$TRUSTEDOSS_REF"
+      elif [ -n "${CI_MERGE_REQUEST_IID:-}" ]; then
+        case "$TRUSTEDOSS_REF" in
+          refs/*) TRUSTEDOSS_REF="refs/merge-requests/${CI_MERGE_REQUEST_IID}/head" ;;
+        esac
+      fi
       # Fail before the request rather than relaying a 422: the message can name
       # the variable the caller has to set.
       if [ "$TRUSTEDOSS_SCAN_KIND" = "container" ] && [ -z "${TRUSTEDOSS_IMAGE_REF:-}" ]; then
@@ -497,7 +506,7 @@
           --arg pinned "$TRUSTEDOSS_PIN_SHA" \
           --arg pipeline "$pipeline" \
           --arg repo "${CI_PROJECT_PATH:-}" \
-          --arg ref "$TRUSTEDOSS_REF" \
+          --arg ref "$TRUSTEDOSS_VERDICT_REF" \
           '{commit_sha: $sha}
             + (if $pinned == "" then {} else {scan_id: $scan} end)
             + (if $pipeline == "" then {} else {pipeline_id: ($pipeline | tonumber)} end)

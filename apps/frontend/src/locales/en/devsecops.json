@@ -905,6 +905,7 @@
     },
     "superseded": "superseded",
     "superseded_note": "A newer verdict for this commit replaced this one.",
+    "no_ref": "Judged for no single ref: none was given in full, or the commit was asked for as more than one",
     "delivery": {
       "none": "Not sent",
       "unknown": "Not confirmed",
@@ -928,7 +929,8 @@
       "posted": "Commit status",
       "description": "Status text",
       "judged": "Judged",
-      "scan": "Scan"
+      "scan": "Scan",
+      "ref": "Ref"
     },
     "open_scan": "Open the scan",
     "gates": "Results by gate",

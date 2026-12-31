@@ -54,6 +54,7 @@ from services.source_match import (
     last_fetched_branch,
     of_another_commit,
     on_default_branch,
+    scan_ref_of,
 )
 from services.source_match_plan import KEY_CHANGED, QUERY_SECONDS, MatchLeftOut, plan_match
 from tasks._progress import publish_log
@@ -185,7 +186,7 @@ def _last_times(
     no_ref = Scan.ref.is_(None)
     kinds = [and_(no_ref, asked.is_(None)), and_(no_ref, asked.is_not(None))]
     if ref is not None:
-        kinds.append(Scan.ref == ref)
+        kinds.append(Scan.ref == scan_ref_of(ref))
     scans = [scan for kind in kinds for scan in session.scalars(query.where(kind))]
     for scan in sorted(scans, key=lambda scan: (scan.created_at, scan.id), reverse=True):
         seconds = scan.scan_metadata[ENGINE_RUN]["stage2_seconds"]

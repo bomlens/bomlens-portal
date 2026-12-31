@@ -838,6 +838,8 @@ async def test_the_ref_is_answered_and_a_malformed_one_is_none(
     response = await post(client, world, ref=sent)
     assert response.status_code == 201, response.text
     assert response.json()["ref"] == answered
+    stored = await read(client, world, f"/{response.json()['id']}", member(world))
+    assert stored.json()["ref"] == answered
 
 
 async def test_an_oversized_body_is_422(world: World, client: AsyncClient, host: Host) -> None:

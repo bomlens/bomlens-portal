@@ -473,6 +473,7 @@ async def get_gate_verdict(
     checks = _checks(verdict)
     return GateVerdictDetailOut(
         **_summary_fields(verdict, checks),
+        ref=verdict.ref,
         description=verdict.delivery_description,
         sha_source=verdict.sha_source,
         evidence_scan_id=verdict.evidence_scan_id,

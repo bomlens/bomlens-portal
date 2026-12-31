@@ -44,6 +44,7 @@ holds the two equal over the cases above.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -61,6 +62,17 @@ _HEADS = "refs/heads/"
 #: em space is part of the value in both (security review of 2b-10a, N3).
 REF_WHITESPACE = " \t\n\r\x0b\x0c"
 _REFS = "refs/"
+TAGS = "refs/tags/"
+#: Tags that ``normalize_ref`` calls as it calls a pull or merge request, or a ref
+#: git keeps elsewhere.
+_SHARED_TAG = re.compile(r"refs/tags/(?:(?:pr|mr)-\d+$|refs/)")
+
+
+def is_shared_tag_name(name: str) -> bool:
+    """Whether ``name`` is the full name of a tag whose normalized form
+    (:func:`services.scan_service.normalize_ref`) is also that of another kind of
+    ref: ``refs/tags/pr-12`` and ``refs/pull/12/merge``."""
+    return _SHARED_TAG.match(name) is not None
 
 
 def main_line_ref(default_branch: str | None) -> str:

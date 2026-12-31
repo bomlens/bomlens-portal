@@ -96,6 +96,7 @@ from schemas.policy_gate import (
 from services.comment_repositories import CommentRepositoryNotAllowed, assert_comment_allowed
 from services.gate_checks import (
     CheckResult,
+    ChecksScanNotFound,
     SeverityCounts,
     checks_snapshot,
     evaluate_checks_in_snapshot,
@@ -105,6 +106,7 @@ from services.gate_checks import (
     top_violations,
 )
 from services.gate_sarif import SarifVerdict, build_sarif
+from services.gate_verdict_posting import pinned_scan_id
 from services.gate_verdict_service import ref_key
 from services.group_role import assert_may_write_project
 from services.host_text import TOP_VIOLATIONS, verdict_links
@@ -920,13 +922,15 @@ def _sarif_response(
 
 
 async def _commit_status_note(
-    session: AsyncSession, project_id: uuid.UUID, commit_sha: str, scan_id: uuid.UUID
+    session: AsyncSession, project_id: uuid.UUID, commit_sha: str
 ) -> CommitStatusNote | None:
     """The verdict in force for the commit, for the comment (unit 4-19).
 
     The findings named are read now, from the caller's snapshot, so an
     exception granted since the verdict was stored already releases them. They
-    are judged for the ref the verdict was asked for."""
+    are those of the scan the verdict stands on, judged for its ref: a newer scan
+    of the commit is not what the status says. With that scan gone, or none, the
+    SCA gate names nothing."""
     verdict = (
         await session.execute(
             select(GateVerdict)
@@ -942,13 +946,17 @@ async def _commit_status_note(
     if verdict is None:
         return None
     ref, origin = ref_key(verdict.ref)
-    evaluation = await evaluate_checks_in_snapshot(
-        session, project_id, commit_sha=commit_sha, scan_id=scan_id, ref=ref, origin=origin
-    )
-    violations, remaining = await top_violations(
-        session, project_id, evaluation.checks, limit=TOP_VIOLATIONS
-    )
-    links = verdict_links(project_id, verdict.id, evaluation.checks, violations)
+    judged_on = pinned_scan_id(verdict)
+    try:
+        evaluation = await evaluate_checks_in_snapshot(
+            session, project_id, commit_sha=commit_sha, scan_id=judged_on, ref=ref, origin=origin
+        )
+    except ChecksScanNotFound:
+        judged_on = None
+        evaluation = await evaluate_checks_in_snapshot(session, project_id, commit_sha=commit_sha)
+    checks = [c for c in evaluation.checks if judged_on is not None or c.check_type != "sca"]
+    violations, remaining = await top_violations(session, project_id, checks, limit=TOP_VIOLATIONS)
+    links = verdict_links(project_id, verdict.id, checks, violations)
     return CommitStatusNote(
         target_state=verdict.target_state,
         description=verdict.delivery_description or "",
@@ -1301,7 +1309,7 @@ async def post_pr_comment_endpoint(
         summary = replace(
             summary,
             commit_status=await _commit_status_note(
-                session, scan_row.project_id, scan_row.scanned_sha, scan_row.id
+                session, scan_row.project_id, scan_row.scanned_sha
             ),
         )
     # End the snapshot here: the forge call and the audit row below run in a

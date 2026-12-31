@@ -146,7 +146,7 @@ from models import Vulnerability as VulnerabilityModel
 from models.scan import COMMIT_SHA_PATTERN, VULN_SEVERITY_VALUES
 from models.security_check_vocab import CHECK_POLICY_BLOCK_PRIORITY_VALUES, CHECK_TYPE_VALUES
 from models.security_finding_vocab import HUMAN_CLOSED_STATUSES, PACKAGE_CHECK_TYPES
-from models.source_match import SourceMatchResult
+from models.source_match import MATCH_VERIFIED, SourceMatchResult
 from services.dependency_scope import excluded_component_version_ids, not_excluded
 from services.epss_gate_outcome import epss_gate_blocks
 from services.gate_axis_outcome import axis_blocks
@@ -177,6 +177,7 @@ from services.source_match_gate import (
     approvals_left_out,
     approved_in,
     approved_key,
+    asked_key,
     left_out_for,
 )
 
@@ -552,18 +553,24 @@ async def _scan_of_commit(
     approved for its source match.
 
     An approval is for one ref, and several can hold the commit. So where a scan of
-    it has something approved, the newest of ``ref`` is taken, and where ``ref`` has
-    none, the newest. What was approved for another ref does not count. A branch and
+    it has something approved, the newest of ``ref`` is taken if its match is
+    confirmed, and else the newest. What was approved for another ref does not count. A branch and
     a tag can have one name, so without ``origin`` nothing approved counts. For every
     other project it is the newest scan."""
     approved = func.coalesce(approved_in(SourceMatchResult), False)
     of_ref = false() if ref is None else func.coalesce(Scan.ref == ref, False)
     of_key = func.coalesce(
-        approved_key(SourceMatchResult) == literal([ref, origin], JSONB), False
+        approved_key(SourceMatchResult) == literal(asked_key(ref, origin), JSONB), False
     )
     # By the name: a scan says its origin only with something approved. One of a tag
     # with the branch's name is judged without that.
-    named = and_(func.bool_or(approved).over(), of_ref)
+    newest = (Scan.created_at.desc(), Scan.completed_at.desc(), Scan.id.desc())
+    named = and_(
+        func.bool_or(approved).over(),
+        of_ref,
+        func.row_number().over(partition_by=of_ref, order_by=newest) == 1,
+        func.coalesce(SourceMatchResult.status == MATCH_VERIFIED, False),
+    )
     row = (
         await session.execute(
             select(Scan.id, and_(approved, ~of_key))
@@ -573,12 +580,7 @@ async def _scan_of_commit(
                 cast(Scan.status, String) == "succeeded",
                 Scan.scanned_sha == commit_sha,
             )
-            .order_by(
-                case((named, 0), else_=1),
-                Scan.created_at.desc(),
-                Scan.completed_at.desc(),
-                Scan.id.desc(),
-            )
+            .order_by(case((named, 0), else_=1), *newest)
             .limit(1)
         )
     ).one_or_none()
