@@ -574,6 +574,36 @@ async def test_a_changed_bundle_is_looked_at_once_more(
     assert _stored(third) == _stored(first)
 
 
+async def test_a_bundle_that_takes_the_place_of_another_meanwhile(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = await _scan(world, "same-purl")
+    one = await _confirmed(db_factory, world, first, ("onename", "ours", None))
+    tag = decisions_tag(1, _bundle(one).last_sequence)
+    both = await _confirmed(
+        db_factory, world, first, ("othername", "coincidence", None), tag=tag
+    )
+    _set(both, state="superseded")
+    _set(one, state="effective")
+    real = source_match_apply._work_out
+
+    def replaced(*given: Any) -> Any:
+        worked = real(*given)
+        _set(one, state="superseded")
+        _set(both, state="effective")
+        return worked
+
+    monkeypatch.setattr(source_match_apply, "_work_out", replaced)
+    second = await _scan(world, "same-purl", hour=1)
+    result = world.result(second)
+    assert result is not None and (result.review_outcome, result.bundle_id) == ("applied", both)
+    assert _excluded_names(world, second) == {"onename", "othername"}
+
+
 # ---------------------------------------------------------------------------
 # The gate
 # ---------------------------------------------------------------------------
