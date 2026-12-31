@@ -44,7 +44,7 @@
     "no_exception": {
       "unreadable": "No exception possible",
       "not_forbidden": "Not blocked by policy",
-      "unreadable_help": "No exception possible: the build gate blocks the license but cannot read its name. Change Uncataloged license posture in the license policy, which applies to every uncataloged license, or correct the license name in the package and scan again."
+      "unreadable_help": "No exception possible: the build gate blocks the license but cannot read its name. Change Uncataloged license posture in the license policy, which applies to every uncataloged license (create a policy first if there is none), or correct the license name in the package and scan again."
     },
     "summary": "{{loaded}} of {{total}} licenses shown",
     "column": {
@@ -1500,7 +1500,7 @@
     "target_label": "Component",
     "license_label": "License",
     "license_enough": "enough on its own",
-    "license_hint_enough": "The license of these components is {{expression}}. An exception for a license marked as enough on its own lets a component past the build gate.",
+    "license_hint_enough": "The license of these components is {{expression}}. With an exception for a license marked as enough on its own, the build gate no longer blocks a component because of this license.",
     "license_hint_several": "The license of these components is {{expression}}. An exception covers one license, and this expression needs exceptions for two or more.",
     "all_waived": "Every component under this license already has an exception. Remove one to put it back under the build gate.",
     "reason_label": "Reason",

@@ -183,7 +183,8 @@ class ComplianceRow(BaseModel):
             "The single licenses that make a forbidden row forbidden. An exception "
             "names one license, not an expression. Empty for a row of another "
             "category, for an expression that the policy in force does not forbid, and "
-            "for a name that cannot be read as a license expression."
+            "for a name that cannot be read as a license expression. A row with a "
+            "single license names it also where the policy in force allows it."
         ),
     )
     sufficient_exception_licenses: list[str] = Field(
@@ -200,7 +201,8 @@ class ComplianceRow(BaseModel):
             "``unreadable``: the build gate forbids it, and its name cannot be read as a "
             "license expression, so only the ``unknown_license_category`` of the policy "
             "decides. ``not_forbidden``: its category is forbidden, but the policy in "
-            "force does not forbid it."
+            "force does not forbid it. That is given for an expression or an unreadable "
+            "name only, not for a single license."
         ),
     )
     obligations: list[ComplianceObligation] = Field(

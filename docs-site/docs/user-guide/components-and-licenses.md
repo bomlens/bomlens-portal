@@ -383,7 +383,7 @@ stays in effect.
    A row marked **No exception possible** is blocked and has a name that cannot be read,
    such as `GPL-2.0-only, MIT`. Neither an exception nor a category override reaches it.
    Change **Uncataloged license posture** in the license policy, which applies to every
-   uncataloged license, or correct the license name in the package and scan again.
+   uncataloged license (create a policy first if there is none), or correct the license name in the package and scan again.
 3. Enter a **Reason**, which is kept as the audit record, and an **Expires**
    date. A forbidden license can only get a temporary exception, so the expiry
    is required and capped by `LICENSE_WAIVE_MAX_DAYS` (90 days by default).
