@@ -29,6 +29,7 @@ from services import sbom_component_walk
 from services.dependency_scope import EXCLUDED_SCOPE, EXEMPT_PURL_PREFIX
 from services.purl_build import purl_without_version
 from services.sbom_conformance import sanitize_jsonb_text
+from services.source_match import SameAddress
 from tasks.bomlens_result import sbom_for_persistence
 from tasks.source_match_before import Before
 from tasks.source_match_result import (
@@ -46,6 +47,11 @@ from tasks.stage1_license_names import restore_listed_names
 def library_key(name: Any) -> str:
     """The name of a library as the review's items have it."""
     return storable_text(str(name if isinstance(name, str) else "").lower())
+
+
+def _stored(version: str | None) -> str | None:
+    """A version as the evidence has it."""
+    return None if version is None else storable_text(version)
 
 
 @dataclass(frozen=True)
@@ -135,9 +141,12 @@ def libraries_without(files: MatchFiles, gone: Collection[str]) -> tuple[Matched
 
 def _tally(sbom: Mapping[str, Any], gone: Collection[str] = ()) -> Counter[tuple[Any, ...]]:
     return Counter(
-        (library_key(component.get("name")),)
-        if is_matched(component)
-        else (component.get("name"), component.get("version"), component.get("purl"))
+        (
+            is_matched(component),
+            component.get("name"),
+            component.get("version"),
+            component.get("purl"),
+        )
         for component in _components(sbom)
         if isinstance(component, dict)
         and not (is_matched(component) and library_key(component.get("name")) in gone)
@@ -148,7 +157,8 @@ def engine_agrees(
     sbom: dict[str, Any], reviewed: dict[str, Any] | None, gone: Collection[str]
 ) -> bool:
     """Whether the engine left out of its SBOM the libraries ``gone`` and nothing
-    else. ``reviewed`` is ``None`` when it had nothing to change."""
+    else, and kept the others with their versions and package URLs. ``reviewed`` is
+    ``None`` when it had nothing to change."""
     return _tally(reviewed if reviewed is not None else sbom) == _tally(sbom, gone)
 
 
@@ -198,28 +208,42 @@ def carried_without(
     digests: Mapping[str, str],
 ) -> list[dict[str, Any]]:
     """The carried evidence that stays. One goes only where the decisions are about
-    exactly that: the same files, address and version, and no licence more."""
+    exactly that: the same files and address, and for each library it stands for the
+    same version and no licence more."""
     libraries = list(before)
 
-    def names(library: MatchedLibrary) -> set[str]:
-        return {library_key(library.name), *(library_key(other.name) for other in library.also)}
+    def covers(library: MatchedLibrary, item: dict[str, Any]) -> bool:
+        """Whether the library is all that the evidence stands for."""
+        if item["purl"] not in (library.purl_with_version, library.declared_purl):
+            return False
+        now: dict[tuple[str, str | None], set[str]] = {}
+        all_of_it: tuple[MatchedLibrary | SameAddress, ...] = (library, *library.also)
+        for own in all_of_it:
+            now.setdefault((library_key(own.name), _stored(own.version)), set()).update(
+                map(storable_text, own.licenses)
+            )
+        also = item.get("also", ())
+        parts = [(library_key(part["name"]), part.get("version")) for part in (item, *also)]
+        return (
+            all(part in now for part in parts)
+            and all(
+                set(part["licenses"]) <= now[key]
+                for part, key in zip(also, parts[1:], strict=True)
+            )
+            # Those of the first are of all of them together.
+            and set(item["licenses"]) <= set().union(*(now[part] for part in parts))
+        )
 
     def decided(item: dict[str, Any]) -> bool:
         parts = [item, *item.get("also", ())]
-        keys = {library_key(part["name"]) for part in parts}
         return (
-            keys <= set(gone)
+            {library_key(part["name"]) for part in parts} <= set(gone)
             and all(
                 part.get("files_sha256") is not None
                 and part["files_sha256"] == digests.get(library_key(part["name"]))
                 for part in parts
             )
-            and any(
-                item["purl"] in (library.purl_with_version, library.declared_purl)
-                and keys <= names(library)
-                and set(item["licenses"]) <= set(library.all_licenses)
-                for library in libraries
-            )
+            and any(covers(library, item) for library in libraries)
         )
 
     return [item for item in carried if not decided(item)]

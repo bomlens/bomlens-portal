@@ -13,6 +13,10 @@ compared with the digest in the review's row, not with the manifest beside it.
 3. The three lists are compared (:mod:`services.source_match_effect`).
 
 Nothing but the bundle's own row is written.
+
+A run holds a lock on a connection of its own, which ends with its process. So a
+delivery that finds the bundle being computed can tell a run that goes on, which it
+leaves alone, from one whose worker was lost, whose place it takes.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import time
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -30,19 +35,23 @@ from typing import Any, Final
 
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, create_engine, event, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.pool import NullPool
 
-from core.config import workspace_root
-from core.db import build_engine, sync_session_scope
+from core.config import database_url_sync, workspace_root
+from core.db import _set_server_keepalives, build_engine, sync_session_scope
+from core.db_errors import ENGINE_OPTIONS
 from integrations.bomlens.contract import BomLensContractError
 from integrations.bomlens.engine import BomLensEngineError
 from integrations.bomlens.match_review import ReviewFolders, not_carried, reviewed_sbom
+from models.scan import Scan
 from models.source_match import (
     BUNDLE_COMPUTING,
     BUNDLE_FAILED,
     BUNDLE_QUEUED,
     BUNDLE_READY,
+    BUNDLE_SUPERSEDED,
     SourceMatchBundle,
     SourceMatchItem,
     SourceMatchResult,
@@ -69,8 +78,11 @@ from services.source_match_preview import (
     RESCAN_NEEDED,
     RESULT_DIFFERS,
     STOPPED,
+    effective_bundle,
     fail_stale,
+    waiting_too_long,
 )
+from services.source_match_switch import lock_project
 from tasks.celery_app import celery_app
 from tasks.source_match_before import Before, read_before
 from tasks.source_match_rebuild import (
@@ -86,6 +98,12 @@ log = structlog.get_logger("source_match.preview")
 
 PREVIEW_TASK: Final = "trustedoss.source_match_preview"
 SWEEP_TASK: Final = "trustedoss.source_match_preview_sweep"
+
+
+#: ``pg_try_advisory_lock`` class ("SMPV"), with the bundle's id.
+_RUN_LOCK: Final = 0x534D5056
+#: How long the server can take to notice that a killed worker's connection ended.
+_LOST_WITHIN: Final = 5.0
 
 
 class PreviewFailed(Exception):
@@ -117,8 +135,10 @@ class Inputs:
     digests: Mapping[str, str]
     scope: dict[str, Any]
     carried: Sequence[dict[str, Any]]
+    base_id: uuid.UUID | None
     base: Decisions
     new: Decisions
+    generation: int
 
 
 @dataclass(frozen=True)
@@ -127,19 +147,39 @@ class Applied:
     recheck: list[dict[str, Any]]
 
 
-def _start(bundle_id: uuid.UUID) -> int | None:
+@contextmanager
+def _only_run(bundle_id: uuid.UUID) -> Iterator[bool]:
+    """Whether no other run of the bundle goes on. The lock is held until the end.
+
+    Not from the pool: a session gives its connection back at every commit. Closing
+    this one ends the lock, whatever happened in between."""
+    engine = create_engine(database_url_sync(), **ENGINE_OPTIONS, poolclass=NullPool)
+    event.listen(engine, "connect", _set_server_keepalives)
+    lock = select(func.pg_try_advisory_lock(_RUN_LOCK, func.hashtext(str(bundle_id))))
+    with engine.connect() as raw:
+        # So that no transaction stays open for as long as the run takes.
+        connection = raw.execution_options(isolation_level="AUTOCOMMIT")
+        until = time.monotonic() + _LOST_WITHIN
+        while not (alone := bool(connection.scalar(lock))) and time.monotonic() < until:
+            time.sleep(0.5)
+        yield alone
+
+
+def _start(bundle_id: uuid.UUID, *, alone: bool) -> int | None:
     """Take the bundle for one run, and return the number of the run.
 
-    A delivery of a bundle that is being computed comes after its worker was lost:
-    the run before it can no longer save.
+    One that is being computed is taken only when nobody works on it any more: no
+    other run goes on (``alone``), or it is past its lease and can no longer save.
     """
     row = SourceMatchBundle
+    over = or_(row.lease_expires_at.is_(None), row.lease_expires_at <= func.now())
+    given_up = and_(row.state == BUNDLE_COMPUTING, true() if alone else over)
     with sync_session_scope() as session:
         attempt = session.scalar(
             update(row)
             .where(
                 row.id == bundle_id,
-                row.state.in_((BUNDLE_QUEUED, BUNDLE_COMPUTING)),
+                or_(row.state == BUNDLE_QUEUED, given_up),
                 row.attempt < MAX_ATTEMPTS,
             )
             .values(
@@ -154,7 +194,7 @@ def _start(bundle_id: uuid.UUID) -> int | None:
         if attempt is None:
             session.execute(
                 update(row)
-                .where(row.id == bundle_id, row.state == BUNDLE_COMPUTING)
+                .where(row.id == bundle_id, given_up)
                 .values(state=BUNDLE_FAILED, failure_reason=STOPPED)
                 .execution_options(synchronize_session=False)
             )
@@ -162,19 +202,41 @@ def _start(bundle_id: uuid.UUID) -> int | None:
     return attempt
 
 
-def _end(bundle_id: uuid.UUID, attempt: int, **values: Any) -> bool:
-    """Save the end of a run, unless another has begun or the bundle has ended."""
+def _end(
+    bundle_id: uuid.UUID, attempt: int, values: dict[str, Any], computed: Inputs | None = None
+) -> str | None:
+    """Save the end of a run and return the bundle's state. ``None`` when another
+    run has begun, the lease is over or the bundle has ended.
+
+    What was ``computed`` compares with the bundle that was in force then. It says
+    nothing about another one, so the project is held against a confirmation."""
     row = SourceMatchBundle
     with sync_session_scope() as session:
+        if computed is not None:
+            review = computed.review
+            session.execute(lock_project(computed.project_id, exclusive=False))
+            in_force = session.scalar(
+                effective_bundle(
+                    computed.project_id, review.ref, review.origin, computed.generation
+                )
+            )
+            if in_force != computed.base_id:
+                values = {"state": BUNDLE_SUPERSEDED}
         ended = session.scalar(
             update(row)
-            .where(row.id == bundle_id, row.state == BUNDLE_COMPUTING, row.attempt == attempt)
+            .where(
+                row.id == bundle_id,
+                row.state == BUNDLE_COMPUTING,
+                row.attempt == attempt,
+                # The time of the statement: the transaction may have waited for the lock.
+                row.lease_expires_at > func.clock_timestamp(),
+            )
             .values(lease_expires_at=None, **values)
-            .returning(row.id)
+            .returning(row.state)
             .execution_options(synchronize_session=False)
         )
         session.commit()
-    return ended is not None
+    return ended
 
 
 def _load(bundle_id: uuid.UUID) -> Inputs:
@@ -193,7 +255,13 @@ def _load(bundle_id: uuid.UUID) -> Inputs:
         if bundle.base_bundle_id is not None:
             base = session.get(SourceMatchBundle, bundle.base_bundle_id)
         result = session.get(SourceMatchResult, review.scan_id)
-        if result is None:
+        scan = session.get(Scan, review.scan_id)
+        if result is None or scan is None:
+            raise PreviewFailed(RESCAN_NEEDED)
+        # No key of the database says so.
+        if {row.project_id for row in (review, scan, base) if row is not None} != {
+            bundle.project_id
+        }:
             raise PreviewFailed(RESCAN_NEEDED)
         rows = session.scalars(
             select(SourceMatchItem).where(SourceMatchItem.review_id == review.id)
@@ -211,8 +279,10 @@ def _load(bundle_id: uuid.UUID) -> Inputs:
             digests=digests_of(rows),
             scope=scope_of(review, bundle.generation),
             carried=(result.evidence or {}).get("carried") or (),
+            base_id=bundle.base_bundle_id,
             base=Decisions.of(base),
             new=Decisions.of(bundle),
+            generation=bundle.generation,
         )
         session.expunge_all()
     return inputs
@@ -312,8 +382,7 @@ async def _compare(inputs: Inputs, lists: Sequence[list[dict[str, Any]]]) -> Eff
         await engine.dispose()
 
 
-def _compute(bundle_id: uuid.UUID) -> dict[str, Any]:
-    inputs = _load(bundle_id)
+def _compute(inputs: Inputs) -> dict[str, Any]:
     with _workspace() as folder:
         folders = ReviewFolders(work=folder, inputs=folder / "inputs")
         before = _copy_files(inputs.review, folders.inputs)
@@ -337,15 +406,21 @@ def _compute(bundle_id: uuid.UUID) -> dict[str, Any]:
 
 def run_preview(bundle_id: uuid.UUID) -> str:
     """Compute the bundle and return what became of the run."""
-    attempt = _start(bundle_id)
-    if attempt is None:
-        return "not_taken"
+    with _only_run(bundle_id) as alone:
+        attempt = _start(bundle_id, alone=alone)
+        return "not_taken" if attempt is None else _run(bundle_id, attempt)
+
+
+def _run(bundle_id: uuid.UUID, attempt: int) -> str:
+    computed = None
     try:
+        inputs = _load(bundle_id)
         values: dict[str, Any] = {
-            **_compute(bundle_id),
+            **_compute(inputs),
             "state": BUNDLE_READY,
             "expires_at": func.now() + READY_FOR,
         }
+        computed = inputs
     except PreviewFailed as exc:
         values = {"state": BUNDLE_FAILED, "failure_reason": str(exc)}
     except SoftTimeLimitExceeded:
@@ -357,9 +432,10 @@ def run_preview(bundle_id: uuid.UUID) -> str:
         # The message can quote file names and licences of the source.
         log.error("source_match_preview_failed", error=type(exc).__name__)
         values = {"state": BUNDLE_FAILED, "failure_reason": INTERNAL_ERROR}
-    if not _end(bundle_id, attempt, **values):
+    state = _end(bundle_id, attempt, values, computed)
+    if state is None:
         return "too_late"
-    return str(values.get("failure_reason") or values["state"])
+    return str(values["failure_reason"] if state == BUNDLE_FAILED else state)
 
 
 @celery_app.task(name=PREVIEW_TASK)  # type: ignore[misc]
@@ -371,16 +447,27 @@ def source_match_preview_task(bundle_id: str) -> dict[str, Any]:
 
 @celery_app.task(name=SWEEP_TASK)  # type: ignore[misc]
 def source_match_preview_sweep_task() -> dict[str, int]:
-    """Fail the previews whose run ended without a word and those nobody started."""
+    """Fail the previews whose run ended without a word and those nobody started,
+    and put those that have waited for a while on the queue again."""
     row = SourceMatchBundle
     with sync_session_scope() as session:
         stopped, waiting = (
             len(session.scalars(statement.returning(row.id)).all()) for statement in fail_stale()
         )
+        again = session.scalars(waiting_too_long()).all()
         session.commit()
     if stopped or waiting:
         log.warning("source_match_previews_failed", stopped=stopped, not_started=waiting)
-    return {"stopped": stopped, "not_started": waiting}
+    queued = 0
+    for bundle_id in again:
+        try:
+            enqueue_preview(bundle_id)
+        except Exception as exc:  # noqa: BLE001 - whatever the broker raises
+            # A later sweep tries again.
+            log.error("source_match_preview_not_queued", error=type(exc).__name__)
+            break
+        queued += 1
+    return {"stopped": stopped, "not_started": waiting, "queued_again": queued}
 
 
 def enqueue_preview(bundle_id: uuid.UUID) -> None:

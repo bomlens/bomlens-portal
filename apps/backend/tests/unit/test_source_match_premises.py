@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from services.source_match import SameAddress
 from services.source_match_premises import (
     Item,
     Now,
@@ -19,7 +20,7 @@ from services.source_match_premises import (
     left_out,
     to_recheck,
 )
-from tasks.source_match_rebuild import carried_without, library_key
+from tasks.source_match_rebuild import carried_without, engine_agrees, library_key
 from tasks.source_match_result import MatchedLibrary
 
 SCOPE = {"ref": "main", "generation": 1, "engine_version": "1.19.2"}
@@ -190,6 +191,7 @@ LIBRARY = MatchedLibrary("pkg:x/a", "A", "1", ("GPL-2.0-only",))
 CARRIED = {
     "purl": "pkg:x/a@1",
     "name": "A",
+    "version": "1",
     "licenses": ["GPL-2.0-only"],
     "also": [],
     "files_sha256": "f1",
@@ -209,6 +211,8 @@ def _with(**values: Any) -> dict[str, Any]:
         (lambda: _with(files_sha256=None), False),
         (lambda: {k: v for k, v in CARRIED.items() if k != "files_sha256"}, False),
         (lambda: _with(purl="pkg:x/a@2"), False),
+        (lambda: _with(version="2"), False),
+        (lambda: {k: v for k, v in CARRIED.items() if k != "version"}, False),
         (lambda: _with(licenses=["GPL-2.0-only", "MIT"]), False),
         (lambda: _with(name="b"), False),
         # It stands for two libraries, and one of them stays.
@@ -223,3 +227,87 @@ def test_carried_evidence_goes_only_for_the_same_files(
     kept = carried_without([item], {library_key("A")}, [LIBRARY], digests)
     assert kept == ([] if goes else [item])
     assert carried_without([item], set(), [LIBRARY], digests) == [item]
+
+
+BOTH = replace(
+    LIBRARY, also=(SameAddress("b", "3", ("MIT",)),), declared_purl="pkg:npm/a@9"
+)
+B = {"name": "b", "version": "3", "licenses": ["MIT"], "files_sha256": "f2"}
+
+
+@pytest.mark.parametrize(
+    ("first", "other", "goes"),
+    [
+        ({}, {}, True),
+        # Both are still found and both go. Only this is another.
+        ({}, {"files_sha256": "f0"}, False),
+        ({}, {"files_sha256": None}, False),
+        ({}, {"version": "2"}, False),
+        ({}, {"licenses": ["MIT", "GPL-3.0-only"]}, False),
+        ({}, {"licenses": ["GPL-2.0-only"]}, False),
+        ({"files_sha256": "f0"}, {}, False),
+        ({"licenses": ["GPL-2.0-only", "GPL-3.0-only"]}, {}, False),
+        # The address is that of the declared package, whatever the match's version is.
+        ({"version": "2"}, {}, False),
+    ],
+)
+def test_each_library_of_carried_evidence_is_compared(
+    first: dict[str, Any], other: dict[str, Any], goes: bool
+) -> None:
+    item = _with(
+        **{
+            "purl": "pkg:npm/a@9",
+            "licenses": ["GPL-2.0-only", "MIT"],
+            "also": [{**B, **other}],
+            **first,
+        }
+    )
+    kept = carried_without([item], {"a", "b"}, [BOTH], {"a": "f1", "b": "f2"})
+    assert kept == ([] if goes else [item])
+
+
+def test_the_other_library_in_two_versions() -> None:
+    """One name and one address, and each version with its own licence."""
+    library = replace(LIBRARY, also=(SameAddress("a", "2", ("MIT",)),))
+    old = {**B, "name": "a", "version": "2", "files_sha256": "f1"}
+    for licenses, goes in ((["MIT"], True), (["GPL-2.0-only"], False)):
+        item = _with(licenses=["GPL-2.0-only", "MIT"], also=[{**old, "licenses": licenses}])
+        assert carried_without([item], {"a"}, [library], {"a": "f1"}) == ([] if goes else [item])
+
+
+# ---------------------------------------------------------------------------
+# The engine's SBOM after the decisions
+# ---------------------------------------------------------------------------
+
+
+def _component(name: str, matched: bool = True, **values: Any) -> dict[str, Any]:
+    marked = [{"name": "bomlens:identifiedBy", "value": "scanoss"}] if matched else []
+    return {
+        "name": name,
+        "version": "1",
+        "purl": f"pkg:x/{name}@1",
+        "properties": marked,
+        **values,
+    }
+
+
+@pytest.mark.parametrize(
+    ("kept", "agrees"),
+    [
+        ([_component("b"), _component("c", matched=False)], True),
+        ([_component("c", matched=False), _component("b")], True),
+        # The same name, and not the same library.
+        ([_component("b", version="2"), _component("c", matched=False)], False),
+        ([_component("b", purl="pkg:x/other@1"), _component("c", matched=False)], False),
+        ([_component("b", matched=False), _component("c", matched=False)], False),
+        ([_component("b"), _component("c", matched=False, version="2")], False),
+        ([_component("c", matched=False)], False),
+        ([_component(name) for name in "ab"] + [_component("c", matched=False)], False),
+        (None, False),
+    ],
+)
+def test_the_engine_keeps_what_was_there(kept: list[dict[str, Any]] | None, agrees: bool) -> None:
+    sbom = {"components": [_component("A"), _component("b"), _component("c", matched=False)]}
+    reviewed = None if kept is None else {"components": kept}
+    assert engine_agrees(sbom, reviewed, {"a"}) is agrees
+    assert engine_agrees(sbom, None, set())

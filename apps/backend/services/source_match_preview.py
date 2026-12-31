@@ -10,21 +10,35 @@ A project has one computation at a time. A new one replaces an earlier result of
 its ref that nobody confirmed; one that waits for approval stays.
 
 Each start raises ``attempt`` and holds the row for :data:`LEASE`. Only the run
-with the current number may save, so one that ends late changes nothing. A run
-whose lease ended and a bundle nobody started for :data:`MAX_WAIT` have failed.
+with the current number may save, and only until then. A run whose lease ended and
+a bundle nobody started for :data:`MAX_WAIT` have failed. One that has waited for
+a while is put on the queue again, as its message can have been lost.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import uuid
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Final
 
 import structlog
-from sqlalchemy import ColumnElement, Update, func, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Integer,
+    Select,
+    Update,
+    cast,
+    extract,
+    func,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import CurrentUser
@@ -49,12 +63,14 @@ from services.source_match_access import (
 )
 from services.source_match_decisions import (
     MAX_DOCUMENT_BYTES,
+    MAX_TOTAL_BYTES,
     current_decisions,
     deciding_generation,
     decision_document,
     decisions_tag,
     last_sequence,
     reach,
+    too_many_decisions,
 )
 from services.source_match_files import (
     MANIFEST_ROLE,
@@ -68,6 +84,10 @@ log = structlog.get_logger("source_match.preview")
 #: How long a run may take. Longer than its Celery time limit, which ends it.
 LEASE: Final = timedelta(minutes=30)
 MAX_WAIT: Final = timedelta(hours=24)
+#: How often the sweep runs, and at which of its runs since the request it puts a
+#: bundle that still waits on the queue again: the second, and once an hour.
+SWEEP_EVERY: Final = timedelta(minutes=10)
+_SWEEPS_AN_HOUR: Final = timedelta(hours=1) // SWEEP_EVERY
 #: How long a result can be confirmed.
 READY_FOR: Final = timedelta(days=7)
 #: A run that ends its worker process is begun again by the broker.
@@ -153,6 +173,44 @@ def fail_stale(project_id: uuid.UUID | None = None) -> tuple[Update, Update]:
     )
 
 
+def waiting_too_long() -> Select[tuple[uuid.UUID]]:
+    """The bundles to put on the queue again. The queue can also just be long: then
+    the run that takes the bundle second finds it taken."""
+    row = SourceMatchBundle
+    waited = extract("epoch", func.now() - row.queued_at) / SWEEP_EVERY.total_seconds()
+    return select(row.id).where(
+        row.state == BUNDLE_QUEUED,
+        cast(func.floor(waited), Integer) % _SWEEPS_AN_HOUR == 1,
+    )
+
+
+def effective_bundle(
+    project_id: uuid.UUID, ref: str | None, origin: str, generation: int
+) -> Select[tuple[uuid.UUID]]:
+    row = SourceMatchBundle
+    return select(row.id).where(
+        *_of_place(project_id, ref, origin, generation), row.state == BUNDLE_EFFECTIVE
+    )
+
+
+@dataclass(frozen=True)
+class _Pinned:
+    document: list[dict[str, Any]]
+    premises: dict[str, Any]
+    sha256: str
+
+
+def _pin(decisions: Sequence[SourceMatchDecision]) -> _Pinned:
+    """What the bundle keeps of the decisions. They can be megabytes: not for the
+    event loop."""
+    document, premises = decision_document(decisions), _premises(decisions)
+    size = len(json.dumps(premises, ensure_ascii=False).encode())
+    if len(document) > MAX_DOCUMENT_BYTES or len(document) + size > MAX_TOTAL_BYTES:
+        raise too_many_decisions()
+    entries = json.loads(document)
+    return _Pinned(entries, premises, pinned_digest(entries, premises))
+
+
 def _enqueue(bundle_id: uuid.UUID) -> None:
     from tasks.source_match_preview import enqueue_preview
 
@@ -217,9 +275,7 @@ async def request_preview(
             await session.execute(stale)
         row = SourceMatchBundle
         # One about the base alone would say what taking every decision back does.
-        base_id = await session.scalar(
-            select(row.id).where(*of_place, row.state == BUNDLE_EFFECTIVE)
-        )
+        base_id = await session.scalar(effective_bundle(project_id, ref, origin, generation))
         if not last or (not decisions and base_id is None):
             raise SourceMatchConflict("no_decisions", "there is no decision to preview")
         if await session.scalar(
@@ -228,9 +284,7 @@ async def request_preview(
             raise SourceMatchConflict("already_computing", "a preview is being computed")
         if expected != decisions_tag(generation, last):
             raise SourceMatchStale(decisions_tag(generation, last))
-        document = decision_document(decisions)
-        assert len(document) <= MAX_DOCUMENT_BYTES
-        entries, premises = json.loads(document), _premises(decisions)
+        pinned = await asyncio.to_thread(_pin, decisions)
         await session.execute(
             update(row)
             .where(*of_place, row.state == BUNDLE_READY)
@@ -245,9 +299,9 @@ async def request_preview(
             last_sequence=last,
             review_id=review.id,
             input_sha256={name: entry["sha256"] for name, entry in review.files.items()},
-            document=entries,
-            premises=premises,
-            pinned_sha256=pinned_digest(entries, premises),
+            document=pinned.document,
+            premises=pinned.premises,
+            pinned_sha256=pinned.sha256,
             base_bundle_id=base_id,
             requested_by_user_id=fresh.id,
         )
@@ -293,7 +347,10 @@ __all__ = [
     "RESCAN_NEEDED",
     "RESULT_DIFFERS",
     "STOPPED",
+    "SWEEP_EVERY",
+    "effective_bundle",
     "fail_stale",
     "pinned_digest",
     "request_preview",
+    "waiting_too_long",
 ]

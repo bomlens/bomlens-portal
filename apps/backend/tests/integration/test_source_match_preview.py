@@ -10,6 +10,10 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
+import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -32,7 +36,7 @@ from models.source_match import (
     SourceMatchItem,
     SourceMatchReview,
 )
-from services import source_match_preview
+from services import source_match_decisions, source_match_preview
 from services.source_match_access import (
     SourceMatchBusy,
     SourceMatchConflict,
@@ -51,6 +55,7 @@ from services.source_match_preview import (
     request_preview,
 )
 from services.source_match_retention import sweep
+from services.source_match_switch import lock_project
 from tasks import source_match_preview as task
 from tasks.source_match_before import read_before
 from tests._db_required import migrate_to_head
@@ -122,6 +127,7 @@ class Engine:
 def recorded(monkeypatch: pytest.MonkeyPatch) -> Engine:
     fake = Engine()
     monkeypatch.setattr(engine, "run_review", fake)
+    monkeypatch.setattr(task, "_LOST_WITHIN", 0.0)
     return fake
 
 
@@ -570,8 +576,10 @@ async def test_a_run_that_ends_after_the_bundle_changes_nothing(
 async def test_a_second_delivery_begins_again_and_only_so_often(
     asked: tuple[uuid.UUID, uuid.UUID], recorded: Engine
 ) -> None:
+    """Its worker was lost: the lease has time left, and nobody holds the lock."""
     bundle_id = asked[1]
-    _set(bundle_id, state="computing", attempt=MAX_ATTEMPTS - 1)
+    lease = sa.text("now() + interval '20 min'")
+    _set(bundle_id, state="computing", attempt=MAX_ATTEMPTS - 1, lease_expires_at=lease)
     assert await _run(bundle_id) == "ready"
     assert _bundle(bundle_id).attempt == MAX_ATTEMPTS
     # What has ended is not taken again.
@@ -580,10 +588,194 @@ async def test_a_second_delivery_begins_again_and_only_so_often(
     _set(bundle_id, attempt=1)
     assert await _run(bundle_id) == "not_taken"
     assert (_bundle(bundle_id).state, _bundle(bundle_id).attempt) == ("ready", 1)
-    _set(bundle_id, state="computing", attempt=MAX_ATTEMPTS)
+    _set(bundle_id, state="computing", attempt=MAX_ATTEMPTS, lease_expires_at=lease)
     assert await _run(bundle_id) == "not_taken"
     bundle = _bundle(bundle_id)
     assert (bundle.state, bundle.failure_reason) == ("failed", "stopped")
+
+
+@pytest.mark.parametrize("attempt", [0, MAX_ATTEMPTS - 1])
+async def test_a_delivery_beside_a_run_leaves_it_alone(
+    asked: tuple[uuid.UUID, uuid.UUID], recorded: Engine, attempt: int
+) -> None:
+    """The same message twice, or one the sweep sent again. Also in the last run
+    there may be: that one goes on and saves."""
+    bundle_id = asked[1]
+    _set(bundle_id, attempt=attempt)
+    seen: list[tuple[str, str, int]] = []
+
+    def second() -> None:
+        outcome = task.run_preview(bundle_id)
+        bundle = _bundle(bundle_id)
+        seen.append((outcome, bundle.state, bundle.attempt))
+
+    recorded.on_call = second
+    assert await _run(bundle_id) == "ready"
+    assert seen == [("not_taken", "computing", attempt + 1)] * 2
+    assert _bundle(bundle_id).attempt == attempt + 1
+
+
+async def test_a_run_past_its_lease_is_replaced_and_saves_nothing(
+    asked: tuple[uuid.UUID, uuid.UUID], recorded: Engine
+) -> None:
+    bundle_id = asked[1]
+    over = partial(_set, bundle_id, lease_expires_at=sa.text("now() - interval '1 s'"))
+    recorded.on_call = over
+    assert await _run(bundle_id) == "too_late"
+    bundle = _bundle(bundle_id)
+    assert (bundle.state, bundle.after_libraries) == ("computing", None)
+
+    # It still goes on somewhere, but can no longer save.
+    recorded.on_call = lambda: None
+    with task._only_run(bundle_id) as alone:
+        assert alone
+        assert await _run(bundle_id) == "ready"
+
+
+async def test_the_lock_ends_with_the_worker(
+    asked: tuple[uuid.UUID, uuid.UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Killed, as for memory: nothing in the process can give the lock back."""
+    code = (
+        "import sys, time, uuid\n"
+        "from tasks.source_match_preview import _only_run\n"
+        "with _only_run(uuid.UUID(sys.argv[1])) as alone:\n"
+        "    print(alone, flush=True)\n"
+        "    time.sleep(120)\n"
+    )
+    worker = subprocess.Popen(  # noqa: ASYNC220, S603
+        [sys.executable, "-c", code, str(asked[1])], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert worker.stdout is not None
+        lines = [worker.stdout.readline()]
+        while lines[-1] not in ("True\n", "False\n", ""):
+            lines.append(worker.stdout.readline())
+        assert lines[-1] == "True\n"
+        with task._only_run(asked[1]) as alone:
+            assert not alone
+        with task._only_run(uuid.uuid4()) as another:
+            assert another
+    finally:
+        worker.kill()
+        worker.wait()
+    monkeypatch.setattr(task, "_LOST_WITHIN", 5.0)
+    with task._only_run(asked[1]) as alone:
+        assert alone
+
+
+async def test_the_server_gets_time_to_notice_a_lost_worker(
+    asked: tuple[uuid.UUID, uuid.UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The message can come back before the lock of the killed process ends."""
+    monkeypatch.setattr(task, "_LOST_WITHIN", 30.0)
+    with task._only_run(asked[1]) as first:
+        assert first
+        waited: list[float] = []
+
+        def sleep(seconds: float) -> None:
+            waited.append(seconds)
+            raise InterruptedError
+
+        monkeypatch.setattr(time, "sleep", sleep)
+        with pytest.raises(InterruptedError), task._only_run(asked[1]):
+            pass
+    assert len(waited) == 1
+
+
+async def test_a_result_about_another_base_is_not_ready(
+    db_factory: Any, world: MatchWorld, asked: tuple[uuid.UUID, uuid.UUID], recorded: Engine
+) -> None:
+    """Somebody else's decisions came into force while it was computed."""
+    review_id, first = asked
+    assert await _run(first) == "ready"
+    _set(first, state="pending_approval")
+    second = await _request(db_factory, world, review_id, "1.1")
+    assert _bundle(second).base_bundle_id is None
+    recorded.on_call = partial(
+        _set, first, state="effective", approval_settings={}, expires_at=None
+    )
+    assert await _run(second) == "superseded"
+    bundle = _bundle(second)
+    assert (bundle.state, bundle.failure_reason) == ("superseded", None)
+    assert bundle.after_libraries is None and bundle.lease_expires_at is None
+
+    # And the other way: what it was compared with is no longer in force.
+    third = await _request(db_factory, world, review_id, "1.1")
+    assert _bundle(third).base_bundle_id == first
+    recorded.on_call = partial(_set, first, state="superseded")
+    assert await _run(third) == "superseded"
+
+
+async def test_the_end_waits_for_a_confirmation(
+    world: MatchWorld, asked: tuple[uuid.UUID, uuid.UUID], recorded: Engine
+) -> None:
+    """One that holds the project may be about to change what is in force."""
+    import asyncio
+
+    computed = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    end = task._end
+
+    def ending(*args: Any) -> str | None:
+        loop.call_soon_threadsafe(computed.set)
+        return end(*args)
+
+    with pytest.MonkeyPatch.context() as patch, sync_session_scope() as holder:
+        patch.setattr(task, "_end", ending)
+        holder.execute(lock_project(world.project_id, exclusive=True))
+        run = asyncio.create_task(_run(asked[1]))
+        await asyncio.wait_for(computed.wait(), 60)
+        done, _ = await asyncio.wait({run}, timeout=1)
+        assert not done and _bundle(asked[1]).state == "computing"
+        holder.rollback()
+        assert await run == "ready"
+
+
+@pytest.mark.parametrize("whose", ["review", "scan", "base"])
+async def test_the_rows_of_another_project_are_not_read(
+    db_factory: Any,
+    world: MatchWorld,
+    tmp_path: Path,
+    sync_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    asked: tuple[uuid.UUID, uuid.UUID],
+    recorded: Engine,
+    whose: str,
+) -> None:
+    review_id, bundle_id = asked
+    (tmp_path / "other").mkdir()
+    beside = MatchWorld(sync_session, tmp_path / "other", default_branch="main")
+    values: dict[str, Any] = {"project_id": beside.project_id}
+    model: Any
+    if whose == "base":
+        first = bundle_id
+        assert await _run(first) == "ready"
+        _set(first, state="effective", approval_settings={}, expires_at=None)
+        bundle_id = await _request(db_factory, world, review_id, "1.1")
+        model, row_id = SourceMatchBundle, first
+    elif whose == "scan":
+        # A scan cannot change its project. It has a result of its own.
+        their_scan = _scan(beside, "matched")
+        with sync_session_scope() as session:
+            session.execute(
+                sa.update(SourceMatchReview)
+                .where(SourceMatchReview.scan_id == their_scan)
+                .values(scan_id=None)
+            )
+            session.commit()
+        model, row_id, values = SourceMatchReview, review_id, {"scan_id": their_scan}
+    else:
+        model, row_id = SourceMatchReview, review_id
+    with sync_session_scope() as session:
+        session.execute(sa.update(model).where(model.id == row_id).values(**values))
+        session.commit()
+
+    def unreachable(*_: Any) -> Any:
+        raise AssertionError("its files are read")
+
+    monkeypatch.setattr(task, "_compute", unreachable)
+    assert await _run(bundle_id) == "rescan_needed"
 
 
 @pytest.mark.parametrize(
@@ -592,7 +784,7 @@ async def test_a_second_delivery_begins_again_and_only_so_often(
         ({"state": "computing", "lease_expires_at": sa.text("now() - interval '1 s'")}, "stopped"),
         ({"state": "computing", "lease_expires_at": sa.text("now() + interval '1 h'")}, None),
         ({"queued_at": sa.text("now() - interval '24 h 1 s'")}, "not_started"),
-        ({"queued_at": sa.text("now() - interval '23 h'")}, None),
+        ({"queued_at": sa.text("now() - interval '23 h 5 min'")}, None),
     ],
 )
 async def test_the_sweep_fails_what_nobody_works_on(
@@ -604,14 +796,131 @@ async def test_the_sweep_fails_what_nobody_works_on(
     assert counts == {
         "stopped": int(ends == "stopped"),
         "not_started": int(ends == "not_started"),
+        "queued_again": 0,
     }
     bundle = _bundle(asked[1])
     assert (bundle.state, bundle.failure_reason) == (("failed", ends) if ends else (before, None))
 
 
+@pytest.mark.parametrize(
+    ("state", "minutes", "again"),
+    [
+        ("queued", 9, False),
+        ("queued", 11, True),
+        ("queued", 21, False),
+        ("queued", 59, False),
+        ("queued", 71, True),
+        ("queued", 23 * 60 + 11, True),
+        ("queued", 24 * 60 + 11, False),
+        ("computing", 11, False),
+        ("ready", 11, False),
+    ],
+)
+async def test_the_sweep_queues_one_again_whose_message_was_lost(
+    asked: tuple[uuid.UUID, uuid.UUID],
+    recorded: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+    minutes: int,
+    again: bool,
+) -> None:
+    if state == "ready":
+        assert await _run(asked[1]) == "ready"
+    values: dict[str, Any] = {} if state != "computing" else {"state": state}
+    _set(
+        asked[1],
+        queued_at=sa.text(f"now() - interval '{minutes} min'"),
+        lease_expires_at=None if state != "computing" else sa.text("now() + interval '1 h'"),
+        **values,
+    )
+    sent: list[uuid.UUID] = []
+    monkeypatch.setattr(task, "enqueue_preview", sent.append)
+    assert task.source_match_preview_sweep_task()["queued_again"] == int(again)
+    assert sent == ([asked[1]] if again else [])
+
+
+async def test_a_sweep_without_a_broker_still_ends(
+    asked: tuple[uuid.UUID, uuid.UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_bundle_id: uuid.UUID) -> None:
+        raise ConnectionError("redis://user:secret@host")
+
+    _set(asked[1], queued_at=sa.text("now() - interval '11 min'"))
+    monkeypatch.setattr(task, "enqueue_preview", broken)
+    assert task.source_match_preview_sweep_task()["queued_again"] == 0
+    assert _bundle(asked[1]).state == "queued"
+
+
+def test_the_sweep_runs_as_often_as_it_counts_on() -> None:
+    from tasks.celery_app import celery_app
+
+    [entry] = [e for e in celery_app.conf.beat_schedule.values() if e["task"] == task.SWEEP_TASK]
+    assert entry["schedule"].run_every == source_match_preview.SWEEP_EVERY
+
+
 # ---------------------------------------------------------------------------
 # The request
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("where", "name"),
+    [
+        (source_match_decisions, "MAX_TOTAL_BYTES"),
+        (source_match_preview, "MAX_TOTAL_BYTES"),
+        (source_match_preview, "MAX_DOCUMENT_BYTES"),
+    ],
+)
+async def test_decisions_that_are_too_large_together(
+    db_factory: Any,
+    world: MatchWorld,
+    asked: tuple[uuid.UUID, uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
+    where: Any,
+    name: str,
+) -> None:
+    """By the database's count before they are read, and by what is stored."""
+    review_id, first = asked
+    _set(first, state="failed")
+    monkeypatch.setattr(where, name, 100)
+    read: list[str] = []
+
+    def note(_c: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if statement.startswith("SELECT source_match_decisions.id"):
+            read.append(statement)
+
+    sa.event.listen(sa.Engine, "before_cursor_execute", note)
+    try:
+        with pytest.raises(SourceMatchConflict) as refused:
+            await _request(db_factory, world, review_id, "1.1")
+    finally:
+        sa.event.remove(sa.Engine, "before_cursor_execute", note)
+    assert refused.value.reason == "too_many_decisions"
+    assert len(read) == int(where is source_match_preview)
+    with sync_session_scope() as session:
+        of_project = SourceMatchBundle.project_id == world.project_id
+        assert session.scalars(select(SourceMatchBundle.id).where(of_project)).all() == [first]
+
+
+async def test_a_large_document_is_not_worked_on_in_the_event_loop(
+    db_factory: Any,
+    world: MatchWorld,
+    asked: tuple[uuid.UUID, uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    review_id, first = asked
+    _set(first, state="failed")
+    threads: list[int] = []
+    for name in ("decision_document", "pinned_digest", "_premises"):
+        original = getattr(source_match_preview, name)
+
+        def noted(*args: Any, _original: Any = original) -> Any:
+            threads.append(threading.get_ident())
+            return _original(*args)
+
+        monkeypatch.setattr(source_match_preview, name, noted)
+    await _request(db_factory, world, review_id, "1.1")
+    assert len(threads) == 3 and threading.get_ident() not in threads
 
 
 async def test_a_project_computes_one_at_a_time(

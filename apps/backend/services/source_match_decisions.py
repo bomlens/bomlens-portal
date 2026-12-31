@@ -34,7 +34,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, Text, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import get_audit_context
@@ -89,6 +89,8 @@ MAX_DECLARED_AS: Final = 500
 MAX_DOCUMENT_BYTES: Final = 8 * 1024 * 1024
 #: What one request may add to the database in files and premises.
 MAX_PINNED_BYTES: Final = 16 * 1024 * 1024
+#: Of the decisions in force on a ref, all their files and premises together.
+MAX_TOTAL_BYTES: Final = 32 * 1024 * 1024
 #: They can make a text read as another one.
 _BIDI: Final = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
@@ -409,7 +411,8 @@ async def current_decisions(
     generation: int,
 ) -> list[SourceMatchDecision]:
     """The last decision about each item, in the order they were made, without
-    those that were taken back."""
+    those that were taken back. Refused before they are read when they are larger
+    than :data:`MAX_TOTAL_BYTES` together."""
     row = SourceMatchDecision
     last = (
         select(row.id)
@@ -417,12 +420,24 @@ async def current_decisions(
         .distinct(row.item_number)
         .order_by(row.item_number, row.sequence.desc())
     )
-    found = await session.scalars(
-        select(row)
-        .where(row.id.in_(last), row.decision != DECISION_LATER)
-        .order_by(row.sequence)
+    in_force = (row.id.in_(last), row.decision != DECISION_LATER)
+    size = await session.scalar(
+        select(
+            func.sum(
+                func.octet_length(cast(row.files, Text))
+                + func.octet_length(cast(row.premises, Text))
+            )
+        ).where(*in_force)
     )
-    return list(found)
+    if (size or 0) > MAX_TOTAL_BYTES:
+        raise too_many_decisions()
+    return list(await session.scalars(select(row).where(*in_force).order_by(row.sequence)))
+
+
+def too_many_decisions() -> SourceMatchConflict:
+    return SourceMatchConflict(
+        "too_many_decisions", "the decisions of this branch are too large together"
+    )
 
 
 def decision_document(decisions: Iterable[SourceMatchDecision]) -> bytes:
@@ -600,6 +615,7 @@ __all__ = [
     "MAX_DOCUMENT_BYTES",
     "MAX_PINNED_BYTES",
     "MAX_REASON",
+    "MAX_TOTAL_BYTES",
     "DecisionInput",
     "SavedDecisions",
     "current_decisions",
