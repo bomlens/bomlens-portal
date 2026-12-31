@@ -16,12 +16,12 @@
 # Acceptable categories (development-velocity policy):
 #   (1) Upstream-unpatched / no-fix CVEs in vendored tool dependencies.
 #   (2) Upstream-patched CVEs but bundled inside a vendored tool which
-#       has not cut a release including the patch (e.g. ORT 85.0.0 still
-#       ships json-smart 2.5.0 although 2.5.2 exists upstream).
+#       has not cut a release including the patch (e.g. pip still vendors
+#       setuptools 70.3.0 although 78.1.1 exists upstream).
 #   (3) Upstream-patched CVEs in development-only tooling whose
 #       vulnerable entry points are never invoked by the worker runtime
-#       (e.g. cdxgen-plugins-bin Go binaries shipped alongside cdxgen
-#       but never executed because we don't call any plugin).
+#       (e.g. the dotnet-format tool inside the .NET SDK, of which the
+#       worker only runs `dotnet restore`).
 #
 # Re-evaluate every 180 days OR when the upstream tool publishes a new
 # release — whichever is sooner. The 180-day half of that is machine-checked:
@@ -42,62 +42,37 @@
 #   `trivyignores: ./.trivyignore` for explicit-ness (zero side effects).
 #
 # ----------------------------------------------------------------------------
-# cdxgen 12.3.3 reach surface (single source of truth — keep in sync with
-# apps/backend/integrations/cdxgen.py:107-115):
-#   cmd = [
-#       "cdxgen",
-#       "-r",                       # recurse
-#       "-o", <output>,
-#       "--spec-version", "1.5",
-#       <source_dir>,
-#   ]
-# We use cdxgen ONLY as a CycloneDX SBOM emitter — no plugin invocation
-# (no `--type osv-scanner`, no `--scan` flag, no `--evidence`/`--evinse`
-# binary calls). cdxgen ships an optional `@cdxgen/cdxgen-plugins-bin`
-# bundle of pre-compiled Go binaries (osv-scanner, cdx-audit,
-# sourcekitten, …) which Trivy scans as gobinary surface. We tried
-# `npm install -g --omit=optional` to drop the bundle (commit a1e2e14)
-# but cdxgen 12.x re-fetches plugins-bin via a postinstall script
-# regardless of the npm flag. The bundle therefore stays on the image,
-# but is **never executed at runtime** — vulnerability matching is
-# delegated to Dependency-Track and image SAST is out of scope for the
-# worker. The CVEs below are category (3) per the policy above.
+# cdxgen 12.3.3 reach surface (keep in sync with apps/backend/integrations/
+# cdxgen.py and scan_executor/build_prep_source.sh):
+#   cdxgen -r --no-validate -o <output> --spec-version <version> <source_dir>
+#   (plus --exclude-type cocoapods for a repository with a Podfile)
+# No project type, profile, `--deep` or `--evidence` is passed.
 #
-# Phase 8 hardening backlog: revisit when cdxgen publishes a release
-# that rebuilds plugins-bin (drops grpc CRITICAL + 11 HIGHs), OR carve
-# the plugins-bin directory out at image build time (`RUN rm -rf
-# /usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/@cdxgen/cdxgen-
-# plugins-bin*` — currently rejected because it may break cdxgen's
-# self-test on startup; needs verification).
+# atom (node_modules/@appthreat/atom, a set of jars) still runs in one case:
+# when a Python project yields no package, cdxgen falls back to
+# `atom parsedeps -l python`. The entries for atom's jars below rest on what
+# that mode does. Checked 2026-12-31 by running cdxgen with these options and
+# without a network on such projects, with JVM class-load logging, one of them
+# holding a bom.json and a chennai.json (the JSON files atom's other modes
+# read). Control runs of `atom usages` and `atom data-flow` on the same
+# project did load the JSON parser that `parsedeps` did not.
 #
 # ============================================================================
 
-# Two entries stood here for jars under opt/ort/lib/ — json-smart
-# (CVE-2024-57699) and BouncyCastle inside JRuby's stdlib (CVE-2026-5598).
-# ORT was removed from the worker image in PR-A2, so those jars are gone and
-# the suppressions matched nothing; their reach analysis cited
-# apps/backend/integrations/ort.py, which no longer exists either. Removed
-# rather than left as reassurance about a scan surface the image lacks.
-
-# CVE-2026-21452 — org.msgpack:msgpack-core 0.9.10 → 0.9.11
+# CVE-2026-21452 - org.msgpack:msgpack-core 0.9.10 -> 0.9.11
 # Target: usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/@appthreat/
-#   atom/plugins/lib-*/org.msgpack.msgpack-core-0.9.10.jar
-#
-#   This entry used to name `opt/ort/lib/...` and explain itself in terms of
-#   ORT's analyzer cache. That was wrong, and the error was only visible when
-#   the entry was removed along with the genuine ORT ones and the gate failed:
-#   the jar is vendored by cdxgen's atom plugin bundle and had nothing to do
-#   with ORT. A suppression that names the wrong file cannot be re-verified by
-#   anyone, which is most of what a suppression is for.
-#
+#   atom/plugins/lib/org.msgpack.msgpack-core-0.9.10.jar
+# Upstream fix status: cdxgen 12.3.3 pins atom 2.5.2. The newest 12.x cdxgen
+#   (12.9.4) pins atom 2.5.6, which still ships 0.9.10. Category (2).
 # CVSS: HIGH (DoS via crafted MessagePack input).
-# Reach: same as the rest of the cdxgen plugin bundle documented above — we
-#   invoke cdxgen only as a CycloneDX emitter, with no `--evidence`/`--evinse`
-#   and no plugin binary execution, so the atom plugin's jars are never
-#   loaded. Reaching this parser requires feeding it MessagePack, and nothing
-#   in the scan path produces or consumes that format. UNREACHED.
-# Re-evaluate: 2026-11-09 or when cdxgen refreshes the atom plugin bundle.
-CVE-2026-21452 exp:2027-01-30
+# Reach: see the atom paragraph above. Only two classes in atom's jars use
+#   MessagePack (odb2-core NodeSerializer / NodeDeserializer), for the graph
+#   file atom itself writes. cdxgen creates that file in a new temporary
+#   directory for each run, and atom reads the scanned repository as source
+#   text, so no MessagePack comes from the repository. UNREACHED.
+# Re-evaluate: when cdxgen moves to an atom without msgpack-core 0.9.10, or
+#   2027-06-29, whichever is sooner.
+CVE-2026-21452 exp:2027-06-29
 
 # CVE-2026-59990 / CVE-2026-61814 - org.typelevel:jawn-parser_3 1.6.0 -> 1.7.0
 # Target: usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/@appthreat/
@@ -111,10 +86,10 @@ CVE-2026-21452 exp:2027-01-30
 # CVSS: HIGH x2 (CVE-2026-59990: unbounded nesting depth exhausts the heap;
 #   CVE-2026-61814: quadratic work in AsyncParser on a token split across
 #   many chunks). Both are denial of service on untrusted JSON.
-# Reach: same as the msgpack entry above. atom runs only for cdxgen's
-#   `--evidence` / research profiles, and our invocation
-#   (integrations/cdxgen.py, build_prep_source.sh) passes neither, so the
-#   atom jars are never loaded and no JSON reaches jawn. UNREACHED.
+# Reach: see the atom paragraph above. In atom's own jars only the CdxPass
+#   and ChennaiTagsPass classes parse JSON, and `atom parsedeps` runs
+#   neither: jawn was not loaded, also with both JSON files in the
+#   repository. UNREACHED.
 # Re-evaluate: when a cdxgen release moves to atom >= 3.x (check
 #   `ls …/@appthreat/atom/plugins/lib | grep jawn`) or 2027-04-09,
 #   whichever is sooner.
@@ -131,7 +106,7 @@ CVE-2026-61814 exp:2027-04-09
 
 # CVE-2026-102554 - com.google.guava:guava 33.5.0-jre -> 33.7.2 - HIGH
 # Target: usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/@appthreat/atom/
-#     plugins/lib-*  (guava-33.5.0-jre.jar nested inside the atom plugin jar)
+#     plugins/lib/com.google.guava.guava-33.5.0-jre.jar
 #   The Gradle distribution had an older guava too; Gradle 8.14.9 bundles
 #   33.7.2, checked by listing the release zip, and the worker now pins it.
 # Upstream fix status: Guava 33.7.2 carries the fix and no atom release ships
@@ -140,155 +115,13 @@ CVE-2026-61814 exp:2027-04-09
 # CVSS: HIGH (denial of service through unthrottled memory allocation while
 #   Java-deserializing Guava collections; availability only).
 # Reach: the bytes have to reach Java deserialization inside the atom JVM.
-#   Same as the msgpack entry above, we never pass `--evidence`/`--evinse`,
-#   so its jars are never loaded. UNREACHED.
+#   See the atom paragraph above: `atom parsedeps` did not load
+#   java.io.ObjectInputStream, and none of atom's own classes refers to it.
+#   UNREACHED.
 # Re-evaluate: when cdxgen moves to an atom that bundles guava >= 33.7.2, or
 #   2027-05-12, whichever is sooner. The id is suppressed globally, so this
 #   entry also hides a vulnerable guava anywhere else on the image.
 CVE-2026-102554 exp:2027-05-12
-
-# ============================================================================
-# cdxgen-plugins-bin Go binary CVEs (12 total, 11 HIGH + 1 CRITICAL).
-#
-# Targets (all under the same path, multi-arch siblings included):
-#   usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/
-#     @cdxgen/cdxgen-plugins-bin{-linux-amd64,-linux-arm64,…}/plugins/**
-#
-# Category (3) per policy header — every CVE listed below is
-# upstream-PATCHED in a newer Go module version, but the patched
-# version has not been re-bundled into a cdxgen-plugins-bin release.
-# Each is reachable ONLY by executing the corresponding plugin binary
-# (osv-scanner / cdx-audit / sourcekitten / …) which our worker never
-# does — see the cdxgen reach surface block above. The bundle ships
-# on disk (postinstall script downloads it regardless of
-# `npm install --omit=optional`) but is never executed.
-#
-# Re-evaluate: 2026-11-09 OR when cdxgen publishes a release that
-#   refreshes plugins-bin OR when the Phase 8 hardening item (carving
-#   the plugins-bin directory out of the image) lands — whichever is
-#   sooner.
-#
-# Severity ordering: CRITICAL first, then HIGH alphabetical by Go module.
-
-# CVE-2026-33186 — google.golang.org/grpc v1.76.0 → 1.79.3 — CRITICAL
-# gRPC-Go authorization bypass via improper HTTP/2 path validation.
-# Reachable only via inbound gRPC server. None of the cdxgen plugins we
-# might invoke act as gRPC servers; even if they did, the worker exposes
-# no listening sockets to the network (Celery is the only ingress, via
-# Redis). UNREACHED.
-CVE-2026-33186 exp:2027-01-30
-
-# CVE-2025-15558 — github.com/docker/cli v29.0.3 → 29.2.0 — HIGH
-# docker/cli privilege escalation via malicious plugin binaries
-# (Windows-only attack vector per advisory). Worker runs Linux only,
-# never invokes docker CLI. UNREACHED.
-CVE-2025-15558 exp:2027-01-30
-
-# CVE-2026-34040 — github.com/docker/docker v28.5.2 → 29.3.1 — HIGH
-# Moby authorization bypass. Reachable only via Moby daemon socket; the
-# worker has no Docker socket mounted and never shells to docker.
-# UNREACHED.
-CVE-2026-34040 exp:2027-01-30
-
-# CVE-2026-34986 — github.com/go-jose/go-jose/v4 v4.1.2 → 4.1.4 — HIGH
-# DoS via crafted JSON Web Encryption. Reachable only when the binary
-# parses attacker-supplied JWE; cdxgen plugins don't invoke this code
-# path during the SBOM-emit-only flow we use. UNREACHED.
-CVE-2026-34986 exp:2027-01-30
-
-# CVE-2026-4660 — github.com/hashicorp/go-getter v1.8.3 → 1.8.6 — HIGH
-# Arbitrary file reads via malicious URL. Reachable only when go-getter
-# fetches a remote artifact; our cdxgen invocation has no URL inputs.
-# UNREACHED.
-CVE-2026-4660 exp:2027-01-30
-
-# CVE-2026-33747 — github.com/moby/buildkit v0.26.2 → 0.28.1 — HIGH
-# BuildKit arbitrary file write via untrusted frontend. Reachable only
-# when BuildKit parses a Dockerfile from an untrusted source; the worker
-# never invokes BuildKit. UNREACHED.
-CVE-2026-33747 exp:2027-01-30
-
-# CVE-2026-33748 — github.com/moby/buildkit v0.26.2 → 0.28.1 — HIGH
-# BuildKit unauthorized file access via Git URL fragment. Same UNREACHED
-# rationale as CVE-2026-33747 (no BuildKit invocation).
-CVE-2026-33748 exp:2027-01-30
-
-# CVE-2026-35469 — github.com/moby/spdystream v0.5.0 → 0.5.1 — HIGH
-# DoS via SPDY streaming (Kubelet / CRI-O / kube-apiserver). The worker
-# is not a Kubernetes component; spdystream is a transitive of
-# kubernetes client libraries vendored into Trivy, not an entry point
-# we expose. UNREACHED.
-CVE-2026-35469 exp:2027-01-30
-
-# CVE-2025-66564 — github.com/sigstore/timestamp-authority v1.2.2 → 2.0.3 — HIGH
-# Sigstore Timestamp Authority DoS via excessive OID/Content-Type. The
-# binary acts as a TSA server when run in `serve` mode; the cdxgen
-# plugins bundle ships the binary but doesn't run it as a server.
-# UNREACHED.
-CVE-2025-66564 exp:2027-01-30
-
-# CVE-2026-29181 — go.opentelemetry.io/otel v1.38.0 → 1.41.0 — HIGH
-# OpenTelemetry baggage header DoS amplification. Reachable only when
-# the binary serves HTTP traffic with otel middleware. UNREACHED.
-CVE-2026-29181 exp:2027-01-30
-
-# CVE-2026-24051 — go.opentelemetry.io/otel/sdk v1.38.0 → 1.40.0 — HIGH
-# OpenTelemetry SDK arbitrary code execution via PATH hijacking. The
-# vulnerable code path runs when otel SDK looks up `kenv` (BSD only)
-# without an absolute path. Worker is Linux. UNREACHED.
-CVE-2026-24051 exp:2027-01-30
-
-# CVE-2026-39883 — go.opentelemetry.io/otel/sdk v1.38.0 → 1.43.0 — HIGH
-# Same PATH-hijacking class as CVE-2026-24051, separate fix. UNREACHED
-# under the same rationale.
-CVE-2026-39883 exp:2027-01-30
-
-# ----------------------------------------------------------------------------
-# cdxgen Node node-pkg dependency CVEs (lodash, minimist).
-#
-# Trivy's node-pkg analyzer reports these against npm packages vendored under
-# cdxgen's global install tree (usr/lib/node_modules/@cyclonedx/cdxgen/...).
-# They are pulled by a PLATFORM-GATED (cpu=x64 / os=linux) transitive of
-# cdxgen's dependency graph: a fresh `npm install -g @cyclonedx/cdxgen@12.3.3`
-# on linux/amd64 (the CI image-scan platform) resolves lodash 4.17.19 +
-# minimist 1.2.5, while the same install on linux/arm64 and macOS resolves
-# NEITHER — which is why they surfaced only on a no-cache amd64 rebuild in CI
-# and are invisible to local arm64 repros. Category (3): cdxgen runtime never
-# enters the vulnerable sinks. Our only cdxgen invocation is
-#   cdxgen -r -o <out> --spec-version 1.5 <src>
-# (apps/backend/integrations/cdxgen.py) — dependency ENUMERATION from a repo's
-# manifests/lockfiles. cdxgen's own argv is fixed by us (never attacker argv),
-# and it never calls lodash.template() with scanned-repo content.
-# ----------------------------------------------------------------------------
-
-# CVE-2021-23337 — lodash 4.17.19 → 4.17.21 — HIGH
-# Target: usr/lib/node_modules/@cyclonedx/cdxgen/.../node_modules/lodash
-# CVSS: HIGH (command injection via lodash.template template string).
-# Reach: requires calling lodash.template() with an attacker-controlled
-#   template. cdxgen parses dependency manifests structurally and never
-#   compiles a template from scanned-repo input; the worker never calls
-#   lodash directly. UNREACHED.
-# Re-evaluate: 2026-12-14 or when cdxgen ships a lodash≥4.17.21 tree.
-CVE-2021-23337 exp:2027-01-30
-
-# CVE-2026-4800 — lodash 4.17.19 → 4.18.0 — HIGH
-# Target: usr/lib/node_modules/@cyclonedx/cdxgen/.../node_modules/lodash
-# CVSS: HIGH (arbitrary code execution via untrusted input in template
-#   imports — same lodash.template sink, newer disclosure).
-# Reach: same as CVE-2021-23337 — no lodash.template call on untrusted input
-#   anywhere in cdxgen's enumeration path or the worker. UNREACHED.
-# Re-evaluate: 2026-12-14 or when cdxgen ships a lodash≥4.18.0 tree.
-CVE-2026-4800 exp:2027-01-30
-
-# CVE-2021-44906 — minimist 1.2.5 → 1.2.6 — CRITICAL
-# Target: usr/lib/node_modules/@cyclonedx/cdxgen/.../node_modules/minimist
-# CVSS: CRITICAL (prototype pollution via crafted argv passed to minimist).
-# Reach: the pollution primitive requires feeding attacker-controlled argv
-#   (e.g. `--__proto__.x`) to minimist's parser. cdxgen's CLI argv is the
-#   fixed vector we pass above; a scanned repo cannot influence cdxgen's own
-#   argv, and the worker never invokes minimist. UNREACHED.
-# Re-evaluate: 2026-12-14 or when cdxgen ships a minimist≥1.2.6 tree.
-CVE-2021-44906 exp:2027-01-30
 
 # ----------------------------------------------------------------------------
 # cdxgen Node node-pkg dependency CVEs (domutils).
@@ -325,8 +158,9 @@ CVE-2021-44906 exp:2027-01-30
 # Reach: only domutils getFeed() / htmlparser2 parseFeed() on nested RSS or
 #   Atom items. cdxgen 12.3.3 never imports domutils or htmlparser2 and
 #   cheerio exposes no feed API. UNREACHED.
-# Re-evaluate: 2027-01-30 or when cdxgen ships a cheerio/domutils>=4.1 tree.
-CVE-2026-145164 exp:2027-01-30
+# Re-evaluate: 2027-06-29 or when cdxgen ships a cheerio/domutils>=4.1 tree
+#   (2026-12-31: cdxgen 12.9.4 still pins cheerio 1.2.0, the newest cheerio).
+CVE-2026-145164 exp:2027-06-29
 
 # CVE-2026-145165 (GHSA-42h4-gpjh-8xhf) - domutils 3.2.2 -> 4.1.0 - HIGH
 # Target: usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/domutils
@@ -337,308 +171,61 @@ CVE-2026-145164 exp:2027-01-30
 #   calls .find() and its selectors start from the single document root.
 #   UNREACHED. Secondary bounds: 6G worker memory limit (docker-compose.yml)
 #   and the 30 minute cdxgen timeout.
-# Re-evaluate: 2027-01-30 or when cdxgen ships a cheerio/domutils>=4.1 tree.
-CVE-2026-145165 exp:2027-01-30
+# Re-evaluate: 2027-06-29 or when cdxgen ships a cheerio/domutils>=4.1 tree
+#   (2026-12-31: cdxgen 12.9.4 still pins cheerio 1.2.0, the newest cheerio).
+CVE-2026-145165 exp:2027-06-29
 
 # ---------------------------------------------------------------------------
-# Maven 3.9.x bundle (chore PR #4 worker image): JARs vendored alongside
-# the `mvn` binary so we can run `mvn dependency:tree` for the Java
-# pre-cdxgen prep step. Maven runs ONLY as
-#   mvn -B -q -DskipTests dependency:tree
-# in `apps/backend/integrations/maven_prep.py` — no plugin execution, no
-# build, no deploy. The resolver reads the local POM + downloads .jar
-# metadata from Maven Central; the bundled jars below are loaded by
-# Maven's own classpath but their vulnerable code paths are never
-# entered. Category (3) — runtime-UNREACHED.
+# .NET SDK 8.0 reach surface (keep in sync with integrations/build_prep.py,
+# integrations/scan_executor/build_prep_source.sh and DOTNET_SDK_VERSION in
+# Dockerfile.worker): the worker and cdxgen run `dotnet restore`. cdxgen also
+# asks dotnet for versions and project properties. Neither runs `dotnet format`. 8.0.428 (2026-11-10) is the last 8.0 SDK, so there is no
+# newer 8.0 build to move to.
 # ---------------------------------------------------------------------------
 
-# CVE-2026-42583 — io.netty:netty-codec 4.1.132.Final → 4.1.133.Final — HIGH
-# Netty's HTTP/2 codec mishandles RST_STREAM bursts (DoS amplification).
-# Reachable only when netty serves HTTP traffic. Maven uses netty inside
-# Wagon / aether-transport-http to fetch metadata, but only as a client
-# emitting outbound HTTPS to repo1.maven.org — not as a server, and we
-# don't process attacker-controlled HTTP/2 server frames. UNREACHED.
-CVE-2026-42583 exp:2027-01-30
-
-# CVE-2026-42584 — io.netty:netty-codec-http 4.1.132.Final → 4.1.133.Final — HIGH
-# Companion CVE in the same Netty release line, HTTP/1 chunked-encoding
-# parser. Same client-only invocation rationale as CVE-2026-42583. UNREACHED.
-CVE-2026-42584 exp:2027-01-30
-
-# CVE-2026-42587 — io.netty:netty-codec-http 4.1.132.Final → 4.1.133.Final — HIGH
-# Third companion CVE in the same Netty release line, HttpContentDecompressor
-# `maxAllocation` bypass when decompressing attacker-controlled gzipped/deflate
-# bodies. Trivy first surfaced this on the Chore P CI run after ORT 85.0.0 →
-# 85.1.1 bump exposed the bundled netty-codec-http jar at 4.1.132.Final
-# (already covered for 42583/42584). Same client-only invocation rationale as
-# CVE-2026-42583: ORT only loads netty inside its `evaluate` command for
-# Maven/Gradle metadata fetches against repo1.maven.org / Gradle Central
-# (TLS-served, not attacker-controlled). The decompressor entry point is
-# never reached by `ort evaluate --rules-file <kts> --ort-file <sbom>
-# --output-formats JSON`. ORT 86.x will likely refresh netty to ≥4.1.133
-# in its bundled fat-jar — re-evaluate then. UNREACHED.
-CVE-2026-42587 exp:2027-01-30
-
-# CVE-2026-3505 — org.bouncycastle:bcpg-jdk18on 1.78.1 → 1.84 — HIGH
-# Bouncy Castle OpenPGP packet parser memory-amplification. Reachable
-# only when the JVM parses attacker-controlled OpenPGP messages.
-# `mvn dependency:tree` does NOT verify PGP signatures (we don't pass
-# `-Dpgpverify=true`); the bundled bcpg jar is loaded by Maven's
-# classpath but never exercised. UNREACHED.
-CVE-2026-3505 exp:2027-01-30
-
-# CVE-2025-67030 — org.codehaus.plexus:plexus-utils 3.5.1 → 4.0.3 / 3.6.1 — HIGH
-# XML External Entity (XXE) processing in plexus-utils' Xpp3DomBuilder.
-# Reachable only when the consumer feeds untrusted XML into Xpp3Dom*.
-# `mvn dependency:tree` parses the local pom.xml (which we already
-# control via the user's clone — same trust boundary as a malicious
-# build.gradle) and Maven's own central-index responses (TLS-served by
-# repo1.maven.org). No attacker-controlled XML reaches Xpp3Dom from a
-# resolver-only invocation. UNREACHED.
-CVE-2025-67030 exp:2027-01-30
-
-# CVE-2025-68121 — REMOVED in Chore P (Phase 8 worker-image refresh).
-# Go SDK bumped from 1.22.7 → 1.25.10 in Dockerfile.worker; the
-# crypto/tls TLS-session-resumption fix landed in 1.25.7, so the
-# vulnerable `pkg/tool/linux_amd64/{trace,vet}` binaries are no longer
-# present in the image. Removed rather than retained-with-justification
-# because the upstream fix is shipped — keeping the entry would defeat
-# the policy's "every entry must have a current target" requirement.
-
-# ---------------------------------------------------------------------------
-# .NET SDK 8.0 reach surface (single source of truth — keep in sync with
-# apps/backend/integrations/dotnet_prep.py and Dockerfile.worker .NET install
-# block at lines 314-325):
-#   cmd = ["dotnet", "restore", "--use-lock-file"]
-# We only invoke `dotnet restore` to populate `obj/project.assets.json`
-# which cdxgen consumes for transitive NuGet enumeration. We do NOT run
-# `dotnet build`, `dotnet publish`, MSBuild via `dotnet msbuild`, or any
-# XML-DSig signature verification (the Microsoft.Build.Tasks.Core spoofing
-# CVEs target build/publish targets, not restore). The bundled assemblies
-# live under `/usr/share/dotnet/sdk/8.0.*/` and `/usr/share/dotnet/shared/
-# Microsoft.NETCore.App/*/`; restore loads NuGet metadata over HTTPS from
-# api.nuget.org (TLS-pinned by the .NET CLI) and writes lockfile JSON.
-# UNREACHED for every CVE below.
-#
-# Re-evaluate when the apt-installed dotnet-sdk-8.0 patch line
-# (currently 8.0.119 from packages.microsoft.com bookworm channel) surfaces
-# the upstream-fixed versions noted in each entry.
-# ---------------------------------------------------------------------------
-
-# CVE-2025-26646 — Microsoft.Build.Tasks.Core 17.11.31 → 17.11.36+ — HIGH
-# .NET / Visual Studio spoofing via crafted MSBuild task input. Vulnerable
-# code path: MSBuild task evaluation during `dotnet build` / `dotnet
-# publish` / direct `msbuild` invocations. We never call any of these.
-# `dotnet restore` does load Microsoft.Build.Tasks.Core into the runtime
-# but does not invoke the spoofing-class APIs. Apt-bookworm dotnet-sdk-8.0
-# pins to a patch level below the upstream fix; re-evaluate when the
-# packages.microsoft.com debian/12 channel ships ≥17.11.36. UNREACHED.
-CVE-2025-26646 exp:2027-01-30
-
-# CVE-2025-55247 — Microsoft.Build.Tasks.Core 17.11.31 → 17.11.48+ — HIGH
-# .NET denial-of-service via MSBuild task. Same reach class as
-# CVE-2025-26646 — restore-only invocation, no MSBuild task evaluation.
-# UNREACHED.
-CVE-2025-55247 exp:2027-01-30
-
-# CVE-2026-26171 — System.Security.Cryptography.Xml 8.0.0 → 8.0.3+ — HIGH
-# .NET XML-DSig security bypass + DoS in the XmlDsig signature verifier.
-# Reachable only when consuming application code calls SignedXml.CheckSignature
-# / VerifyReference on attacker-controlled XML. `dotnet restore` does not
-# invoke any XmlDsig API — NuGet package signature verification uses
-# X.509 / Authenticode chains, not XmlDsig. The vulnerable assembly is
-# present in the SDK shared framework but is not loaded by `restore`.
-# Re-evaluate when apt-bookworm ships dotnet-sdk-8.0 ≥8.0.3. UNREACHED.
-CVE-2026-26171 exp:2027-01-30
-
-# CVE-2026-33116 — System.Security.Cryptography.Xml 8.0.0 → 8.0.3+ — HIGH
-# .NET DoS via infinite recursion in the XmlDsig parser. Same reach class
-# as CVE-2026-26171 — XmlDsig API never invoked from `dotnet restore`.
-# UNREACHED.
-CVE-2026-33116 exp:2027-01-30
-
-# ---------------------------------------------------------------------------
-# Bundled Go-binary toolchain reach surface — cdxgen 12.3.3 + ORT 85.1.1
-# vendored Go executables (single source of truth — keep in sync with
-# apps/backend/integrations/cdxgen.py:107-115 and apps/backend/integrations/
-# ort.py:128-139):
-#
-# What the worker actually invokes (only these):
-#   cdxgen <flags> <project-root>      # Node.js / Python wrapper
-#   ort evaluate --rules-file ... --ort-file ... --output-dir ... \
-#                --output-formats JSON  # JVM, single subcommand
-#   trivy sbom --format json ...        # standalone CLI invocation in scan
-#
-# What the worker NEVER invokes (the Go-binary surface bundled inside the
-# above toolchains):
-#   - cdxgen-plugins-bin/{cdxgen-evinse, cdxgen-osv-scanner, cdxgen-grype,
-#     cdxgen-trivy, ...}  (statically-linked Go binaries shipped under
-#     /usr/lib/node_modules/@cyclonedx/cdxgen-plugins-bin/ but never
-#     executed because we do not pass any --evidence / --osv / --grype
-#     flag to cdxgen — see cdxgen.py:107)
-#   - ORT bundled Go helpers (sigstore-fulcio, opa, containerd, go-git
-#     bundled inside ORT 85.1.1's optional analyzer plugins) — we only
-#     run the `evaluate` subcommand which loads the Kotlin ruleset; the
-#     analyze/scan/notice subcommands that exercise these helpers are
-#     never invoked.
-#   - Trivy CLI itself ships Go binaries with these same stdlib CVEs;
-#     we only call `trivy sbom`, never `trivy server` or `trivy image
-#     --server`, so the vulnerable HTTP/gRPC code paths are not exercised.
-#
-# All CVEs listed in this block are in code paths reached only when the
-# bundled Go binaries are invoked. Since the worker invokes ONLY the
-# entrypoints above (cdxgen wrapper / ort evaluate / trivy sbom), and
-# those entrypoints never reach into the bundled Go helpers, every CVE
-# below is category-(3) UNREACHED.
-#
-# Re-evaluate when cdxgen, ORT, or Trivy publishes a release that bumps
-# the bundled Go binaries — at that point this whole block can shrink as
-# CVEs disappear from the table.
-# ---------------------------------------------------------------------------
-
-# golang.org/x/crypto — bundled in cdxgen-plugins-bin / ORT plugins / Trivy
-# CVE-2024-45337 (CRITICAL) misuse of ServerConfig.PublicKeyCallback can
-# cause authorization bypass — Trivy/cdxgen never expose an SSH server.
-# CVE-2025-22869 SFTP server DoS — same, no SSH server entry point.
-CVE-2024-45337 exp:2027-01-30
-CVE-2025-22869 exp:2027-01-30
-
-# golang.org/x/oauth2 — token verification helper bundled but never
-# invoked in our entrypoints.
-# CVE-2025-22868 malicious malformed token DoS — UNREACHED, we never
-# call golang.org/x/oauth2.jws.Verify.
-CVE-2025-22868 exp:2027-01-30
-
-# golang-jwt/jwt/v4 — bundled in cdxgen-plugins / sigstore. Vulnerable
-# to issuer audience confusion under specific JWT validation patterns
-# that our entrypoints never invoke.
-# CVE-2025-30204 jwt parse DoS — UNREACHED.
-CVE-2025-30204 exp:2027-01-30
-
-# open-policy-agent/opa — bundled inside ORT plugin set. CVE in OPA
-# REGO compiler; we never run `ort scan` (which uses OPA evaluation).
-# CVE-2025-46569 — UNREACHED.
-CVE-2025-46569 exp:2027-01-30
-
-# sigstore/fulcio — bundled inside ORT supply-chain attestation
-# helpers. We never run signature verification through ORT.
-# CVE-2025-66506 — UNREACHED.
-CVE-2025-66506 exp:2027-01-30
-
-# containerd — bundled inside cdxgen-plugins-bin for container image
-# inspection. We never invoke container detection via cdxgen (worker
-# images are scanned by Trivy separately).
-# CVE-2026-46680 user ID handling bypass — UNREACHED.
-CVE-2026-46680 exp:2027-01-30
-
-# go-git/go-billy + go-git/go-git — bundled inside ORT git analyzer
-# and cdxgen-plugins. We do not run `ort analyze` (the only ORT
-# subcommand that performs git operations), and cdxgen reads from a
-# pre-fetched workspace path, never cloning fresh.
-# CVE-2026-44973 go-billy path traversal — UNREACHED.
-# CVE-2026-45022 go-git extensible — UNREACHED.
-CVE-2026-44973 exp:2027-01-30
-CVE-2026-45022 exp:2027-01-30
-
-# Go stdlib CVEs — present in every statically-linked Go binary the
-# bundled toolchain ships (cdxgen-plugins-bin, ORT plugins, Trivy
-# CLI). Reached only via the respective binary's entry points; the
-# entry points are never invoked by our worker (see reach surface
-# block above). Listed individually to satisfy the per-CVE policy of
-# this file; collective justification: UNREACHED Go stdlib bundled
-# in non-invoked binaries.
-CVE-2025-22871 exp:2027-01-30
-CVE-2025-47906 exp:2027-01-30
-CVE-2025-47907 exp:2027-01-30
-CVE-2025-47912 exp:2027-01-30
-CVE-2025-58183 exp:2027-01-30
-CVE-2025-58185 exp:2027-01-30
-CVE-2025-58186 exp:2027-01-30
-CVE-2025-58187 exp:2027-01-30
-CVE-2025-58188 exp:2027-01-30
-CVE-2025-58189 exp:2027-01-30
-CVE-2025-61723 exp:2027-01-30
-CVE-2025-61724 exp:2027-01-30
-CVE-2025-61725 exp:2027-01-30
-CVE-2025-61726 exp:2027-01-30
-CVE-2025-61727 exp:2027-01-30
-CVE-2025-61729 exp:2027-01-30
-CVE-2026-25679 exp:2027-01-30
-CVE-2026-32280 exp:2027-01-30
-CVE-2026-32281 exp:2027-01-30
-CVE-2026-32283 exp:2027-01-30
-CVE-2026-33811 exp:2027-01-30
-CVE-2026-33814 exp:2027-01-30
-CVE-2026-39820 exp:2027-01-30
-CVE-2026-39823 exp:2027-01-30
-CVE-2026-39825 exp:2027-01-30
-CVE-2026-39826 exp:2027-01-30
-CVE-2026-39836 exp:2027-01-30
-CVE-2026-42499 exp:2027-01-30
-
-# Missed in initial triage — same Go stdlib UNREACHED category as above.
-# CVE-2025-68121 crypto/tls: Incorrect certificate validation during TLS
-# session resumption — present in stdlib v1.22.7 statically linked into
-# bundled Go binaries (cdxgen-plugins-bin, ORT plugins, Trivy CLI). The
-# vulnerable TLS resumption code path is reached only when those binaries
-# act as TLS clients/servers; our entrypoints never exercise that surface.
-CVE-2025-68121 exp:2027-01-30
-
-# CVE-2026-42504 net/textproto (Go stdlib): decoding a maliciously-crafted
-# MIME header with many invalid encoded-words causes excessive CPU (DoS) —
-# present in stdlib v1.22.7 / v1.25.9 / v1.25.10 statically linked into the
-# bundled Go binaries (cdxgen-plugins-bin, ORT plugins, Trivy CLI). Fixed
-# upstream in Go 1.25.11 / 1.26.4. Same UNREACHED category as above: the
-# vulnerable MIME-header decode path is only reached when those binaries
-# parse attacker-controlled message headers, which our scan entrypoints never
-# feed. Drop this suppression once the vendored binaries ship a Go ≥1.25.11
-# rebuild.
-# 2026-07 toolchain-bump triage: usr/local/bin/cosign is now ALSO covered by
-# this suppression — cosign v3.1.1 (latest) is built with go1.26.3, one patch
-# below the 1.26.4 fix (same residual-target situation as CVE-2026-27145
-# below; see that entry for the cosign reach analysis). Do not drop this
-# entry until BOTH the vendored plugin binaries and cosign ship fixed-stdlib
-# rebuilds.
-CVE-2026-42504 exp:2027-01-30
+# CVE-2025-26646 - Microsoft.Build.Tasks.Core 17.11.71 (MSBuild, NuGet, F#
+#   and dotnet deps.json files) and 17.11.48 (dotnet-format) - HIGH
+# Target: usr/share/dotnet/sdk/8.0.428/**.deps.json
+# Upstream fix status: fixed in the .NET 8.0.16 update (SDK 8.0.410,
+#   2025-05-22), which the pinned SDK is later than. The advisory lists only
+#   17.11.4 as affected in the 17.11 line. The scanner reports the newer
+#   17.11 builds because its list of fixed versions has none for that line.
+#   FALSE MATCH.
+# Re-evaluate: when the worker leaves the 8.0 SDK, or 2027-04-13, whichever
+#   is sooner.
+CVE-2025-26646 exp:2027-04-13
 
 # ============================================================================
 # Latest-upstream residuals after the 2026-07 toolchain bumps
-# (Go 1.25.11 / govulncheck v1.5.0 / Trivy 0.72.0 / Docker CLI 29.6.1 /
-# cosign 3.1.1 / npm 11.18.0 — Dockerfile.worker CVE triage). The entries
-# below are category (2) — the fix exists upstream in a Go module but the
-# LATEST release of the vendoring tool has not re-bundled it yet — except
-# CVE-2026-50163, which is category (1) (no upstream fix cut at all).
-# Nothing newer to bump to. Verified empirically: a `trivy rootfs` self-scan
-# of an image built with all six bumps reports exactly these residuals (plus
-# CVE-2026-42504 on cosign, already suppressed above) and nothing else.
+# (Dockerfile.worker CVE triage).
 # ============================================================================
 
 # CVE-2026-50151 — oras.land/oras-go/v2 v2.6.0 → 2.6.1 — HIGH
-# Target: usr/bin/trivy (Trivy 0.72.0 — the latest release, 2026-06-30,
-#   still embeds oras-go v2.6.0; verified via `go version -m` on the
-#   release binary).
+# Target: usr/bin/trivy (Trivy 0.72.0 embeds oras-go v2.6.0; verified via
+#   `go version -m` on the release binary).
+# Upstream fix status: Trivy 0.73.0 and later embed a fixed oras-go. The
+#   entry goes with the next Trivy bump.
 # CVSS: HIGH (blob-upload client forwards registry credentials to a
 #   crafted redirect URL).
 # Reach: the vulnerable path is oras-go's blob UPLOAD (push) client. The
 #   worker invokes trivy only as `trivy image --format json`, `trivy sbom
-#   --format json` and `trivy --download-db-only`
+#   --format json` and `trivy image --download-db-only`
 #   (apps/backend/integrations/trivy.py) — all pull-only operations; no
 #   invocation pushes an OCI artifact, so the upload client never runs
 #   with our credentials. UNREACHED.
-# Re-evaluate: 2026-12-29 or on the next Trivy release — check with
+# Re-evaluate: 2027-01-30 or on the next Trivy bump - check with
 #   `go version -m /usr/bin/trivy | grep oras`.
 CVE-2026-50151 exp:2027-01-30
 
-# CVE-2026-50163 — oras.land/oras-go/v2 v2.6.0 → NO FIX RELEASED — HIGH
-# Target: usr/bin/trivy (same embedded module as CVE-2026-50151 above;
-#   surfaced by a Trivy DB refresh AFTER the PR #437 scan run — caught by
-#   the self-scan gate simulation for this triage).
+# CVE-2026-50163 - oras.land/oras-go/v2 v2.6.0 -> 2.6.2 - HIGH
+# Target: usr/bin/trivy (same embedded module as CVE-2026-50151 above).
+# Upstream fix status: Trivy 0.74.0 and later embed oras-go 2.6.2 or newer.
+#   The entry goes with the next Trivy bump.
 # CVSS: HIGH (tar-extraction hardlink entry with a relative Linkname can
 #   escape the extract directory — path traversal on OCI artifact
 #   extraction).
-# Reach: category (1), no upstream fix cut. The vulnerable code is
-#   oras-go's artifact EXTRACTION helper, exercised when Trivy downloads
-#   and unpacks its vulnerability DB as an OCI artifact. The pull source
+# Reach: the code is oras-go's artifact EXTRACTION helper, exercised when
+#   Trivy downloads and unpacks its vulnerability DB as an OCI artifact. The pull source
 #   is the deployment-configured TRIVY_DB_REPOSITORY (default
 #   ghcr.io/aquasecurity/trivy-db) — no scan input (SBOM path, image ref,
 #   scanned repo content) selects the oras download URL in any of the
@@ -647,65 +234,41 @@ CVE-2026-50151 exp:2027-01-30
 #   DB registry, i.e. a compromise of the DB supply chain itself, not
 #   attacker-controlled scan input. CONDITIONALLY UNREACHED (trust anchor
 #   = operator-pinned DB registry over TLS).
-# Re-evaluate: 2026-12-29 or as soon as oras-go cuts a fixed release and
-#   Trivy re-bundles it — this entry must not outlive an available fix.
+# Re-evaluate: 2027-01-30 or on the next Trivy bump, whichever is sooner.
 CVE-2026-50163 exp:2027-01-30
 
 # CVE-2026-47302 / CVE-2026-47304 / CVE-2026-50525 / CVE-2026-50527 /
 # CVE-2026-50648 — .NET System.Security.Cryptography.Xml 8.0.3 — HIGH (5x)
-# Target: the dotnet SDK layer in Dockerfile.worker (dotnet-install.sh,
-#   floating --channel 8.0). Fixed package version is 8.0.4, but as of
-#   2026-07-24 the latest 8.0-channel SDK still bundles the 8.0.3 assembly —
-#   there is NO upstream SDK build to bump to yet (the channel install
-#   already floats to the newest patch; today's CI rebuild proved it).
+# Target: usr/share/dotnet/sdk/8.0.428/DotnetTools/dotnet-format/
+#   dotnet-format.deps.json ONLY. The other deps.json files of the SDK have
+#   8.0.5. Fixed package version: 8.0.4.
 # CVSS: HIGH (DoS / security-feature bypass in SignedXml processing).
-# Reach: the worker carries the .NET SDK for exactly one purpose — running
-#   `dotnet restore` in the scan sidecar so cdxgen can read
-#   project.assets.json (Dockerfile.worker "cdxgen needs the dotnet restore
-#   CLI" block). No portal code loads System.Security.Cryptography.Xml or
-#   processes signed XML; the assembly just sits in the SDK layer. The
-#   DoS-class payloads require a SignedXml consumer, which never executes.
-#   Category-3 UNREACHED.
-# Re-evaluate: on the next 8.0-channel SDK release (a rebuild drops the
-#   finding automatically once the bundled assembly reaches >= 8.0.4) or
-#   2026-10-24, whichever is sooner — this entry must not outlive an
-#   available rebuild.
-# 2026-10-15: SDK 8.0.426 moves every other deps.json to Xml 8.0.5. The only
-#   remaining 8.0.3 copy is sdk/8.0.426/DotnetTools/dotnet-format, which the
-#   entry below covers; the same reach argument applies here.
-CVE-2026-47302 exp:2027-01-30
-CVE-2026-47304 exp:2027-01-30
-CVE-2026-50525 exp:2027-01-30
-CVE-2026-50527 exp:2027-01-30
-CVE-2026-50648 exp:2027-01-30
+# Reach: dotnet-format runs only for the `dotnet format` command, which
+#   nothing in the worker runs (see the .NET SDK block above). UNREACHED.
+# Re-evaluate: when the worker leaves the 8.0 SDK, or 2027-04-13, whichever
+#   is sooner.
+CVE-2026-47302 exp:2027-04-13
+CVE-2026-47304 exp:2027-04-13
+CVE-2026-50525 exp:2027-04-13
+CVE-2026-50527 exp:2027-04-13
+CVE-2026-50648 exp:2027-04-13
 
 # CVE-2026-84008 - System.Security.Cryptography.Pkcs 8.0.1 -> 8.0.2 - HIGH
 # CVE-2026-96222 / CVE-2026-96958 / CVE-2026-96959 / CVE-2026-96960 -
 #   System.Security.Cryptography.Xml 8.0.3 -> 8.0.5 - HIGH (4x)
 # Target: usr/share/dotnet/sdk/8.0.428/DotnetTools/dotnet-format/
 #   dotnet-format.deps.json ONLY.
-# 2026-11-13: the worker moved to SDK 8.0.428. Its dotnet-format deps.json was
-#   not inspected (the download from builds.dotnet.microsoft.com was reset
-#   at about 30 MB three times), so the facts below are those of 8.0.426 and
-#   this entry stays until the file is read. Check it, then drop the entry
-#   if Pkcs is >= 8.0.2 and Xml >= 8.0.5.
-# Upstream fix status: the worker pinned SDK 8.0.426 (Dockerfile.worker
-#   DOTNET_SDK_VERSION), the newest 8.0 servicing release (2026-10-13). It
-#   clears these CVEs from the runtime, MSBuild, NuGet, FSharp, containers
-#   and dotnet-watch deps.json files (Pkcs 8.0.2, Xml 8.0.5), checked by
-#   listing the release tarball. Its bundled dotnet-format still references
-#   Pkcs 8.0.1 and Xml 8.0.3, and there is no later 8.0 SDK. Category (2): no
-#   release of the bundling tool includes the fix.
+# Upstream fix status: checked in the worker image, dotnet-format of 8.0.428
+#   references Pkcs 8.0.1 and Xml 8.0.3, and there is no later 8.0 SDK.
+#   Category (2): no release of the bundling tool includes the fix.
 # CVSS: HIGH (CVE-2026-84008: denial of service while decoding PKCS
 #   structures; the Xml four: spoofing and security-feature bypass in
 #   SignedXml processing).
-# Reach: dotnet-format runs only for the `dotnet format` command. The worker
-#   invokes `dotnet restore` and nothing else (integrations/scan_executor/
-#   build_prep_source.sh, see the .NET SDK reach-surface block above), so
-#   the dotnet-format assemblies are never loaded. UNREACHED.
-# Re-evaluate: on the next 8.0 SDK servicing release (bump
-#   DOTNET_SDK_VERSION and check dotnet-format.deps.json) or 2026-11-15,
-#   whichever is sooner.
+# Reach: dotnet-format runs only for the `dotnet format` command. Nothing
+#   in the worker runs it (see the .NET SDK block above), so the
+#   dotnet-format assemblies are never loaded. UNREACHED.
+# Re-evaluate: when the worker leaves the 8.0 SDK, or 2027-04-13, whichever
+#   is sooner.
 CVE-2026-84008 exp:2027-04-13
 CVE-2026-96222 exp:2027-04-13
 CVE-2026-96958 exp:2027-04-13
@@ -781,55 +344,27 @@ CVE-2026-97053 exp:2027-06-15
 CVE-2026-97050 exp:2027-06-15
 
 # ----------------------------------------------------------------------------
-# pip's vendored dependencies (single source of truth for this class — both
-# entries below are the same finding shape and share this preamble).
+# pip's vendored dependencies.
 #
-# pip carries private copies of a handful of libraries under
-# `pip/_vendor/`, and the scanner reads those copies as if they were
-# installed packages. They are not: nothing in this repository imports them,
-# and pip itself only reaches them while resolving and installing.
-#
-# The distinguishing feature of this class is that there is no version to
-# move to. The image already installs the newest pip (26.2 — the Dockerfiles
-# run `pip install --upgrade pip`), and it is that newest pip which carries
-# these versions. Waiting for an upstream release is the only available
-# action for both, so neither belongs in the merge-blocking set.
-#
-# Verified 2026-08-02 against the published worker image by listing
-# `pip/_vendor/` and reading `pip/_vendor/vendor.txt`. Both were mistaken for
-# ordinary dependencies first: a `requirements.txt` pin and a
-# `pip install --upgrade setuptools` were written and then reverted, because
-# neither package is installed in any of the image's three environments.
-# Check `pip/_vendor/` before treating a Python finding here as ours.
-#
-# Re-evaluate: on a pip release that re-vendors either library, or
-# 2026-11-02, whichever is sooner. `pip --version` then
-# `cat …/pip/_vendor/vendor.txt`.
+# pip carries private copies of a handful of libraries under `pip/_vendor/`,
+# and the scanner reads those copies as if they were installed packages.
+# The image already installs the newest pip (26.3.1 on 2026-12-31), so
+# waiting for a pip release is the only available action. Check
+# `pip/_vendor/vendor.txt` before treating a Python finding here as ours.
 # ----------------------------------------------------------------------------
-
-# GHSA-6v7p-g79w-8964 — msgpack 1.1.2 → 1.2.1, vendored by pip 26.2
-#   (…/site-packages/pip/_vendor/msgpack, present in all three environments:
-#   /usr/local, /opt/scancode-venv, /opt/scanoss-venv).
-# CVSS: HIGH (out-of-bounds read / crash when an Unpacker instance is reused
-#   after a failed unpack).
-# Reach: pip vendors msgpack for its own HTTP cache. The worker never
-#   constructs an Unpacker, never unpacks msgpack data, and never reuses one
-#   after a failure — the precondition the advisory describes. pip runs at
-#   build time only; no pip process is running when the worker serves a scan.
-#   Category-2 UNRELEASED-UPSTREAM: 1.2.1 exists, pip 26.2 still ships 1.1.2.
-GHSA-6v7p-g79w-8964 exp:2027-01-30
 
 # CVE-2025-47273 — setuptools 70.3.0 → 78.1.1, seen through pip's vendored
 #   `pkg_resources` (…/site-packages/pip/_vendor/pkg_resources). setuptools
 #   is NOT installed as a package anywhere in the image — `pip list` reports
 #   it in none of the three environments.
 # CVSS: HIGH (path traversal in `PackageIndex`).
-# Reach: `PackageIndex` is the legacy easy_install download path. pip does
-#   not call it, we do not call it, and the copy here is a vendored subset
-#   pip keeps for entry-point and distribution metadata reading. There is no
-#   invocation of it anywhere in the image.
-#   Category-2 UNRELEASED-UPSTREAM, same reasoning as the msgpack entry.
-CVE-2025-47273 exp:2027-01-30
+# Reach: pip vendors only the `pkg_resources` part of setuptools. The module
+#   with `PackageIndex` (setuptools/package_index.py) is not in the image.
+#   UNREACHED. Category (2): pip 26.3.1 and pip's main branch still pin
+#   setuptools 70.3.0.
+# Re-evaluate: on a pip release whose vendor.txt moves setuptools past
+#   78.1.0, or 2027-06-29, whichever is sooner.
+CVE-2025-47273 exp:2027-06-29
 
 # CVE-2026-97687 / CVE-2026-97689 - urllib3 2.7.0 -> 2.8.0, vendored by pip
 #   26.2.1 (…/site-packages/pip/_vendor/urllib3; pip's vendor.txt pins
@@ -839,7 +374,7 @@ CVE-2025-47273 exp:2027-01-30
 # CVSS: HIGH x2 (CVE-2026-97687: the TLS settings for an HTTPS proxy can be
 #   replaced by the target server's, including `cert_reqs=CERT_NONE`;
 #   CVE-2026-97689: an unbounded chunk-size line is buffered into memory).
-# Reach: unlike the two entries above, pip does run at scan time:
+# Reach: pip runs at scan time:
 #   build_prep_source.sh runs `pip3 install -r requirements.txt` for a
 #   scanned Python repository, and cdxgen can do the same. A requirements
 #   file can name its own index and `--trusted-host`, so the server pip
