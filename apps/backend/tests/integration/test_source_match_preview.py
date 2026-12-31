@@ -908,7 +908,7 @@ async def test_a_large_document_is_not_worked_on_in_the_event_loop(
     review_id, first = asked
     _set(first, state="failed")
     threads: list[int] = []
-    for name in ("decision_document", "pinned_digest", "_premises"):
+    for name in ("pinned_parts", "pinned_digest"):
         original = getattr(source_match_preview, name)
 
         def noted(*args: Any, _original: Any = original) -> Any:
@@ -917,7 +917,7 @@ async def test_a_large_document_is_not_worked_on_in_the_event_loop(
 
         monkeypatch.setattr(source_match_preview, name, noted)
     await _request(db_factory, world, review_id, "1.1")
-    assert len(threads) == 3 and threading.get_ident() not in threads
+    assert len(threads) == 2 and threading.get_ident() not in threads
 
 
 async def test_a_project_computes_one_at_a_time(
