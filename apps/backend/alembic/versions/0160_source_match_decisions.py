@@ -241,15 +241,22 @@ def upgrade() -> None:
             name="ck_source_match_bundles_confirmed",
         ),
     )
-    for state in ("effective", "pending_approval"):
-        op.create_index(
-            f"uq_source_match_bundles_one_{state}",
-            "source_match_bundles",
-            list(_KEY),
-            unique=True,
-            postgresql_nulls_not_distinct=True,
-            postgresql_where=sa.text(f"state = '{state}'"),
-        )
+    op.create_index(
+        "uq_source_match_bundles_one_effective",
+        "source_match_bundles",
+        list(_KEY),
+        unique=True,
+        postgresql_nulls_not_distinct=True,
+        postgresql_where=sa.text("state = 'effective'"),
+    )
+    op.create_index(
+        "uq_source_match_bundles_one_pending_approval",
+        "source_match_bundles",
+        list(_KEY),
+        unique=True,
+        postgresql_nulls_not_distinct=True,
+        postgresql_where=sa.text("state = 'pending_approval'"),
+    )
     op.create_index(
         "ix_source_match_bundles_project_ref", "source_match_bundles", ["project_id", "ref"]
     )
