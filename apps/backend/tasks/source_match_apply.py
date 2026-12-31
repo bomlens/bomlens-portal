@@ -34,7 +34,6 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from core.config import scan_soft_time_limit_seconds
 from core.db import build_engine, sync_session_scope
 from integrations.bomlens.contract import BomLensContractError
 from integrations.bomlens.engine import BomLensEngineError
@@ -101,6 +100,7 @@ from tasks.source_match_compute import (
 )
 from tasks.source_match_rebuild import MatchFiles, chosen_sbom, library_key, read_files
 from tasks.source_match_result import outcome_of
+from tasks.source_match_run import seconds_left
 
 log = structlog.get_logger("source_match.apply")
 
@@ -543,18 +543,11 @@ def _failed(scan_uuid: uuid.UUID, reason: str) -> None:
         session.commit()
 
 
-def _seconds_left(scan_uuid: uuid.UUID) -> float:
-    with sync_session_scope() as session:
-        started = session.scalar(select(Scan.started_at).where(Scan.id == scan_uuid))
-    spent = (datetime.now(UTC) - started).total_seconds() if started is not None else 0.0
-    return scan_soft_time_limit_seconds() - spent
-
-
 def _try(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
     loaded = _load(scan_uuid)
     if loaded is None:
         return None
-    if _seconds_left(scan_uuid) < MIN_SECONDS_LEFT:
+    if seconds_left(scan_uuid)() < MIN_SECONDS_LEFT:
         raise ComputeFailed(NO_TIME_LEFT)
     worked = _work_out(*loaded)
     changed = run_save_step(scan_uuid, lambda: _save(scan_uuid, worked, swap))

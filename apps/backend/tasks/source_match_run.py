@@ -91,7 +91,7 @@ _MAX_STAGE2_SECONDS: Final = 7 * 24 * 3600
 _LAST_SCANS: Final = 20
 
 
-def _seconds_left(scan_uuid: uuid.UUID) -> Callable[[], float]:
+def seconds_left(scan_uuid: uuid.UUID) -> Callable[[], float]:
     """Counts down to the task's soft time limit, which started with the scan."""
     try:
         with sync_session_scope() as session:
@@ -290,7 +290,7 @@ def prepare(
     run = SourceMatchRun(
         target=target,
         refusal=refusal,
-        seconds_left=_seconds_left(scan_uuid),
+        seconds_left=seconds_left(scan_uuid),
         withdrawn=turned_off,
         scan_ended=lambda: is_cancelled(scan_uuid, seconds=QUERY_SECONDS),
         expected_seconds=_expected_seconds(scan_uuid),
@@ -350,4 +350,4 @@ def judge(run: SourceMatchRun, project_id: uuid.UUID) -> SourceMatchJudge:
     return decide
 
 
-__all__ = ["judge", "left_out", "plan", "prepare", "tell"]
+__all__ = ["judge", "left_out", "plan", "prepare", "seconds_left", "tell"]

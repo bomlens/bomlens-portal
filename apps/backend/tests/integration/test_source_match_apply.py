@@ -460,7 +460,7 @@ async def test_a_failure_leaves_the_scan_as_it_was(
         assert error is not None
         recorded.on_call = _raise(error)
     elif broken == "time":
-        monkeypatch.setattr(source_match_apply, "_seconds_left", lambda _scan: 899.0)
+        monkeypatch.setattr(source_match_apply, "seconds_left", lambda _scan: lambda: 899.0)
     elif broken == "files":
         monkeypatch.setattr(source_match_compute, "read_kept", lambda *_given: None)
     elif broken == "size":
