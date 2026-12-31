@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
+from functools import partial
 from typing import Any
 
 import pytest
@@ -146,13 +147,22 @@ async def _sign_in(session, user_id: uuid.UUID, _cookie: str) -> tuple[str, str]
     return access, refresh
 
 
-async def _finish_with_code(session, user_id: uuid.UUID, _cookie: str) -> tuple[str, str]:
-    """What the second step does once the code is accepted."""
+def _pending_token(user_id: uuid.UUID) -> str:
+    """What the first step hands out once the password is accepted."""
+    return create_mfa_pending_token(subject=str(user_id), token_type=TOKEN_TYPE_MFA_PENDING)
+
+
+async def _finish_with_code(
+    session, user_id: uuid.UUID, _cookie: str, *, token: str | None = None
+) -> tuple[str, str]:
+    """What the second step does once the code is accepted.
+
+    ``token`` is the first step's, or one it hands out now.
+    """
     from services.auth_service import issue_token_pair
 
     pending = decode_token(
-        create_mfa_pending_token(subject=str(user_id), token_type=TOKEN_TYPE_MFA_PENDING),
-        expected_type=TOKEN_TYPE_MFA_PENDING,
+        token or _pending_token(user_id), expected_type=TOKEN_TYPE_MFA_PENDING
     )
     user = (await session.execute(select(User).where(User.id == user_id))).scalar_one()
     access, refresh, _ = await issue_token_pair(
@@ -316,12 +326,18 @@ async def test_a_sign_in_checked_before_the_ending_is_refused(
     from services.auth_service import StaleCredential
 
     subject_id, admin, _cookie = await _people(factory)
+    # The first step was before the ending too, whatever second it is by now.
+    checked = (
+        partial(_finish_with_code, token=_pending_token(subject_id))
+        if open_session is _finish_with_code
+        else open_session
+    )
 
     async with factory() as ending, factory() as opening:
         gate = _hold_commit(ending)
         ended = asyncio.create_task(end(ending, subject_id, admin))
         await asyncio.wait_for(gate.reached.wait(), 10)
-        opened = asyncio.create_task(open_session(opening, subject_id, ""))
+        opened = asyncio.create_task(checked(opening, subject_id, ""))
         await _until_blocked(factory)
         gate.release.set()
         await asyncio.wait_for(ended, 10)
