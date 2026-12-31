@@ -39,6 +39,7 @@ from models.source_match import (
     REVIEW_AMBIGUOUS,
     REVIEW_TOO_LARGE,
     REVIEW_UNREADABLE,
+    SourceMatchItem,
 )
 
 MAX_ITEMS: Final = 5_000
@@ -282,12 +283,16 @@ def pins_digest(keys: Iterable[Iterable[str]]) -> str:
 
 
 def library_digests(items: ReviewItems) -> dict[str, str]:
+    return digests_of(items.items)
+
+
+def digests_of(items: Iterable[ReviewItem | SourceMatchItem]) -> dict[str, str]:
     """By library, the digest of the files it was recognised by, those it shares
     with others included. A library with a file that has no key of its own is left
     out: nobody can say later whether its files are the same."""
     files: dict[str, list[dict[str, Any]]] = {}
     unusable: set[str] = set()
-    for item in items.items:
+    for item in items:
         for file in item.files:
             files.setdefault(file["name_key"], []).append(file)
             if item.blocked not in (None, BLOCKED_CANDIDATES_DIFFER):
@@ -309,6 +314,7 @@ __all__ = [
     "FileSize",
     "ReviewItem",
     "ReviewItems",
+    "digests_of",
     "file_size_in",
     "item_number",
     "library_digests",

@@ -149,15 +149,18 @@ SOURCE_MATCH_DECISIONS: tuple[str, ...] = (
     DECISION_LATER,
 )
 
+BUNDLE_QUEUED: Final = "queued"
+BUNDLE_COMPUTING: Final = "computing"
 BUNDLE_READY: Final = "ready"
 BUNDLE_PENDING_APPROVAL: Final = "pending_approval"
 BUNDLE_EFFECTIVE: Final = "effective"
 BUNDLE_SUPERSEDED: Final = "superseded"
 BUNDLE_EXPIRED: Final = "expired"
+BUNDLE_FAILED: Final = "failed"
 #: Somebody can still confirm or approve it, for which the review's files are kept.
 OPEN_BUNDLE_STATES: tuple[str, ...] = (
-    "queued",
-    "computing",
+    BUNDLE_QUEUED,
+    BUNDLE_COMPUTING,
     BUNDLE_READY,
     BUNDLE_PENDING_APPROVAL,
 )
@@ -168,7 +171,7 @@ BUNDLE_STATES: tuple[str, ...] = (
     "rejected",
     "cancelled",
     BUNDLE_EXPIRED,
-    "failed",
+    BUNDLE_FAILED,
 )
 
 #: What became of the decisions in a scan.
@@ -515,7 +518,7 @@ class SourceMatchBundle(Base):
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     state: Mapped[str] = mapped_column(
-        String(16), nullable=False, default="queued", server_default=text("'queued'")
+        String(16), nullable=False, default=BUNDLE_QUEUED, server_default=text("'queued'")
     )
     failure_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     #: One more for each start. A run that ends late has an old one.
@@ -590,9 +593,12 @@ __all__ = [
     "BLOCKED_FILE_TOO_LARGE",
     "BLOCKED_NO_KEY",
     "BLOCKED_PARTIAL",
+    "BUNDLE_COMPUTING",
     "BUNDLE_EFFECTIVE",
     "BUNDLE_EXPIRED",
+    "BUNDLE_FAILED",
     "BUNDLE_PENDING_APPROVAL",
+    "BUNDLE_QUEUED",
     "BUNDLE_READY",
     "BUNDLE_STATES",
     "BUNDLE_SUPERSEDED",

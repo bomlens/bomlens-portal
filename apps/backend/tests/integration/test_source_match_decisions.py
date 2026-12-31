@@ -674,12 +674,10 @@ async def test_a_decision_about_an_item_that_is_gone_can_be_taken_back(
         assert isinstance(refusal, SourceMatchReviewNotFound)
     made, back = _rows(world)
     assert (back.decision, back.review_id) == ("later", now)
-    assert (back.item_kind, back.item_name, back.files, back.premises) == (
-        made.item_kind,
-        made.item_name,
-        made.files,
-        made.premises,
-    )
+    assert (back.item_kind, back.item_name) == (made.item_kind, made.item_name)
+    # It is never applied, so it pins nothing.
+    assert made.files and len(made.premises) > 1
+    assert (back.files, back.premises) == ([], {"component": made.premises["component"]})
 
 
 async def test_one_request_has_a_limit_for_what_it_pins(
@@ -694,14 +692,19 @@ async def test_one_request_has_a_limit_for_what_it_pins(
         size = sum(
             len(json.dumps(part, ensure_ascii=False).encode()) for part in (row.files, row.premises)
         )
+        monkeypatch.setattr(source_match_decisions, "MAX_PINNED_BYTES", 100)
+        # Taking one back always fits, and says no more about it than its name.
+        await _save(session, actor, world, review_id, DecisionInput(ALPHA, "later"), expected="1.1")
+        (_, back) = _rows(world)
+        assert (back.files, back.premises) == ([], {"component": row.premises["component"]})
         for limit, fits in ((size - 1, False), (size, True)):
             monkeypatch.setattr(source_match_decisions, "MAX_PINNED_BYTES", limit)
-            call = _save(session, actor, world, review_id, OURS(ALPHA), expected="1.1")
+            call = _save(session, actor, world, review_id, OURS(ALPHA), expected="1.2")
             if fits:
                 await call
             else:
                 assert isinstance(await _refusal(call), SourceMatchInvalid)
-    assert len(_rows(world)) == 2
+    assert len(_rows(world)) == 3
 
 
 @pytest.mark.parametrize(

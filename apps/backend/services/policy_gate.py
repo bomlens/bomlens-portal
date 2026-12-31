@@ -1767,6 +1767,34 @@ async def _settings_of(
 
 
 @dataclass(frozen=True)
+class Judging:
+    """What one project is judged with, for a reader that compares two states of
+    a scan (``services.source_match_effect``)."""
+
+    epss_threshold: float | None
+    epss_on_missing_data: str
+    kev: bool
+    kev_on_missing_data: str
+    reachable_critical_only: bool
+    malicious_gate_enabled: bool
+    policy: JudgingPolicy | None
+
+
+async def judging_of(session: AsyncSession, project_id: uuid.UUID) -> Judging:
+    settings = (await _settings_of(session, [project_id]))[project_id]
+    axes = _read_axes()
+    return Judging(
+        epss_threshold=settings.epss_threshold,
+        epss_on_missing_data=axes.epss_on_missing_data,
+        kev=axes.kev,
+        kev_on_missing_data=axes.kev_on_missing_data,
+        reachable_critical_only=settings.reachable_critical_only,
+        malicious_gate_enabled=settings.malicious_gate_enabled,
+        policy=(await applied_license_policies(session, [project_id]))[project_id],
+    )
+
+
+@dataclass(frozen=True)
 class _ScanInputs:
     """Everything the verdict on one scan is decided from, besides settings."""
 
@@ -2345,6 +2373,7 @@ async def evaluate_gates(
 __all__ = [
     "GateOutcome",
     "GateResult",
+    "Judging",
     "active_malicious_waivers",
     "critical_clause",
     "evaluate_gate",
@@ -2353,6 +2382,7 @@ __all__ = [
     "gate_open_condition",
     "gate_verdict_view",
     "judged_scans",
+    "judging_of",
     "load_flagged_purls_batch",
     "load_scan_license_rows_batch",
     "stored_license_categories",

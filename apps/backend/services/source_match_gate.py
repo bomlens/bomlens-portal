@@ -29,7 +29,7 @@ import uuid
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, NamedTuple
 
 import structlog
 from sqlalchemy import ARRAY, String, Text, and_, case, cast, func, null, or_, select
@@ -370,6 +370,43 @@ def _scan(value: Any) -> uuid.UUID | None:
         return None
 
 
+class BlockingItem(NamedTuple):
+    """An item of the evidence that blocks, and what for."""
+
+    item: dict[str, Any]
+    licenses: tuple[str, ...]
+    cves: tuple[str, ...]
+    malicious: bool
+
+
+def blocking_items(
+    record: MatchRecord,
+    facts: LibraryFacts,
+    *,
+    forbidden: Collection[tuple[str, str]],
+    malicious_blocks: bool,
+    waived: Collection[str],
+) -> list[BlockingItem]:
+    """Every one of them, in the order of the evidence. :func:`judge` names only
+    the first few, so a comparison of two verdicts starts from here."""
+    settled = facts.closed | facts.fixed if record.on_default_branch else facts.closed
+    blocking = []
+    for item in record.components:
+        purl = item["purl"]
+        licenses = tuple(name for name in item["licenses"] if (name, purl) in forbidden)
+        cves = tuple(
+            cve for cve in item["critical_cves"] if (record.project_id, purl, cve) not in settled
+        )
+        malicious = (
+            malicious_blocks
+            and purl in facts.malicious
+            and malicious_catalog.base_purl(purl) not in waived
+        )
+        if licenses or cves or malicious:
+            blocking.append(BlockingItem(item, licenses, cves, malicious))
+    return blocking
+
+
 def judge(
     record: MatchRecord,
     facts: LibraryFacts,
@@ -390,22 +427,9 @@ def judge(
         if record.reason is None:
             return None
         return EvidenceVerdict(record.reason, release_pending=False)
-    settled = facts.closed | facts.fixed if record.on_default_branch else facts.closed
-    blocking: list[tuple[dict[str, Any], tuple[str, ...], tuple[str, ...], bool]] = []
-    for item in record.components:
-        purl = item["purl"]
-        licenses = tuple(name for name in item["licenses"] if (name, purl) in forbidden)
-        cves = tuple(
-            cve for cve in item["critical_cves"] if (record.project_id, purl, cve) not in settled
-        )
-        malicious = (
-            malicious_blocks
-            and purl in facts.malicious
-            and malicious_catalog.base_purl(purl) not in waived
-        )
-        if not (licenses or cves or malicious):
-            continue
-        blocking.append((item, licenses, cves, malicious))
+    blocking = blocking_items(
+        record, facts, forbidden=forbidden, malicious_blocks=malicious_blocks, waived=waived
+    )
 
     def named(
         item: dict[str, Any], licenses: tuple[str, ...], cves: tuple[str, ...], malicious: bool
@@ -480,12 +504,14 @@ def note(match: EvidenceVerdict) -> str:
 
 __all__ = [
     "SOURCE_MATCH_UNVERIFIED",
+    "BlockingItem",
     "BlockingLibrary",
     "LibraryFacts",
     "MatchRecord",
     "EvidenceVerdict",
     "batches",
     "blocking_clause",
+    "blocking_items",
     "judge",
     "load_facts",
     "load_records",

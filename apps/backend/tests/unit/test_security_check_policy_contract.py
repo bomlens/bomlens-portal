@@ -181,6 +181,9 @@ def test_every_gate_but_sca_is_observe_only_on_commit_statuses() -> None:
 #: which no route exposes until 4-09 and which leaves ``evaluate_gate`` alone.
 #: Unit 4-14 reads whether any gate blocks to decide if a pipeline gets a
 #: pending status (``services.commit_status_guard``); it judges no gate.
+#: The preview of source match decisions compares lists of libraries under the
+#: gates' current settings (``services.source_match_effect``) and stores the
+#: difference on its own row. It changes no verdict.
 ALLOWED_IMPORTERS: frozenset[str] = frozenset(
     {
         "services/check_policy_service.py",
@@ -188,6 +191,7 @@ ALLOWED_IMPORTERS: frozenset[str] = frozenset(
         "services/gate_checks.py",
         "services/policy_loosening_preview.py",
         "services/project_check_changes.py",
+        "services/source_match_effect.py",
     }
 )
 

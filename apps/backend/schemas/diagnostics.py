@@ -185,6 +185,7 @@ SCHEDULE_NAMES: Final = (
     "security-finding-sla-refresh-hourly",
     "security-finding-sla-sweep-daily",
     "source-archive-cleaner-six-hourly",
+    "source-match-preview-sweep-ten-minutely",
     "stale-scan-reaper-half-hourly",
     "toolchain-cache-cleaner-default-six-hourly",
     "toolchain-cache-cleaner-scan-six-hourly",

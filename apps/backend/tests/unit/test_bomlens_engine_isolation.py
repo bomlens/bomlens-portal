@@ -92,11 +92,13 @@ def test_the_engine_task_names_are_the_real_tasks() -> None:
     from tasks.bomlens_engine_reaper import bomlens_engine_reaper_task
     from tasks.scan_container import scan_container_engine_task
     from tasks.scan_source import scan_source_engine_task
+    from tasks.source_match_preview import source_match_preview_task
 
     assert {
         scan_source_engine_task.name,
         scan_container_engine_task.name,
         bomlens_engine_reaper_task.name,
+        source_match_preview_task.name,
     } == set(CONTRACT["engine_task_names"])
 
 

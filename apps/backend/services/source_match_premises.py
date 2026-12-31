@@ -1,0 +1,244 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""Which decisions still hold for a source match review, and what they leave out.
+
+The engine checks a group's files. It does not look at the other candidates of a
+file, at the package ``declared`` points at, nor at the files a library shares
+with others, so Portal compares those with what the decision pinned
+(:mod:`services.source_match_decisions`). A decision is used only when both agree.
+
+Decisions that name one library or pin one file depend on each other: where one
+does not hold, none of them is used.
+
+No I/O here: the preview works on stored rows, a scan on what it has just read.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+from models.source_match import BLOCKED_CANDIDATES_DIFFER, ITEM_CONTEST, ITEM_GROUP
+
+#: Why a decision is not used.
+GONE: Final = "gone"
+SCOPE: Final = "scope"
+BLOCKED: Final = "blocked"
+FILES: Final = "files"
+CANDIDATES: Final = "candidates"
+CONTESTS: Final = "contests"
+DECLARED: Final = "declared"
+#: A decision it depends on is not used.
+DEPENDS: Final = "depends"
+#: Followed by the engine's own reason.
+ENGINE: Final = "engine_"
+
+
+@dataclass(frozen=True)
+class Item:
+    """An item of the review, as far as a decision depends on it."""
+
+    number: str
+    kind: str
+    candidates: Sequence[dict[str, Any]]
+    #: ``[rkey, akey]`` of each file (``services.source_match_items.pins``).
+    files: list[list[str]]
+    #: One of its files cannot be told from another (``ITEM_BLOCKS``).
+    blocked: str | None = None
+
+    @property
+    def libraries(self) -> list[str]:
+        return [candidate["name_key"] for candidate in self.candidates]
+
+
+@dataclass(frozen=True)
+class Now:
+    """The review and scope the decisions are to be used for."""
+
+    items: Mapping[str, Item]
+    declared: Sequence[dict[str, Any]]
+    scope: dict[str, Any]
+
+
+def contests_of(items: Iterable[Item]) -> dict[str, list[Item]]:
+    """By library, the contests it is a candidate in."""
+    found: dict[str, list[Item]] = {}
+    for item in items:
+        if item.kind == ITEM_CONTEST:
+            for library in set(item.libraries):
+                found.setdefault(library, []).append(item)
+    return found
+
+
+def declared_packages(
+    packages: Iterable[dict[str, Any]], names: Collection[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """The declared packages of those names, each list in one order."""
+    found: dict[str, list[dict[str, Any]]] = {}
+    for package in packages:
+        if package["name"] in names:
+            found.setdefault(package["name"], []).append(package)
+    return {
+        name: sorted(of_name, key=lambda p: json.dumps(p, sort_keys=True))
+        for name, of_name in found.items()
+    }
+
+
+def _pinned_files(entry: Mapping[str, Any]) -> list[list[str]]:
+    return sorted([file["key"], file["alt"]] for file in entry["files"])
+
+
+def _by_number(contests: Iterable[tuple[str, Any, Any]]) -> list[tuple[str, Any, Any]]:
+    return sorted(contests, key=lambda contest: contest[0])
+
+
+def _differs(
+    decision: Mapping[str, Any],
+    entry: Mapping[str, Any],
+    now: Now,
+    contests: Mapping[str, list[Item]],
+    declared: Mapping[str, list[dict[str, Any]]],
+) -> str | None:
+    premises = decision["premises"]
+    if premises["scope"] != now.scope:
+        return SCOPE
+    item = now.items.get(decision["item_number"])
+    if item is None or item.kind != decision["item_kind"]:
+        return GONE
+    if item.blocked is not None:
+        return BLOCKED
+    if sorted(item.files) != _pinned_files(entry):
+        return FILES
+    if list(item.candidates) != premises["candidates"]:
+        return CANDIDATES
+    if item.kind == ITEM_GROUP:
+        shared = contests.get(item.libraries[0], ())
+        if any(c.blocked not in (None, BLOCKED_CANDIDATES_DIFFER) for c in shared):
+            return BLOCKED
+        if _by_number((c.number, sorted(c.files), list(c.candidates)) for c in shared) != (
+            _by_number(
+                (c["item_number"], sorted(c["files"]), c["candidates"])
+                for c in premises["contests"]
+            )
+        ):
+            return CONTESTS
+    named = entry.get("declared_as")
+    if named is not None and declared.get(named) != premises["declared"]:
+        return DECLARED
+    return None
+
+
+def _ties(
+    decision: Mapping[str, Any], entry: Mapping[str, Any], item: Item | None
+) -> set[tuple[str, str]]:
+    """What connects a decision with others: libraries, then and now, and files."""
+    libraries = {c["name_key"] for c in decision["premises"]["candidates"]}
+    libraries.update(item.libraries if item is not None else ())
+    return {
+        *(("library", library) for library in libraries),
+        *(("file", file["key"]) for file in entry["files"]),
+    }
+
+
+def _with_dependents(ties: Sequence[set[tuple[str, str]]], broken: Collection[int]) -> set[int]:
+    """``broken`` and every place that is connected with one of them."""
+    places: dict[tuple[str, str], list[int]] = {}
+    for place, own in enumerate(ties):
+        for tie in own:
+            places.setdefault(tie, []).append(place)
+    found = set(broken)
+    waiting = list(broken)
+    while waiting:
+        for tie in ties[waiting.pop()]:
+            for place in places.pop(tie, ()):
+                if place not in found:
+                    found.add(place)
+                    waiting.append(place)
+    return found
+
+
+def to_recheck(
+    decisions: Sequence[Mapping[str, Any]],
+    document: Sequence[Mapping[str, Any]],
+    now: Now,
+    refused: Mapping[int, str],
+) -> dict[int, str]:
+    """The decisions that are not used, by their place, and why.
+
+    ``document`` is what the engine reads, entry by entry the same as
+    ``decisions``. ``refused`` are the places the engine does not carry.
+    """
+    contests = contests_of(now.items.values())
+    names = {entry["declared_as"] for entry in document if entry.get("declared_as")}
+    declared = declared_packages(now.declared, names)
+    broken: dict[int, str] = {}
+    for place, (decision, entry) in enumerate(zip(decisions, document, strict=True)):
+        why = _differs(decision, entry, now, contests, declared)
+        if why is None and place in refused:
+            why = f"{ENGINE}{refused[place]}"
+        if why is not None:
+            broken[place] = why
+    ties = [
+        _ties(decision, entry, now.items.get(decision["item_number"]))
+        for decision, entry in zip(decisions, document, strict=True)
+    ]
+    return {
+        place: broken.get(place, DEPENDS) for place in sorted(_with_dependents(ties, broken))
+    }
+
+
+def left_out(items: Iterable[Item], decided: Collection[str]) -> frozenset[str]:
+    """The libraries decisions about the items ``decided`` take out.
+
+    Every accepted decision says that the item is not that library. The engine
+    leaves out a library whose group is decided, also while files it shares with
+    others wait. Here those have to be decided too: each of them may be its only
+    honest evidence, and nobody has looked at it.
+    """
+    items = list(items)
+    contests = contests_of(items)
+    groups = {item.libraries[0]: item for item in items if item.kind == ITEM_GROUP}
+    return frozenset(
+        library
+        for library in {*groups, *contests}
+        if (library not in groups or groups[library].number in decided)
+        and all(contest.number in decided for contest in contests.get(library, ()))
+    )
+
+
+def engine_left_out(items: Iterable[Item], decided: Collection[str]) -> frozenset[str]:
+    """The libraries the engine takes out of the SBOM for the same decisions."""
+    items = list(items)
+    contests = contests_of(items)
+    groups = {item.libraries[0]: item for item in items if item.kind == ITEM_GROUP}
+    return frozenset(
+        library
+        for library in {*groups, *contests}
+        if (
+            groups[library].number in decided
+            if library in groups
+            else all(contest.number in decided for contest in contests[library])
+        )
+    )
+
+
+__all__ = [
+    "BLOCKED",
+    "CANDIDATES",
+    "CONTESTS",
+    "DECLARED",
+    "DEPENDS",
+    "ENGINE",
+    "FILES",
+    "GONE",
+    "SCOPE",
+    "Item",
+    "Now",
+    "contests_of",
+    "declared_packages",
+    "engine_left_out",
+    "left_out",
+    "to_recheck",
+]

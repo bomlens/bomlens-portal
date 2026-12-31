@@ -67,6 +67,8 @@ _TASK_INCLUDES = [
     "tasks.scan_source",
     # The BomLens engine's container reaper (engine queue, see _ENGINE_QUEUE).
     "tasks.bomlens_engine_reaper",
+    # The preview of source match decisions (engine queue) and its sweep.
+    "tasks.source_match_preview",
     "tasks.scan_container",
     # External CycloneDX SBOM ingest — reuses the source pipeline's back half
     # (components → Trivy SBOM matching → findings → finalize) against an
@@ -307,6 +309,7 @@ _ENGINE_TASK_NAMES = (
     "trustedoss.scan_source_engine",
     "trustedoss.scan_container_engine",
     "trustedoss.bomlens_engine_reaper",
+    "trustedoss.source_match_preview",
 )
 
 # security_check processing (decision D1-20): a queue of its own, so a document
@@ -415,6 +418,8 @@ class _FallbackTaskTimeLimit:
 #: Time limits of the two gate verdict tasks (unit 4-13), in seconds.
 GATE_VERDICT_TASK_TIME_LIMITS = {"time_limit": 270, "soft_time_limit": 240}
 
+SOURCE_MATCH_PREVIEW_TIME_LIMITS = {"time_limit": 1620, "soft_time_limit": 1500}
+
 _TASK_ANNOTATIONS = [
     {
         "trustedoss.scan_source": {
@@ -468,6 +473,9 @@ _TASK_ANNOTATIONS = [
         REEVALUATE_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
         COMMIT_STATUS_GUARD_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
         COMMIT_STATUS_PENDING_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
+        # Up to four runs of the engine's review step, of at most five minutes.
+        # Shorter than the lease (``services.source_match_preview.LEASE``).
+        "trustedoss.source_match_preview": SOURCE_MATCH_PREVIEW_TIME_LIMITS,
         # Its reads give up within a minute. A run that hangs ends before the
         # next one is due.
         "trustedoss.operator_alert_check": {"time_limit": 150, "soft_time_limit": 120},
@@ -576,6 +584,12 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
         "source-archive-cleaner-six-hourly": {
             "task": "trustedoss.source_archive_cleaner",
             "schedule": _schedule(timedelta(hours=6)),
+        },
+        # A preview whose worker was killed, or that no worker took, fails, so the
+        # project can ask for another. One request also does it for its project.
+        "source-match-preview-sweep-ten-minutely": {
+            "task": "trustedoss.source_match_preview_sweep",
+            "schedule": _schedule(timedelta(minutes=10)),
         },
         # G3.1 — reclaim superseded preserved-source tarballs every 6h. Retention
         # is latest-succeeded-per-project; a new succeeded scan supersedes the
