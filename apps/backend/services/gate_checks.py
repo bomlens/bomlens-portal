@@ -25,7 +25,9 @@ fails, a property the tests hold.
 
 A commit names the scan whose worker-verified ``scanned_sha`` is that commit
 (D4-1); a scan the caller names that scanned another commit, or none, is
-``baseline_sha_mismatch``. With neither, the project's current scan, as for
+``baseline_sha_mismatch``. When several scans have the commit, that of the
+ref the caller names comes first (:func:`_scan_of_commit`), since a decision
+about a source match is approved for one ref. With neither, the project's current scan, as for
 ``evaluate_gate``; but no scan is ``no_run`` here, never the no-signal pass.
 
 Upload gates (secret detection, SAST, container, IaC, DAST). The evidence is
