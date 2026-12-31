@@ -370,29 +370,14 @@ RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
 #                   actually drop `@cdxgen/cdxgen-plugins-bin` from the
 #                   image. cdxgen 12.x ships a postinstall script that
 #                   downloads the plugin bundle independently of the
-#                   optionalDependencies key — verified empirically when
-#                   commit a1e2e14's Trivy run still found all 12 HIGH +
-#                   1 CRITICAL gobinary findings inside
-#                   .../node_modules/@cdxgen/cdxgen-plugins-bin*/plugins/
-#                   despite the flag.
-#                   Those 12 CVEs are runtime-UNREACHED — our cdxgen
-#                   invocation in apps/backend/integrations/cdxgen.py
-#                   only passes `-r -o <path> --spec-version 1.5 <src>`
-#                   and never executes any plugin (OSV matching is owned
-#                   by Dependency-Track, image SAST is out of scope).
-#                   The CVEs are therefore listed in `.trivyignore` at
-#                   the workspace root, category (3) per its policy
-#                   header, with per-CVE reach analysis. Phase 8
-#                   hardening backlog: carve the plugins-bin directory
-#                   out at image build time once we verify it doesn't
-#                   break cdxgen's startup self-test.
+#                   optionalDependencies key. The worker passes cdxgen no
+#                   project type or profile that runs a plugin
+#                   (integrations/cdxgen.py).
 #                   IMPORTANT: --omit=dev (devDependencies) and
 #                   --omit=optional (optionalDependencies) are independent
 #                   npm-config keys. If a future change needs cdxgen's
-#                   bundled scanners (e.g. wiring osv-scanner into the
-#                   pipeline), drop --omit=optional and add corresponding
-#                   .trivyignore entries with reach analysis — do not
-#                   rollback the gate.
+#                   bundled scanners, drop --omit=optional and check what
+#                   the image scan then reports.
 #
 # Plugin-bundle attestation SBOMs (CVE triage 2026-07): the postinstall-
 # downloaded @cdxgen/cdxgen-plugins-bin-* packages ship post-build

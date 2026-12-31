@@ -14,3 +14,6 @@ venv
 # Trimmed SBOMs of deliberately vulnerable projects, used only by the CI job
 # that builds the static demo. In an image, scanners read them as its packages.
 scripts/demo_capture/data
+# Recorded SBOMs the tests read. In an image, scanners read them as its packages.
+tests/fixtures/**/*.cdx.json
+tests/fixtures/**/*.spdx.json
