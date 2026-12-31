@@ -1372,11 +1372,7 @@ jobs:
     # findings (Maven jars, cdxgen-plugins-bin Go binaries, ORT java
     # jars). All of those are now either bumped (Go SDK 1.22 → 1.25,
     # ORT 85.0.0 → 85.1.1, npm 11.13.0 → 11.14.1, Gradle 8.10.2 → 8.14.3)
-    # or carry per-CVE reach-analysis ignores in `.trivyignore` with
-    # category-(3) justification (cdxgen-plugins-bin runtime-unreached
-    # since we never invoke any cdxgen plugin — see the cdxgen reach
-    # surface block in `.trivyignore` and apps/backend/integrations/
-    # cdxgen.py:107-115).
+    # or carry per-CVE reach-analysis ignores in `.trivyignore`.
     #
     # `ignore-unfixed: true` keeps us from chasing CVEs upstream hasn't
     # patched yet — those remain visible in the table but never bake

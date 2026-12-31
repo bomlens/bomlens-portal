@@ -46,16 +46,13 @@
 # cdxgen.py and scan_executor/build_prep_source.sh):
 #   cdxgen -r --no-validate -o <output> --spec-version <version> <source_dir>
 #   (plus --exclude-type cocoapods for a repository with a Podfile)
-# No project type, profile, `--deep` or `--evidence` is passed.
+# The worker passes no project type, profile, `--deep` or `--evidence`.
 #
-# atom (node_modules/@appthreat/atom, a set of jars) still runs in one case:
-# when a Python project yields no package, cdxgen falls back to
-# `atom parsedeps -l python`. The entries for atom's jars below rest on what
-# that mode does. Checked 2026-12-31 by running cdxgen with these options and
-# without a network on such projects, with JVM class-load logging, one of them
-# holding a bom.json and a chennai.json (the JSON files atom's other modes
-# read). Control runs of `atom usages` and `atom data-flow` on the same
-# project did load the JSON parser that `parsedeps` did not.
+# The entries for the jars of atom (node_modules/@appthreat/atom), a source
+# analyser cdxgen can start, are NO-DELTA: preparing a scan runs the package
+# managers and build scripts of the scanned repository in the same process
+# tree, so a repository gains nothing from a denial of service in atom. The
+# time limit of the cdxgen stage and the memory limit of the worker bound it.
 #
 # ============================================================================
 
@@ -65,11 +62,8 @@
 # Upstream fix status: cdxgen 12.3.3 pins atom 2.5.2. The newest 12.x cdxgen
 #   (12.9.4) pins atom 2.5.6, which still ships 0.9.10. Category (2).
 # CVSS: HIGH (DoS via crafted MessagePack input).
-# Reach: see the atom paragraph above. Only two classes in atom's jars use
-#   MessagePack (odb2-core NodeSerializer / NodeDeserializer), for the graph
-#   file atom itself writes. cdxgen creates that file in a new temporary
-#   directory for each run, and atom reads the scanned repository as source
-#   text, so no MessagePack comes from the repository. UNREACHED.
+# Reach: see the atom paragraph above. atom uses MessagePack for the graph
+#   file it writes itself. NO-DELTA.
 # Re-evaluate: when cdxgen moves to an atom without msgpack-core 0.9.10, or
 #   2027-06-29, whichever is sooner.
 CVE-2026-21452 exp:2027-06-29
@@ -86,10 +80,7 @@ CVE-2026-21452 exp:2027-06-29
 # CVSS: HIGH x2 (CVE-2026-59990: unbounded nesting depth exhausts the heap;
 #   CVE-2026-61814: quadratic work in AsyncParser on a token split across
 #   many chunks). Both are denial of service on untrusted JSON.
-# Reach: see the atom paragraph above. In atom's own jars only the CdxPass
-#   and ChennaiTagsPass classes parse JSON, and `atom parsedeps` runs
-#   neither: jawn was not loaded, also with both JSON files in the
-#   repository. UNREACHED.
+# Reach: see the atom paragraph above. NO-DELTA.
 # Re-evaluate: when a cdxgen release moves to atom >= 3.x (check
 #   `ls …/@appthreat/atom/plugins/lib | grep jawn`) or 2027-04-09,
 #   whichever is sooner.
@@ -114,10 +105,9 @@ CVE-2026-61814 exp:2027-04-09
 #   guava 33.6.0-jre, checked by listing the npm tarball. Category (2).
 # CVSS: HIGH (denial of service through unthrottled memory allocation while
 #   Java-deserializing Guava collections; availability only).
-# Reach: the bytes have to reach Java deserialization inside the atom JVM.
-#   See the atom paragraph above: `atom parsedeps` did not load
-#   java.io.ObjectInputStream, and none of atom's own classes refers to it.
-#   UNREACHED.
+# Reach: the bytes have to reach Java deserialization inside the atom JVM,
+#   and none of atom's own classes uses java.io.ObjectInputStream. See also
+#   the atom paragraph above. NO-DELTA.
 # Re-evaluate: when cdxgen moves to an atom that bundles guava >= 33.7.2, or
 #   2027-05-12, whichever is sooner. The id is suppressed globally, so this
 #   entry also hides a vulnerable guava anywhere else on the image.
@@ -141,14 +131,8 @@ CVE-2026-102554 exp:2027-05-12
 # getGoPkgLicense() and getGoPkgVCSUrl() with `$(selector).text()` and
 # `.children().attr()`. cdxgen never imports domutils or htmlparser2
 # directly, and cheerio has no feed API.
-#   - getGoPkgLicense() runs only when FETCH_LICENSE is truthy. That is
-#     opt-in: apps/backend/integrations/cdxgen.py sets it only when
-#     CDXGEN_FETCH_LICENSE is set (core/config.py cdxgen_fetch_license; the
-#     docker-compose.yml default is empty, the Helm chart leaves it unset;
-#     the scan_executor local_docker path uses the same gate). Air-gapped
-#     installs fail the fetch before any parsing.
-#   - getGoPkgVCSUrl() runs only when GO_FETCH_VCS is "true" or "1". This
-#     repository never sets it, so that function is unreachable.
+# The two entries below rest on which functions are called, not on whether
+# license or repository lookups are switched on.
 # ----------------------------------------------------------------------------
 
 # CVE-2026-145164 (GHSA-67qx-9g9r-35qr) - domutils 3.2.2 -> 4.1.0 - HIGH
@@ -179,7 +163,8 @@ CVE-2026-145165 exp:2027-06-29
 # .NET SDK 8.0 reach surface (keep in sync with integrations/build_prep.py,
 # integrations/scan_executor/build_prep_source.sh and DOTNET_SDK_VERSION in
 # Dockerfile.worker): the worker and cdxgen run `dotnet restore`. cdxgen also
-# asks dotnet for versions and project properties. Neither runs `dotnet format`. 8.0.428 (2026-11-10) is the last 8.0 SDK, so there is no
+# asks dotnet for versions and project properties. Neither runs
+# `dotnet format`. 8.0.428 (2026-11-10) is the last 8.0 SDK, so there is no
 # newer 8.0 build to move to.
 # ---------------------------------------------------------------------------
 
@@ -224,16 +209,10 @@ CVE-2026-50151 exp:2027-01-30
 # CVSS: HIGH (tar-extraction hardlink entry with a relative Linkname can
 #   escape the extract directory — path traversal on OCI artifact
 #   extraction).
-# Reach: the code is oras-go's artifact EXTRACTION helper, exercised when
-#   Trivy downloads and unpacks its vulnerability DB as an OCI artifact. The pull source
-#   is the deployment-configured TRIVY_DB_REPOSITORY (default
-#   ghcr.io/aquasecurity/trivy-db) — no scan input (SBOM path, image ref,
-#   scanned repo content) selects the oras download URL in any of the
-#   three commands integrations/trivy.py runs. Triggering the traversal
-#   therefore requires a crafted artifact served by that pinned upstream
-#   DB registry, i.e. a compromise of the DB supply chain itself, not
-#   attacker-controlled scan input. CONDITIONALLY UNREACHED (trust anchor
-#   = operator-pinned DB registry over TLS).
+# Reach: oras-go is an indirect dependency of Trivy (through Helm). Trivy's
+#   own code does not import it: pkg/oci fetches the vulnerability DB with
+#   go-containerregistry and pkg/downloader unpacks it with go-getter. The
+#   three commands integrations/trivy.py runs pull no Helm chart. UNREACHED.
 # Re-evaluate: 2027-01-30 or on the next Trivy bump, whichever is sooner.
 CVE-2026-50163 exp:2027-01-30
 
@@ -365,33 +344,6 @@ CVE-2026-97050 exp:2027-06-15
 # Re-evaluate: on a pip release whose vendor.txt moves setuptools past
 #   78.1.0, or 2027-06-29, whichever is sooner.
 CVE-2025-47273 exp:2027-06-29
-
-# CVE-2026-97687 / CVE-2026-97689 - urllib3 2.7.0 -> 2.8.0, vendored by pip
-#   26.2.1 (…/site-packages/pip/_vendor/urllib3; pip's vendor.txt pins
-#   urllib3==2.7.0, on main as well as in 26.2.1). The standalone urllib3 in
-#   /opt/scancode-venv and /opt/scanoss-venv is already 2.8.0, and the
-#   backend environment does not install urllib3 at all.
-# CVSS: HIGH x2 (CVE-2026-97687: the TLS settings for an HTTPS proxy can be
-#   replaced by the target server's, including `cert_reqs=CERT_NONE`;
-#   CVE-2026-97689: an unbounded chunk-size line is buffered into memory).
-# Reach: pip runs at scan time:
-#   build_prep_source.sh runs `pip3 install -r requirements.txt` for a
-#   scanned Python repository, and cdxgen can do the same. A requirements
-#   file can name its own index and `--trusted-host`, so the server pip
-#   talks to and the target TLS policy are chosen by the scanned repository.
-#   That repository can already execute arbitrary code in the same process
-#   tree through any sdist's build backend, so neither flaw adds anything:
-#   the memory exhaustion is a crash the repository can cause directly, and
-#   the proxy case needs an `https://` proxy URL (pip uses `CONNECT` for
-#   HTTPS targets, where the end-to-end TLS session is unaffected). The scan
-#   task's time limits bound a hung pip. NO-DELTA.
-#   Category-2 UNRELEASED-UPSTREAM: urllib3 2.8.0 exists, pip has not
-#   re-vendored it.
-# Re-evaluate: on a pip release whose vendor.txt moves urllib3 past 2.7.0,
-#   or 2027-04-09, whichever is sooner.
-CVE-2026-97687 exp:2027-04-09
-CVE-2026-97689 exp:2027-04-09
-
 
 # ----------------------------------------------------------------------------
 # govulncheck v1.5.0 — golang.org/x/mod sumdb advisories
