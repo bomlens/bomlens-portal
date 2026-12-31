@@ -574,7 +574,8 @@ async def test_a_commit_whose_answer_is_lost(
     monkeypatch: pytest.MonkeyPatch,
     held: bool,
 ) -> None:
-    first = await _scan(world, "contest")
+    cve = (ALPHA, f"CVE-2099-{uuid.uuid4().int % 10**9}")
+    first = await _scan(world, "contest", cve=cve)
     bundle_id = await _confirmed(db_factory, world, first, *GROUP, approved=not held)
     _organization(world, "loosening_only")
     real = Session.commit
@@ -591,7 +592,7 @@ async def test_a_commit_whose_answer_is_lost(
             raise RuntimeError("no")
 
     monkeypatch.setattr(Session, "commit", commit)
-    second = await _scan(world, "contest", hour=1)
+    second = await _scan(world, "contest", hour=1, cve=cve)
     result = world.result(second)
     assert lost == [1] and result is not None and result.bundle_id == bundle_id
     if held:
