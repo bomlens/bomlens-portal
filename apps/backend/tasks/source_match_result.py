@@ -32,6 +32,7 @@ from typing import Any, Final
 from urllib.parse import quote
 
 import structlog
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -674,6 +675,8 @@ def _stamp_catalogs(scan_uuid: uuid.UUID, stored: list[ComponentVersion]) -> Non
             continue
         try:
             stamp()
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:  # noqa: BLE001 - enrichment is best-effort
             log.warning(
                 "source_match_stamp_failed",

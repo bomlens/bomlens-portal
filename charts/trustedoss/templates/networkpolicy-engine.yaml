@@ -9,12 +9,13 @@ NetworkPolicies of the BomLens engine, rendered with worker.engine.enabled
 1. The engine worker: no ingress; egress to DNS, the datastores and the
    Kubernetes API server (it creates Jobs), plus operator extras. No internet:
    it runs no scanned code.
-2. Jobs labelled bomlens.engine/network=none (the execution plan, stage 2, the
-   source restore and the ownership reset): no ingress and no egress at all.
-   This is the isolation the engine's design leans on; it holds only on a CNI
-   that enforces NetworkPolicy.
-3. Jobs labelled bomlens.engine/network=egress (stage 1 and image scans): no
-   ingress; egress to DNS and the registries on a short port list.
+2. Jobs labelled bomlens.engine/network=none (the execution plan, stage 2
+   without a source match, the source restore and the ownership reset): no
+   ingress and no egress at all. This is the isolation the engine's design
+   leans on; it holds only on a CNI that enforces NetworkPolicy.
+3. Jobs labelled bomlens.engine/network=egress (stage 1, image scans and
+   stage 2 of a scan with a source match): no ingress; egress to DNS and the
+   registries on a short port list.
 */ -}}
 {{- if .Values.worker.engine.enabled -}}
 {{- $w := .Values.networkPolicy.workerEngine -}}

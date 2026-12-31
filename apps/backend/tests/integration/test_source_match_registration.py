@@ -5,11 +5,13 @@ ever goes with the address it was entered for."""
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
+from structlog.testing import capture_logs
 
 from core.audit import install_audit_listeners
 from core.crypto import SecretEncryptionError, decrypt_secret
@@ -28,7 +30,7 @@ from services.source_match_access import (
     SourceMatchInvalid,
     SourceMatchStale,
 )
-from services.source_match_projects import set_project
+from services.source_match_projects import project_view, set_project
 from services.source_match_registration import (
     RegistrationInput,
     SourceMatchAdminNotFound,
@@ -413,6 +415,147 @@ async def test_delete_and_register_again_starts_with_every_project_off(db_factor
         assert evidence_states(people.project_id) == {"main": "release_pending"}
         await delete_registration(session, admin, expected="2.1")
         assert (await register(session, admin)).generation == 3, "never used twice"
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_a_project_that_was_turned_off_stays_off_at_every_later_address(
+    db_factory: Any, deleted: bool
+) -> None:
+    async with db_factory() as session:
+        people = await People.make(session)
+        admin, boss = await people.actor("super_admin"), await people.actor("group_admin")
+        off, on, untouched = [await make_project(session, team=people.team) for _ in range(3)]
+        for project in (off, on, untouched):
+            project.default_branch = "main"
+        await session.commit()
+        ids = {"off": off.id, "on": on.id, "untouched": untouched.id}
+        await register(session, admin, apply_to="all")
+        await set_project(session, boss, ids["off"], enabled=False, expected="1.0")
+        await set_project(
+            session,
+            boss,
+            ids["on"],
+            enabled=True,
+            expected="1.0",
+            default_branch="main",
+            agreed=True,
+        )
+
+        async def matched() -> dict[str, bool]:
+            views = {name: await project_view(session, boss, id_) for name, id_ in ids.items()}
+            return {name: view.active for name, view in views.items()}
+
+        async def move(generation: int, apply_to: str = "all") -> None:
+            if deleted:
+                tag = registration_etag(await get_registration(session, admin))
+                await delete_registration(session, admin, expected=tag)
+            url = URL if deleted else f"https://match-{generation}.example.com"
+            row = await register(session, admin, url, apply_to=apply_to)
+            assert row.generation == generation
+
+        assert await matched() == {"off": False, "on": True, "untouched": True}
+        await move(2)
+        assert await matched() == {"off": False, "on": True, "untouched": True}
+        kept = await project_view(session, boss, ids["off"])
+        assert (kept.choice, kept.etag) == ("excluded", "2.1")
+        # What was turned on is not carried over: that was for another address.
+        assert (await project_view(session, boss, ids["on"])).choice is None
+        await move(3, "selected")
+        assert await matched() == {"off": False, "on": False, "untouched": False}
+        await move(4)
+        assert await matched() == {"off": False, "on": True, "untouched": True}
+
+        # Turned on by itself, it is not kept off by what it chose before.
+        await set_project(
+            session,
+            boss,
+            ids["off"],
+            enabled=True,
+            expected="4.1",
+            default_branch="main",
+            agreed=True,
+        )
+        await move(5)
+        assert await matched() == {"off": True, "on": True, "untouched": True}
+        choice = SourceMatchProject
+        rows = (
+            await session.execute(
+                select(choice.generation, choice.state, choice.changed_by_user_id)
+                .where(choice.project_id == ids["off"])
+                .order_by(choice.generation)
+            )
+        ).all()
+    assert [(g, s) for g, s, _ in rows] == [
+        (1, "excluded"),
+        (2, "excluded"),
+        (3, "excluded"),
+        (4, "enabled"),
+    ]
+    assert {who for *_, who in rows} == {boss.id}
+
+
+async def test_a_project_turned_off_while_the_address_changes_is_not_sent_there(
+    db_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second waits for the first. A choice made for the old address comes
+    along, and one that comes after the change is refused, not dropped."""
+    new = "https://match-2.example.com"
+    async with db_factory() as moving, db_factory() as turning, db_factory() as watching:
+        people = await People.make(moving)
+        admin, boss = await people.actor("super_admin"), await people.actor("group_admin")
+        projects = [await make_project(moving, team=people.team) for _ in range(2)]
+        for project in projects:
+            project.default_branch = "main"
+        await moving.commit()
+        first, second = [project.id for project in projects]
+        await register(moving, admin, apply_to="all")
+
+        async def held(session: Any, change: Any, other: Any) -> Any:
+            """``change`` up to its commit, then ``other`` until it waits for it."""
+            reached, go, commit = asyncio.Event(), asyncio.Event(), session.commit
+
+            async def wait() -> None:
+                reached.set()
+                await go.wait()
+                await commit()
+
+            with monkeypatch.context() as patch:
+                patch.setattr(session, "commit", wait)
+                one = asyncio.create_task(change)
+                await asyncio.wait_for(reached.wait(), 10)
+                two = asyncio.create_task(other)
+                async with asyncio.timeout(4):
+                    while not await watching.scalar(
+                        text(
+                            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+                            "AND NOT granted AND database = "
+                            "(SELECT oid FROM pg_database WHERE datname = current_database())"
+                        )
+                    ):
+                        assert not two.done(), "it did not wait"
+                        await asyncio.sleep(0.02)
+                go.set()
+                return await asyncio.gather(one, two, return_exceptions=True)
+
+        def off(project_id: Any) -> Any:
+            return set_project(turning, boss, project_id, enabled=False, expected="1.0")
+
+        with capture_logs() as logged:
+            _, row = await held(turning, off(first), register(moving, admin, new, apply_to="all"))
+        assert row.generation == 2
+        (saved,) = [e for e in logged if e["event"] == "source_match_registration_saved"]
+        assert saved["projects_kept_off"] == 1
+        assert not (await project_view(watching, boss, first)).active
+        assert (await project_view(watching, boss, second)).active
+
+        change = register(moving, admin, URL, apply_to="all")
+        late = set_project(turning, boss, second, enabled=False, expected="2.0")
+        row, refused = await held(moving, change, late)
+        assert row.generation == 3
+        assert isinstance(refused, SourceMatchStale)
+        await watching.rollback()
+        assert not (await project_view(watching, boss, first)).active
+        assert (await project_view(watching, boss, second)).active
 
 
 async def test_pausing_and_resuming_moves_the_evidence_along(db_factory: Any) -> None:

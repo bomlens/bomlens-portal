@@ -65,6 +65,14 @@ class ComplianceAffectedComponent(BaseModel):
         default=None,
         description="Package URL including version, when known.",
     )
+    source_match: bool | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "True when only a source match says that the component has this license, which "
+            "nobody has reviewed. Absent otherwise."
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------

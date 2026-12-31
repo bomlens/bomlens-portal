@@ -19,7 +19,7 @@ from typing import Any, Final
 import asyncpg
 import structlog
 from fastapi import Request
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, func, select
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -261,6 +261,15 @@ def get_sync_session_factory() -> sessionmaker[Session]:
             future=True,
         )
     return _sync_session_factory
+
+
+def limit_statements(session: Session, seconds: int) -> None:
+    """Let the server end a statement of this transaction after ``seconds``.
+
+    It ends with the transaction, so the connection goes back to the pool without
+    it. It does not help when the server cannot be reached at all.
+    """
+    session.execute(select(func.set_config("statement_timeout", f"{seconds}s", True)))
 
 
 # ER39: "this session wrote something and nobody committed it".

@@ -3,9 +3,10 @@
 """The engine files a source match review starts from.
 
 ``<workspace>/match-reviews/<project>/<review>/`` holds the SBOM as the engine
-wrote it, the match answer, the review queue and the engine's result manifest,
-byte for byte and under the engine's own names: the engine's review actions find
-a file by its name in the manifest and check its SHA-256.
+wrote it, the match answer, the components recognised from it, the review queue
+and the engine's result manifest, byte for byte and under the engine's own
+names: the engine's review actions find a file by its name in the manifest and
+check its SHA-256.
 
 ``match-review.texts`` quotes the scanned source. It is not kept, and the review
 actions do not read it.
@@ -34,6 +35,7 @@ from integrations.bomlens.contract import (
     MAX_OUTPUT_BYTES,
     ROLE_MATCH_REVIEW_QUEUE,
     ROLE_SBOM_CYCLONEDX,
+    ROLE_VENDORED_CYCLONEDX,
     ROLE_VENDORED_RAW,
     EngineResult,
 )
@@ -44,7 +46,13 @@ FOLDER_NAME: Final = "match-reviews"
 #: A copy in progress. A leftover once it is a day old.
 TEMP_PREFIX: Final = ".tmp-"
 #: The outputs a review needs. All of them, or none is kept.
-REVIEW_INPUT_ROLES: Final = (ROLE_SBOM_CYCLONEDX, ROLE_VENDORED_RAW, ROLE_MATCH_REVIEW_QUEUE)
+REVIEW_INPUT_ROLES: Final = (
+    ROLE_SBOM_CYCLONEDX,
+    ROLE_VENDORED_RAW,
+    # Has what the match recognised and the merged SBOM does not.
+    ROLE_VENDORED_CYCLONEDX,
+    ROLE_MATCH_REVIEW_QUEUE,
+)
 #: The manifest has no role of its own.
 MANIFEST_ROLE: Final = "manifest"
 

@@ -31,7 +31,7 @@ def test_restored_review_files_match_their_rows(
     monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
     world = MatchWorld(sync_session, tmp_path)
     review = world.review(world.scan(verified("pkg:github/openssl/openssl@1.1.1")))
-    assert review is not None and len(review.files) == 4
+    assert review is not None and len(review.files) == 5
 
     archive = tmp_path / "workspace.tar.gz"
     assert _create_workspace_archive(archive)

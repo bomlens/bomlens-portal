@@ -33,7 +33,10 @@ from services.source_match_access import (
     SourceMatchStale,
 )
 from services.source_match_projects import project_view, release_evidence, set_project
-from services.source_match_registration import projects_without_branch
+from services.source_match_registration import (
+    projects_matched_without_branch,
+    projects_without_branch,
+)
 from services.source_match_switch import lock_project, lock_registration
 from tests._db_required import migrate_to_head
 from tests._helpers import make_membership, make_project, make_scan, make_team, principal_for
@@ -419,6 +422,43 @@ async def test_projects_left_out_for_want_of_a_branch_are_named(
         assert (few.count, len(few.named)) == (count - 2, 1)
         with pytest.raises(SourceMatchError):
             await projects_without_branch(session, boss)
+
+
+@pytest.mark.parametrize("apply_to", ["selected", "all"])
+async def test_projects_matched_without_a_branch_are_named(
+    db_factory: Any, monkeypatch: pytest.MonkeyPatch, apply_to: str
+) -> None:
+    async with db_factory() as session:
+        people = await People.make(session)
+        admin, boss = await people.actor("super_admin"), await people.actor("group_admin")
+        monkeypatch.setattr(source_match_registration, "MAX_NAMED_PROJECTS", 1_000_000)
+
+        async def named() -> bool:
+            found = await projects_matched_without_branch(session, admin)
+            assert found.count == len(found.named)
+            return people.project_id in {project_id for project_id, _ in found.named}
+
+        async def store(branch: str | None) -> None:
+            await session.execute(
+                update(Project).where(Project.id == people.project_id).values(default_branch=branch)
+            )
+            await session.commit()
+
+        assert not await named()
+        await register(session, admin, apply_to=apply_to)
+        await store(None)
+        # Nobody turned it on by itself.
+        assert not await named()
+        await _turn(session, boss, people, True)
+        assert not await named()
+        for taken in (None, "  "):
+            await store(taken)
+            assert await named()
+            assert (await project_view(session, boss, people.project_id)).active
+        await _turn(session, boss, people, False)
+        assert not await named()
+        with pytest.raises(SourceMatchError):
+            await projects_matched_without_branch(session, boss)
 
 
 # ---------------------------------------------------------------------------

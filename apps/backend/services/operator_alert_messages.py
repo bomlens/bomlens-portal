@@ -28,6 +28,7 @@ LINKS: Final[Mapping[str, str]] = {
     "backup": "/admin/health",
     "audit_export": "/admin/health",
     "tasks": "/admin/tasks",
+    "source_match": "/admin/source-match",
 }
 
 _LEVELS: Final = {"warning": "Warning", "critical": "Critical"}
@@ -78,6 +79,16 @@ ENGLISH: Final[Mapping[str, tuple[str, str]]] = {
     "operator_alert_tasks_recovered": (
         "The scheduled tasks are running again",
         "Every scheduled task reported before has started again.",
+    ),
+    "operator_alert_source_match_problem": (
+        "Source matching is paused",
+        "The match service failed for several projects. Scans go on without it for now, and the "
+        "build gate still counts the libraries found before. Open Source matching in the "
+        "administration menu.",
+    ),
+    "operator_alert_source_match_recovered": (
+        "Source matching is no longer paused",
+        "The next source scan asks the match service again.",
     ),
 }
 

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import Session
@@ -1056,6 +1057,18 @@ def test_a_catalog_that_cannot_answer_does_not_fail_the_scan_or_stop_the_other(
         )
     assert OPENSSL in _stored(_scan(world))
     assert OPENSSL in asked
+
+
+@pytest.mark.parametrize("catalog", [eol_catalog, malicious_catalog])
+def test_the_time_limit_of_the_task_is_not_taken_for_a_catalog_that_cannot_answer(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch, catalog: Any
+) -> None:
+    def out_of_time(*_: Any) -> None:
+        raise SoftTimeLimitExceeded
+
+    monkeypatch.setattr(catalog, "stamp_component_version", out_of_time)
+    with pytest.raises(SoftTimeLimitExceeded):
+        _scan(world)
 
 
 @pytest.mark.parametrize("role", ["sbom.cyclonedx", "vulnerabilities.trivy"])

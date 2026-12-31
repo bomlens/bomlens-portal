@@ -684,6 +684,7 @@ export function ProjectDetailPage() {
             <TabsContent value="vulnerabilities">
               <VulnerabilitiesTab
                 projectId={projectId}
+                hasSourceMatch={projectQuery.data?.has_source_match === true}
                 projectName={projectQuery.data?.name ?? null}
                 scanId={pinnedScanId}
                 readOnly={isHistorical}

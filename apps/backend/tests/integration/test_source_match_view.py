@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 
 from core.db import sync_session_scope
 from core.security import create_access_token
@@ -196,9 +197,7 @@ async def test_an_unconfirmed_match_says_why_and_what_the_scan_is_judged_on(
     assert (body["release_pending"], body["evidence"][0]["state"]) == (True, "release_pending")
 
 
-async def test_released_evidence_is_said_to_be_released(
-    world: MatchWorld, api: Caller
-) -> None:
+async def test_released_evidence_is_said_to_be_released(world: MatchWorld, api: Caller) -> None:
     world.scan(verified(LODASH))
     scan = world.scan(unverified(), hour=1)
     switch(world, on=False)
@@ -211,9 +210,7 @@ async def test_released_evidence_is_said_to_be_released(
         assert body["result"]["library_count"] == 1
 
 
-async def test_evidence_of_a_branch_nobody_named_is_listed(
-    world: MatchWorld, api: Caller
-) -> None:
+async def test_evidence_of_a_branch_nobody_named_is_listed(world: MatchWorld, api: Caller) -> None:
     world.rename_default_branch(None)
     world.scan(verified(LODASH), None)
     body = await api.read()
@@ -317,3 +314,62 @@ async def test_the_address_is_for_who_can_turn_the_match_on(
         # A key is not a person who agrees to anything.
         key = replace(actor, via_api_key=True)
         assert (await project_view(session, key, world.project_id)).host is None
+
+
+def _licensed_by_the_match(scan_id: uuid.UUID, *, also: str | None = None) -> str:
+    """Store a library with a licence as the match does; ``also`` is another source
+    that says the same. Returns the licence."""
+    from models import ComponentVersion, License, LicenseFinding
+
+    spdx_id = f"LicenseRef-match-{uuid.uuid4().hex[:8]}"
+    with sync_session_scope() as session:
+        version = session.scalars(
+            select(ComponentVersion).where(ComponentVersion.purl_with_version == LODASH)
+        ).one()
+        found = License(spdx_id=spdx_id, name=spdx_id, category="allowed")
+        session.add(found)
+        session.flush()
+        for source in filter(None, ("scanoss", also)):
+            session.add(
+                LicenseFinding(
+                    scan_id=scan_id,
+                    component_version_id=version.id,
+                    license_id=found.id,
+                    kind="detected",
+                    source_path=f"{source}.txt",
+                    raw_data={"source": source},
+                )
+            )
+        session.commit()
+    return spdx_id
+
+
+@pytest.mark.parametrize(
+    ("matched", "also", "marked"),
+    [(True, None, True), (True, "scancode", False), (False, None, False)],
+)
+async def test_a_licence_only_the_match_gives_is_marked(
+    world: MatchWorld, api: Caller, matched: bool, also: str | None, marked: bool
+) -> None:
+    scan = world.scan(verified(LODASH) if matched else None)
+    spdx_id = _licensed_by_the_match(scan, also=also)
+
+    grid = (await api.get("viewer", "/compliance", limit=200)).json()
+    row = next(item for item in grid["items"] if item["spdx_id"] == spdx_id)
+    assert {c.get("source_match") for c in row["affected_components"]} == {marked or None}
+    drawer = await api.http.get(
+        f"/v1/license_findings/{row['license_finding_id']}",
+        headers={"Authorization": f"Bearer {api.tokens['viewer']}"},
+    )
+    (component,) = drawer.json()["affected_components"]
+    assert component.get("source_match") == (marked or None)
+    assert ("source_match" in component) is marked
+
+    tag = "[identified by source matching, not reviewed]"
+    for form in ("text", "markdown", "html"):
+        notice = await api.get("viewer", "/notice", format=form)
+        assert notice.status_code == 200, notice.text
+        text = notice.text.replace("\\", "")
+        assert spdx_id in text
+        # Once: its other licence comes from the package manager.
+        assert text.count(f"lodash @ 4.17.21 {tag}") == text.count(tag) == int(marked), form

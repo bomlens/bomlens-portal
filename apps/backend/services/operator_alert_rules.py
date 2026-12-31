@@ -45,7 +45,7 @@ Severity = Literal["warning", "critical"]
 
 BACKUP: Final = "backup"
 AUDIT_EXPORT: Final = "audit_export"
-#: The match service is paused after failures. Nothing reads or tells it yet.
+#: The match service is paused after failures.
 SOURCE_MATCH: Final = "source_match"
 _DISK: Final = "disk:"
 _TASK: Final = "task:"

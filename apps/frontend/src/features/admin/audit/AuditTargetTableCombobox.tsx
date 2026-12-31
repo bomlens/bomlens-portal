@@ -10,6 +10,7 @@ import {
   AUDIT_TARGET_TABLES,
   type AuditTargetTable,
 } from "@/features/admin/audit/api/adminAuditApi";
+import { useSourceMatchAudited } from "@/features/admin/audit/useSourceMatchAudited";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -36,7 +37,10 @@ export function AuditTargetTableCombobox({
   const [search, setSearch] = useState("");
 
   const needle = search.trim().toLowerCase();
-  const items = AUDIT_TARGET_TABLES.filter((name) => name.includes(needle));
+  const matching = useSourceMatchAudited();
+  const items = AUDIT_TARGET_TABLES.filter(
+    (name) => name.includes(needle) && (matching || !name.startsWith("source_match_")),
+  );
 
   function handleOpenChange(next: boolean): void {
     setOpen(next);

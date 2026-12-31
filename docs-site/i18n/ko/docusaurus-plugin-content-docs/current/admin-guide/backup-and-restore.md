@@ -371,7 +371,7 @@ Restore complete
    | 값 | 없으면 | 잃어버렸다면 |
    |---|---|---|
    | `API_KEY_HMAC_SECRET` | 모든 API 키가 동작하지 않고(`401`) 다시 발급해야 합니다 | 새 값을 그대로 두고 API 키를 새로 발급합니다 |
-   | `GITHUB_APP_ENCRYPTION_KEY`(설정했던 경우) | 저장된 자격 증명(Git, 레지스트리, 웹훅, 다중 인증 비밀)을 읽을 수 없습니다 | 새 키를 넣고 자격 증명을 다시 입력합니다. SBOM에 서명한다면 cosign 키 비밀번호도 새 키로 다시 암호화해 `COSIGN_KEY_PASSWORD_ENCRYPTED`를 바꿉니다([운영자 키 설정](../ci-integration/sbom-signature-verification.md#5-운영자-키-설정)의 2번). 2단계 인증은 아래를 보십시오 |
+   | `GITHUB_APP_ENCRYPTION_KEY`(설정했던 경우) | 저장된 자격 증명(Git, 레지스트리, 웹훅, 소스 매칭 서비스 키, 다중 인증 비밀)을 읽을 수 없습니다 | 새 키를 넣고 자격 증명을 다시 입력합니다. SBOM에 서명한다면 cosign 키 비밀번호도 새 키로 다시 암호화해 `COSIGN_KEY_PASSWORD_ENCRYPTED`를 바꿉니다([운영자 키 설정](../ci-integration/sbom-signature-verification.md#5-운영자-키-설정)의 2번). 2단계 인증은 아래를 보십시오 |
    | `SECRET_KEY` | 모든 사용자가 다시 로그인해야 합니다 | 새 값을 그대로 둡니다 |
    | `AUDIT_HASH_KEY`(설정했던 경우) | 새 감사 로그의 해시가 이전 해시와 맞지 않습니다 | 되살릴 것은 없습니다. 이전 기록은 그대로 읽을 수 있습니다 |
    | `secrets/cosign/`의 파일과 `COSIGN_KEY_PASSWORD_ENCRYPTED`(SBOM에 서명하는 경우) | 검증자가 가진 키로 새 SBOM에 서명할 수 없습니다 | 키 쌍을 새로 만들고 검증자에게 새 공개 키를 줍니다 |

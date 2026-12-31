@@ -129,6 +129,7 @@ def test_the_review_files_are_kept_byte_for_byte_without_the_source_texts(
     assert {entry["role"] for entry in review.files.values()} == {
         "sbom.cyclonedx",
         "vendored.raw",
+        "vendored.cyclonedx",
         "match-review.queue",
         "manifest",
     }
@@ -157,10 +158,11 @@ def _a_link(folder: Path, _manifest: dict[str, Any]) -> None:
     [
         {"without": ("match-review.queue",)},
         {"without": ("vendored.raw",)},
+        {"without": ("vendored.cyclonedx",)},
         {"change": _other_bytes},
         {"change": _a_link},
     ],
-    ids=["no queue", "no answer", "other bytes", "a link"],
+    ids=["no queue", "no answer", "no components", "other bytes", "a link"],
 )
 def test_without_the_review_files_the_match_still_counts(
     world: MatchWorld, folder: dict[str, Any]
@@ -896,8 +898,8 @@ def test_the_kept_files_and_their_folders_are_written_through(
     temporary = f"{project}/.tmp-{review.id}"
     # What a folder lists is synced after the change to it.
     ours = [path for path in synced if path.startswith(str(reviews_root().parent))]
-    assert sorted(ours[:4]) == sorted(f"{temporary}/{name}" for name in review.files)
-    assert ours[4:] == [temporary, project, str(reviews_root()), str(reviews_root().parent)]
+    assert sorted(ours[:5]) == sorted(f"{temporary}/{name}" for name in review.files)
+    assert ours[5:] == [temporary, project, str(reviews_root()), str(reviews_root().parent)]
 
 
 @pytest.mark.parametrize("code", [errno.EINVAL, errno.ENOTSUP, errno.EIO])

@@ -1640,6 +1640,104 @@
       "empty": "No sign-in failed in this period. New failures appear here within about 15 seconds.",
       "too_slow": "The counts could not be read in time. Choose a shorter period, or try again later.",
       "kept": "Counts are kept for {{days}} days."
+    },
+    "source_match": {
+      "title": "Source matching",
+      "subtitle": "The service that source scans ask about copied open-source files.",
+      "load_failed": "Could not load the match service.",
+      "unsupported": "Source scans of this installation do not run on the BomLens engine, so nothing is matched.",
+      "paused": "Matching is paused because the service kept failing. Scans go on without it, and it is tried again within half an hour.",
+      "pause_unknown": "Whether matching is paused could not be read.",
+      "empty_title": "No match service is registered",
+      "empty": "A match service recognizes open-source files that were copied into a repository without a package manager. Nothing is sent anywhere until you register one.",
+      "registered": "Registered service",
+      "on": "On",
+      "off": "Off: nothing is sent",
+      "key_stored": "Stored",
+      "key_none": "None",
+      "saved": "The match service was saved.",
+      "deleted": "The match service was deleted.",
+      "deleted_left": "The match service was deleted. Projects that are still judged on an earlier match: {{count}}.",
+      "note": "An organization can ask for a second person before evidence of an earlier match is released (Approval of policy changes). Where that is off, one group administrator can release it alone.",
+      "action": {
+        "register": "Register a service",
+        "edit": "Edit",
+        "delete": "Delete",
+        "cancel": "Cancel",
+        "save": "Save"
+      },
+      "fact": {
+        "state": "Matching",
+        "address": "Address",
+        "secret": "Kubernetes Secret",
+        "key": "Key",
+        "apply_to": "Projects",
+        "agreed": "Agreed",
+        "last": "Last match"
+      },
+      "last": {
+        "none": "No scan has been matched under this registration.",
+        "verified": "Confirmed",
+        "unverified": "Not confirmed",
+        "withdrawn": "Matching was off"
+      },
+      "unnamed": {
+        "title": "Matched projects without a default branch: {{count}}",
+        "help": "Matching was turned on in these, and their default branch was removed later. They are still matched. Set the default branch in the project's settings."
+      },
+      "left_out": {
+        "title": "Projects without a default branch: {{count}}",
+        "help": "These are not matched. Set the default branch in the project's settings.",
+        "more": "{{count}} more"
+      },
+      "test": {
+        "run": "Test the connection",
+        "running": "Testing…",
+        "help": "Sends the key and the hash of one made-up file.",
+        "elsewhere": "The test is sent from the BomLens Portal server. The scan engine can be in another network, so the settings can be right all the same.",
+        "kubernetes": "BomLens Portal cannot read the Kubernetes Secret, so there is no connection test. Look at the last match instead.",
+        "outcome": {
+          "ok": "The service answered as a match service does.",
+          "name_not_found": "The name of the service was not found.",
+          "address_refused": "The address is one that BomLens Portal does not connect to.",
+          "unreachable": "No connection to the service could be made.",
+          "certificate_error": "The certificate of the service is not trusted.",
+          "key_refused": "The service refused the key (HTTP {{status}}).",
+          "timed_out": "The service did not answer in time.",
+          "redirected": "The service answered with a redirect (HTTP {{status}}). Enter the address it redirects to if you trust it.",
+          "unexpected_answer": "The answer is not one of a match service (HTTP {{status}})."
+        }
+      },
+      "delete": {
+        "title": "Delete the match service",
+        "body": "The key is deleted and nothing more is sent, also by scans that are waiting. When a service is registered again, the projects that were turned on have to be turned on again, and those that were turned off stay off.",
+        "evidence": "The build gate keeps judging a project on what an earlier match found, until a group administrator releases it in the project's settings."
+      },
+      "form": {
+        "title": "Register a match service",
+        "edit_title": "Edit the match service",
+        "url": "Address",
+        "url_help": "https:// with a host and, if needed, a port. A company address is fine.",
+        "url_help_kubernetes": "The same address as in the Secret. It is what people are shown and agree to; BomLens Portal cannot compare the two.",
+        "secret_name": "Name of the Kubernetes Secret",
+        "secret_help": "A Secret with SCANOSS_API_URL and, for a service with a key, SCANOSS_API_KEY. For another address make one with a new name.",
+        "secret_has_key": "The Secret has a key too",
+        "key": "Key",
+        "key_help": "Leave it empty for a service without a key. It is stored encrypted and never shown again.",
+        "key_keep": "Leave it empty to keep the stored key.",
+        "key_again": "The address changed, so the key has to be entered again.",
+        "without_key": "Remove the stored key",
+        "apply_to": "Projects to match",
+        "apply_selected": "Only projects where a group administrator turns it on",
+        "apply_all": "Every project with a default branch, except those where it is turned off",
+        "enabled": "Ask the service in source scans",
+        "apply_again": "The address changed, so choose the projects again.",
+        "consent_selected": "Every project starts turned off. Nothing is sent to this address until a group administrator turns matching on in a project.",
+        "consent_all": "Every project with a default branch sends this to the address from its next source scan on. Projects where matching was turned off are left out.",
+        "key_lost": "The form does not keep the key. Enter it again, or save without a key.",
+        "save_without_key": "Save without a key",
+        "agree": "I have read what is sent, and I have checked the terms of the service."
+      }
     }
   }
 }

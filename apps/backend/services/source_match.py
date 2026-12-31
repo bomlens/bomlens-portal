@@ -92,7 +92,7 @@ MAX_EVIDENCE_BYTES: Final = 2 * 1024 * 1024
 REPLACED_REVIEW_DAYS: Final = 30
 
 #: The run record of the engine on a scan (``tasks.scan_source_bomlens``).
-_ENGINE_RUN: Final = "scan_engine_run"
+ENGINE_RUN: Final = "scan_engine_run"
 
 _REASONS: Final[Mapping[str, tuple[str | None, ...]]] = {
     MATCH_VERIFIED: (None,),
@@ -423,7 +423,7 @@ def _could_have_evidence(session: Session, scan: Scan) -> bool:
     one of the engine, where a match service has ever been registered."""
     return (
         scan.kind == "source"
-        and _ENGINE_RUN in (scan.scan_metadata or {})
+        and ENGINE_RUN in (scan.scan_metadata or {})
         and session.scalar(select(SourceMatchRegistration.id).limit(1)) is not None
     )
 

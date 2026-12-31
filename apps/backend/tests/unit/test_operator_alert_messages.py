@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from models.operator_alert import ALERT_GROUPS
 from notifications.dispatcher import _BUILDERS
 from schemas.notification_routing import ROUTABLE_KINDS, NotificationRoutingRuleIn
 from services.notification_service import _message_fields, _safe_link
@@ -42,6 +43,7 @@ NOTICES: list[tuple[Group, dict[str, Reading]]] = [
     ("backup", {"backup": WARNING}),
     ("audit_export", {"audit_export": WARNING}),
     ("tasks", {TASK: WARNING}),
+    ("source_match", {"source_match": WARNING}),
 ]
 
 
@@ -92,6 +94,10 @@ def test_the_inbox_keeps_every_value(key: str, params: dict[str, Any]) -> None:
     kept = _message_fields(key, params)
     assert kept["message_key"] == key
     assert (kept["params"] or {}) == params
+
+
+def test_every_group_has_a_page() -> None:
+    assert set(LINKS) == set(ALERT_GROUPS)
 
 
 def test_the_links_are_ones_the_inbox_accepts() -> None:

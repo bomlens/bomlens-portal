@@ -106,7 +106,8 @@
       "tasks": "Scheduled tasks",
       "notifications": "Notification delivery",
       "downloads": "Download history",
-      "sign_in_failures": "Sign-in failures"
+      "sign_in_failures": "Sign-in failures",
+      "source_match": "Source matching"
     },
     "group": {
       "portfolio": "Portfolio",

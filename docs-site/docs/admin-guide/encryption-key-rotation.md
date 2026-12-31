@@ -10,7 +10,7 @@ sidebar_label: Encryption key rotation
 rest. The name is narrower than the job: it covers GitHub App private keys and
 webhook secrets, per-project git credentials, private registry passwords,
 project webhook secrets, ticket tracker tokens, code host connection tokens,
-and two-factor secrets.
+the key of the source match service and two-factor secrets.
 
 The variable takes a comma-separated list. The **first** key encrypts; **every**
 key can decrypt. That is what makes a rotation possible without re-entering any secret, and

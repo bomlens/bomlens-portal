@@ -249,7 +249,8 @@
       "exposure": "노출",
       "environment": "환경",
       "service_context": "프로젝트의 서비스 (노출 / 환경)",
-      "source_match_components": "이전 소스 매칭의 근거로 판정하는 컴포넌트"
+      "source_match_components": "이전 소스 매칭의 근거로 판정하는 컴포넌트",
+      "source_match_blocking": "지금 빌드를 막는 항목"
     },
     "value": {
       "inherit": "상속",
@@ -261,7 +262,11 @@
         "off": "끔",
         "loosening_only": "완화하는 변경",
         "all": "모든 변경"
-      }
+      },
+      "forbidden": "금지 라이선스 {{names}}",
+      "critical": "치명 취약점 {{names}}",
+      "libraries": "모두 {{count}}개",
+      "nothing_blocks": "없음"
     },
     "refusal": {
       "not_group_admin": "이 변경이 미치는 모든 그룹의 관리자가 아닙니다.",

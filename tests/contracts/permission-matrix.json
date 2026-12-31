@@ -261,6 +261,26 @@
     },
     {
       "method": "GET",
+      "path": "/v1/admin/source-match",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/admin/source-match",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/admin/source-match",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/source-match/test",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "GET",
       "path": "/v1/admin/tasks/runs",
       "gate": "super_admin_404"
     },
@@ -1040,6 +1060,21 @@
     {
       "method": "GET",
       "path": "/v1/projects/{project_id}/source-match",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/source-match/release",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project_id}/source-match/settings",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/projects/{project_id}/source-match/settings",
       "gate": "role>=viewer"
     },
     {

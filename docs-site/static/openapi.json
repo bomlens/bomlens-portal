@@ -2066,6 +2066,18 @@
             "title": "Kind",
             "type": "string"
           },
+          "source_match": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when only a source match says that the component has this license, which nobody has reviewed. Absent otherwise.",
+            "title": "Source Match"
+          },
           "source_path": {
             "anyOf": [
               {
@@ -5319,6 +5331,18 @@
             ],
             "description": "Package URL including version, when known.",
             "title": "Purl"
+          },
+          "source_match": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when only a source match says that the component has this license, which nobody has reviewed. Absent otherwise.",
+            "title": "Source Match"
           },
           "version": {
             "title": "Version",
@@ -15381,6 +15405,74 @@
         "title": "KeyUploadRejections",
         "type": "object"
       },
+      "LastSourceMatch": {
+        "description": "The newest scan with a result under this registration.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "project_name": {
+            "title": "Project Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service_unavailable",
+                  "merge_failed",
+                  "no_result",
+                  "precheck_failed",
+                  "paused_after_failures",
+                  "timed_out",
+                  "carry_failed",
+                  "evidence_too_large",
+                  "no_time_left",
+                  "project_disabled",
+                  "registration_disabled",
+                  "registration_deleted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "scan_id": {
+            "format": "uuid",
+            "title": "Scan Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "verified",
+              "unverified",
+              "withdrawn"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "project_name",
+          "scan_id",
+          "at",
+          "status",
+          "reason"
+        ],
+        "title": "LastSourceMatch",
+        "type": "object"
+      },
       "LicenseCategoryCounts": {
         "description": "Component license verdicts over each project's current scan.\n\n``prohibited`` is the UI label for the persisted ``forbidden`` category;\n``permissive`` is the UI label for ``allowed``. ``conditional`` and\n``unknown`` keep their persisted names.",
         "properties": {
@@ -16824,6 +16916,25 @@
           "code"
         ],
         "title": "MfaVerifyRequest",
+        "type": "object"
+      },
+      "NamedProject": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "NamedProject",
         "type": "object"
       },
       "NotApplicableDeclaration": {
@@ -21197,6 +21308,239 @@
         "title": "ProjectSourceMatch",
         "type": "object"
       },
+      "ProjectSourceMatchEvidence": {
+        "properties": {
+          "component_count": {
+            "title": "Component Count",
+            "type": "integer"
+          },
+          "origin": {
+            "enum": [
+              "branch",
+              "other_ref",
+              "upload",
+              "fallback",
+              "unreadable"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "scan_created_at": {
+            "format": "date-time",
+            "title": "Scan Created At",
+            "type": "string"
+          },
+          "scan_id": {
+            "format": "uuid",
+            "title": "Scan Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "release_pending"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "origin",
+          "state",
+          "scan_id",
+          "scan_created_at",
+          "component_count"
+        ],
+        "title": "ProjectSourceMatchEvidence",
+        "type": "object"
+      },
+      "ProjectSourceMatchIn": {
+        "additionalProperties": false,
+        "properties": {
+          "agreed": {
+            "default": false,
+            "description": "The person has read what is sent to the service. Needed to turn it on.",
+            "title": "Agreed",
+            "type": "boolean"
+          },
+          "default_branch": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Needed to turn it on. Stored as the project's default branch.",
+            "title": "Default Branch"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "ProjectSourceMatchIn",
+        "type": "object"
+      },
+      "ProjectSourceMatchSettings": {
+        "properties": {
+          "active": {
+            "description": "Whether the next source scan is matched.",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "choice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "enabled",
+                  "excluded"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What was chosen for the project. Null when nobody has chosen.",
+            "title": "Choice"
+          },
+          "confirmed_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed Branch"
+          },
+          "default_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Branch"
+          },
+          "default_branch_changed": {
+            "title": "Default Branch Changed",
+            "type": "boolean"
+          },
+          "default_branch_differs_from_host": {
+            "title": "Default Branch Differs From Host",
+            "type": "boolean"
+          },
+          "engine_supported": {
+            "title": "Engine Supported",
+            "type": "boolean"
+          },
+          "etag": {
+            "description": "Send it back as `If-Match` on PUT. Also in the `ETag` header.",
+            "title": "Etag",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectSourceMatchEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "fetched_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The branch the code host last gave a scan that named none.",
+            "title": "Fetched Branch"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of the service. Only for a group administrator signed in as themselves.",
+            "title": "Host"
+          },
+          "may_change": {
+            "description": "Whether the caller may turn it on and off and release the evidence.",
+            "title": "May Change",
+            "type": "boolean"
+          },
+          "registration_enabled": {
+            "description": "Whether a match service is registered and turned on.",
+            "title": "Registration Enabled",
+            "type": "boolean"
+          },
+          "release_request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The open change request to release the evidence.",
+            "title": "Release Request Id"
+          },
+          "scans_with_a_copy": {
+            "description": "Finished scans that are judged on a copy of evidence. A release reaches them too.",
+            "title": "Scans With A Copy",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "etag",
+          "choice",
+          "active",
+          "engine_supported",
+          "may_change",
+          "registration_enabled",
+          "host",
+          "default_branch",
+          "fetched_branch",
+          "confirmed_branch",
+          "default_branch_changed",
+          "default_branch_differs_from_host",
+          "evidence",
+          "scans_with_a_copy",
+          "release_request_id"
+        ],
+        "title": "ProjectSourceMatchSettings",
+        "type": "object"
+      },
       "ProjectUpdate": {
         "additionalProperties": false,
         "description": "Inbound payload for PATCH /v1/projects/{project_id}.\n\n`archived` restores only: archiving is `DELETE /v1/projects/{id}`, which a\ndeveloper may call, while this route needs the group admin role. Accepting\n`true` here would give one action two roles, so it is refused with 422.\n\n`team_id` and `slug` are intentionally NOT updatable: changing the team\nwould require re-scoping every audit log, scan, and finding; changing the\nslug would invalidate webhook URLs and CLI bookmarks. If the product ever\nneeds slug rename, model it as a separate `POST /v1/projects/{id}:rename`\noperation that does the rewrite in one transaction.",
@@ -21415,6 +21759,28 @@
           "needs_default_branch"
         ],
         "title": "ProjectVerdictCutover",
+        "type": "object"
+      },
+      "ProjectsWithoutBranchOut": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "projects": {
+            "description": "The first ones by name.",
+            "items": {
+              "$ref": "#/components/schemas/NamedProject"
+            },
+            "title": "Projects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "projects"
+        ],
+        "title": "ProjectsWithoutBranchOut",
         "type": "object"
       },
       "Read_DiagnosticsBeat_": {
@@ -27836,6 +28202,77 @@
         "title": "SourceFileResponse",
         "type": "object"
       },
+      "SourceMatchAdminOut": {
+        "properties": {
+          "engine_supported": {
+            "description": "Whether source scans run on the BomLens engine, the only one that can match.",
+            "title": "Engine Supported",
+            "type": "boolean"
+          },
+          "etag": {
+            "description": "Send it back as `If-Match` on PUT and DELETE. Also in the `ETag` header.",
+            "title": "Etag",
+            "type": "string"
+          },
+          "last_match": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastSourceMatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Matching is paused after failures. Null when that could not be read.",
+            "title": "Paused"
+          },
+          "projects_matched_without_branch": {
+            "$ref": "#/components/schemas/ProjectsWithoutBranchOut",
+            "description": "Projects where matching was turned on and that have no default branch any more. They are still matched."
+          },
+          "projects_without_branch": {
+            "$ref": "#/components/schemas/ProjectsWithoutBranchOut",
+            "description": "Projects left out under `apply_to: all` because no default branch is set."
+          },
+          "registration": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceMatchRegistrationOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "uses_kubernetes_secret": {
+            "description": "The address and the key are in a Kubernetes Secret that BomLens Portal cannot read. There is no connection test then.",
+            "title": "Uses Kubernetes Secret",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "etag",
+          "registration",
+          "engine_supported",
+          "uses_kubernetes_secret",
+          "paused",
+          "projects_without_branch",
+          "projects_matched_without_branch",
+          "last_match"
+        ],
+        "title": "SourceMatchAdminOut",
+        "type": "object"
+      },
       "SourceMatchBranchEvidence": {
         "description": "What the last confirmed match of one branch left.",
         "properties": {
@@ -27896,6 +28333,20 @@
           "library_count"
         ],
         "title": "SourceMatchBranchEvidence",
+        "type": "object"
+      },
+      "SourceMatchDeleted": {
+        "properties": {
+          "projects_with_evidence": {
+            "description": "Projects that still have evidence of an earlier match to release.",
+            "title": "Projects With Evidence",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "projects_with_evidence"
+        ],
+        "title": "SourceMatchDeleted",
         "type": "object"
       },
       "SourceMatchDiffers": {
@@ -28038,6 +28489,241 @@
           "scan_created_at"
         ],
         "title": "SourceMatchLibrary",
+        "type": "object"
+      },
+      "SourceMatchProbeOut": {
+        "properties": {
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the service answered, if it did.",
+            "title": "Http Status"
+          },
+          "outcome": {
+            "enum": [
+              "ok",
+              "name_not_found",
+              "address_refused",
+              "unreachable",
+              "certificate_error",
+              "key_refused",
+              "timed_out",
+              "redirected",
+              "unexpected_answer"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "http_status"
+        ],
+        "title": "SourceMatchProbeOut",
+        "type": "object"
+      },
+      "SourceMatchRegistrationIn": {
+        "additionalProperties": false,
+        "properties": {
+          "agreed": {
+            "default": false,
+            "description": "The person has read what is sent and the terms of the service. Needed for a new address and for a change to `apply_to: all`.",
+            "title": "Agreed",
+            "type": "boolean"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "maxLength": 8192,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Leave it out to keep the stored key; null removes it. Stored encrypted and never returned. Not on Kubernetes.",
+            "title": "Api Key"
+          },
+          "apply_to": {
+            "default": "selected",
+            "description": "`selected`: projects that turned it on. `all`: every project with a default branch, except those that turned it off.",
+            "enum": [
+              "selected",
+              "all"
+            ],
+            "title": "Apply To",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "secret_has_key": {
+            "default": false,
+            "title": "Secret Has Key",
+            "type": "boolean"
+          },
+          "secret_name": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kubernetes only, and required there.",
+            "title": "Secret Name"
+          },
+          "url": {
+            "description": "Address of the match service: scheme, host and port. https only in production.",
+            "maxLength": 2048,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "SourceMatchRegistrationIn",
+        "type": "object"
+      },
+      "SourceMatchRegistrationOut": {
+        "description": "The registered service. It has no field for the key.",
+        "properties": {
+          "agreed_at": {
+            "format": "date-time",
+            "title": "Agreed At",
+            "type": "string"
+          },
+          "agreed_by_user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreed By User Id"
+          },
+          "apply_to": {
+            "enum": [
+              "selected",
+              "all"
+            ],
+            "title": "Apply To",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "generation": {
+            "description": "Goes up when another address is registered.",
+            "title": "Generation",
+            "type": "integer"
+          },
+          "has_api_key": {
+            "title": "Has Api Key",
+            "type": "boolean"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "secret_has_key": {
+            "title": "Secret Has Key",
+            "type": "boolean"
+          },
+          "secret_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kubernetes only.",
+            "title": "Secret Name"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "generation",
+          "url",
+          "host",
+          "has_api_key",
+          "secret_name",
+          "secret_has_key",
+          "enabled",
+          "apply_to",
+          "agreed_by_user_id",
+          "agreed_at",
+          "updated_at"
+        ],
+        "title": "SourceMatchRegistrationOut",
+        "type": "object"
+      },
+      "SourceMatchReleaseIn": {
+        "additionalProperties": false,
+        "properties": {
+          "justification": {
+            "maxLength": 8000,
+            "title": "Justification",
+            "type": "string"
+          }
+        },
+        "required": [
+          "justification"
+        ],
+        "title": "SourceMatchReleaseIn",
+        "type": "object"
+      },
+      "SourceMatchReleaseOut": {
+        "properties": {
+          "change_request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when a second person has to agree first (202).",
+            "title": "Change Request Id"
+          },
+          "released": {
+            "description": "Branches whose evidence was released. 0 with a request.",
+            "title": "Released",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "released",
+          "change_request_id"
+        ],
+        "title": "SourceMatchReleaseOut",
         "type": "object"
       },
       "SourceMatchScanResult": {
@@ -37137,6 +37823,383 @@
           }
         ],
         "summary": "Failed sign-ins by period, client address and account (admin)",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/source-match": {
+      "delete": {
+        "operationId": "delete_source_match_registration_v1_admin_source_match_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMatchDeleted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller is not a super admin signed in as themselves."
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`If-Match` is missing or somebody changed the settings since they were read. `current` is the tag they have now."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Another change is under way. Try again after `Retry-After`."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Delete the registration and its key; nothing more is sent (super_admin)",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      },
+      "get": {
+        "operationId": "get_source_match_registration_v1_admin_source_match_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMatchAdminOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Send it back as `If-Match`, so a change made in between is not lost.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller is not a super admin signed in as themselves."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The registered match service (super_admin)",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      },
+      "put": {
+        "operationId": "put_source_match_registration_v1_admin_source_match_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceMatchRegistrationIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMatchAdminOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Send it back as `If-Match`, so a change made in between is not lost.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "A public demo does not send scanned code anywhere."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller is not a super admin signed in as themselves."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`reason`: `engine_unsupported`, source scans do not run on the BomLens engine; `encryption_key_missing`, a key cannot be stored."
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`If-Match` is missing or somebody changed the settings since they were read. `current` is the tag they have now."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Another change is under way. Try again after `Retry-After`."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Register the match service or change its registration (super_admin)",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/source-match/test": {
+      "post": {
+        "description": "A service that does not answer is a 200 with another `outcome` than `ok`:\nthis process may be in another network than the engine, so the settings can\nbe right all the same.",
+        "operationId": "ask_source_match_service_v1_admin_source_match_test_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMatchProbeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "A public demo does not send scanned code anywhere."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller is not a super admin signed in as themselves."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`reason`: `not_registered`, `kubernetes_secret` (the key is in a Secret BomLens Portal cannot read) or `key_unreadable`."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many tests. Try again after `Retry-After`."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Ask the registered service about one made-up file (super_admin)",
         "tags": [
           "admin",
           "admin"
@@ -58352,6 +59415,351 @@
           }
         ],
         "summary": "Source match of a project's scan (role >= viewer)",
+        "tags": [
+          "source-match"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/source-match/release": {
+      "post": {
+        "description": "It covers every branch of the project, and finished scans too: the gate of\none that only an earlier match failed passes when it is read again.",
+        "operationId": "release_project_source_match_v1_projects__project_id__source_match_release_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceMatchReleaseIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMatchReleaseOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMatchReleaseOut"
+                }
+              }
+            },
+            "description": "The organization asks for approval of this change. Nothing changed; a change request waits for a second person."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller does not administer the project's group."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No such project, or not yours to see."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`reason`: `matching_on`, turn matching off first; `no_evidence`; `already_open`, a request is open; `change_requests_disabled`."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Another change is under way. Try again after `Retry-After`."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Stop judging a project on an earlier match (group administrator)",
+        "tags": [
+          "source-match"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/source-match/settings": {
+      "get": {
+        "operationId": "get_project_source_match_settings_v1_projects__project_id__source_match_settings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSourceMatchSettings"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Send it back as `If-Match`, so a change made in between is not lost.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller's role in the project's group is below developer."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No such project, or not yours to see."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Whether a project's scans are matched (role >= developer in its group)",
+        "tags": [
+          "source-match"
+        ]
+      },
+      "put": {
+        "operationId": "put_project_source_match_settings_v1_projects__project_id__source_match_settings_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectSourceMatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSourceMatchSettings"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Send it back as `If-Match`, so a change made in between is not lost.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller does not administer the project's group."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No such project, or not yours to see."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "It cannot be turned on. `reason`: `project_archived`, `engine_unsupported` or `not_registered`."
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`If-Match` is missing or somebody changed the settings since they were read. `current` is the tag they have now."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Another change is under way. Try again after `Retry-After`."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Turn source matching on or off for a project (group administrator)",
         "tags": [
           "source-match"
         ]

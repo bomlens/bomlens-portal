@@ -12,13 +12,13 @@ from __future__ import annotations
 import uuid
 from typing import Any, Final
 
-from sqlalchemy import and_, case, exists, func, literal, or_, select
+from sqlalchemy import ColumnElement, and_, case, exists, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from core.security import CurrentUser
-from models import Scan
+from models import LicenseFinding, Scan
 from models.source_match import (
     EVIDENCE_ACTIVE,
     EVIDENCE_RELEASE_PENDING,
@@ -76,9 +76,7 @@ async def _result(
     row = SourceMatchResult
     stored = row.evidence
     # A confirmed match is judged on what it found again and did not count.
-    libraries = case(
-        (row.status == MATCH_VERIFIED, stored["carried"]), else_=stored["components"]
-    )
+    libraries = case((row.status == MATCH_VERIFIED, stored["carried"]), else_=stored["components"])
     found = (
         await session.execute(
             select(
@@ -203,6 +201,19 @@ async def project_source_match(
     )
 
 
+def scan_was_matched(scan_id: uuid.UUID) -> ColumnElement[bool]:
+    return exists().where(SourceMatchResult.scan_id == scan_id)
+
+
+def found_by_match(scan_id: uuid.UUID) -> ColumnElement[bool]:
+    """Whether only the source match says that the component has the license, for
+    a query that groups or partitions license findings by both. False for a scan
+    that was not matched: the in-process pipeline marks its findings the same way.
+    """
+    source = func.coalesce(LicenseFinding.raw_data["source"].astext, "")
+    return and_(func.bool_and(source == "scanoss"), scan_was_matched(scan_id))
+
+
 async def has_source_match(session: AsyncSession, project_id: uuid.UUID) -> bool:
     """Whether :func:`project_source_match` has anything to show, of any scan.
     For a caller who may read the project, which is who may read its match."""
@@ -221,4 +232,10 @@ async def has_source_match(session: AsyncSession, project_id: uuid.UUID) -> bool
     return bool(found)
 
 
-__all__ = ["READ_MIN_ROLE", "has_source_match", "project_source_match"]
+__all__ = [
+    "READ_MIN_ROLE",
+    "found_by_match",
+    "has_source_match",
+    "project_source_match",
+    "scan_was_matched",
+]

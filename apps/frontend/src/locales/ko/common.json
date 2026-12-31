@@ -106,7 +106,8 @@
       "tasks": "예약 작업",
       "notifications": "알림 발송",
       "downloads": "내려받기 기록",
-      "sign_in_failures": "로그인 실패"
+      "sign_in_failures": "로그인 실패",
+      "source_match": "소스 매칭"
     },
     "group": {
       "portfolio": "포트폴리오",

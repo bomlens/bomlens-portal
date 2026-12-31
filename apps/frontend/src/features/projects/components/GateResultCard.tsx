@@ -566,10 +566,6 @@ function GateFailReason({ data }: { data: GateResultResponse }) {
 const MAX_NAMED_LIBRARIES = 10;
 
 /**
- * The libraries come from an earlier scan, so no list of this one shows them:
- * the card names those that block, why, and what resolves it.
- */
-/**
  * The forbidden licenses among the libraries the gate named, each with the
  * exception control of the Compliance tab: these libraries are not components
  * of the scan, so that tab does not list them.
@@ -621,6 +617,10 @@ function GateSourceMatchWaivers({
   );
 }
 
+/**
+ * The libraries come from an earlier scan, so no list of this one shows them:
+ * the card names those that block, why, and what resolves it.
+ */
 function GateSourceMatchNote({
   match,
   children,

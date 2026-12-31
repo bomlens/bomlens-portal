@@ -55,6 +55,7 @@ A decision covers the component in that project, not one version of it, so the p
 - Only the most recent decision is compared. If the component was approved under one license and later rejected under another, a scan that finds the first license again opens a new request.
 - If the component carries different licenses on two branches, the decision covers the set of the branch scanned last. A scan of the other branch opens a new request.
 - Licenses found by the optional SCANOSS step are not part of the set, because that step runs after the approval check.
+- Licenses found by [source matching](./components-and-licenses.md#source-match) are part of the set. A component can need a new decision when the match gives it another license. If you approve a component while the match service does not answer, the portal can ask again once it does, because the licenses from the match are back in the set.
 - Decisions made on a release that did not record the set have none. The next scan that finds such a component opens one new request for that component; once it is decided, the rules above apply.
 
 The portal exposes a `POST /v1/approvals` endpoint for clients that need to seed a request before a scan runs (e.g., adding the dependency in a PR you have not yet pushed). The matching UI form is deferred — see [Roadmap](#roadmap).
@@ -219,7 +220,9 @@ changed until it is approved. License policies and group moves do not wait
 Each row shows the kind of change, its target, who asked, when, when it expires
 and whether the policy moved since the request (**Policy since request**). The
 oldest come first, 25 to a page, and the number on the tab counts them all. Open
-a row to read the reason given and every value before and after.
+a row to read the reason given and every value before and after. A request to release
+[source match evidence](./merge-gates.md#source-match) says first how many libraries
+block a build now and why.
 
 An administrator of the group the change reaches, other than the requester, can
 **Approve** or **Reject** it, with an optional note. A change for the whole

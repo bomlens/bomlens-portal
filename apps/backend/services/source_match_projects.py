@@ -135,6 +135,8 @@ class ProjectMatchView:
     active: bool
     etag: str
     engine_supported: bool
+    #: Whether the caller may turn it on and off and release the evidence.
+    may_change: bool
     #: Of the registered service, for a person who may turn the match on: they
     #: agree to what is sent there. ``None`` for anybody else.
     host: str | None
@@ -273,6 +275,7 @@ async def project_view(
         active=bool(active) and engine_matches() and not demo_read_only(),
         etag=_etag(registration, choice),
         engine_supported=engine_matches(),
+        may_change=manages,
         host=registration.host if registration is not None and manages else None,
         registration_enabled=registration is not None and registration.enabled,
         default_branch=configured,

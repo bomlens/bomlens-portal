@@ -42,6 +42,7 @@ import type { LicenseCategoryName } from "@/features/projects/api/projectDetailA
 import { useProjectOverview } from "@/features/projects/api/useProjectOverview";
 import { useUpgradeClusters } from "@/features/projects/api/useUpgradeClusters";
 import { useVulnerabilities } from "@/features/projects/api/useVulnerabilities";
+import { SourceMatchVulnerabilityNote } from "@/features/projects/components/SourceMatchVulnerabilityNote";
 import type {
   AssigneeFilter,
   ReachabilityFilter,
@@ -339,6 +340,8 @@ export interface VulnerabilitiesTabProps {
    * then explains without offering a button that would fail.
    */
   onScan?: () => void;
+  /** The project has a result or evidence of a source match. */
+  hasSourceMatch?: boolean;
 }
 
 export function VulnerabilitiesTab({
@@ -347,6 +350,7 @@ export function VulnerabilitiesTab({
   scanId,
   readOnly = false,
   onScan,
+  hasSourceMatch = false,
 }: VulnerabilitiesTabProps) {
   const { t } = useTranslation("project_detail");
   const [searchParams, setSearchParams] = useSearchParams();
@@ -970,6 +974,10 @@ export function VulnerabilitiesTab({
         onKevDueChange={setKevDue}
         onClearAll={clearAllFilters}
       />
+
+      {hasSourceMatch ? (
+        <SourceMatchVulnerabilityNote projectId={projectId} scanId={scanId} />
+      ) : null}
 
       {groupBy === "flat" ? (
         <>

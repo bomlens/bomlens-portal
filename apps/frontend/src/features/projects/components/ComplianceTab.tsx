@@ -62,6 +62,7 @@
  */
 import {
   FileBadgeIcon,
+  FileCodeIcon,
 } from "@primer/octicons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "@primer/react";
@@ -1247,8 +1248,23 @@ function ComplianceGridRow({
                   tone="info"
                   className="min-w-16 max-w-40 truncate"
                   data-testid="compliance-row-affected-badge"
-                  title={`${c.name}@${c.version}`}
+                  title={
+                    c.source_match
+                      ? `${c.name}@${c.version}: ${t("licenses.drawer.affected.source_match")}`
+                      : `${c.name}@${c.version}`
+                  }
                 >
+                  {c.source_match ? (
+                    <span
+                      className="mr-1 inline-flex shrink-0"
+                      data-testid="compliance-row-affected-source-match"
+                    >
+                      <FileCodeIcon size={12} aria-hidden="true" />
+                      <span className="sr-only">
+                        {t("licenses.drawer.affected.source_match")}
+                      </span>
+                    </span>
+                  ) : null}
                   <span className="truncate">{`${c.name}@${c.version}`}</span>
                 </Badge>
               ))}

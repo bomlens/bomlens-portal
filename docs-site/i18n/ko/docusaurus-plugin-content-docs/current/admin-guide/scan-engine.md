@@ -61,8 +61,8 @@ sidebar_label: 스캔 엔진
 - **스캔 워크스페이스 안의 마운트만 허용.** 계획은 마운트를 역할(소스, 출력, 보조 파일, 복원 상태)로만 지정하고 호스트 경로는 지정하지 못합니다. 워커가 역할마다 해당 스캔의 워크스페이스 아래 폴더를 연결하고, 워크스페이스를 벗어나거나 심볼릭 링크를 거치는 경로는 거부합니다. 시스템 경로, Docker 소켓, BomLens Portal이 직접 마운트하는 경로(`/tmp`, `/trivy-db`) 위에 마운트하려는 계획도 거부합니다. 예외는 2단계의 Trivy 데이터베이스 역할 하나뿐이며, 정확히 `/trivy-db`에 읽기 전용일 때만 받습니다. 워커는 그 자리에 자기 Trivy 데이터베이스를 연결합니다. 컨테이너는 먼저 생성만 하고, Docker 데몬이 기록한 마운트와 설정(사용자, 권한, 메모리, 네트워크, 특권 모드 없음, 장치 없음)이 요청한 것과 정확히 같을 때만 시작합니다.
 - **읽기 전용 루트 파일시스템.** `/tmp`만 워크스페이스의 임시 폴더로 씁니다. 1단계는 `SCAN_BOMLENS_STAGE1_READ_ONLY_ROOT=false`로 쓰기 가능한 루트를 줄 수 있습니다(아래 표 참고).
 - **[동적 스캔 실행기](./dynamic-scan-executor.md#what-contains-the-build)의 사이드카와 같은 격리.** `--cap-drop ALL` 뒤에 최소한의 권한만 다시 추가하고, `no-new-privileges`를 켜고, `SCAN_SIDECAR_PIDS_LIMIT`, `SCAN_SIDECAR_MEMORY`, `SCAN_SIDECAR_CPUS` 제한을 적용하며 스왑은 쓰지 않습니다.
-- **네트워크 없음.** 1단계만 `SCAN_BOMLENS_NETWORK`에 연결합니다. 워커는 `host`, `none`, `bridge`, `default`(기본 브리지에서는 컨테이너끼리 서로 접근할 수 있습니다), compose 네트워크인 `trustedoss`와 `trustedoss-docker-api`, 이름 대신 쓴 ID, 워커 자신이 연결된 네트워크(이름과 ID 모두 비교)를 거부합니다. `SCAN_BOMLENS_NETWORK`에는 아래 설명대로 별도 네트워크를 만들어 지정하십시오. 이전 릴리스에서 쓰던 `bridge` 값은 이제 거부됩니다. 워커가 자기 네트워크를 읽지 못하면 1단계를 아예 실행하지 않습니다. 2단계는 Trivy 데이터베이스를 내려받지 않고 워커의 데이터베이스를 읽기 전용으로 읽으므로, BomLens Portal의 다른 기능과 같은 취약점 데이터를 씁니다.
-- **허용 목록에 있는 환경변수만 전달.** 워커의 환경변수는 넘기지 않습니다. `GOPROXY`, `GOSUMDB`, [패키지 저장소 주소](#engine-registries), 그리고 1단계에만 넘기는 `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`(대소문자 모두) 같은 전달 대상 이름은 엔진 워커에 설정되어 있을 때 그 값을 그대로 넘깁니다. 워커 자신의 루프백 주소(`127.0.0.1`, `localhost`, `::1`)를 가리키는 프록시는 넘기지 않습니다. 컨테이너 안에서 그 주소는 컨테이너 자신이기 때문입니다. 프록시 URL에 인증 정보가 들어 있으면 스캔 대상 프로젝트의 코드를 실행하는 빌드에 그대로 전달되므로, 패키지 읽기 권한만 있는 인증 정보를 쓰십시오. 워커는 값을 소유자만 읽을 수 있는 파일로 Docker CLI에 넘기고, 컨테이너가 생성되는 즉시 그 파일을 지웁니다. 그래서 값이 명령줄에도 프로세스 목록에도 나타나지 않습니다. 다만 값은 엔진 컨테이너의 환경변수에 남아, 컨테이너가 지워질 때까지 그 컨테이너에 `docker inspect`를 실행하면 보입니다.
+- **네트워크 없음.** 1단계와, [소스 매칭](./source-matching.md)을 하는 스캔의 2단계만 `SCAN_BOMLENS_NETWORK`에 연결합니다. 워커는 `host`, `none`, `bridge`, `default`(기본 브리지에서는 컨테이너끼리 서로 접근할 수 있습니다), compose 네트워크인 `trustedoss`와 `trustedoss-docker-api`, 이름 대신 쓴 ID, 워커 자신이 연결된 네트워크(이름과 ID 모두 비교)를 거부합니다. `SCAN_BOMLENS_NETWORK`에는 아래 설명대로 별도 네트워크를 만들어 지정하십시오. 이전 릴리스에서 쓰던 `bridge` 값은 이제 거부됩니다. 워커가 자기 네트워크를 읽지 못하면 1단계를 아예 실행하지 않습니다. 2단계는 Trivy 데이터베이스를 내려받지 않고 워커의 데이터베이스를 읽기 전용으로 읽으므로, BomLens Portal의 다른 기능과 같은 취약점 데이터를 씁니다.
+- **허용 목록에 있는 환경변수만 전달.** 워커의 환경변수는 넘기지 않습니다. `GOPROXY`, `GOSUMDB`, [패키지 저장소 주소](#engine-registries), 그리고 1단계와 소스 매칭을 하는 2단계에만 넘기는 `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`(대소문자 모두) 같은 전달 대상 이름은 엔진 워커에 설정되어 있을 때 그 값을 그대로 넘깁니다. 워커 자신의 루프백 주소(`127.0.0.1`, `localhost`, `::1`)를 가리키는 프록시는 넘기지 않습니다. 컨테이너 안에서 그 주소는 컨테이너 자신이기 때문입니다. 프록시 URL에 인증 정보가 들어 있으면 스캔 대상 프로젝트의 코드를 실행하는 빌드에 그대로 전달되므로, 패키지 읽기 권한만 있는 인증 정보를 쓰십시오. 워커는 값을 소유자만 읽을 수 있는 파일로 Docker CLI에 넘기고, 컨테이너가 생성되는 즉시 그 파일을 지웁니다. 그래서 값이 명령줄에도 프로세스 목록에도 나타나지 않습니다. 다만 값은 엔진 컨테이너의 환경변수에 남아, 컨테이너가 지워질 때까지 그 컨테이너에 `docker inspect`를 실행하면 보입니다.
 - **종료 기한.** 엔진 컨테이너마다 스캔 ID와 종료 기한을 레이블로 붙입니다. 스캔이 더 이상 실행 중이 아니거나 기한이 지나면 엔진 워커가 컨테이너를 제거합니다(컨테이너를 시작한 것과 같은 러너 패키지로 제거합니다). 5분마다 확인하고, 스캔을 취소하면 바로 확인합니다. 그래서 워커가 강제 종료되어 남은 컨테이너도 몇 분 안에 제거됩니다.
 
 ## 워커별 실행 범위 {#engine-workers}
@@ -179,7 +179,7 @@ done
 엔진에는 차트가 스스로 만들 수 없는 격리 조건이 필요하므로, 아래 값이 갖춰지기 전에는 차트가 렌더를 거부합니다. 거부 메시지는 하나이며 빠진 항목을 한꺼번에 나열하고, 끝에 기존 방식(in-process) 엔진으로 되돌리는 방법과 이 절의 위치를 알려 줍니다.
 
 - **공유 저장소.** 작업 공간과 Trivy 데이터베이스가 영속 클레임(`workspace.persistence.enabled`, `trivyCache.persistence.enabled`, 둘 다 기본으로 켜짐)에 있어야 하고, 여러 파드가 동시에 마운트할 수 있어야 합니다(`ReadWriteMany`, 차트 기본 접근 모드). Job은 아무 노드에서나 실행되며 워커와 같은 클레임을 필요한 하위 경로로 마운트합니다. `emptyDir`은 공유할 수 없습니다. root를 squash하는 NFS 저장소에서는 1단계의 소유권 변경이 실패할 수 있으니, 의존하기 전에 쓰는 저장소에서 스캔을 한 번 확인하십시오.
-- **NetworkPolicy와 이를 집행하는 CNI**(Calico, Cilium 등): `networkPolicy.enabled: true`. 네트워크가 없어야 하는 Job(실행 계획, 2단계, 소스 복원)은 러너가 붙인 라벨로 선택되어 수신과 송신이 모두 막힙니다. CNI가 정책을 집행하지 않는 클러스터에서는 정책이 받아들여지기만 하고 효과가 없어 그 Job이 격리되지 않습니다. 차트는 이를 알 수 없으므로 직접 확인하십시오.
+- **NetworkPolicy와 이를 집행하는 CNI**(Calico, Cilium 등): `networkPolicy.enabled: true`. 네트워크가 없어야 하는 Job(실행 계획, 2단계, 소스 복원)은 러너가 붙인 라벨로 선택되어 수신과 송신이 모두 막힙니다. [소스 매칭](./source-matching.md#kubernetes)을 하는 2단계에는 1단계와 같은 라벨이 붙어 1단계의 송신 규칙이 적용됩니다. CNI가 정책을 집행하지 않는 클러스터에서는 정책이 받아들여지기만 하고 효과가 없어 그 Job이 격리되지 않습니다. 차트는 이를 알 수 없으므로 직접 확인하십시오.
 - **Kubernetes API로 가는 경로.** 차트는 API 서버가 어디에 있는지 알 수 없으므로 `networkPolicy.workerEngine.apiServerEgress`가 필수입니다. 주소와 포트는 `kubectl get endpoints kubernetes`로 확인합니다.
 - **네임스페이스의 Pod Security는 `baseline` 이하의 제한.** 1단계는 다른 권한을 모두 버린 뒤 `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`를 가진 root로 실행되는데, `restricted`는 이를 거부합니다. Job은 엔진 워커의 네임스페이스, 즉 릴리스의 네임스페이스에 만들어집니다. BomLens Portal 설치본마다 네임스페이스를 따로 쓰십시오.
 - **외부 PostgreSQL 또는 Redis.** 차트는 외부 데이터스토어가 어디에 있는지 알 수 없으므로, `postgres.bundled: false`나 `redis.bundled: false`이면 규칙 목록이 두 개 필요합니다. `worker-scan`용 `networkPolicy.workerScan.externalDatastoreEgress`와 엔진 워커용 `networkPolicy.workerEngine.externalDatastoreEgress`이며, 둘 다 필수입니다.
@@ -237,7 +237,7 @@ networkPolicy:
 - BomLens Portal에 전용 네임스페이스를 쓰십시오. 이 경로로 만든 파드가 다른 워크로드의 Secret을 마운트할 수 없게 됩니다. 릴리스 자체의 Secret은 같은 네임스페이스에 있으므로 이 방법으로는 보호되지 않으며, 어드미션 정책이 보호합니다.
 
 :::warning 집행하지 않는 CNI에서는 NetworkPolicy가 효과가 없습니다
-`networkPolicy.enabled: true`는 정책 객체를 만들 뿐입니다. NetworkPolicy를 집행하지 않는 CNI(예: 기본 설치 상태의 flannel)에서는 네트워크가 없어야 하는 Job, 즉 실행 계획과 2단계가 격리되지 않으며, 차트는 이를 감지할 수 없습니다. 엔진에 의존하기 전에 CNI가 NetworkPolicy를 집행하는지 확인하고 시험하십시오. 스캔을 시작해 네트워크가 없는 Job 하나에서 클러스터 밖으로 연결을 시도하면 실패해야 합니다. 저장소의 `engine-kind` 워크플로가 이런 네트워크 확인을 임시 클러스터에서 수행합니다.
+`networkPolicy.enabled: true`는 정책 객체를 만들 뿐입니다. NetworkPolicy를 집행하지 않는 CNI(예: 기본 설치 상태의 flannel)에서는 네트워크가 없어야 하는 Job, 즉 실행 계획과 소스 매칭을 하지 않는 2단계가 격리되지 않으며, 차트는 이를 감지할 수 없습니다. 엔진에 의존하기 전에 CNI가 NetworkPolicy를 집행하는지 확인하고 시험하십시오. 스캔을 시작해 네트워크가 없는 Job 하나에서 클러스터 밖으로 연결을 시도하면 실패해야 합니다. 저장소의 `engine-kind` 워크플로가 이런 네트워크 확인을 임시 클러스터에서 수행합니다.
 :::
 
 ### 기존 방식 엔진 유지 {#keep-the-in-process-engine}
@@ -541,7 +541,7 @@ docker-compose rm -f worker-engine docker-socket-proxy
 ## 이번 미리 보기에 없는 것 {#engine-not-yet}
 
 - 의존성이 바뀌지 않은 경우 이전 스캔의 SBOM을 재사용하는 기능. BomLens 스캔은 항상 엔진을 실행합니다.
-- 1단계에서 npm, pip, Go, Cargo 같은 다른 패키지 저장소에 로그인하는 기능([Maven과 Gradle](#engine-registry-files)은 지원합니다)과 SCANOSS 단계.
+- 1단계에서 npm, pip, Go, Cargo 같은 다른 패키지 저장소에 로그인하는 기능([Maven과 Gradle](#engine-registry-files)은 지원합니다)과 SCANOSS 단계. 이 엔진에서 복사된 오픈소스를 찾으려면 [소스 매칭](./source-matching.md)을 사용합니다.
 - 이미지 스캔의 사설 컨테이너 레지스트리. 인증 정보가 저장된 레지스트리의 이미지는 거부합니다([엔진으로 실행하는 컨테이너 이미지 스캔](#engine-container-scans) 참고).
 - 컨테이너 생성 요청을 검사하는 프록시, 엔진 컨테이너를 별도 런타임으로 격리하는 기능.
 
@@ -556,7 +556,7 @@ BomLens 엔진의 설정입니다. `local_docker` 실행기의 설정은 [환경
 | `SCAN_BOMLENS_IMAGE_TIMEOUT_SECONDS` | `1800` | BomLens 이미지 스캔 한 번의 시간 한도입니다. 넘기면 중지하고 스캔이 실패합니다. |
 | `SCAN_BOMLENS_IMAGE` | 릴리스에 고정된 이미지 | 실행 계획과 2단계에 쓰는 BomLens 이미지입니다. 바꿀 때는 `latest`가 아닌 태그와 다이제스트를 함께 적어 `repo:tag@sha256:...` 형식으로 지정해야 합니다. |
 | `SCAN_BOMLENS_DEEP_LICENSE_IMAGE` | 릴리스에 고정된 이미지 | scancode를 포함한 BomLens 변형 이미지로, `SCANCODE_ENABLED`가 켜져 있으면 2단계에 씁니다. 고정 규칙은 위와 같습니다. |
-| `SCAN_BOMLENS_NETWORK` | 비어 있음(compose: `trustedoss-scan-egress`) | 패키지 레지스트리에서 의존성을 해석하는 1단계와, 레지스트리에서 이미지를 읽는 이미지 스캔이 연결할 네트워크입니다. 비어 있으면 둘 다 거부하고, `host`, compose 네트워크 `trustedoss`와 `trustedoss-docker-api`, 워커 자신이 연결된 네트워크도 거부합니다. |
+| `SCAN_BOMLENS_NETWORK` | 비어 있음(compose: `trustedoss-scan-egress`) | 패키지 레지스트리에서 의존성을 해석하는 1단계와, 레지스트리에서 이미지를 읽는 이미지 스캔, [소스 매칭](./source-matching.md#docker-compose)이 연결할 네트워크입니다. 비어 있으면 앞의 둘은 거부하고 매칭은 건너뛰며, `host`, compose 네트워크 `trustedoss`와 `trustedoss-docker-api`, 워커 자신이 연결된 네트워크도 거부합니다. |
 | `SCAN_BOMLENS_STAGE1_IMAGE_PREFIX` | 비어 있음 | 1단계 cdxgen 언어 이미지를 받는 위치로, 이미지 이름 앞부분 전체입니다(예: `registry.example/mirror/cdxgen/`). 비어 있으면 `ghcr.io/cdxgen/`에서 받습니다. 실행 계획에 BomLens의 `CDXGEN_IMAGE_PREFIX`로 넘기며, 다이제스트는 공개된 것을 그대로 쓰므로 미러에는 모든 플랫폼이 같은 다이제스트로 있어야 합니다. 레지스트리 호스트 뒤에 경로가 있어야 하며, cdxgen 이미지만 담은 경로로 한정하십시오(pull-through 캐시라면 `/<proxy-project>/cdxgen/`까지). [오프라인 설치 → 1단계 이미지](./offline-install.md#bomlens-stage1-images)를 참고하십시오. |
 | `SCAN_BOMLENS_STAGE1_REPOSITORIES` | 비어 있음(`ghcr.io/cdxgen/`) | 계획의 1단계 이미지가 시작해야 하는 저장소 접두사 목록(쉼표 구분, 각각 `/`로 끝남)입니다. 비어 있으면 `ghcr.io/cdxgen/`을 허용하고, `SCAN_BOMLENS_STAGE1_IMAGE_PREFIX`를 설정했으면 그 접두사만 허용합니다. 이미지 접두사는 항상 허용합니다. |
 | `SCAN_BOMLENS_STAGE1_READ_ONLY_ROOT` | `true` | `false`로 바꾸면 1단계 루트 파일시스템에 쓸 수 있습니다. Python의 `pip install` 빌드 준비에 필요하지만, 그 대신 빌드가 쓰기 가능한 이미지에서 실행됩니다. |

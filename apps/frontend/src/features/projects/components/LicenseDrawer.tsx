@@ -558,6 +558,14 @@ function DrawerAffectedSection({
                 <span className="font-mono text-xs">{c.version}</span>
                 <LicenseKindBadge kind={c.kind} />
               </div>
+              {c.source_match ? (
+                <p
+                  className="mt-1 text-xs text-muted-foreground"
+                  data-testid="license-drawer-affected-source-match"
+                >
+                  {t("licenses.drawer.affected.source_match")}
+                </p>
+              ) : null}
               {c.source_path ? (
                 // First-party (scancode) evidence carries the exact file the
                 // license was found in. Label it explicitly + render the path

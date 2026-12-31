@@ -20,6 +20,7 @@ import {
   useSourceMatch,
   type SourceMatchScanResult,
 } from "@/features/projects/api/useSourceMatch";
+import "@/features/source-match/sourceMatchLocale";
 import { problemMessage } from "@/lib/problemMessage";
 
 /**
@@ -40,7 +41,7 @@ const STATUS_TONE = {
 } as const;
 
 export function IdentificationTab({ projectId, scanId }: IdentificationTabProps) {
-  const { t, i18n } = useTranslation("project_detail");
+  const { t, i18n } = useTranslation("source_match");
   const query = useSourceMatch(projectId, scanId);
 
   if (query.isLoading) {
@@ -119,7 +120,7 @@ function ScanResult({
   result: SourceMatchScanResult;
   locale: string;
 }) {
-  const { t } = useTranslation("project_detail");
+  const { t } = useTranslation("source_match");
   const facts = [
     result.included_count !== null
       ? t("identification.included", { count: result.included_count })
@@ -305,7 +306,7 @@ function Section({
   columns: string[];
   children: ReactNode;
 }) {
-  const { t } = useTranslation("project_detail");
+  const { t } = useTranslation("source_match");
   return (
     <section
       className="space-y-2"

@@ -53,7 +53,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from core.config import deployment_priority_enabled
-from core.db import sync_session_scope
+from core.db import limit_statements, sync_session_scope
 from models import Membership, Project, Scan, User
 from services import scan_outcome, source_match
 from services.finding_priority_store import drop_facts_of_ended_scan
@@ -503,10 +503,12 @@ def set_stage(scan_uuid: uuid.UUID, stage: str, percent: int | None, *, timed: b
     publish_progress(scan_uuid, step=stage, percent=committed_percent)
 
 
-def is_cancelled(scan_uuid: uuid.UUID) -> bool:
+def is_cancelled(scan_uuid: uuid.UUID, *, seconds: int | None = None) -> bool:
     """Whether the scan is no longer ``running`` (polled while a source scan
-    waits for, or runs, a container)."""
+    waits for, or runs, a container). ``seconds`` limits the query."""
     with sync_session_scope() as session:
+        if seconds is not None:
+            limit_statements(session, seconds)
         scan = session.get(Scan, scan_uuid)
         return (scan.status if scan is not None else None) != "running"
 

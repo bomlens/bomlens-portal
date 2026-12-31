@@ -1635,8 +1635,9 @@ networkPolicy:
   # The engine's Jobs, chosen by the labels the runner puts on them
   # (app.kubernetes.io/part-of=bomlens-engine and bomlens.engine/network).
   # `none` Jobs (plan, stage 2, restore, ownership) get no ingress and no
-  # egress at all. `egress` Jobs (stage 1 and image scans) get DNS and the
-  # package registries and image registries on a short port list.
+  # egress at all. `egress` Jobs (stage 1, image scans, and stage 2 of a scan
+  # with source matching) get DNS and the package registries and image
+  # registries on a short port list.
   engineJobs:
     dns:
       namespaceSelector:
@@ -1672,7 +1673,10 @@ networkPolicy:
             - fe80::/10
             - ::1/128
     # Raw NetworkPolicyEgressRule list appended as-is: an internal registry
-    # mirror or proxy the Jobs must reach.
+    # mirror or proxy the Jobs must reach. A source match service on a private
+    # address or on a port not listed above needs a rule here too, because a
+    # matched scan runs stage 2 with egress; without a match, stage 2 stays
+    # labelled network=none and has no egress at all.
     extraEgress: []
 
 # Pod scheduling extras applied to all workloads.

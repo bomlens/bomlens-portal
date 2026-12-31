@@ -58,6 +58,7 @@ they weaken enforcement:
   baseline key, where that gate blocks;
 - lowering a service's exposure or environment, and linking or unlinking a
   project in a way that lowers its service tier;
+- releasing the [evidence of an earlier source match](../admin-guide/source-matching.md#off);
 - the organization's [change settings](check-policies-api.md#settings):
   lowering `policy_change_approval`, turning `gate_policy_floor` off or turning
   `gate_reflects_exceptions` on.

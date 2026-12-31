@@ -10,6 +10,9 @@
     "credential_id",
     "organization_id"
   ],
+  "DELETE /v1/admin/source-match": [
+    "if-match"
+  ],
   "DELETE /v1/admin/teams/{team_id}": [
     "team_id"
   ],
@@ -190,6 +193,7 @@
   "GET /v1/admin/sign-in-failures": [
     "days"
   ],
+  "GET /v1/admin/source-match": [],
   "GET /v1/admin/tasks/runs": [
     "celery_task_id",
     "cursor",
@@ -777,6 +781,9 @@
     "release",
     "scan_id"
   ],
+  "GET /v1/projects/{project_id}/source-match/settings": [
+    "project_id"
+  ],
   "GET /v1/projects/{project_id}/source-tree": [
     "page",
     "path",
@@ -986,6 +993,7 @@
   "POST /v1/admin/scans/{scan_id}/cancel": [
     "scan_id"
   ],
+  "POST /v1/admin/source-match/test": [],
   "POST /v1/admin/teams": [],
   "POST /v1/admin/teams/{group_id}/reparent": [
     "group_id"
@@ -1104,6 +1112,9 @@
   "POST /v1/projects/{project_id}/source-archive": [
     "project_id"
   ],
+  "POST /v1/projects/{project_id}/source-match/release": [
+    "project_id"
+  ],
   "POST /v1/projects/{project_id}/vex/import": [
     "project_id"
   ],
@@ -1162,6 +1173,9 @@
   "PUT /v1/admin/organizations/{organization_id}/ticket-credentials": [
     "organization_id"
   ],
+  "PUT /v1/admin/source-match": [
+    "if-match"
+  ],
   "PUT /v1/admin/vcs-connections/{connection_id}/token": [
     "connection_id"
   ],
@@ -1206,6 +1220,10 @@
   ],
   "PUT /v1/projects/{project_id}/security-checks/{check_type}/settings": [
     "check_type",
+    "project_id"
+  ],
+  "PUT /v1/projects/{project_id}/source-match/settings": [
+    "if-match",
     "project_id"
   ],
   "PUT /v1/report-format-templates/org/{organization_id}": [

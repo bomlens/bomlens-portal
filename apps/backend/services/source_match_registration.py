@@ -7,8 +7,10 @@ there is nothing here (404). Then the state (409), the version (412) and the
 input (422) are looked at, in that order.
 
 A row's address never changes. Saving another address closes the row, with its
-key, and opens the next generation: the key has to be entered again, what is
-sent has to be agreed to again, and every project starts turned off.
+key, and opens the next generation: the key has to be entered again, and what is
+sent has to be agreed to again. Projects that were turned on have to be turned on
+again; those that were turned off stay off, also under ``all`` and after a
+deletion.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from urllib.parse import urlsplit
 
 import structlog
 from bomlens_runner.masking import MAX_VALUE_LENGTH
-from sqlalchemy import distinct, exists, func, select
+from sqlalchemy import ColumnElement, distinct, exists, func, insert, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.authz import is_super_admin
@@ -34,10 +36,12 @@ from core.crypto import SecretEncryptionError, encrypt_secret
 from core.security import CurrentUser
 from core.url_guard import CodeHostValidationError, screen_code_host, screen_code_host_name
 from integrations.bomlens.source_match import MatchAddressRefused, match_origin, match_proxy
-from models import Project
-from models.source_match import SourceMatchEvidence
+from models import Project, Scan
+from models.source_match import SourceMatchEvidence, SourceMatchResult
 from models.source_match_registration import (
     APPLY_TO_ALL,
+    PROJECT_ENABLED,
+    PROJECT_EXCLUDED,
     SOURCE_MATCH_SCOPES,
     SourceMatchProject,
     SourceMatchRegistration,
@@ -120,7 +124,7 @@ async def live_registration(session: AsyncSession) -> SourceMatchRegistration | 
 
 @dataclass(frozen=True)
 class ProjectsWithoutBranch:
-    """Projects ``all`` would match if they had a default branch."""
+    """Projects that have no default branch."""
 
     count: int
     #: The first ones by name: id and name.
@@ -136,16 +140,41 @@ async def projects_without_branch(
     row = await live_registration(session)
     if row is None or row.apply_to != APPLY_TO_ALL:
         return ProjectsWithoutBranch(0, ())
+    return await _without_branch(session, ~_chosen(row.generation))
+
+
+async def projects_matched_without_branch(
+    session: AsyncSession, actor: CurrentUser
+) -> ProjectsWithoutBranch:
+    """Those turned on by themselves whose default branch was taken away since.
+    They go on being matched."""
+    _assert_super_admin(actor)
+    row = await live_registration(session)
+    if row is None:
+        return ProjectsWithoutBranch(0, ())
+    return await _without_branch(
+        session, _chosen(row.generation, SourceMatchProject.state == PROJECT_ENABLED)
+    )
+
+
+def _chosen(generation: int, *conditions: ColumnElement[bool]) -> ColumnElement[bool]:
+    return exists().where(
+        SourceMatchProject.project_id == Project.id,
+        SourceMatchProject.generation == generation,
+        *conditions,
+    )
+
+
+async def _without_branch(
+    session: AsyncSession, condition: ColumnElement[bool]
+) -> ProjectsWithoutBranch:
     rows = (
         await session.execute(
             select(Project.id, Project.name, func.count().over())
             .where(
                 Project.archived_at.is_(None),
                 func.btrim(func.coalesce(Project.default_branch, "")) == "",
-                ~exists().where(
-                    SourceMatchProject.project_id == Project.id,
-                    SourceMatchProject.generation == row.generation,
-                ),
+                condition,
             )
             .order_by(Project.name, Project.id)
             .limit(MAX_NAMED_PROJECTS)
@@ -154,6 +183,44 @@ async def projects_without_branch(
     return ProjectsWithoutBranch(
         count=rows[0][2] if rows else 0, named=tuple((r[0], r[1]) for r in rows)
     )
+
+
+@dataclass(frozen=True)
+class LastMatch:
+    """The newest scan with a result under the registration."""
+
+    project_id: uuid.UUID
+    project_name: str
+    scan_id: uuid.UUID
+    at: datetime
+    status: str
+    reason: str | None
+
+
+async def last_match(session: AsyncSession, actor: CurrentUser) -> LastMatch | None:
+    _assert_super_admin(actor)
+    row = await live_registration(session)
+    if row is None:
+        return None
+    result = SourceMatchResult
+    found = (
+        await session.execute(
+            select(
+                Project.id,
+                Project.name,
+                result.scan_id,
+                result.created_at,
+                result.status,
+                result.reason,
+            )
+            .join(Scan, Scan.id == result.scan_id)
+            .join(Project, Project.id == Scan.project_id)
+            .where(result.generation == row.generation)
+            .order_by(result.created_at.desc(), result.scan_id)
+            .limit(1)
+        )
+    ).first()
+    return None if found is None else LastMatch(*found)
 
 
 def _assert_super_admin(actor: CurrentUser | None) -> None:
@@ -175,7 +242,7 @@ async def _open_change(session: AsyncSession, actor: CurrentUser) -> SourceMatch
     return await live_registration(session)
 
 
-def _refuse_in_demo() -> None:
+def refuse_in_demo() -> None:
     if demo_read_only():
         raise SourceMatchForbidden("a public demo does not send scanned code anywhere")
 
@@ -277,6 +344,29 @@ def _close(row: SourceMatchRegistration) -> None:
     row.revision += 1
 
 
+async def _keep_excluded(session: AsyncSession, before: int, now: int) -> int:
+    """Carry the projects that were turned off over to the next generation. A
+    choice not to send anything holds for any address, one to send does not.
+    Returns how many there were."""
+    choice = SourceMatchProject
+    kept = select(
+        choice.project_id,
+        literal(now),
+        choice.state,
+        choice.changed_by_user_id,
+    ).where(choice.generation == before, choice.state == PROJECT_EXCLUDED)
+    rows = await session.scalars(
+        insert(choice)
+        .from_select(
+            ["project_id", "generation", "state", "changed_by_user_id"],
+            kept,
+            include_defaults=False,
+        )
+        .returning(choice.id)
+    )
+    return len(rows.all())
+
+
 async def _follow(session: AsyncSession) -> None:
     await session.flush()
     for statement in follow_switch():
@@ -291,7 +381,7 @@ async def save_registration(
     ``expected`` is the tag the caller read (:func:`registration_etag`).
     """
     _assert_super_admin(actor)
-    _refuse_in_demo()
+    refuse_in_demo()
     if not engine_matches():
         raise SourceMatchConflict(
             "engine_unsupported", "source scans of this deployment do not run on the BomLens engine"
@@ -326,10 +416,12 @@ async def save_registration(
             _close(row)
             # Out of the one-live index before the next generation goes in.
             await session.flush()
+        before: int | None = None
+        kept_off = 0
         if row is None or new_address:
-            newest = await session.scalar(select(func.max(SourceMatchRegistration.generation)))
+            before = await session.scalar(select(func.max(SourceMatchRegistration.generation)))
             row = SourceMatchRegistration(
-                generation=(newest or 0) + 1,
+                generation=(before or 0) + 1,
                 revision=1,
                 url=origin,
                 host=urlsplit(origin).netloc,
@@ -349,6 +441,9 @@ async def save_registration(
         elif data.api_key is not KEEP:
             key = _clean_key(data.api_key)
             row.api_key_encrypted = None if key is None else _encrypt(key)
+        if before is not None:
+            await session.flush()
+            kept_off = await _keep_excluded(session, before, row.generation)
         await _follow(session)
         await session.commit()
     await session.refresh(row)
@@ -358,6 +453,7 @@ async def save_registration(
         revision=row.revision,
         enabled=row.enabled,
         apply_to=row.apply_to,
+        projects_kept_off=kept_off,
     )
     return row
 
@@ -383,6 +479,7 @@ async def delete_registration(
 __all__ = [
     "KEEP",
     "KeepKey",
+    "LastMatch",
     "NO_REGISTRATION",
     "ProjectsWithoutBranch",
     "RegistrationInput",
@@ -390,8 +487,11 @@ __all__ = [
     "delete_registration",
     "engine_matches",
     "get_registration",
+    "last_match",
     "live_registration",
+    "projects_matched_without_branch",
     "projects_without_branch",
+    "refuse_in_demo",
     "registration_etag",
     "save_registration",
 ]

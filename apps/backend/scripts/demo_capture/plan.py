@@ -690,6 +690,8 @@ CAPTURES: tuple[Capture, ...] = (
     ),
     Capture("/v1/admin/report-downloads", DEMO_HIDDEN, queries=("limit=50",)),
     Capture("/v1/admin/sca-verdict-cutover", DEMO_HIDDEN),
+    # The menu leaves the page out, but its address opens it.
+    Capture("/v1/admin/source-match", DEMO_HIDDEN),
     # Client addresses and the accounts they tried.
     Capture("/v1/admin/sign-in-failures", DEMO_HIDDEN, queries=("days=7",)),
 )
@@ -712,6 +714,9 @@ EXCLUDED: Mapping[str, str] = {
     "/v1/projects/{project_id}/diff": "Compares two chosen scans; each project has one.",
     "/v1/projects/{project_id}/source-match": (
         "Asked only for a project with a source match; the capture has none."
+    ),
+    "/v1/projects/{project_id}/source-match/settings": (
+        "Asked only where source scans can be matched; the demo's engine cannot."
     ),
     "/v1/projects/{project_id}/source-file": "No scan in the capture kept a source tree to open.",
     "/v1/projects/{project_id}/vulnerability-report.pdf": (

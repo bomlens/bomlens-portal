@@ -327,9 +327,9 @@
         "forbidden": "금지 라이선스 {{name}}",
         "malicious": "알려진 악성 패키지",
         "more": "그 밖에 {{count}}개",
-        "resolve_unconfirmed": "해결하려면 매칭 서비스가 복구된 뒤 다시 스캔하거나, 라이선스나 패키지에 예외를 추가하거나, CVE의 판정을 기록하세요. 예외는 다시 스캔하지 않아도 적용됩니다. 실패가 반복되면 매칭을 최대 하루까지 쉴 수 있습니다.",
-        "resolve_hidden_by_declaration": "해결하려면 소스에서 사본을 지우고 다시 스캔하거나, 라이선스나 패키지에 예외를 추가하거나, CVE의 판정을 기록하세요. 예외는 다시 스캔하지 않아도 적용됩니다.",
-        "resolve_release_pending": "해결하려면 그룹 관리자에게 근거 해제를 요청하거나, 라이선스나 패키지에 예외를 추가하거나, CVE의 판정을 기록하세요. 모두 다시 스캔하지 않아도 적용됩니다.",
+        "resolve_unconfirmed": "해결하려면 매칭 서비스가 복구된 뒤 다시 스캔하거나, 라이선스나 패키지에 예외를 추가하거나, 취약점 탭에 있는 CVE라면 판정을 기록하세요. 예외는 다시 스캔하지 않아도 적용됩니다. 실패가 반복되면 매칭을 최대 하루까지 일시 중지합니다.",
+        "resolve_hidden_by_declaration": "해결하려면 소스에서 사본을 지우고 다시 스캔하거나, 라이선스나 패키지에 예외를 추가하거나, 취약점 탭에 있는 CVE라면 판정을 기록하세요. 예외는 다시 스캔하지 않아도 적용됩니다.",
+        "resolve_release_pending": "해결하려면 그룹 관리자에게 근거 해제를 요청하거나, 라이선스나 패키지에 예외를 추가하거나, 취약점 탭에 있는 CVE라면 판정을 기록하세요. 모두 다시 스캔하지 않아도 적용됩니다.",
         "exceptions": "라이선스 예외 추가"
       },
       "subtitle": "최근 성공한 스캔을 기준으로 한 빌드 차단 판정입니다.",
@@ -1076,7 +1076,8 @@
       "affected": {
         "empty": "영향 컴포넌트가 없습니다.",
         "source_path_label": "출처",
-        "kind_label": "분류"
+        "kind_label": "분류",
+        "source_match": "소스 매칭으로 식별, 검토하지 않음"
       },
       "affected_truncated": "전체 {{total}}개 중 {{shown}}개를 표시합니다. 컴포넌트 탭에서 전체 목록을 확인하세요.",
       "cross_link_component": "컴포넌트 보기",
@@ -1785,89 +1786,6 @@
       "never": "모름: 성공한 실행이 없음",
       "failed": "모름: 가장 최근 실행이 실패함",
       "not_judged": "모름: 결과를 아직 판정하지 않음"
-    }
-  },
-  "identification": {
-    "title": "이 스캔의 소스 매칭",
-    "load_failed": "소스 매칭 결과를 불러오지 못했습니다.",
-    "no_result": "이 스캔은 매칭하지 않았고, 이 스캔에 적용되는 이전 매칭도 없습니다.",
-    "release_pending": "이 프로젝트의 소스 매칭이 꺼져 있고, 이전 매칭의 근거가 해제를 기다리고 있습니다.",
-    "default_branch": "기본 브랜치",
-    "status": {
-      "verified": "확인됨",
-      "unverified": "확인 안 됨",
-      "withdrawn": "매칭 꺼짐"
-    },
-    "status_detail": {
-      "verified": "소스 매칭이 끝났고, 스캔은 자체 컴포넌트로 판정합니다.",
-      "unverified": "소스 매칭이 끝나지 않아 그 결과를 쓰지 않습니다.",
-      "withdrawn": "이 스캔에서는 소스 매칭이 꺼져 있었고, 이전 매칭에서 찾은 라이브러리가 있습니다."
-    },
-    "reason": {
-      "service_unavailable": "매칭 서비스가 응답하지 않았습니다.",
-      "merge_failed": "매칭한 라이브러리를 SBOM에 넣지 못했습니다.",
-      "no_result": "매칭이 읽을 수 있는 결과를 남기지 않았습니다.",
-      "precheck_failed": "매칭 전에 매칭 서비스에 연결하지 못했습니다.",
-      "paused_after_failures": "매칭을 쉬고 있습니다. 매칭 서비스가 계속 실패했거나, 이 프로젝트의 매칭이 거듭 시간이나 메모리 부족으로 끝나지 못했습니다. 하루 안에 다시 시도합니다.",
-      "timed_out": "매칭이 제한 시간 안에 끝나지 않았습니다.",
-      "carry_failed": "결과를 이전 매칭과 비교하지 못했습니다.",
-      "evidence_too_large": "매칭에서 찾은 라이브러리가 보관할 수 있는 양을 넘었습니다.",
-      "no_time_left": "스캔에 매칭할 시간이 남지 않았습니다.",
-      "project_disabled": "이 프로젝트의 매칭이 꺼져 있습니다.",
-      "registration_disabled": "이 설치의 매칭이 꺼져 있습니다.",
-      "registration_deleted": "매칭 서비스 등록이 삭제되었습니다."
-    },
-    "judged_on": {
-      "evidence": "빌드 게이트는 마지막으로 확인된 매칭이 {{branch}}에서 찾은 라이브러리로 판정합니다.",
-      "nothing": "판정할 이전 매칭의 라이브러리가 없습니다.",
-      "released": "이전 매칭의 라이브러리는 해제되어 더 이상 판정하지 않습니다."
-    },
-    "included": "SBOM에 라이브러리 {{count}}개 추가",
-    "included_other": "SBOM에 라이브러리 {{count}}개 추가",
-    "review": "검토할 매칭 {{count}}건",
-    "review_other": "검토할 매칭 {{count}}건",
-    "host": "매칭 서비스 {{host}}",
-    "shown": "전체 {{total}}개 중 처음 {{shown}}개를 표시합니다.",
-    "column": {
-      "library": "라이브러리",
-      "licenses": "라이선스",
-      "found": "찾은 스캔",
-      "why": "판정하는 이유",
-      "declared": "선언된 패키지",
-      "matched": "매칭한 라이브러리",
-      "branch": "브랜치",
-      "from": "출처",
-      "libraries": "라이브러리 수"
-    },
-    "why": {
-      "name_declared": "같은 이름의 패키지가 선언되어 있음",
-      "declared_otherwise": "해당 패키지가 다른 라이선스로 선언되어 있음",
-      "not_confirmed": "이 스캔의 매칭이 확인되지 않음"
-    },
-    "origin": {
-      "branch": "브랜치",
-      "other_ref": "태그 또는 다른 ref",
-      "upload": "업로드한 소스",
-      "fallback": "서버가 대신 고른 브랜치",
-      "unreadable": "알 수 없는 브랜치"
-    },
-    "libraries": {
-      "title": "이전 매칭의 라이브러리",
-      "description": "매칭이 확인될 때까지 빌드 게이트가 이 라이브러리를 판정합니다.",
-      "carried": "매칭이 다시 찾았지만 SBOM에 넣지 않은 라이브러리입니다. 빌드 게이트는 계속 판정합니다.",
-      "released": "해제된 라이브러리입니다. 빌드 게이트는 더 이상 판정하지 않습니다."
-    },
-    "differs": {
-      "title": "라이선스가 다르게 선언된 패키지",
-      "description": "매칭한 라이선스가 패키지에 선언된 라이선스에 포함되지 않습니다."
-    },
-    "left_out": {
-      "title": "찾았지만 넣지 않은 라이브러리",
-      "description": "매칭에서 찾았지만 같은 이름의 패키지가 선언되어 있어 SBOM에 넣지 않았습니다."
-    },
-    "evidence": {
-      "title": "브랜치별 근거",
-      "description": "브랜치마다 마지막으로 확인된 매칭이 찾은 내용이며, 현재 상태입니다."
     }
   }
 }

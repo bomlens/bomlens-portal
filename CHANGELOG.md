@@ -40,6 +40,24 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
+- [Source matching](https://bomlens.github.io/bomlens-portal/docs/admin-guide/source-matching)
+  for source scans on the BomLens engine: a match service that a super admin
+  registers recognizes open-source files copied into a repository, and the
+  libraries it finds join the SBOM with their licenses. It is off, and nothing is
+  sent, until a service is registered and a project is matched. It sends the
+  paths, names and hashes of a project's files, not their contents.
+  - **Administration > Source matching** holds the service, its key, a connection
+    test and the projects to match; a project's **Settings** turn it on or off.
+    On Kubernetes the address and the key come from a Secret you name.
+  - When the service does not answer, the scan finishes and the build gate judges
+    it on what the last confirmed match found. A block that is left after matching
+    is turned off is released in the project's settings, with a second person when
+    the organization asks for one.
+  - Licenses that only the match gives are marked as not reviewed on the Compliance
+    tab and in the NOTICE file. Most libraries found by source matching are not
+    checked for vulnerabilities, and the Vulnerabilities tab says so.
+  - Super admins get an alert when matching is paused because the service kept
+    failing.
 - `GET /v1/components/{id}` takes an optional `project_id` and `scan_id` and reads the
   component as that project or that scan has it. The project must be one you can open.
   Without them it answers as before. The answer gains `project_name`, `scan_id`,

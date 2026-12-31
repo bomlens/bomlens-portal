@@ -196,6 +196,13 @@ const ADMIN_ROUTES: RouteEntry[] = [
     feature: "vcs_connections",
   },
   {
+    to: "/admin/source-match",
+    labelKey: "common:nav.admin.source_match",
+    icon: NAV_ICON["/admin/source-match"],
+    adminOnly: true,
+    feature: "source_match",
+  },
+  {
     to: "/admin/disk",
     labelKey: "common:nav.admin.disk",
     icon: NAV_ICON["/admin/disk"],

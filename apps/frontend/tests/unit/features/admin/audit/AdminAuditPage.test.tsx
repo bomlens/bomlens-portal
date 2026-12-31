@@ -22,6 +22,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AdminAuditPage } from "@/features/admin/audit/AdminAuditPage";
+import { api } from "@/lib/api";
 import { ProblemError } from "@/lib/problem";
 
 vi.mock("@/features/admin/audit/api/adminAuditApi", async () => {
@@ -592,7 +593,9 @@ describe("AdminAuditPage", () => {
       expect(values).toEqual([
         "all",
         ...AUDIT_ACTIONS.filter(
-          (a) => a !== "commit_status.forged" && a !== "service.moved_in",
+          (a) =>
+            !a.startsWith("source_match.") &&
+            !["commit_status.forged", "service.moved_in"].includes(a),
         ),
       ]);
 
@@ -639,6 +642,31 @@ describe("AdminAuditPage", () => {
       const values = await actionValues();
       expect(values).toContain("service.moved_in");
       expect(values).not.toContain("commit_status.forged");
+    });
+
+    it.each([
+      ["none", false],
+      ["3.1", true],
+    ])("offers the names of source matching once a service was registered (%s)", async (etag, on) => {
+      mockFeatures = { source_match: true };
+      const get = vi.spyOn(api, "get").mockResolvedValue({ data: { etag, registration: null } });
+      mockedSearch.mockResolvedValue(pageResponse([]));
+      renderPage();
+      await addFilter("action");
+      await addFilter("target_table");
+      await waitFor(() => expect(get).toHaveBeenCalledWith("/v1/admin/source-match"));
+      await act(async () => {});
+      const actions = Array.from(
+        screen.getByTestId("admin-audit-action").querySelectorAll("option"),
+        (o) => o.getAttribute("value"),
+      );
+      expect(actions.includes("source_match.evidence_released")).toBe(on);
+      expect(actions.includes("source_match.connection_tested")).toBe(on);
+      await userEvent.click(screen.getByTestId("admin-audit-target-table"));
+      const tables = (await screen.findByTestId("admin-audit-target-table-list")).textContent;
+      expect(tables).toContain("services");
+      expect(tables?.includes("source_match_evidence")).toBe(on);
+      get.mockRestore();
     });
 
     it("keeps a hidden action that the URL names selected and queried", async () => {

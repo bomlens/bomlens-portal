@@ -80,17 +80,23 @@ def _other_refs_keys(generation: int, project_id: uuid.UUID) -> tuple[str, str]:
     return f"{base}:exhausted", f"{base}:paused"
 
 
-def _is_there(*keys: str) -> bool:
+def _is_there(*keys: str) -> bool | None:
+    """``None`` when Redis cannot be read."""
     try:
         with _client() as client:
             return bool(client.exists(*keys))
     except redis.RedisError:
         log.warning("source_match_pause_unreadable")
-        return False
+        return None
+
+
+def read_paused(generation: int) -> bool | None:
+    """Whether matching is paused everywhere; ``None`` when that cannot be read."""
+    return _is_there(_keys(generation)[1])
 
 
 def is_paused(generation: int) -> bool:
-    return _is_there(_keys(generation)[1])
+    return bool(read_paused(generation))
 
 
 def is_place_paused(generation: int, place: str, *, other_ref_of: uuid.UUID | None) -> bool:
@@ -98,7 +104,7 @@ def is_place_paused(generation: int, place: str, *, other_ref_of: uuid.UUID | No
     keys = [_place_keys(generation, place)[1]]
     if other_ref_of is not None:
         keys.append(_other_refs_keys(generation, other_ref_of)[1])
-    return _is_there(*keys)
+    return bool(_is_there(*keys))
 
 
 def record_failure(
@@ -213,6 +219,7 @@ __all__ = [
     "is_place_paused",
     "place_of",
     "record_ended",
+    "read_paused",
     "record_exhausted",
     "record_failure",
     "record_success",

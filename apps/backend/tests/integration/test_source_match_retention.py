@@ -244,9 +244,7 @@ def test_over_the_limit_the_order_is_replaced_then_other_refs_then_nothing(
     # "y" is the oldest of them, and the latest of its ref.
     names = ["y", "main old", "main", "x old", "x", "none"]
     refs = ["feature/y", "main", "main", "feature/x", "feature/x", None]
-    scans = dict(
-        zip(names, (world.scan(verified(OPENSSL), r, hour=h) for h, r in enumerate(refs)))
-    )
+    scans = dict(zip(names, (world.scan(verified(OPENSSL), r, hour=h) for h, r in enumerate(refs))))
     folders = {name: _folder(world, scan_id) for name, scan_id in scans.items()}
 
     left_at: dict[int, list[str]] = {}
@@ -455,8 +453,6 @@ def test_deleting_a_project_takes_its_rows(world: MatchWorld) -> None:
     with sync_session_scope() as session:
         for model in (SourceMatchEvidence, SourceMatchReview):
             assert not session.scalar(
-                select(func.count())
-                .select_from(model)
-                .where(model.project_id == world.project_id)
+                select(func.count()).select_from(model).where(model.project_id == world.project_id)
             )
     assert world.result(scan_id) is None

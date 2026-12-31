@@ -263,6 +263,14 @@ class AffectedComponentByLicense(BaseModel):
             "(e.g. LICENSE, package.json). Null when the scanner did not record one."
         ),
     )
+    source_match: bool | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "True when only a source match says that the component has this license, which "
+            "nobody has reviewed. Absent otherwise."
+        ),
+    )
 
 
 class LicenseDetailResponse(BaseModel):

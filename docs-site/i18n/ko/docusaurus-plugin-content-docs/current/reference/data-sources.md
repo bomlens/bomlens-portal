@@ -68,6 +68,7 @@ Trivy DB 밖에도 출처가 있습니다. 먼저 컴포넌트 수준의 수명 
 | ClearlyDefined | 레지스트리에서 찾지 못한 라이선스와 저작권자(npm 포함) | 스캔 중 패키지 이름과 버전을 보냄 | 꺼짐 | `CLEARLYDEFINED_ENABLED` |
 | deps.dev | 사용자가 직접 시작하는 외부 패키지 조회 | 요청할 때만 | 켜짐 | `EXTERNAL_PACKAGE_LOOKUP_ENABLED` |
 | SCANOSS | 포함된 오픈소스 식별 | 스캔 중 | 꺼짐 | `SCANOSS_ENABLED` |
+| 등록한 매칭 서비스 | [소스에 복사한 라이브러리](../admin-guide/source-matching.md) 식별. BomLens 엔진 전용 | 스캔 중. 파일의 경로, 이름, 해시를 보냄 | 꺼짐 | **소스 매칭** 화면 |
 | endoflife.date 실시간 갱신 | 지원 종료 날짜 갱신 | 갱신이 실행될 때 | 꺼짐 | `EOL_REFRESH_ENABLED` |
 
 ## 포털에서의 갱신 주기

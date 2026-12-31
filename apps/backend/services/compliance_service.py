@@ -90,6 +90,7 @@ from services.policy_gate import (
 from services.project_detail_service import _license_rank_case
 from services.project_service import ProjectError, ProjectForbidden, ProjectNotFound
 from services.scan_resolution import resolve_snapshot_scan_id
+from services.source_match_view import scan_was_matched
 
 log = structlog.get_logger("compliance.service")
 
@@ -641,6 +642,14 @@ async def _load_affected_preview(
         )
         .label("rn")
     )
+    # A window, not a group: the rows a page shows stay as they were.
+    source = func.coalesce(LicenseFinding.raw_data["source"].astext, "")
+    by_match = and_(
+        func.bool_and(source == "scanoss").over(
+            partition_by=(LicenseFinding.license_id, LicenseFinding.component_version_id)
+        ),
+        scan_was_matched(scan_id),
+    )
     inner = (
         select(
             LicenseFinding.license_id.label("license_id"),
@@ -648,6 +657,7 @@ async def _load_affected_preview(
             Component.name.label("name"),
             ComponentVersion.version.label("version"),
             ComponentVersion.purl_with_version.label("purl"),
+            by_match.label("source_match"),
             rn,
         )
         .select_from(LicenseFinding)
@@ -671,6 +681,7 @@ async def _load_affected_preview(
             inner.c.name,
             inner.c.version,
             inner.c.purl,
+            inner.c.source_match,
         )
         .where(inner.c.rn <= _AFFECTED_PREVIEW_CAP)
         .order_by(inner.c.license_id.asc(), inner.c.rn.asc())
@@ -684,6 +695,7 @@ async def _load_affected_preview(
                 "name": r.name,
                 "version": r.version,
                 "purl": r.purl,
+                "source_match": r.source_match or None,
             }
         )
     return out

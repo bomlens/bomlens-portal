@@ -122,6 +122,7 @@ sidebar_label: 프로젝트
 | **소스** | 최근 성공한 스캔에서 fetch 된 first-party 소스 트리. 파일 단위 라이선스 결과 하이라이팅. |
 | **컴플라이언스** | 라이선스 데이터를 두 가지로 봅니다. SPDX 식별자·티어 기준의 라이선스 목록과, 컴포넌트별 의무사항 및 NOTICE 파일 생성입니다. [컴포넌트·라이선스 → 의무사항](./components-and-licenses.md#의무사항) 참고. |
 | **DevSecOps** | 여섯 보안 검사의 상태, 결과, 예외, 판정. [DevSecOps](./devsecops.md) 참고. |
+| **식별 검토** | 소스 매칭을 실행한 뒤에만 나타납니다. 매칭이 확인되었는지, 무엇으로 판정하는지 보여 줍니다. 읽기 전용입니다. [소스에 복사한 오픈소스](./components-and-licenses.md#source-match) 참고. |
 | **보고서** | NOTICE / SBOM(CycloneDX / SPDX, byte-stable) / Vuln-PDF / VEX 생성 카드 **+** 프로젝트의 통합 다운로드·익스포트 이력. [보고서 탭](#reports-탭)과 [SBOM](./sbom.md) 참고. |
 | **설정** | 프로젝트 메타데이터(이름, 설명, Git URL, 기본 브랜치, **배포 라이선스**, 조직 속성), Git 자격 증명, 보관 작업, CI 연동 헬퍼. |
 

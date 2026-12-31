@@ -217,6 +217,14 @@
     "operator_alert_tasks_recovered": {
       "title": "예약 작업이 다시 실행됩니다",
       "body": "앞서 알린 예약 작업이 모두 다시 시작했습니다."
+    },
+    "operator_alert_source_match_problem": {
+      "title": "소스 매칭이 일시 중지되었습니다",
+      "body": "여러 프로젝트에서 매칭 서비스가 실패했습니다. 당분간 매칭 없이 스캔하며, 빌드 게이트는 전에 찾은 라이브러리를 계속 평가합니다. 관리자 메뉴의 소스 매칭에서 확인하세요."
+    },
+    "operator_alert_source_match_recovered": {
+      "title": "소스 매칭 일시 중지가 끝났습니다",
+      "body": "다음 소스 스캔부터 매칭 서비스에 다시 묻습니다."
     }
   },
   "alert_level": {

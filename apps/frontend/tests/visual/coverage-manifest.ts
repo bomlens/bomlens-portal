@@ -236,6 +236,11 @@ export const VISUAL_COVERAGE: Record<string, VisualCoverage> = {
       "Empty on the capture stack, and otherwise drawn from data a super " +
       "admin entered. vcs_connections.spec.ts covers it on a stub, with axe.",
   },
+  AdminSourceMatchPage: {
+    exempt:
+      "Only there with the BomLens engine, which the capture stack does not " +
+      "run. source_match.spec.ts covers it on a stub, with axe.",
+  },
   AdminBackupPage: { exempt: "Backup inventory is environment-dependent." },
   AdminNotFound: { exempt: "Existence-hide 404 stub, no layout of its own." },
   NotFoundPage: {
