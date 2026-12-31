@@ -551,6 +551,38 @@ describe("PoliciesPage + editor", () => {
     expect(toast).toHaveAttribute("data-tone", "error");
   });
 
+  it("names the licenses of an expression an exception was refused for", async () => {
+    const user = userEvent.setup();
+    const refused = problem(422);
+    refused.problem!.exception_licenses = ["GPL-2.0-only", "MIT"];
+    mockedUpsertTeam.mockRejectedValue(refused);
+    renderPage(`/policies?policy=team:${TEAM_ID}`);
+    await findSeededEditor();
+
+    await user.click(screen.getByTestId("policy-save"));
+    const toast = await screen.findByTestId("admin-toast");
+    expect(toast).toHaveAttribute("data-toast-key", "validation");
+    expect(toast).toHaveTextContent("GPL-2.0-only, MIT");
+  });
+
+  it.each([
+    ["least_restrictive", "Of licenses joined by OR, one is enough."],
+    ["most_restrictive", "also for those joined by OR."],
+  ] as const)("explains exceptions for an expression where OR is %s", async (OR, text) => {
+    mockedGetTeam.mockResolvedValue(
+      policyFixture({
+        compound_operator_strategy: {
+          AND: "most_restrictive",
+          OR,
+          WITH: "most_restrictive",
+        },
+      }),
+    );
+    renderPage(`/policies?policy=team:${TEAM_ID}`);
+    await findSeededEditor();
+    expect(screen.getByTestId("policy-exceptions")).toHaveTextContent(text);
+  });
+
   it("resets the team policy via DELETE", async () => {
     const user = userEvent.setup();
     mockedDeleteTeam.mockResolvedValue(undefined);

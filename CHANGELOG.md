@@ -83,6 +83,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - Saving a license policy without `malicious_exceptions`, as the policy editor does, keeps
   the entries the policy has. An empty list removes them. The editor shows how many have
   not expired and when the last one does, also for a disabled policy.
+- A license exception names one license. A new one for an expression such as
+  `GPL-2.0-only AND MIT` answers `422` with the licenses in it. Stored ones stay and are
+  shown as not in effect. On the **Compliance** tab, the exception dialog of an expression
+  offers its forbidden licenses and marks those for which one exception is enough.
 - The BomLens scan engine is updated from 1.19.0 to 1.19.2, and its cdxgen
   images from 13.8.0 to 13.9.0. Results can differ from earlier scans of the
   same target:

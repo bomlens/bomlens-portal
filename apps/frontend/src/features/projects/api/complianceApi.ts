@@ -90,6 +90,12 @@ export interface ComplianceRow {
   obligations: ComplianceObligation[];
   notice_required: boolean;
   category_override_source: string | null;
+  /** The single licenses that make a forbidden row forbidden. */
+  exception_licenses: string[];
+  /** Those of them for which an exception alone is enough. */
+  sufficient_exception_licenses: string[];
+  /** Why the row has none of them where one would be expected. */
+  no_exception_reason: "unreadable" | "not_forbidden" | null;
   /**
    * Standing against the project's declared outbound license (gap #27). `null`
    * when the project declares none — nothing was assessed, which the UI must

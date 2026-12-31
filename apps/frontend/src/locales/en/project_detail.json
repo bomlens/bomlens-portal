@@ -41,6 +41,11 @@
     "identification": "Identification"
   },
   "compliance": {
+    "no_exception": {
+      "unreadable": "No exception possible",
+      "not_forbidden": "Not blocked by policy",
+      "unreadable_help": "No exception possible: the build gate blocks the license but cannot read its name. Change Uncataloged license posture in the license policy, which applies to every uncataloged license (create a policy first if there is none), or correct the license name in the package and scan again."
+    },
     "summary": "{{loaded}} of {{total}} licenses shown",
     "column": {
       "license": "License",
@@ -1494,6 +1499,10 @@
     "dialog_title": "Add a license exception for one component",
     "dialog_description": "Choose the component to let past the build gate despite its {{spdx_id}} license. The exception applies only to that component.",
     "target_label": "Component",
+    "license_label": "License",
+    "license_enough": "enough on its own",
+    "license_hint_enough": "The license of these components is {{expression}}. With an exception for a license marked as enough on its own, the build gate no longer blocks a component because of this license.",
+    "license_hint_several": "The license of these components is {{expression}}. An exception covers one license, and this expression needs exceptions for two or more.",
     "all_waived": "Every component under this license already has an exception. Remove one to put it back under the build gate.",
     "reason_label": "Reason",
     "reason_placeholder": "Why is this license acceptable for this component?",
@@ -1509,6 +1518,8 @@
     "error_generic": "Could not update the exception. Try again.",
     "inherited": "Set above this team",
     "lapsed": {
+      "expression": "Exception not in effect: it names an expression",
+      "unreadable": "Exception not in effect: its name cannot be read as a license",
       "expired": "Exception expired",
       "no_expiry": "Exception not in effect: no expiry date",
       "expiry_too_far": "Exception not in effect: expiry too far ahead"

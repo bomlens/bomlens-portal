@@ -41,6 +41,11 @@
     "identification": "식별 검토"
   },
   "compliance": {
+    "no_exception": {
+      "unreadable": "예외 추가 불가",
+      "not_forbidden": "정책이 차단하지 않음",
+      "unreadable_help": "예외 추가 불가: 빌드 게이트가 차단하지만 라이선스 이름을 읽을 수 없습니다. 라이선스 정책의 '미분류 라이선스 처리'를 바꾸거나(미분류 라이선스 전체에 적용되며, 정책이 없으면 먼저 만들어야 합니다), 패키지의 라이선스 이름을 바로잡은 뒤 다시 스캔하세요."
+    },
     "summary": "{{total}}개 중 {{loaded}}개 표시",
     "column": {
       "license": "라이선스",
@@ -1494,6 +1499,10 @@
     "dialog_title": "컴포넌트 하나에 라이선스 예외 추가",
     "dialog_description": "{{spdx_id}} 라이선스인데도 빌드 게이트를 통과시킬 컴포넌트를 고르세요. 예외는 고른 컴포넌트에만 적용됩니다.",
     "target_label": "컴포넌트",
+    "license_label": "라이선스",
+    "license_enough": "이 예외 하나로 충분",
+    "license_hint_enough": "이 컴포넌트의 라이선스는 {{expression}}입니다. '이 예외 하나로 충분' 표시가 있는 라이선스에 예외를 추가하면 컴포넌트가 이 라이선스 때문에 차단되지 않습니다.",
+    "license_hint_several": "이 컴포넌트의 라이선스는 {{expression}}입니다. 예외 하나는 라이선스 하나에만 적용되며, 이 식에는 예외가 둘 이상 필요합니다.",
     "all_waived": "이 라이선스의 컴포넌트에 모두 예외가 있습니다. 다시 빌드 게이트를 적용하려면 예외를 해제하세요.",
     "reason_label": "사유",
     "reason_placeholder": "이 컴포넌트에 대해 이 라이선스를 허용하는 이유는 무엇인가요?",
@@ -1509,6 +1518,8 @@
     "error_generic": "예외를 바꾸지 못했습니다. 다시 시도하세요.",
     "inherited": "상위 그룹이나 조직의 예외",
     "lapsed": {
+      "expression": "적용되지 않는 예외: 식이 적혀 있음",
+      "unreadable": "적용되지 않는 예외: 라이선스로 읽을 수 없는 이름",
       "expired": "만료된 예외",
       "no_expiry": "적용되지 않는 예외: 만료일 없음",
       "expiry_too_far": "적용되지 않는 예외: 최대 기한 초과"

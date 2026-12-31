@@ -305,11 +305,16 @@ class AppliedLicenseException(BaseModel):
         "that has no policy of its own."
     )
     in_force: bool = Field(
-        description="False when it has expired, or when the policy forbids the license "
-        "and the exception has no expiry within the limit for a forbidden one."
+        description="False when it has expired, when it names an expression instead of one "
+        "license, or when the policy forbids the license and the exception has no expiry "
+        "within the limit for a forbidden one."
     )
-    not_in_force_reason: Literal["expired", "no_expiry", "expiry_too_far"] | None = Field(
-        description="Why it is not in force; null when it is. `no_expiry` and "
+    not_in_force_reason: (
+        Literal["expression", "unreadable", "expired", "no_expiry", "expiry_too_far"] | None
+    ) = Field(
+        description="Why it is not in force; null when it is. `expression`: it names an "
+        "expression, and an exception applies to one license. `unreadable`: the name cannot "
+        "be read as a license expression, so no license matches it. `no_expiry` and "
         "`expiry_too_far`: the policy forbids the license, which asks for an expiry "
         "within the limit counted from when the exception was added."
     )

@@ -38,7 +38,20 @@ export function policyErrorToken(err: unknown): string {
   }
 }
 
+/** The licenses of the expression an exception was refused for. */
+function expressionLicenses(err: unknown): string | null {
+  const names =
+    err instanceof ProblemError ? err.problem?.exception_licenses : undefined;
+  return Array.isArray(names) ? names.join(", ") : null;
+}
+
+/** What the message of :func:`policyErrorMessageKey` fills in. */
+export function policyErrorValues(err: unknown): { licenses: string } {
+  return { licenses: expressionLicenses(err) ?? "" };
+}
+
 /** Returns the `policies.errors.*` i18n key best matching the problem. */
 export function policyErrorMessageKey(err: unknown): string {
+  if (expressionLicenses(err)) return "policies.errors.expression";
   return `policies.errors.${policyErrorToken(err)}`;
 }

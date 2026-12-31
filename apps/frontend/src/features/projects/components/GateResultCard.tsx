@@ -581,7 +581,7 @@ function GateSourceMatchWaivers({
   const { t } = useTranslation("project_detail");
   const byLicense = new Map<string, LicenseWaiveTarget[]>();
   for (const library of match.blocking) {
-    for (const name of library.exception_licenses) {
+    for (const name of library.exception_licenses ?? []) {
       const targets = byLicense.get(name) ?? [];
       targets.push({
         key: library.purl,

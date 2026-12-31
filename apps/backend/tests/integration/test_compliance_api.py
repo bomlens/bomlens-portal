@@ -255,6 +255,127 @@ async def test_compliance_returns_unified_row_shape(client) -> None:
     assert row["notice_required"] is True
 
 
+async def test_a_forbidden_row_names_the_licenses_an_exception_can_be_for(client) -> None:
+    from models import LicensePolicy
+
+    org, team, user = await _seed_team_with_user(client)
+    project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
+    suffix = uuid.uuid4().hex[:8]
+    own = f"LicenseRef-{suffix}"
+    both, choice = f"GPL-2.0-only AND {own}", f"GPL-2.0-only OR AGPL-3.0-only OR {own}"
+    for spdx_id, category in ((own, "forbidden"), (both, "forbidden"), (choice, "forbidden"),
+                              (f"{own} AND MIT", "allowed")):  # fmt: skip
+        await _seed_license_finding_with_obligation(
+            client, scan_id=scan_id, spdx_id=spdx_id, category=category
+        )
+
+    async def rows() -> dict[str, tuple[list[str], list[str]]]:
+        response = await client.get(
+            f"/v1/projects/{project_id}/compliance", headers=_bearer_for(user)
+        )
+        assert response.status_code == 200, response.text
+        return {
+            row["spdx_id"]: (row["exception_licenses"], row["sufficient_exception_licenses"])
+            for row in response.json()["items"]
+        }
+
+    assert await rows() == {
+        own: ([own], [own]),
+        both: (["GPL-2.0-only", own], []),
+        choice: (["GPL-2.0-only", "AGPL-3.0-only", own],) * 2,
+        f"{own} AND MIT": ([], []),
+    }
+    # The policy in force says which of them are forbidden.
+    async with (await _factory(client))() as session:
+        session.add(
+            LicensePolicy(
+                organization_id=org.id,
+                team_id=team.id,
+                category_overrides={own: "allowed"},
+                license_exceptions=[{"spdx_id": "GPL-2.0-only", "reason": "r"}],
+            )
+        )
+        await session.commit()
+    found = await rows()
+    assert found[both] == (["GPL-2.0-only"], ["GPL-2.0-only"])
+    assert found[choice] == ([], [])
+
+
+async def test_a_name_that_cannot_be_read_is_freed_by_what_the_row_says(client) -> None:
+    """The gate itself confirms each way out, and those that are none."""
+    from models import LicensePolicy, Project
+    from services.policy_gate import evaluate_gate
+
+    org, team, user = await _seed_team_with_user(client)
+    project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
+    suffix = uuid.uuid4().hex[:8]
+    name, unknown = f"GPL-2.0-only, {suffix}", f"Some License {suffix}"
+    for spdx_id, category in ((name, "forbidden"), (unknown, "unknown")):
+        await _seed_license_finding_with_obligation(
+            client, scan_id=scan_id, spdx_id=spdx_id, category=category
+        )
+
+    async def judged(scan: uuid.UUID = scan_id) -> tuple[int, dict[str, str | None]]:
+        async with (await _factory(client))() as session:
+            gate = await evaluate_gate(session, project_id, scan_id=scan)
+        response = await client.get(
+            f"/v1/projects/{project_id}/compliance", headers=_bearer_for(user)
+        )
+        assert response.status_code == 200, response.text
+        items = response.json()["items"]
+        assert all(row["exception_licenses"] == [] for row in items)
+        reasons = {row["spdx_id"]: row["no_exception_reason"] for row in items}
+        return gate.forbidden_license_count, reasons
+
+    async def rule(**values: object) -> None:
+        async with (await _factory(client))() as session:
+            policy = await session.get(LicensePolicy, policy_id)
+            assert policy is not None
+            for key, value in values.items():
+                setattr(policy, key, value)
+            await session.commit()
+
+    # No policy: the stored category counts.
+    assert await judged() == (1, {name: "unreadable", unknown: None})
+    async with (await _factory(client))() as session:
+        policy = LicensePolicy(
+            organization_id=org.id, team_id=team.id, unknown_license_category="forbidden"
+        )
+        session.add(policy)
+        await session.commit()
+        policy_id = policy.id
+    both = (2, {name: "unreadable", unknown: "unreadable"})
+    assert await judged() == both
+    # Also on a page without a row that is stored as forbidden.
+    page = await client.get(
+        f"/v1/projects/{project_id}/compliance",
+        headers=_bearer_for(user),
+        params={"category": "unknown"},
+    )
+    assert [row["no_exception_reason"] for row in page.json()["items"]] == ["unreadable"]
+    # Neither an exception nor an override with the name reaches it.
+    await rule(
+        category_overrides={name: "allowed", unknown: "allowed"},
+        license_exceptions=[{"spdx_id": n, "reason": "r"} for n in (name, unknown)],
+    )
+    assert await judged() == both
+    # The category for uncataloged licenses does.
+    for category in ("conditional", "allowed"):
+        await rule(unknown_license_category=category)
+        assert await judged() == (0, {name: "not_forbidden", unknown: None})
+    # So does a scan that finds the corrected name, under the same policy.
+    await rule(unknown_license_category="forbidden", category_overrides={}, license_exceptions=[])
+    async with (await _factory(client))() as session:
+        project = await session.get(Project, project_id)
+        assert project is not None
+        again = (await make_scan(session, project=project, status="succeeded")).id
+    await _seed_license_finding_with_obligation(
+        client, scan_id=again, spdx_id=f"MIT OR LicenseRef-{suffix}", category="allowed"
+    )
+    async with (await _factory(client))() as session:
+        assert (await evaluate_gate(session, project_id)).forbidden_license_count == 0
+
+
 # ---------------------------------------------------------------------------
 # Query parameters & errors
 # ---------------------------------------------------------------------------

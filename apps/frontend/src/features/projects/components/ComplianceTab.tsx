@@ -616,6 +616,16 @@ export function ComplianceTab({
         />
       ) : null}
 
+      {!compliance.isError &&
+      items.some((item) => item.no_exception_reason === "unreadable") ? (
+        <p
+          className="border-b px-6 py-2 text-xs text-muted-foreground"
+          data-testid="compliance-no-exception-help"
+        >
+          {t("compliance.no_exception.unreadable_help")}
+        </p>
+      ) : null}
+
       {!compliance.isLoading && !compliance.isError && items.length > 0 ? (
         // G0-5 gave the components and vulnerabilities grids their table
         // semantics and left these two out, so a screen reader met an
@@ -1117,8 +1127,9 @@ function ComplianceGridRow({
   // allowed / unknown rows have no gate-blocking semantics to override here.
   const isWaivable = row.category === "forbidden";
   // Only components carrying a purl can be scoped by the exception API.
-  const waiveTargets: LicenseWaiveTarget[] = isWaivable
-    ? row.affected_components.flatMap((c) =>
+  // An exception names one license, so an expression has targets for each of its.
+  const targetsOf = (spdxId: string): LicenseWaiveTarget[] =>
+    row.affected_components.flatMap((c) =>
         c.purl == null
           ? []
           : [
@@ -1128,18 +1139,25 @@ function ComplianceGridRow({
                 purl: c.purl,
                 existing: findComponentException(
                   exceptions,
-                  row.spdx_id,
+                  spdxId,
                   c.purl,
                 ),
-                lapsed: lapsedExceptionReason(
-                  exceptions,
-                  row.spdx_id,
-                  c.purl,
-                ),
+                // One stored for the whole expression never applies; say so here.
+                lapsed:
+                  lapsedExceptionReason(exceptions, spdxId, c.purl) ??
+                  lapsedExceptionReason(exceptions, row.spdx_id, c.purl),
               },
             ],
-      )
+      );
+  const waiveLicenses = isWaivable
+    ? (row.exception_licenses ?? []).map((spdxId) => ({
+        spdxId,
+        // Data captured by an earlier version (the static demo) has neither.
+        isEnough: row.sufficient_exception_licenses?.includes(spdxId) ?? false,
+        targets: targetsOf(spdxId),
+      }))
     : [];
+  const waiveTargets = waiveLicenses[0]?.targets ?? [];
 
   // The row is a non-button container so the waive control (itself a
   // button) can live inside without nesting <button>s.
@@ -1333,12 +1351,20 @@ function ComplianceGridRow({
               teamId={teamId}
               projectRole={projectRole}
               spdxId={row.spdx_id}
-              targets={waiveTargets}
+              licenses={waiveLicenses}
               // Only forbidden rows are waivable here, and a waiver on them
               // relaxes the build gate, so a capped expiry is required.
               requireExpiry
               readOnly={readOnly}
             />
+          ) : row.no_exception_reason ? (
+            <span
+              className="text-xs text-muted-foreground"
+              data-testid="compliance-no-exception"
+              data-reason={row.no_exception_reason}
+            >
+              {t(`compliance.no_exception.${row.no_exception_reason}`)}
+            </span>
           ) : null}
         </span>
       </div>

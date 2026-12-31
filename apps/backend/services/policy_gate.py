@@ -79,7 +79,7 @@ import uuid
 from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 import structlog
 from sqlalchemy import (
@@ -1202,6 +1202,103 @@ def _with_exceptions(expression: str, purl: str | None, stored: str, policy: Jud
     return rest if rest is not None and rank(rest) < rank(stored) else stored
 
 
+class ExceptionLicenses(NamedTuple):
+    """The single licenses that make a forbidden license expression forbidden."""
+
+    names: tuple[str, ...]
+    #: Those of them for which an exception alone is enough. None when two or more
+    #: are needed together.
+    sufficient: tuple[str, ...]
+
+
+def _without_exceptions(policy: JudgingPolicy | None) -> AppliedPolicy:
+    return AppliedPolicy(
+        id=None,
+        has_policy=policy is not None and not _without_policy(policy),
+        category_overrides=(policy.category_overrides or {}) if policy else {},
+        license_exceptions=(),
+        malicious_exceptions=(),
+        unknown_license_category=policy.unknown_license_category if policy else "conditional",
+        compound_operator_strategy=(policy.compound_operator_strategy or {}) if policy else {},
+    )
+
+
+def no_exception_reason(
+    expression: str | None, stored: str, policy: JudgingPolicy | None
+) -> Literal["unreadable", "not_forbidden"] | None:
+    """Why no exception can be offered for a license stored as *stored*, where one
+    would be expected.
+
+    ``unreadable``: it is forbidden and its name cannot be read. A policy judges
+    such a name by ``unknown_license_category`` alone, not by an override either.
+    ``not_forbidden``: it is stored as forbidden, but the policy in force does not
+    forbid it.
+    """
+    name = expression or ""
+    if license_ids(name) and (stored != "forbidden" or exception_licenses(name, stored, policy)[0]):
+        return None
+    if forbidden_pairs([(name, "")], _without_exceptions(policy), {name: stored}):
+        return "unreadable"
+    return "not_forbidden" if stored == "forbidden" else None
+
+
+def exception_licenses(
+    expression: str, stored: str, policy: JudgingPolicy | None
+) -> ExceptionLicenses:
+    """What an exception can be for so that *expression*, stored as *stored*, stops
+    being forbidden. The exceptions of *policy* are left out: a name that has one
+    stays, so that it can be removed.
+
+    A single license is its own answer. None when the policy does not forbid the
+    expression as a whole, and none for a name that cannot be read: it is judged
+    without looking for an exception.
+    """
+    ids = license_ids(expression)
+    if ids in ((), (expression,)):
+        return ExceptionLicenses(ids, ids)
+    bare = _without_exceptions(policy)
+    ruled = bare.has_policy
+    strategy = dict(bare.compound_operator_strategy)
+
+    def forbidden_with(names: Iterable[str]) -> bool:
+        judged = replace(bare, license_exceptions=[{"spdx_id": name} for name in names])
+        pair = (expression, "")
+        return pair in forbidden_pairs([pair], judged, {expression: stored})
+
+    if not forbidden_with(()):
+        return ExceptionLicenses((), ())
+
+    type Part = tuple[str, tuple[str, ...], bool]
+
+    def blamed(resolve: Callable[[str], str]) -> tuple[str, tuple[str, ...]]:
+        """The category, and the names a forbidden one comes from. It reads the
+        parts as :func:`_with_exceptions` does where no policy applies."""
+
+        def known(category: str) -> str:
+            return stored if category == "unknown" and not ruled else category
+
+        def leaf(name: str) -> Part:
+            category = resolve(name)
+            forbidden = known(category) == "forbidden"
+            return category, (name,) if forbidden else (), is_spdx_exception(name)
+
+        def join(left: Part, right: Part, operator: str) -> Part:
+            if operator == "WITH" and right[2] and right[0] == "unknown":
+                return left[0], left[1], False
+            category = combine_categories(known(left[0]), known(right[0]), operator, strategy)
+            return category, left[1] + right[1] if category == "forbidden" else (), False
+
+        category, names, _ = fold_expression(expression, resolve_id=leaf, combine=join)
+        return known(category), names
+
+    category, names = blamed(_make_policy_resolver(bare) if ruled else _static_default_for)
+    if category != "forbidden":
+        # The catalog does not say which part made it so, and each one counts.
+        category, names = blamed(lambda _name: stored)
+    names = tuple(dict.fromkeys(names))
+    return ExceptionLicenses(names, tuple(n for n in names if not forbidden_with([n])))
+
+
 async def compute_component_policy_categories(
     session: AsyncSession,
     scan_id: uuid.UUID,
@@ -1309,7 +1406,7 @@ async def load_flagged_purls_batch(
     return grouped
 
 
-async def _license_policies(
+async def applied_license_policies(
     session: AsyncSession, project_ids: Collection[uuid.UUID]
 ) -> dict[uuid.UUID, JudgingPolicy | None]:
     """The EFFECTIVE, ENABLED license policy of each project (team >
@@ -1371,7 +1468,7 @@ async def left_out_component_version_ids(
 
     For the per-gate SCA check (``services.gate_checks``), which replaces the
     severity clause and so leaves the critical findings to itself."""
-    policies = await _license_policies(session, [project_id])
+    policies = await applied_license_policies(session, [project_id])
     left_out = await _left_out_by_scan(
         session,
         {scan_id: excluded},
@@ -1811,7 +1908,7 @@ async def _load_inputs(
     else:
         counts = await _verdict_counts_by_scan(session, thresholds, kev=axes.kev)
 
-    by_project = await _license_policies(session, scans)
+    by_project = await applied_license_policies(session, scans)
     policies = {scans[p]: by_project[p] for p in scans}
     forbidden = await _forbidden_license_counts(session, policies)
 

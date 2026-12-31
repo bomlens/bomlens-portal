@@ -139,6 +139,9 @@ describe("the grids' own rows", { timeout: 30_000 }, () => {
             category: "allowed",
             category_source: "catalog",
             category_override_source: null,
+            exception_licenses: [],
+            sufficient_exception_licenses: [],
+            no_exception_reason: null,
             kind: "declared",
             affected_components: [
               { component_version_id: "cv-1", name: "pkg", version: "1.0.0", purl: null },

@@ -81,6 +81,8 @@
     "exceptions": {
       "title": "License exceptions",
       "help": "Explicit exceptions. Each forces the matched license to allowed, optionally until an expiry date or for one component.",
+      "help_expression": "An exception names one license. For an expression, add one for each license that needs it. Of licenses joined by OR, one is enough.",
+      "help_expression_all": "An exception names one license. For an expression, add one for each license that needs it, also for those joined by OR.",
       "add": "Add exception",
       "remove": "Remove",
       "empty": "No exceptions.",
@@ -102,6 +104,8 @@
       "every_component": "Every component",
       "expires": "Expires {{date}}",
       "not_in_force": {
+        "unreadable": "Not in effect: the name cannot be read as a license, so no license matches it.",
+        "expression": "Not in effect: this is an expression, and an exception applies to one license. Replace it with one for each license that needs it.",
         "expired": "Not in effect: it has expired.",
         "no_expiry": "Not in effect: the policy forbids this license and the exception has no expiry date.",
         "expiry_too_far": "Not in effect: the policy forbids this license and the expiry date is beyond the longest period allowed."
@@ -125,6 +129,7 @@
       "reset": "Policy reset. The team now falls back to the org default or the static catalog."
     },
     "errors": {
+      "expression": "An exception names one license, not an expression. Add one for each license that needs it: {{licenses}}.",
       "forbidden": "You do not have permission to perform this action.",
       "not_found": "No policy was found for this scope.",
       "conflict": "A policy already exists for this scope. Reload and try again.",
