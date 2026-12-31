@@ -1,0 +1,595 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""What people decide about the items of a source match review.
+
+A decision changes nothing by itself: decisions are applied as a bundle
+(``models.source_match.SourceMatchBundle``), and nothing makes one yet. They
+belong to a project, ref, origin and registration generation, and are only added
+to. The last one about an item counts; ``later`` takes it back, also when a later
+scan no longer has the item.
+
+Each pins its premises, what has to be the same for it to be used again:
+
+* the keys of the item's files, every copy counted;
+* for a group, the files that other libraries claim too (``contests``). Taking
+  the library out would take it off those as well;
+* the name, package URLs, versions and licences of every library in the item;
+* the packages ``declared`` points at;
+* the project, repository address, ref, origin, generation and engine version.
+
+The refusals come in this order, the state again under the locks: 404 for a
+project, review or item the caller cannot reach, 403 below developer or for an
+API key, 409 for the state, 412 for an outdated tag, 422 for the input. No name
+or address of a person goes into the document the engine gets: what it holds ends
+up in the SBOM, the reason included.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import unicodedata
+import uuid
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.audit import get_audit_context
+from core.security import CurrentUser
+from models import Project
+from models.auth import AuditLog
+from models.source_match import (
+    BLOCKED_CANDIDATES_DIFFER,
+    DECISION_COINCIDENCE,
+    DECISION_DECLARED,
+    DECISION_LATER,
+    DECISION_OURS,
+    ITEM_CONTEST,
+    ITEM_GROUP,
+    ORIGIN_UNREADABLE,
+    SourceMatchDecision,
+    SourceMatchItem,
+    SourceMatchResult,
+    SourceMatchReview,
+)
+from services import change_request_service as crs
+from services.group_role import assert_may_write_project
+from services.source_match_access import (
+    SourceMatchConflict,
+    SourceMatchForbidden,
+    SourceMatchInvalid,
+    SourceMatchReviewNotFound,
+    SourceMatchStale,
+    reachable_project,
+    require_files,
+    writing,
+)
+from services.source_match_files import PORTAL_BEFORE_ROLE, read_kept, repository_digest
+from services.source_match_items import pins
+from services.source_match_registration import live_registration
+from services.source_match_switch import lock_project, lock_registration, matching_on
+
+#: The others change a version or add a package URL, which has to be matched for
+#: vulnerabilities first.
+ACCEPTED_DECISIONS: Final = (
+    DECISION_OURS,
+    DECISION_COINCIDENCE,
+    DECISION_DECLARED,
+    DECISION_LATER,
+)
+_NEEDS_REASON: Final = (DECISION_OURS, DECISION_COINCIDENCE)
+MAX_AT_ONCE: Final = 200
+MAX_REASON: Final = 2_000
+MAX_DECLARED_AS: Final = 500
+#: Of the decisions file, which the engine runner refuses over it.
+MAX_DOCUMENT_BYTES: Final = 8 * 1024 * 1024
+#: What one request may add to the database in files and premises.
+MAX_PINNED_BYTES: Final = 16 * 1024 * 1024
+#: They can make a text read as another one.
+_BIDI: Final = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
+@dataclass(frozen=True)
+class DecisionInput:
+    item_number: str
+    decision: str
+    reason: str | None = None
+    declared_as: str | None = None
+
+
+@dataclass(frozen=True)
+class SavedDecisions:
+    #: To send with the next change (:func:`decisions_tag`).
+    etag: str
+    decisions: tuple[SourceMatchDecision, ...]
+
+
+def decisions_tag(generation: int, sequence: int) -> str:
+    return f"{generation}.{sequence}"
+
+
+def _text(field: str, value: str | None, limit: int) -> str | None:
+    if value is None:
+        return None
+    text = value.replace("\r\n", "\n")
+    if any(
+        ch in _BIDI or (unicodedata.category(ch) in ("Cc", "Cs") and ch not in "\n\t")
+        for ch in text
+    ):
+        raise SourceMatchInvalid(field, "the text has control characters")
+    text = text.strip()
+    if len(text) > limit:
+        raise SourceMatchInvalid(field, f"the text is over {limit} characters")
+    return text or None
+
+
+async def _reach(
+    session: AsyncSession,
+    actor: CurrentUser,
+    project_id: uuid.UUID,
+    review_id: uuid.UUID,
+    entries: Iterable[DecisionInput],
+) -> tuple[Project, SourceMatchReview, dict[str, SourceMatchItem | SourceMatchDecision]]:
+    """What each entry is about: an item of the review, or for a ``later`` the
+    decision it takes back when the review has no such item any more."""
+    project, _ = await reachable_project(
+        session,
+        actor,
+        project_id,
+        resource="source_match_review",
+        resource_id=review_id,
+        deny=SourceMatchReviewNotFound,
+    )
+    review = (
+        await session.execute(
+            select(SourceMatchReview)
+            .where(SourceMatchReview.id == review_id, SourceMatchReview.project_id == project_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if review is None:
+        raise SourceMatchReviewNotFound()
+    entries = list(entries)
+    wanted = {entry.item_number for entry in entries}
+    items: dict[str, SourceMatchItem | SourceMatchDecision] = {
+        item.item_number: item
+        for item in await session.scalars(
+            select(SourceMatchItem)
+            .where(
+                SourceMatchItem.review_id == review.id, SourceMatchItem.item_number.in_(wanted)
+            )
+            .execution_options(populate_existing=True)
+        )
+    }
+    if gone := wanted - set(items):
+        items.update(await _decided_before(session, review, gone))
+    # A review whose items are gone, or were never stored, says so below instead.
+    if _has_items(review) and any(
+        entry.item_number not in items
+        or (
+            entry.decision != DECISION_LATER
+            and isinstance(items[entry.item_number], SourceMatchDecision)
+        )
+        for entry in entries
+    ):
+        raise SourceMatchReviewNotFound()
+    if actor.via_api_key:
+        raise SourceMatchForbidden("an API key cannot decide about a source match")
+    await assert_may_write_project(session, actor, project.team_id, refuse=SourceMatchForbidden)
+    return project, review, items
+
+
+async def _decided_before(
+    session: AsyncSession, review: SourceMatchReview, numbers: set[str]
+) -> dict[str, SourceMatchDecision]:
+    generation = await _matched_generation(session, review)
+    if generation is None:
+        return {}
+    return {
+        row.item_number: row
+        for row in await current_decisions(
+            session,
+            review.project_id,
+            ref=review.ref,
+            origin=review.origin,
+            generation=generation,
+        )
+        if row.item_number in numbers
+    }
+
+
+async def _matched_generation(session: AsyncSession, review: SourceMatchReview) -> int | None:
+    found: int | None = await session.scalar(
+        select(SourceMatchResult.generation).where(SourceMatchResult.scan_id == review.scan_id)
+    )
+    return found
+
+
+def _has_items(review: SourceMatchReview) -> bool:
+    return review.files_deleted_at is None and review.problem is None and _has_before(review)
+
+
+def _has_before(review: SourceMatchReview) -> bool:
+    return any(entry.get("role") == PORTAL_BEFORE_ROLE for entry in review.files.values())
+
+
+async def _generation(
+    session: AsyncSession, project: Project, review: SourceMatchReview
+) -> int:
+    """The generation to decide in, or the state that does not allow it."""
+    require_files(review)
+    if review.origin == ORIGIN_UNREADABLE and review.ref is None:
+        raise SourceMatchConflict("ref_unreadable", "the branch of this scan is not known")
+    if review.expires_at is not None:
+        raise SourceMatchConflict("review_replaced", "this is not the latest review of its branch")
+    # Before what another scan would help with. Such a review has no items, and one
+    # that was too large has no ``portal-before.json`` either.
+    if review.problem is not None:
+        raise SourceMatchConflict(
+            f"review_{review.problem}", "nobody can decide about this review"
+        )
+    matched = await _matched_generation(session, review)
+    if matched is None or not _has_before(review):
+        raise SourceMatchConflict("rescan_needed", "scan again to decide about this review")
+    if review.repository_sha256 != repository_digest(project.git_url):
+        raise SourceMatchConflict("rescan_needed", "the repository changed since this scan")
+    registration = await live_registration(session)
+    if registration is None or not await session.scalar(select(matching_on(project.id))):
+        raise SourceMatchConflict("matching_off", "source matching is off for this project")
+    if registration.generation != matched:
+        raise SourceMatchConflict("rescan_needed", "the match service changed since this scan")
+    return matched
+
+
+async def _contests_of(
+    session: AsyncSession, review: SourceMatchReview, items: Iterable[SourceMatchItem]
+) -> dict[str, list[SourceMatchItem]]:
+    """By library, the contests of the review it is a candidate in."""
+    names = {c["name_key"] for item in items if item.kind == ITEM_GROUP for c in item.candidates}
+    if not names:
+        return {}
+    contests = (
+        await session.scalars(
+            select(SourceMatchItem)
+            .where(
+                SourceMatchItem.review_id == review.id,
+                SourceMatchItem.kind == ITEM_CONTEST,
+                or_(
+                    *(
+                        SourceMatchItem.candidates.contains([{"name_key": name}])
+                        for name in sorted(names)
+                    )
+                ),
+            )
+            .order_by(SourceMatchItem.item_number)
+        )
+    ).all()
+    return {
+        name: [
+            contest
+            for contest in contests
+            if any(candidate["name_key"] == name for candidate in contest.candidates)
+        ]
+        for name in names
+    }
+
+
+def _refuse_blocked(item: SourceMatchItem, contests: Iterable[SourceMatchItem]) -> None:
+    blocked = item.blocked or next(
+        # The files of such a contest have keys of their own.
+        (c.blocked for c in contests if c.blocked not in (None, BLOCKED_CANDIDATES_DIFFER)),
+        None,
+    )
+    if blocked is not None:
+        raise SourceMatchConflict(
+            f"item_{blocked}", "a file of this item cannot be told from another"
+        )
+
+
+def _checked(entry: DecisionInput, kind: str) -> tuple[str | None, str | None]:
+    """The reason and the declared name, cleaned."""
+    if entry.decision not in ACCEPTED_DECISIONS:
+        raise SourceMatchInvalid("decision", "this decision is not available")
+    reason = _text("reason", entry.reason, MAX_REASON)
+    declared_as = _text("declared_as", entry.declared_as, MAX_DECLARED_AS)
+    if entry.decision in _NEEDS_REASON and reason is None:
+        raise SourceMatchInvalid("reason", "this decision needs a reason")
+    if entry.decision == DECISION_DECLARED:
+        if kind != ITEM_GROUP:
+            raise SourceMatchInvalid("decision", "a contested file is not a declared package")
+        if declared_as is None:
+            raise SourceMatchInvalid("declared_as", "name the declared package")
+    elif declared_as is not None:
+        raise SourceMatchInvalid("declared_as", "only for a declared package")
+    return reason, declared_as
+
+
+def _declared_packages(data: bytes, names: set[str]) -> dict[str, list[dict[str, Any]]]:
+    found: dict[str, list[dict[str, Any]]] = {}
+    for package in json.loads(data)["declared"]:
+        if package["name"] in names:
+            found.setdefault(package["name"], []).append(package)
+    return {
+        name: sorted(packages, key=lambda p: json.dumps(p, sort_keys=True))
+        for name, packages in found.items()
+    }
+
+
+async def _declared(
+    review: SourceMatchReview, names: set[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """The declared packages of those names in the SBOM before any decision."""
+    if not names:
+        return {}
+    data = await asyncio.to_thread(read_kept, review.project_id, review, PORTAL_BEFORE_ROLE)
+    if data is None:
+        raise SourceMatchConflict("rescan_needed", "scan again to decide about this review")
+    found = await asyncio.to_thread(_declared_packages, data, names)
+    if names - set(found):
+        raise SourceMatchInvalid("declared_as", "no package of that name is declared")
+    return found
+
+
+def _pinned(about: SourceMatchItem | SourceMatchDecision) -> tuple[str, str, list[list[str]]]:
+    if isinstance(about, SourceMatchDecision):
+        return about.item_kind, about.item_name, about.files
+    return about.kind, about.name, pins(about.files)
+
+
+def _premises(
+    project: Project,
+    review: SourceMatchReview,
+    generation: int,
+    item: SourceMatchItem,
+    contests: Iterable[SourceMatchItem],
+    declared: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    return {
+        "candidates": item.candidates,
+        "contests": [
+            {
+                "item_number": contest.item_number,
+                "files": pins(contest.files),
+                "candidates": contest.candidates,
+            }
+            for contest in contests
+        ],
+        "declared": declared,
+        "scope": {
+            "project_id": str(project.id),
+            "repository_sha256": review.repository_sha256,
+            "ref": review.ref,
+            "origin": review.origin,
+            "generation": generation,
+            "engine_version": review.engine_version,
+        },
+    }
+
+
+def _of_place(
+    project_id: uuid.UUID, ref: str | None, origin: str, generation: int
+) -> tuple[ColumnElement[bool], ...]:
+    row = SourceMatchDecision
+    return (
+        row.project_id == project_id,
+        # ``IS NOT DISTINCT FROM`` would not use the index.
+        row.ref.is_(None) if ref is None else row.ref == ref,
+        row.origin == origin,
+        row.generation == generation,
+    )
+
+
+async def current_decisions(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    ref: str | None,
+    origin: str,
+    generation: int,
+) -> list[SourceMatchDecision]:
+    """The last decision about each item, in the order they were made, without
+    those that were taken back."""
+    row = SourceMatchDecision
+    last = (
+        select(row.id)
+        .where(*_of_place(project_id, ref, origin, generation))
+        .distinct(row.item_number)
+        .order_by(row.item_number, row.sequence.desc())
+    )
+    found = await session.scalars(
+        select(row)
+        .where(row.id.in_(last), row.decision != DECISION_LATER)
+        .order_by(row.sequence)
+    )
+    return list(found)
+
+
+def decision_document(decisions: Iterable[SourceMatchDecision]) -> bytes:
+    """The decisions as the engine reads them (its ``match-decisions-1.json``)."""
+    entries = []
+    for row in decisions:
+        # A group is named by its key; its files tell two of one key apart.
+        target = (
+            {"contest": row.item_number}
+            if row.item_kind == ITEM_CONTEST
+            else {"component": row.premises["component"]}
+        )
+        entries.append(
+            {
+                **target,
+                "decision": row.decision,
+                **({"reason": row.reason} if row.reason else {}),
+                **({"declared_as": row.declared_as} if row.declared_as else {}),
+                "files": [{"key": key, "alt": alt} for key, alt in row.files],
+            }
+        )
+    return json.dumps(entries, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+async def save_decisions(
+    session: AsyncSession,
+    actor: CurrentUser,
+    project_id: uuid.UUID,
+    *,
+    review_id: uuid.UUID,
+    expected: str | None,
+    entries: Sequence[DecisionInput],
+) -> SavedDecisions:
+    """Add the decisions, all or none, and commit. ``expected`` is the tag of the
+    decisions the caller has read."""
+    numbers = [entry.item_number for entry in entries]
+    await _reach(session, actor, project_id, review_id, entries)
+    async with writing(session):
+        await session.execute(lock_registration(exclusive=False))
+        await session.execute(lock_project(project_id, exclusive=True))
+        # The caller as the database has them after the wait for the locks.
+        fresh = await crs.principal_of(session, actor.id)
+        if fresh is None:
+            raise SourceMatchReviewNotFound()
+        project, review, items = await _reach(session, fresh, project_id, review_id, entries)
+        generation = await _generation(session, project, review)
+        present = {k: v for k, v in items.items() if isinstance(v, SourceMatchItem)}
+        contests = await _contests_of(session, review, present.values())
+
+        def contests_with(item: SourceMatchItem) -> list[SourceMatchItem]:
+            return contests.get(item.candidates[0]["name_key"], []) if (
+                item.kind == ITEM_GROUP
+            ) else []
+
+        for entry in entries:
+            if entry.decision != DECISION_LATER:
+                item = present[entry.item_number]
+                _refuse_blocked(item, contests_with(item))
+        row = SourceMatchDecision
+        last = (
+            await session.scalar(
+                select(func.max(row.sequence)).where(
+                    *_of_place(project.id, review.ref, review.origin, generation)
+                )
+            )
+            or 0
+        )
+        if expected != decisions_tag(generation, last):
+            raise SourceMatchStale(decisions_tag(generation, last))
+        if not 0 < len(entries) <= MAX_AT_ONCE:
+            raise SourceMatchInvalid("decisions", f"send 1 to {MAX_AT_ONCE} decisions")
+        if len(set(numbers)) != len(numbers):
+            raise SourceMatchInvalid("decisions", "one decision for each item")
+        checked = [_checked(entry, _pinned(items[entry.item_number])[0]) for entry in entries]
+        packages = await _declared(review, {name for _, name in checked if name is not None})
+        added = []
+        for place, (entry, (reason, declared_as)) in enumerate(
+            zip(entries, checked, strict=True), start=1
+        ):
+            about = items[entry.item_number]
+            kind, name, files = _pinned(about)
+            added.append(
+                SourceMatchDecision(
+                    project_id=project.id,
+                    ref=review.ref,
+                    origin=review.origin,
+                    generation=generation,
+                    sequence=last + place,
+                    review_id=review.id,
+                    item_number=about.item_number,
+                    item_kind=kind,
+                    item_name=name,
+                    decision=entry.decision,
+                    reason=reason,
+                    declared_as=declared_as,
+                    files=files,
+                    premises=about.premises
+                    if isinstance(about, SourceMatchDecision)
+                    else {
+                        "component": about.key,
+                        **_premises(
+                            project,
+                            review,
+                            generation,
+                            about,
+                            contests_with(about),
+                            None if declared_as is None else packages[declared_as],
+                        ),
+                    },
+                    decided_by_user_id=fresh.id,
+                )
+            )
+        pinned = sum(
+            len(json.dumps(part, ensure_ascii=False).encode())
+            for new in added
+            for part in (new.files, new.premises)
+        )
+        if pinned > MAX_PINNED_BYTES:
+            raise SourceMatchInvalid("decisions", "send fewer decisions at once")
+        session.add_all(added)
+        await session.flush()
+        document = decision_document(
+            await current_decisions(
+                session,
+                project.id,
+                ref=review.ref,
+                origin=review.origin,
+                generation=generation,
+            )
+        )
+        if len(document) > MAX_DOCUMENT_BYTES:
+            raise SourceMatchInvalid("decisions", "the decisions are too large together")
+        _audit(session, project, review, added)
+        await session.commit()
+    return SavedDecisions(decisions_tag(generation, last + len(added)), tuple(added))
+
+
+def _audit(
+    session: AsyncSession,
+    project: Project,
+    review: SourceMatchReview,
+    added: Sequence[SourceMatchDecision],
+) -> None:
+    """The rows pin thousands of file keys, so the listener does not record them.
+    The reason is on the row."""
+    context = get_audit_context()
+    session.add(
+        AuditLog(
+            actor_user_id=added[0].decided_by_user_id,
+            group_id=project.team_id,
+            action="source_match.decided",
+            target_table=SourceMatchDecision.__tablename__,
+            target_id=str(project.id),
+            request_id=context.get("request_id"),
+            ip=context.get("ip"),
+            user_agent=context.get("user_agent"),
+            diff={
+                "review_id": str(review.id),
+                "ref": review.ref,
+                "origin": review.origin,
+                "generation": added[0].generation,
+                "decisions": [
+                    {
+                        "sequence": row.sequence,
+                        "item": row.item_name[:200],
+                        "decision": row.decision,
+                    }
+                    for row in added
+                ],
+            },
+        )
+    )
+
+
+__all__ = [
+    "ACCEPTED_DECISIONS",
+    "MAX_AT_ONCE",
+    "MAX_DECLARED_AS",
+    "MAX_DOCUMENT_BYTES",
+    "MAX_PINNED_BYTES",
+    "MAX_REASON",
+    "DecisionInput",
+    "SavedDecisions",
+    "current_decisions",
+    "decision_document",
+    "decisions_tag",
+    "save_decisions",
+]

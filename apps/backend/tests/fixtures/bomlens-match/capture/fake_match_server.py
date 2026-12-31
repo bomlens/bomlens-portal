@@ -25,6 +25,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ANSWERS = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+#: Files nobody sent that the service answers for, by a file that was sent.
+NOT_SENT = ANSWERS.pop("not sent", {})
 
 OTHER_JSON: dict[int, object] = {
     8084: {"error": "quota used up"},
@@ -50,7 +52,10 @@ class Handler(BaseHTTPRequestHandler):
         elif port in OTHER_JSON:
             self.answer(200, json.dumps(OTHER_JSON[port]))
         else:
-            self.answer(200, json.dumps({p: ANSWERS.get(p, [{"id": "none"}]) for p in paths}))
+            found = {p: ANSWERS.get(p, [{"id": "none"}]) for p in paths}
+            for path in paths:
+                found |= NOT_SENT.get(path, {})
+            self.answer(200, json.dumps(found))
 
     def answer(self, status: int, text: str) -> None:
         data = text.encode("utf-8")

@@ -414,11 +414,25 @@
       "SELECT",
       "UPDATE"
     ],
+    "source_match_bundles": [
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "source_match_decisions": [
+      "INSERT",
+      "SELECT"
+    ],
     "source_match_evidence": [
       "DELETE",
       "INSERT",
       "SELECT",
       "UPDATE"
+    ],
+    "source_match_items": [
+      "DELETE",
+      "INSERT",
+      "SELECT"
     ],
     "source_match_projects": [
       "DELETE",

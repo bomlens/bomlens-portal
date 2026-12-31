@@ -33,8 +33,13 @@ engine makes of it, unedited.
 | `same-purl` | two files each of `onename` and `othername` | port 8080, `answers.json`, two names with one package URL |
 | `same-name` | two files the service calls `Lodash`, and the lock file of `matched` | port 8080, `answers.json` |
 | `joined-name` | two files each of `joined` and `joinedtwo` | port 8080, `answers.json`, one licence name that lists two licences |
+| `contest` | two files of `alpha`, one file both `alpha` and `beta` claim, and two both `gamma` and `delta` claim | port 8080, `answers.json` |
+| `contest-copies` | one content in two folders, which `alpha` and `beta` claim | port 8080, `answers.json` |
+| `contest-uneven` | one content in two folders. `alpha` and `beta` claim one, `alpha` and `gamma` the other | port 8080, `answers.json` |
+| `large-file` | two files of `big`, one of them 16,038,695 bytes | port 8080, `answers.json` |
+| `unread-file` | two files of `ghost` | port 8080, `answers.json`. It also names `src/ghost/gone.c`, which nobody sent |
 
-The runner does not pass the two settings of the last cases; they were added to
+The runner does not pass the two settings of `merge-failed` and `no-source`; they were added to
 its `docker create` command.
 
 In `not-json` the engine reports `no-match`. The client dropped the answer, left
@@ -55,3 +60,14 @@ own SBOM, which has the names as the service gave them.
 Only the files the adapter reads are kept, so a manifest also lists outputs that
 are not here. In some cases stage 1 could not look licences up without a network,
 so `generate` is degraded.
+
+The last five cases were captured on 2026-12-31 in the same way. The contests of
+`contest-copies` have one key, and so have those of `contest-uneven`: the engine
+makes it of the content alone. In `large-file` the key of the large file is the
+SHA-256 of its first 16,000,000 bytes. In `unread-file` that of the file nobody
+sent is `:all`.
+
+`capture/state/` has what the engine's `state` review action says about the queue
+of a case, for the numbers it gives the items. `capture/match-decisions-1.json`
+and `capture/match-review-1.json` are the schemas of the engine's source at
+1.19.2, unedited.

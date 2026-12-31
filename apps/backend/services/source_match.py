@@ -33,6 +33,7 @@ from itertools import chain
 from typing import Any, Final
 
 import structlog
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import ColumnElement, String, Text, case, cast, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -58,9 +59,11 @@ from models.source_match import (
     ORIGIN_UNREADABLE,
     ORIGIN_UPLOAD,
     REASON_EVIDENCE_TOO_LARGE,
+    REVIEW_UNREADABLE,
     UNVERIFIED_REASONS,
     WITHDRAWN_REASONS,
     SourceMatchEvidence,
+    SourceMatchItem,
     SourceMatchResult,
     SourceMatchReview,
 )
@@ -74,6 +77,7 @@ from services.baseline_scan import (
 from services.license_expression import ExpressionParseError, fold_expression
 from services.purl_build import purl_without_version
 from services.source_match_files import KeptReview
+from services.source_match_items import ReviewItem
 from services.source_match_switch import (
     evidence_state,
     lock_project,
@@ -128,6 +132,8 @@ class MatchedComponent:
     #: A package manager declared it, without a licence. The match gave it one,
     #: and nothing else is known by the match alone.
     declared: bool = False
+    #: Of the files it was recognised by (``services.source_match_items``).
+    files_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -137,6 +143,7 @@ class SameAddress:
     name: str
     version: str | None = None
     licenses: tuple[str, ...] = ()
+    files_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -298,10 +305,14 @@ def _library(library: MatchedComponent | SameAddress | LeftOut | AlsoDeclared) -
 
 def _versioned(library: MatchedComponent | SameAddress) -> dict[str, Any]:
     version = library.version
-    return {
+    stored = {
         **_library(library),
         "version": None if version is None else storable_text(version),
     }
+    if library.files_sha256 is not None:
+        # Evidence without it cannot be compared with the files of a later scan.
+        stored["files_sha256"] = library.files_sha256
+    return stored
 
 
 def _component(component: MatchedComponent) -> dict[str, Any]:
@@ -325,9 +336,23 @@ def name_key(name: str) -> str:
 def _within_limits(components: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if len(components) > MAX_EVIDENCE_COMPONENTS:
         raise EvidenceTooLarge
-    if len(json.dumps(components, ensure_ascii=False).encode()) > MAX_EVIDENCE_BYTES:
-        raise EvidenceTooLarge
+    if _stored_bytes(components) > MAX_EVIDENCE_BYTES:
+        # Without the digests a later scan compares less, and the match counts.
+        components = [_without_digests(component) for component in components]
+        if _stored_bytes(components) > MAX_EVIDENCE_BYTES:
+            raise EvidenceTooLarge
     return components
+
+
+def _stored_bytes(components: list[dict[str, Any]]) -> int:
+    return len(json.dumps(components, ensure_ascii=False).encode())
+
+
+def _without_digests(component: dict[str, Any]) -> dict[str, Any]:
+    kept = {key: value for key, value in component.items() if key != "files_sha256"}
+    if "also" in kept:
+        kept["also"] = [_without_digests(library) for library in kept["also"]]
+    return kept
 
 
 def record_result(
@@ -393,22 +418,60 @@ def record_result(
     )
     if reviewable:
         assert kept is not None
-        session.add(
-            SourceMatchReview(
-                id=kept.review_id,
-                project_id=scan.project_id,
-                scan_id=scan_id,
-                ref=ref,
-                origin=origin,
-                commit_sha=scan.scanned_sha,
-                engine_version=storable_text(result.engine_version or "")[:200] or None,
-                files=kept.files,
-                total_bytes=kept.total_bytes,
-                # It becomes the ref's latest review when the scan succeeds.
-                expires_at=datetime.now(UTC) + timedelta(days=REPLACED_REVIEW_DAYS),
-            )
+        review = SourceMatchReview(
+            id=kept.review_id,
+            project_id=scan.project_id,
+            scan_id=scan_id,
+            ref=ref,
+            origin=origin,
+            commit_sha=scan.scanned_sha,
+            engine_version=storable_text(result.engine_version or "")[:200] or None,
+            files=kept.files,
+            total_bytes=kept.total_bytes,
+            repository_sha256=kept.repository_sha256,
+            problem=kept.review.problem,
+            # It becomes the ref's latest review when the scan succeeds.
+            expires_at=datetime.now(UTC) + timedelta(days=REPLACED_REVIEW_DAYS),
         )
+        session.add(review)
+        session.flush()
+        _store_items(session, review, kept.review.items)
     session.flush()
+
+
+def _store_items(
+    session: Session, review: SourceMatchReview, items: Iterable[ReviewItem]
+) -> None:
+    """The items, or a review that says it has none: the scan succeeds either way."""
+    try:
+        with session.begin_nested():
+            rows = [
+                {
+                    "id": uuid.uuid4(),
+                    "review_id": review.id,
+                    "item_number": item.number,
+                    "kind": item.kind,
+                    "key": item.key,
+                    "name": item.name,
+                    "tier": item.tier,
+                    "reasons": list(item.reasons),
+                    "licenses": list(item.licenses),
+                    "versions": item.versions,
+                    "candidates": list(item.candidates),
+                    "file_count": len({file["path"] for file in item.files}),
+                    "files": list(item.files),
+                    "blocked": item.blocked,
+                }
+                for item in items
+            ]
+            if rows:
+                session.execute(insert(SourceMatchItem), rows)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a review must not fail the scan
+        # The type only: a database error quotes the row.
+        log.warning("source_match_items_not_stored", error=type(exc).__name__)
+        review.problem = REVIEW_UNREADABLE
 
 
 def clear_result(session: Session, scan_id: uuid.UUID) -> None:

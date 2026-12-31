@@ -381,9 +381,10 @@ def test_a_library_lost_to_its_package_url_blocks_and_is_evidence(world: MatchWo
     # What is stored and what a later scan is judged on are the same licences.
     (item,) = world.evidence()["main"].components
     assert set(item["licenses"]) == set(sources)
-    assert item["also"] == [
-        {"name": "othername", "version": "1.0.0", "licenses": ["GPL-3.0-only"]}
-    ]
+    (other,) = item["also"]
+    digests = {item["files_sha256"], other.pop("files_sha256")}
+    assert len(digests) == 2
+    assert other == {"name": "othername", "version": "1.0.0", "licenses": ["GPL-3.0-only"]}
 
 
 FORK = "pkg:github/example/lodash@4.0.0"

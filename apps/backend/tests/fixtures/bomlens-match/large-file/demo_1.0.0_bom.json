@@ -1,0 +1,99 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-3.0-only"
+          }
+        }
+      ],
+      "name": "big",
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/big"
+        },
+        {
+          "name": "bomlens:layer",
+          "value": "layer-1"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "strong-copyleft"
+        }
+      ],
+      "purl": "pkg:github/example/big",
+      "type": "library",
+      "version": "1.0.0"
+    }
+  ],
+  "dependencies": [],
+  "metadata": {
+    "authors": [
+      {
+        "name": "BomLens 1.19.2"
+      }
+    ],
+    "component": {
+      "name": "demo",
+      "type": "application",
+      "version": "1.0.0"
+    },
+    "lifecycles": [
+      {
+        "phase": "pre-build"
+      }
+    ],
+    "properties": [
+      {
+        "name": "bomlens:undeclared-fields",
+        "value": "unknown-to-author"
+      },
+      {
+        "name": "bomlens:sbom-author-source",
+        "value": "tool"
+      }
+    ],
+    "timestamp": "2026-12-30T23:56:18Z",
+    "tools": {
+      "components": [
+        {
+          "name": "bomlens-merge",
+          "type": "application",
+          "version": "unknown"
+        },
+        {
+          "name": "BomLens",
+          "publisher": "SK Telecom",
+          "type": "application",
+          "version": "1.19.2"
+        }
+      ]
+    }
+  },
+  "specVersion": "1.6",
+  "version": 1,
+  "compositions": [
+    {
+      "aggregate": "unknown"
+    }
+  ]
+}

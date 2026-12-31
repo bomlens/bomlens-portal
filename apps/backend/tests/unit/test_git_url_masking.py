@@ -20,6 +20,7 @@ import pytest
 
 from core.audit import mask_sensitive_columns
 from core.pii_mask import (
+    git_url_without_userinfo,
     mask_git_url,
     url_userinfo_is_redacted,
 )
@@ -176,3 +177,23 @@ def test_a_search_result_shows_the_address_as_the_project_does(raw: str) -> None
         project_id=uuid.uuid4(), project_name="p", project_slug="p", git_url=raw
     )
     assert result.model_dump(mode="json")["git_url"] == _project_public(raw)["git_url"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "address"),
+    [
+        *((raw, None) for raw, _ in _CREDENTIALED_URLS),
+        ("https://***@github.com/org/repo", "https://github.com/org/repo"),
+        ("https://a@b@example.com:8443/a@b?c=d@e", "https://example.com:8443/a@b?c=d@e"),
+        ("https://example.com/a@b", "https://example.com/a@b"),
+        ("ssh://git:pw@github.com/org/repo", "ssh://github.com/org/repo"),
+        ("git@github.com:org/repo.git", "github.com:org/repo.git"),
+        ("/srv/a@b/c", "/srv/a@b/c"),
+        ("", ""),
+    ],
+)
+def test_an_address_without_its_login(raw: str, address: str | None) -> None:
+    if address is None:
+        scheme, _, rest = raw.partition("://")
+        address = f"{scheme}://{rest.partition('@')[2]}"
+    assert git_url_without_userinfo(raw) == address

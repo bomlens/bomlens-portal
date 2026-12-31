@@ -576,6 +576,7 @@ def _run_pipeline(
                 None if target is None else withdrawn_reason(project_id, target)
             ),
             match_left_out=planned if isinstance(planned, MatchLeftOut) else None,
+            git_url=git_url,
         )
         return
 

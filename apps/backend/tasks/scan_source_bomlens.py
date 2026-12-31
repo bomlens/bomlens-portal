@@ -43,6 +43,7 @@ from integrations.bomlens import engine as bomlens_engine
 from integrations.bomlens.source_match import MatchTarget
 from models import Project, Scan
 from services import engine_login, scan_outcome
+from services.source_match_files import repository_digest
 from services.source_match_plan import MatchLeftOut
 from tasks import scan_source as pipeline
 from tasks import source_match_run
@@ -199,6 +200,7 @@ def run_bomlens_pipeline(
     match_target: MatchTarget | None = None,
     match_withdrawn: Callable[[], str | None] = lambda: None,
     match_left_out: MatchLeftOut | None = None,
+    git_url: str | None = None,
 ) -> None:
     """Run the BomLens engine on ``project_root`` and finish the scan.
 
@@ -206,6 +208,7 @@ def run_bomlens_pipeline(
     ``match_withdrawn`` whether it may still be asked (``tasks.source_match_run``).
     Without a target no source match happens, and nothing about one is stored but
     ``match_left_out``: the match is off and evidence of an earlier one is left.
+    ``git_url`` is the project's repository address when the scan started.
 
     Raises a :class:`~integrations.bomlens.contract.BomLensError` when the
     engine cannot be run or its result cannot become a succeeded scan; the
@@ -277,6 +280,7 @@ def run_bomlens_pipeline(
         stage1_window=run.stage1_window,
         stage1_names=run.stage1_names,
         judge_source_match=judge_match,
+        repository_sha256=repository_digest(git_url),
     )
     if match is not None:
         source_match_run.tell(scan_uuid, match)

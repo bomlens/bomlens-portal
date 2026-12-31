@@ -111,6 +111,11 @@ def with_status(*values: Any) -> Change:
         ("same-purl", "verified", None, 1, 1),
         ("same-name", "verified", None, 0, 1),
         ("joined-name", "verified", None, 2, 2),
+        ("contest", "verified", None, 3, 4),
+        ("contest-copies", "verified", None, 2, 2),
+        ("contest-uneven", "verified", None, 1, 2),
+        ("large-file", "verified", None, 1, 1),
+        ("unread-file", "verified", None, 1, 1),
         ("refused", "unverified", "service_unavailable", 0, None),
         ("gone", "unverified", "service_unavailable", 0, None),
         ("unreadable", "unverified", "service_unavailable", 0, None),
@@ -334,7 +339,11 @@ def test_a_library_the_sbom_lost_to_another_of_its_package_url_keeps_its_licence
 
     assert (component.name, component.version) == ("onename", "1.0.0")
     assert component.licenses == ("MIT", "GPL-3.0-only")
-    assert component.also == (SameAddress("othername", "1.0.0", ("GPL-3.0-only",)),)
+    (other,) = component.also
+    assert other == SameAddress("othername", "1.0.0", ("GPL-3.0-only",), other.files_sha256)
+    # Each has its own files, and so a digest of its own.
+    assert None not in (component.files_sha256, other.files_sha256)
+    assert component.files_sha256 != other.files_sha256
 
 
 def test_another_version_the_sbom_lost_is_a_component_of_its_own(tmp_path: Path) -> None:
@@ -356,7 +365,9 @@ def test_one_without_a_version_is_noted_on_the_one_the_sbom_has(tmp_path: Path) 
     (component,) = judge(
         changed(tmp_path, "same-purl", rewritten("vendored.cyclonedx", other))
     ).components
-    assert component.also == (SameAddress("othername", None, ("GPL-3.0-only",)),)
+    assert [(o.name, o.version, o.licenses) for o in component.also] == [
+        ("othername", None, ("GPL-3.0-only",))
+    ]
 
 
 def test_a_library_lost_with_its_package_url_leaves_the_match_unconfirmed(tmp_path: Path) -> None:

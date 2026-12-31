@@ -246,11 +246,13 @@ async def _evidence(session: AsyncSession, project_id: uuid.UUID) -> tuple[Evide
     return tuple(EvidenceSummary(*values) for values in rows)
 
 
-async def _open_request(session: AsyncSession, project_id: uuid.UUID) -> uuid.UUID | None:
+async def _open_release_request(session: AsyncSession, project_id: uuid.UUID) -> uuid.UUID | None:
     found: uuid.UUID | None = await session.scalar(
         select(ChangeRequest.id).where(
             ChangeRequest.target_kind == SOURCE_MATCH,
             ChangeRequest.target_id == project_id,
+            # One that releases the evidence. Those for decisions have a key.
+            ChangeRequest.target_key == "",
             ChangeRequest.state == approval_core.PENDING,
             ChangeRequest.expires_at > func.now(),
         )
@@ -293,7 +295,7 @@ async def project_view(
             .where(*_judged_on_a_copy(project_id))
         )
         or 0,
-        release_request_id=await _open_request(session, project_id),
+        release_request_id=await _open_release_request(session, project_id),
     )
 
 
@@ -668,7 +670,7 @@ async def release_evidence(
         held = await _to_release(session, project_id)
         if not held.rows and not held.copies:
             raise SourceMatchConflict("no_evidence", "there is no evidence to release")
-        if await _open_request(session, project_id) is not None:
+        if await _open_release_request(session, project_id) is not None:
             raise SourceMatchConflict("already_open", "a request to release it is already open")
         reason = justification.strip()
         if not reason or len(reason) > MAX_JUSTIFICATION:
