@@ -9,7 +9,8 @@ compares it with numbers the engine wrote.
 
 Nobody can decide about an item with a file that cannot be told from another
 (``blocked``, :data:`models.source_match.ITEM_BLOCKS`). Nothing is cut to fit a
-limit: a review over one has no items and says why (``problem``).
+limit: a review over one has no items and says why (``problem``). Whatever goes
+wrong here leaves a review without items and never fails the scan.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import re
 import stat
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
+from itertools import chain
 from pathlib import Path
 from typing import Any, Final
 
@@ -190,6 +192,10 @@ def _item(item: Any, size: FileSize) -> ReviewItem:
     ):
         raise _Problem(REVIEW_UNREADABLE)
     files = _files_of(item)
+    candidates = _candidates(files)
+    # A group is one library's; the premises and the engine go by its name.
+    if item["kind"] == ITEM_GROUP and len(candidates) != 1:
+        raise _Problem(REVIEW_UNREADABLE)
     number = item_number(item)
     # An item is found again by its number, so a cleaned copy would be another one.
     if storable_text(number) != number:
@@ -208,29 +214,36 @@ def _item(item: Any, size: FileSize) -> ReviewItem:
             for version, count in (versions if isinstance(versions, dict) else {}).items()
             if isinstance(count, int)
         },
-        candidates=_candidates(files),
+        candidates=candidates,
         files=tuple(map(_stored_file, files)),
         blocked=next(filter(None, (_file_problem(file, size) for file in files)), None),
     )
 
 
-def _joined(item: ReviewItem, other: ReviewItem) -> ReviewItem:
-    """Two contests of the same content in two places. The engine tells them apart
-    by nothing and applies one decision to both, so they are one item.
+def _joined(parts: list[ReviewItem]) -> ReviewItem:
+    """Contests of the same content in several places. The engine tells them apart
+    by nothing and applies one decision to all, so they are one item.
 
     Where the places have other candidates it would also apply a decision to a
     library that claims only one of them.
     """
-    if item.kind != ITEM_CONTEST or other.kind != ITEM_CONTEST:
+    first = parts[0]
+    if len(parts) == 1:
+        return first
+    if any(part.kind != ITEM_CONTEST for part in parts):
         raise _Problem(REVIEW_AMBIGUOUS)
-    blocked = item.blocked or other.blocked
-    if blocked is None and item.candidates != other.candidates:
+    blocked = next((part.blocked for part in parts if part.blocked), None)
+    if blocked is None and any(part.candidates != first.candidates for part in parts):
         blocked = BLOCKED_CANDIDATES_DIFFER
-    candidates = {json.dumps(c, sort_keys=True): c for c in (*item.candidates, *other.candidates)}
+    found = {
+        (c["name_key"], json.dumps(c, sort_keys=True)): c
+        for part in parts
+        for c in part.candidates
+    }
     return replace(
-        item,
-        candidates=tuple(candidates[text] for text in sorted(candidates)),
-        files=(*item.files, *other.files),
+        first,
+        candidates=tuple(found[key] for key in sorted(found)),
+        files=tuple(chain.from_iterable(part.files for part in parts)),
         blocked=blocked,
     )
 
@@ -242,21 +255,19 @@ def read_items(queue: Any, size: FileSize) -> ReviewItems:
         return ReviewItems(problem=REVIEW_UNREADABLE)
     if len(listed) > MAX_ITEMS:
         return ReviewItems(problem=REVIEW_TOO_LARGE)
-    found: dict[str, ReviewItem] = {}
+    found: dict[str, list[ReviewItem]] = {}
     try:
         for entry in listed:
             item = _item(entry, size)
-            same = found.get(item.number)
-            item = item if same is None else _joined(same, item)
-            if (
-                len(item.files) > MAX_ITEM_FILES
-                or len(item.number.encode()) > MAX_NUMBER_BYTES
-            ):
+            if len(item.number.encode()) > MAX_NUMBER_BYTES:
                 raise _Problem(REVIEW_TOO_LARGE)
-            found[item.number] = item
+            found.setdefault(item.number, []).append(item)
+        items = tuple(map(_joined, found.values()))
+        if any(len(item.files) > MAX_ITEM_FILES for item in items):
+            raise _Problem(REVIEW_TOO_LARGE)
     except _Problem as problem:
         return ReviewItems(problem=str(problem))
-    return ReviewItems(items=tuple(found.values()))
+    return ReviewItems(items=items)
 
 
 def pins(files: Iterable[dict[str, Any]]) -> list[list[str]]:

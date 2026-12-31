@@ -24,8 +24,8 @@ import hashlib
 import re
 import uuid
 from collections import Counter
-from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -47,7 +47,13 @@ from integrations.bomlens.contract import (
     storable_text,
 )
 from models import ComponentVersion, ScanComponent
-from models.source_match import MATCH_UNVERIFIED, MATCH_VERIFIED, REASON_MERGE_FAILED
+from models.source_match import (
+    MATCH_UNVERIFIED,
+    MATCH_VERIFIED,
+    REASON_MERGE_FAILED,
+    REVIEW_TOO_LARGE,
+    REVIEW_UNREADABLE,
+)
 from services import sbom_component_walk
 from services.dependency_scope import EXCLUDED_SCOPE
 from services.eol import eol_catalog
@@ -87,6 +93,9 @@ from tasks.scan_source import (
 )
 
 log = structlog.get_logger("tasks.source_match_result")
+
+#: Of a review queue whose items are stored. The match counts over it too.
+MAX_QUEUE_BYTES: Final = 32 * 1024 * 1024
 
 #: The engine step that matches. ``vendored-subprojects`` and
 #: ``vendored-upstream`` share its Portal stage and ask no service.
@@ -504,10 +513,15 @@ class MatchedLibraries:
     listed: tuple[dict[str, Any], ...] = ()
     #: What the service said about each file. ``None`` when that is not there.
     answers: dict[str, Any] | None = None
-    #: The review queue as the engine wrote it. ``None`` when there is none to read.
+    #: The review queue as the engine wrote it. ``None`` when nobody can decide.
     queue: dict[str, Any] | None = None
+    #: How many items a person has to decide on. ``None`` when there is no queue to
+    #: read. The match counts all the same.
+    review_count: int | None = None
     #: What there is to decide in it.
     review: ReviewItems = ReviewItems()
+    #: By library, of the files it was recognised by.
+    digests: Mapping[str, str] = field(default_factory=dict)
 
 
 def read_matched(
@@ -530,13 +544,35 @@ def read_matched(
     listed = tuple(recognised_libraries(result, output_dir))
     answers = service_answers(result, output_dir)
     queue = _review_queue(result, output_dir)
+    review, digests = _review_items(result, queue, source_dir)
     return MatchedLibraries(
         complete_libraries(libraries, listed, answers, declared, names),
         listed,
         answers,
-        queue,
-        ReviewItems() if queue is None else read_items(queue, file_size_in(source_dir)),
+        None if review.problem else queue,
+        _review_count(queue),
+        review,
+        digests,
     )
+
+
+def _review_items(
+    result: EngineResult, queue: dict[str, Any] | None, source_dir: Path | None
+) -> tuple[ReviewItems, dict[str, str]]:
+    """The items and the digests made of them. The scan succeeds without either."""
+    if queue is None:
+        return ReviewItems(), {}
+    output = result.output(ROLE_MATCH_REVIEW_QUEUE)
+    if output is None or output.bytes > MAX_QUEUE_BYTES:
+        return ReviewItems(problem=REVIEW_TOO_LARGE), {}
+    try:
+        review = read_items(queue, file_size_in(source_dir))
+        return review, library_digests(review)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a review must not fail the scan
+        log.warning("source_match_items_not_read", error=type(exc).__name__)
+        return ReviewItems(problem=REVIEW_UNREADABLE), {}
 
 
 def complete_libraries(
@@ -838,11 +874,10 @@ def judge_source_match(
         return SourceMatchOutcome(
             status=MATCH_UNVERIFIED, reason=reason, generation=generation, host=host
         )
-    digests = library_digests(matched.review)
 
     def files_of(name: str) -> str | None:
         # The engine groups files by the name in lower case.
-        return digests.get(name.lower())
+        return matched.digests.get(name.lower())
 
     return SourceMatchOutcome(
         status=MATCH_VERIFIED,
@@ -881,7 +916,7 @@ def judge_source_match(
             for library in libraries
             if library.declared_purl is not None and library.absent is None
         ),
-        review_count=_review_count(matched.queue),
+        review_count=matched.review_count,
     )
 
 

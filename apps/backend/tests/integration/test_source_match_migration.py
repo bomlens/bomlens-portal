@@ -263,11 +263,22 @@ def test_a_copy_has_a_digest_and_a_size_or_neither(
 
 
 def test_the_models_declare_what_the_migration_creates(upgraded: sa.Engine) -> None:
-    """Constraint names and definitions, as PostgreSQL prints them back for a
-    table made from the model."""
+    """Constraints, foreign keys, columns and indexes, as PostgreSQL prints them
+    back for a table made from the model."""
     query = sa.text(
         "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint"
-        " WHERE conrelid = to_regclass(:name) AND contype = 'c'"
+        " WHERE conrelid = to_regclass(:name) AND contype IN ('c', 'p')"
+    )
+    # Not by name: the model has none for them.
+    keys = sa.text(
+        "SELECT 'key', pg_get_constraintdef(oid) FROM pg_constraint"
+        " WHERE conrelid = to_regclass(:name) AND contype = 'f'"
+    )
+    columns = sa.text(
+        "SELECT attname, format_type(atttypid, atttypmod) || ' ' || attnotnull || ' '"
+        " || coalesce(pg_get_expr(adbin, adrelid), '')"
+        " FROM pg_attribute LEFT JOIN pg_attrdef ON adrelid = attrelid AND adnum = attnum"
+        " WHERE attrelid = to_regclass(:name) AND attnum > 0 AND NOT attisdropped"
     )
     indexes = sa.text(
         "SELECT indexname, replace(indexdef, 'public.', '') FROM pg_indexes WHERE tablename = :name"
@@ -286,17 +297,22 @@ def test_the_models_declare_what_the_migration_creates(upgraded: sa.Engine) -> N
 
     def described(conn: sa.Connection) -> dict[str, set[tuple[str, str]]]:
         return {
-            table.name: {(row[0], row[1]) for row in conn.execute(query, {"name": table.name})}
-            | {(row[0], row[1]) for row in conn.execute(indexes, {"name": table.name})}
+            table.name: {
+                (row[0], row[1])
+                for text in (query, keys, columns, indexes)
+                for row in conn.execute(text, {"name": table.name})
+            }
             for table in tables
         }
 
     with upgraded.begin() as conn:
         migrated = described(conn)
         assert all(migrated.values())
+        assert sum(kind == "key" for found in migrated.values() for kind, _ in found) == 15
+        # All of them first: a dropped table takes the foreign keys to it along.
         for table in tables:
-            # With the foreign keys of the others; only checks and indexes are compared.
             conn.execute(sa.text(f'DROP TABLE "{table.name}" CASCADE'))
+        for table in sorted(tables, key=Base.metadata.sorted_tables.index):
             conn.execute(sa.text(str(sa.schema.CreateTable(table).compile(conn))))
             for index in table.indexes:
                 conn.execute(sa.text(str(sa.schema.CreateIndex(index).compile(conn))))
@@ -333,22 +349,62 @@ def test_what_the_previous_release_stored_reads_as_not_decided() -> None:
         assert (review["problem"], review["total_bytes"]) == (None, 5)
 
 
+_COMPUTED: dict[str, Any] = {
+    name: []
+    for name in (
+        "before_libraries",
+        "base_libraries",
+        "after_libraries",
+        "allowed",
+        "newly_blocking",
+        "recheck",
+    )
+}
+_BUNDLE: dict[str, Any] = {
+    "project_id": PROJECT,
+    "ref": None,
+    "origin": "branch",
+    "generation": 1,
+    "last_sequence": 1,
+    "input_sha256": {},
+    "document": [],
+    "premises": {},
+    "pinned_sha256": "a" * 64,
+    "expires_at": datetime.now(UTC),
+}
+
+
+@pytest.mark.parametrize("state", BUNDLE_STATES)
+def test_a_bundle_people_can_act_on_has_everything_it_is_judged_by(state: str) -> None:
+    from core.config import database_url_sync
+
+    needed = _COMPUTED if state in ("ready", "pending_approval", "effective") else {}
+    computed = "ck_source_match_bundles_computed"
+    cases = [(name, computed if name in needed else None) for name in _COMPUTED]
+    confirmed = "ck_source_match_bundles_confirmed" if state == "effective" else None
+    cases += [("approval_settings", confirmed), ("nothing", None)]
+    whole = {**_BUNDLE, **_COMPUTED, "approval_settings": {}, "state": state}
+    engine = sa.create_engine(database_url_sync())
+    try:
+        for missing, constraint in cases:
+            with engine.connect() as conn:
+                conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+                values = {k: v for k, v in whole.items() if k != missing}
+                insert = sa.insert(SourceMatchBundle).values(**values)
+                if constraint is None:
+                    conn.execute(insert)
+                else:
+                    with pytest.raises(sa.exc.IntegrityError, match=constraint):
+                        conn.execute(insert)
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.parametrize("state", ["effective", "pending_approval"])
 def test_one_bundle_of_a_kind_for_each_place(state: str) -> None:
     from core.config import database_url_sync
 
-    values: dict[str, Any] = {
-        "project_id": PROJECT,
-        "ref": None,
-        "origin": "branch",
-        "generation": 1,
-        "last_sequence": 1,
-        "input_sha256": {},
-        "document": {},
-        "premises": {},
-        "pinned_sha256": "a" * 64,
-        "state": state,
-    }
+    values = {**_BUNDLE, **_COMPUTED, "approval_settings": {}, "state": state}
     engine = sa.create_engine(database_url_sync())
     try:
         with engine.connect() as conn:

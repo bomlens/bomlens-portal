@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import structlog
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy.orm import Session
 
 from core.config import scancode_max_detections, scancode_max_result_bytes
@@ -71,6 +72,7 @@ from integrations.bomlens.contract import (
 )
 from integrations.bomlens.stage1_names import LicenseEntryNames
 from models import Scan
+from models.source_match import REVIEW_UNREADABLE
 from services import sbom_component_walk, scan_outcome, source_match
 from services.purl_build import purl_without_qualifiers
 from services.source_match_files import KeptReview, PortalFile, keep_review_inputs
@@ -547,9 +549,11 @@ def _keep_review(
     folder: Path,
     review: ReviewItems,
     before: Callable[[], PortalFile | None],
+    repository_sha256: str | None,
 ) -> KeptReview | None:
     """The files of a confirmed match's review, copied before the transaction
-    that records them."""
+    that records them. What goes wrong with Portal's own file leaves a review that
+    cannot be decided, and the scan as it is."""
     if outcome.review_count is None:
         return None
     with sync_session_scope() as session:
@@ -557,8 +561,22 @@ def _keep_review(
         project_id = scan.project_id if scan is not None else None
     if project_id is None:
         return None
+    own_file = None
+    if review.problem is None:
+        try:
+            own_file = before()
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a review must not fail the scan
+            log.warning("source_match_before_not_written", error=type(exc).__name__)
+            review = ReviewItems(problem=REVIEW_UNREADABLE)
     return keep_review_inputs(
-        project_id=project_id, output_dir=folder, result=result, review=review, before=before()
+        project_id=project_id,
+        output_dir=folder,
+        result=result,
+        review=review,
+        before=own_file,
+        repository_sha256=repository_sha256,
     )
 
 
@@ -572,6 +590,7 @@ def apply_bomlens_result(
     stage1_window: tuple[datetime, datetime] | None = None,
     stage1_names: LicenseEntryNames | None = None,
     judge_source_match: SourceMatchJudge | None = None,
+    repository_sha256: str | None = None,
 ) -> AppliedBomLensResult:
     """Persist the BomLens run in ``output_dir`` as scan ``scan_uuid``.
 
@@ -593,7 +612,8 @@ def apply_bomlens_result(
     because they are matched on the same qualifier-free form.
     ``judge_source_match`` is given for a scan that was to be matched. What it
     returns is stored in the transaction that saves the components; without it
-    nothing about a source match is stored.
+    nothing about a source match is stored. ``repository_sha256`` says which
+    repository was scanned (``services.source_match_files.repository_digest``).
 
     Raises a :class:`~integrations.bomlens.contract.BomLensError` subclass when
     the result cannot become a succeeded scan (see the module docstring for
@@ -658,6 +678,7 @@ def apply_bomlens_result(
                 names=names,
                 matched=matched,
             ),
+            repository_sha256,
         )
     detected_failed = False
     with sync_session_scope() as session:

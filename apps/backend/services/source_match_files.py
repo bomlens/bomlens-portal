@@ -30,6 +30,7 @@ from typing import Any, Final
 import structlog
 
 from core.config import workspace_root
+from core.pii_mask import git_url_without_userinfo
 from integrations.bomlens.contract import (
     MANIFEST_NAME,
     MAX_MANIFEST_BYTES,
@@ -84,10 +85,17 @@ class KeptReview:
     review_id: uuid.UUID
     files: dict[str, dict[str, Any]]
     review: ReviewItems = ReviewItems()
+    #: Of the scanned repository's address (:func:`repository_digest`).
+    repository_sha256: str | None = None
 
     @property
     def total_bytes(self) -> int:
         return sum(int(entry["bytes"]) for entry in self.files.values())
+
+
+def repository_digest(git_url: str | None) -> str:
+    """Of a repository address without a login. Only compared."""
+    return hashlib.sha256(git_url_without_userinfo(git_url or "").encode()).hexdigest()
 
 
 def reviews_root() -> Path:
@@ -155,6 +163,7 @@ def keep_review_inputs(
     result: EngineResult,
     review: ReviewItems | None = None,
     before: PortalFile | None = None,
+    repository_sha256: str | None = None,
 ) -> KeptReview | None:
     """Copy the review inputs of an ended run, or ``None`` when there is no
     complete set of them.
@@ -205,7 +214,9 @@ def keep_review_inputs(
     review = review or ReviewItems()
     if before is None:
         review = ReviewItems(problem=review.problem or REVIEW_TOO_LARGE)
-    return KeptReview(review_id=review_id, files=files, review=review)
+    return KeptReview(
+        review_id=review_id, files=files, review=review, repository_sha256=repository_sha256
+    )
 
 
 def read_kept(project_id: uuid.UUID, review: SourceMatchReview, role: str) -> bytes | None:
@@ -253,6 +264,7 @@ __all__ = [
     "keep_review_inputs",
     "read_kept",
     "remove_folder",
+    "repository_digest",
     "review_dir",
     "reviews_root",
 ]

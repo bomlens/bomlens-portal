@@ -9,6 +9,7 @@ and the service are played; the database and Redis are real.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -24,7 +25,7 @@ from sqlalchemy.orm import Session
 from core.db import sync_session_scope
 from integrations.bomlens.source_match import MatchServiceUnreachable, MatchTarget
 from models import Project, Scan, ScanArtifact
-from models.source_match import SourceMatchResult
+from models.source_match import SourceMatchResult, SourceMatchReview
 from services import source_match_pause
 from tasks import scan_source_bomlens, source_match_run
 from tasks._progress import remove_scan_workspace
@@ -102,6 +103,7 @@ def _scan(
             **{"generation": generation, "url": URL, "read_key": lambda: KEY, **target}
         ),
         match_withdrawn=withdrawn,
+        git_url="https://x:secret@git.example.com/a/b",
     )
     return scan_id, backend
 
@@ -140,6 +142,10 @@ def test_a_confirmed_match_is_stored_and_clears_the_failures(
     record = str(_metadata(sync_session, scan_id))
     assert "source_match" in record
     assert KEY not in record and "match.internal.example" not in record
+    kept = sync_session.scalars(
+        select(SourceMatchReview.repository_sha256).where(SourceMatchReview.scan_id == scan_id)
+    ).one()
+    assert kept == hashlib.sha256(b"https://git.example.com/a/b").hexdigest()
 
 
 @pytest.mark.parametrize(

@@ -115,6 +115,61 @@ def test_places_with_other_libraries_cannot_be_decided_together() -> None:
     assert {c["name"] for c in item.candidates} == {"alpha", "beta", "gamma"}
 
 
+def _contest(place: str, *libraries: tuple[str, str]) -> dict[str, Any]:
+    """One content at ``place``, claimed by libraries of those names and licences."""
+    contest = next(i for i in queue("contest-copies")["items"] if i["kind"] == "contest")
+    file = contest["files"][0]
+    return {
+        **contest,
+        "files": [
+            {**file, "path": place, "component": name, "name_key": name, "licenses": [licence]}
+            for name, licence in libraries
+        ],
+    }
+
+
+@pytest.mark.parametrize("copies", [2, 3, 4])
+def test_copies_with_the_same_libraries_can_be_decided_however_many(copies: int) -> None:
+    """Their licences sort the other way round than their names."""
+    pair = (("alpha", "Zlib"), ("beta", "Apache-2.0"))
+    document = {"items": [_contest(f"src/{n}/x.c", *pair) for n in range(copies)]}
+    (item,) = by_number(document).values()
+    assert (item.blocked, len(pins(item.files))) == (None, copies)
+    assert [c["name"] for c in item.candidates] == ["alpha", "beta"]
+    document["items"].append(_contest("src/last/x.c", pair[0], ("gamma", "MIT")))
+    (item,) = by_number(document).values()
+    assert item.blocked == "candidates_differ"
+    assert [c["name"] for c in item.candidates] == ["alpha", "beta", "gamma"]
+
+
+def test_many_places_of_one_content_are_joined_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The work grows with the places, not with their square."""
+    seen = 0
+    real = json.dumps
+
+    def dumps(*args: Any, **more: Any) -> str:
+        nonlocal seen
+        seen += 1
+        return real(*args, **more)
+
+    count = 300
+    document = {
+        "items": [
+            _contest(f"src/{n}/x.c", ("alpha", "MIT"), (f"b{n}", "MIT")) for n in range(count)
+        ]
+    }
+    monkeypatch.setattr(json, "dumps", dumps)
+    (item,) = by_number(document).values()
+    assert len(item.candidates) == count + 1
+    assert seen == 2 * count
+
+
+def test_a_group_of_two_libraries_is_unreadable() -> None:
+    document = queue("large-file")
+    document["items"][0]["files"][1]["name_key"] = "other"
+    assert read_items(document, small).problem == "unreadable"
+
+
 def test_a_file_the_engine_could_not_read_blocks_its_item() -> None:
     (item,) = by_number(queue("unread-file"), lambda _path: None).values()
     assert ":all" in {file["rkey"] for file in item.files}

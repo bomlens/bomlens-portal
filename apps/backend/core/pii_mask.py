@@ -186,6 +186,19 @@ def mask_git_url(url: str | None) -> str | None:
     return url
 
 
+_SCP_USER = re.compile(r"\s*[^/@\s]*@(?=[^/:]+:)")
+
+
+def git_url_without_userinfo(url: str) -> str:
+    """``url`` with no login at all, not even a mark that it had one: the same
+    repository read with another token has the same address."""
+    head = _GIT_URL_HEAD.match(url)
+    if head is None:
+        return _SCP_USER.sub("", url, count=1).strip()
+    netloc = head.group(2)
+    return f"{url[: head.start(2)]}{netloc.rpartition('@')[2]}{url[head.end(2) :]}".strip()
+
+
 #: Mirrors ``integrations.sarif.text.INVISIBLE_CHARS``.
 INVISIBLE_CHARS = "\u200b\u200c\u200d\u2060\ufeff"
 _INVISIBLE = re.compile(f"[{INVISIBLE_CHARS}]")

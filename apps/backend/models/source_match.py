@@ -328,6 +328,8 @@ class SourceMatchReview(Base):
     origin: Mapped[str] = mapped_column(String(16), nullable=False)
     commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     engine_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    #: Of the address the scan read (``services.source_match_files.repository_digest``).
+    repository_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     #: ``{file name: {"role", "sha256", "bytes"}}``.
     files: Mapped[dict[str, dict[str, Any]]] = mapped_column(JSONB, nullable=False)
     total_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -489,9 +491,10 @@ class SourceMatchBundle(Base):
     #: Of the review's input files, by name.
     input_sha256: Mapped[dict[str, str]] = _json()
     #: The decisions as the engine reads them, and what each depends on.
-    document: Mapped[dict[str, Any]] = _json()
+    document: Mapped[list[dict[str, Any]]] = _json()
     premises: Mapped[dict[str, Any]] = _json()
-    #: Of the two together.
+    #: Of the two together, as JSON with sorted keys and no white space: JSONB
+    #: does not keep the order of keys.
     pinned_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     #: What was effective when it was computed.
     base_bundle_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -504,6 +507,8 @@ class SourceMatchBundle(Base):
     #: What stops being held against the project, and what starts to be.
     allowed: Mapped[list[dict[str, Any]] | None] = _json(nullable=True)
     newly_blocking: Mapped[list[dict[str, Any]] | None] = _json(nullable=True)
+    #: The decisions that do not hold for the review, and why. They are not applied.
+    recheck: Mapped[list[dict[str, Any]] | None] = _json(nullable=True)
     #: The organization's settings when it was confirmed.
     approval_settings: Mapped[dict[str, Any] | None] = _json(nullable=True)
     approved: Mapped[bool] = mapped_column(
@@ -546,6 +551,18 @@ class SourceMatchBundle(Base):
         ),
         CheckConstraint(
             "state <> 'ready' OR expires_at IS NOT NULL", name="ck_source_match_bundles_ready"
+        ),
+        # A bundle can end in the other states without ever being computed.
+        CheckConstraint(
+            "state NOT IN ('ready', 'pending_approval', 'effective')"
+            " OR (before_libraries IS NOT NULL AND base_libraries IS NOT NULL"
+            " AND after_libraries IS NOT NULL AND allowed IS NOT NULL"
+            " AND newly_blocking IS NOT NULL AND recheck IS NOT NULL)",
+            name="ck_source_match_bundles_computed",
+        ),
+        CheckConstraint(
+            "state <> 'effective' OR approval_settings IS NOT NULL",
+            name="ck_source_match_bundles_confirmed",
         ),
         *(
             Index(

@@ -13,6 +13,7 @@ import shutil
 import uuid
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -20,14 +21,19 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
+import core.db
 from core.audit import install_audit_listeners
+from core.config import database_url
 from core.db import sync_session_scope
 from core.security import CurrentUser
 from models import Project, Scan, Team, User
 from models.auth import AuditLog
 from models.source_match import (
+    SourceMatchBundle,
     SourceMatchDecision,
     SourceMatchEvidence,
     SourceMatchItem,
@@ -51,13 +57,15 @@ from services.source_match_decisions import (
     decision_document,
     save_decisions,
 )
-from services.source_match_files import PORTAL_BEFORE_NAME, review_dir
+from services.source_match_files import PORTAL_BEFORE_NAME, repository_digest, review_dir
 from services.source_match_items import MAX_HASHED_BYTES
+from services.source_match_retention import sweep
 from services.user_anonymisation_service import approve, open_request
+from tasks import source_match_result
 from tasks._scan_pipeline import mark_succeeded
 from tasks.bomlens_result import apply_bomlens_result
 from tasks.source_match_result import judge_source_match
-from tests._db_required import migrate_to_head
+from tests._db_required import migrate_to_head, no_app_role
 from tests._helpers import make_membership, make_user, principal_for
 from tests._source_match_settings import one_registration, register  # noqa: F401
 from tests._source_match_world import MatchWorld, remove_worlds
@@ -92,6 +100,7 @@ def _scan(
     folder = world.folder / uuid.uuid4().hex
     shutil.copytree(MATCH / case, folder)
     scan_id = world.start_scan(ref, hour=hour)
+    more.setdefault("repository_sha256", repository_digest(None))
     apply_bomlens_result(scan_uuid=scan_id, output_dir=folder, judge_source_match=JUDGE, **more)
     mark_succeeded(scan_id)
     return scan_id
@@ -335,6 +344,30 @@ async def test_a_state_that_does_not_allow_it(
     assert await _reason(db_factory, world, review_id, ALPHA) == reason
 
 
+@pytest.mark.parametrize("problem", ["too_large", "unreadable"])
+async def test_a_review_without_items_says_why(
+    db_factory: Any, world: MatchWorld, monkeypatch: pytest.MonkeyPatch, problem: str
+) -> None:
+    """As the save step leaves one it could not read. Scanning again does not help."""
+    if problem == "too_large":
+        monkeypatch.setattr(source_match_result, "MAX_QUEUE_BYTES", 1)
+    else:
+
+        def unreadable(*_: Any) -> Any:
+            raise ValueError
+
+        monkeypatch.setattr(source_match_result, "read_items", unreadable)
+    review = world.review(_scan(world, "contest"))
+    assert review is not None
+    assert (review.problem, _items(review.id)) == (problem, {})
+    async with db_factory() as session:
+        await _register(session)
+        actor = await _person(session, world, "developer")
+        refusal = await _refusal(_save(session, actor, world, review.id))
+    assert isinstance(refusal, SourceMatchConflict)
+    assert refusal.reason == f"review_{problem}"
+
+
 async def test_a_file_the_engine_saw_in_part_cannot_be_decided(
     db_factory: Any, world: MatchWorld, tmp_path: Path
 ) -> None:
@@ -376,7 +409,12 @@ async def test_a_file_without_a_key_cannot_be_decided(
     shutil.copytree(MATCH / "contest", folder)
     rewrite(folder)
     scan_id = world.start_scan("main")
-    apply_bomlens_result(scan_uuid=scan_id, output_dir=folder, judge_source_match=JUDGE)
+    apply_bomlens_result(
+        scan_uuid=scan_id,
+        output_dir=folder,
+        judge_source_match=JUDGE,
+        repository_sha256=repository_digest(None),
+    )
     mark_succeeded(scan_id)
     review_id = _review(world, scan_id)
     contest = _items(review_id)["src/shared/x.c"].item_number
@@ -598,6 +636,103 @@ async def test_the_last_decision_about_an_item_counts(db_factory: Any, world: Ma
     assert [row.sequence for row in _rows(world)] == [1, 2, 3, 4]
 
 
+async def test_a_decision_about_an_item_that_is_gone_can_be_taken_back(
+    db_factory: Any, world: MatchWorld, sync_session: Session
+) -> None:
+    first = _review(world, _scan(world, "contest"))
+    async with db_factory() as session:
+        await _register(session)
+        actor = await _person(session, world, "developer")
+        viewer = await _person(session, world, "viewer")
+        await _save(session, actor, world, first, OURS(ALPHA))
+        now = _review(world, _scan(world, "large-file", hour=1))
+        later = DecisionInput(ALPHA, "later")
+        # Only that: there is nothing to decide about, and nothing it was not decided.
+        for entries in (
+            (OURS(ALPHA),),
+            (later, OURS(ALPHA)),
+            (DecisionInput("pkg:github/example/beta", "later"),),
+        ):
+            refusal = await _refusal(
+                _save(session, actor, world, now, *entries, expected="1.1")
+            )
+            assert isinstance(refusal, SourceMatchReviewNotFound)
+        assert isinstance(
+            await _refusal(_save(session, viewer, world, now, later, expected="1.1")),
+            SourceMatchForbidden,
+        )
+        assert isinstance(
+            await _refusal(_save(session, actor, world, first, later, expected="1.1")),
+            SourceMatchConflict,
+        )
+        await _save(session, actor, world, now, later, expected="1.1")
+        assert not await current_decisions(
+            session, world.project_id, ref="main", origin="branch", generation=1
+        )
+        # Taken back, it is one that nobody made.
+        refusal = await _refusal(_save(session, actor, world, now, later, expected="1.2"))
+        assert isinstance(refusal, SourceMatchReviewNotFound)
+    made, back = _rows(world)
+    assert (back.decision, back.review_id) == ("later", now)
+    assert (back.item_kind, back.item_name, back.files, back.premises) == (
+        made.item_kind,
+        made.item_name,
+        made.files,
+        made.premises,
+    )
+
+
+async def test_one_request_has_a_limit_for_what_it_pins(
+    db_factory: Any, world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    review_id = _review(world, _scan(world, "contest"))
+    async with db_factory() as session:
+        await _register(session)
+        actor = await _person(session, world, "developer")
+        await _save(session, actor, world, review_id, OURS(ALPHA))
+        (row,) = _rows(world)
+        size = sum(
+            len(json.dumps(part, ensure_ascii=False).encode()) for part in (row.files, row.premises)
+        )
+        for limit, fits in ((size - 1, False), (size, True)):
+            monkeypatch.setattr(source_match_decisions, "MAX_PINNED_BYTES", limit)
+            call = _save(session, actor, world, review_id, OURS(ALPHA), expected="1.1")
+            if fits:
+                await call
+            else:
+                assert isinstance(await _refusal(call), SourceMatchInvalid)
+    assert len(_rows(world)) == 2
+
+
+@pytest.mark.parametrize(
+    ("scanned", "now", "same"),
+    [
+        ("https://x:one@git.example.com/a/b", "https://git.example.com/a/b", True),
+        ("https://x:one@git.example.com/a/b", "https://x:two@git.example.com/a/b", True),
+        ("https://git.example.com/a/b", "https://git.example.com/a/c", False),
+        ("https://git.example.com/a/b", None, False),
+    ],
+)
+async def test_another_repository_needs_another_scan(
+    db_factory: Any, world: MatchWorld, scanned: str, now: str | None, same: bool
+) -> None:
+    review_id = _review(
+        world, _scan(world, "contest", repository_sha256=repository_digest(scanned))
+    )
+    _set(Project, Project.id == world.project_id, git_url=now)
+    async with db_factory() as session:
+        await _register(session)
+        actor = await _person(session, world, "developer")
+        call = _save(session, actor, world, review_id, OURS(ALPHA))
+        if same:
+            await call
+            (row,) = _rows(world)
+            assert row.premises["scope"]["repository_sha256"] == repository_digest(now)
+        else:
+            refusal = await _refusal(call)
+            assert isinstance(refusal, SourceMatchConflict) and refusal.reason == "rescan_needed"
+
+
 async def test_each_branch_counts_for_itself(db_factory: Any, world: MatchWorld) -> None:
     here = _review(world, _scan(world, "contest"))
     there = _review(world, _scan(world, "contest", "feature/x", hour=1))
@@ -606,6 +741,24 @@ async def test_each_branch_counts_for_itself(db_factory: Any, world: MatchWorld)
         actor = await _person(session, world, "developer")
         await _save(session, actor, world, here, OURS(ALPHA))
         assert (await _save(session, actor, world, there, OURS(ALPHA))).etag == "1.1"
+
+
+async def test_a_scan_without_a_branch_has_decisions_of_its_own(
+    db_factory: Any, world: MatchWorld
+) -> None:
+    review_id = _review(world, _scan(world, "contest"))
+    contest = _items(review_id)["src/shared/x.c"].item_number
+    async with db_factory() as session:
+        await _register(session)
+        actor = await _person(session, world, "developer")
+        await _save(session, actor, world, review_id, OURS(ALPHA))
+        _set(SourceMatchReview, SourceMatchReview.id == review_id, ref=None)
+        await _save(session, actor, world, review_id, OURS(contest))
+        for ref, item in ((None, contest), ("main", ALPHA)):
+            (row,) = await current_decisions(
+                session, world.project_id, ref=ref, origin="branch", generation=1
+            )
+            assert (row.ref, row.item_number, row.sequence) == (ref, item, 1)
 
 
 async def test_two_at_a_time_do_not_both_count(db_factory: Any, world: MatchWorld) -> None:
@@ -755,3 +908,81 @@ async def test_a_decision_changes_nothing_of_the_scan(
         actor = await _person(session, world, "developer")
         await _save(session, actor, world, _review(world, scan_id), OURS(ALPHA))
     assert everything() == before
+
+
+@pytest.fixture
+def as_application(monkeypatch: pytest.MonkeyPatch, sync_session: Session) -> Iterator[Any]:
+    """Sessions that log in with the rights of ``trustedoss_app``, as the API and
+    the workers do in an install with two database roles."""
+    if not sync_session.scalar(
+        sa.text("SELECT 1 FROM pg_roles WHERE rolname = 'trustedoss_app'")
+    ):
+        no_app_role("no trustedoss_app role in this cluster")
+    role, password = f"bp_match_{uuid.uuid4().hex[:8]}", uuid.uuid4().hex
+    sync_session.execute(
+        sa.text(f"CREATE ROLE {role} LOGIN PASSWORD '{password}' IN ROLE trustedoss_app")
+    )
+    sync_session.commit()
+    url = sa.make_url(database_url()).set(username=role, password=password)
+    with monkeypatch.context() as patched:
+        patched.setenv("DATABASE_URL", url.render_as_string(hide_password=False))
+        patched.setattr(core.db, "_sync_engine", None)
+        patched.setattr(core.db, "_sync_session_factory", None)
+        try:
+            with sync_session_scope() as session:
+                assert session.scalar(sa.text("SELECT current_user")) == role
+            yield async_sessionmaker(
+                create_async_engine(url, poolclass=NullPool), expire_on_commit=False
+            )
+        finally:
+            if core.db._sync_engine is not None:
+                core.db._sync_engine.dispose()
+    sync_session.execute(sa.text(f"DROP ROLE {role}"))
+    sync_session.commit()
+
+
+async def test_the_application_role_can_do_all_of_it_and_change_no_decision(
+    world: MatchWorld, db_factory: Any, as_application: Any
+) -> None:
+    async with db_factory() as owner:
+        await _register(owner)
+        actor = await _person(owner, world, "developer")
+    first = _review(world, _scan(world, "contest"))
+    async with as_application() as session:
+        await _save(session, actor, world, first, OURS(ALPHA))
+        with pytest.raises(sa.exc.ProgrammingError, match="permission denied"):
+            await session.execute(sa.update(SourceMatchDecision).values(reason="other"))
+        await session.rollback()
+
+    second = _review(world, _scan(world, "contest", hour=1))
+    past = datetime.now(UTC) - timedelta(days=1)
+    _set(SourceMatchReview, SourceMatchReview.id == first, expires_at=past)
+    with sync_session_scope() as session:
+        bundle = SourceMatchBundle(
+            project_id=world.project_id,
+            ref="gone",
+            origin="branch",
+            generation=1,
+            last_sequence=1,
+            review_id=second,
+            input_sha256={},
+            document=[],
+            premises={},
+            pinned_sha256="a" * 64,
+        )
+        session.add(bundle)
+        session.commit()
+        bundle_id = bundle.id
+    assert sweep(datetime.now(UTC))["expired"] >= 1
+    assert _items(first) == {} and _items(second)
+    with sync_session_scope() as session:
+        bundle_state = session.scalar(
+            select(SourceMatchBundle.state).where(SourceMatchBundle.id == bundle_id)
+        )
+        assert bundle_state == "superseded"
+
+    with sync_session_scope() as session:
+        session.execute(sa.delete(SourceMatchReview).where(SourceMatchReview.id == second))
+        session.execute(sa.delete(Project).where(Project.id == world.project_id))
+        session.commit()
+    assert _rows(world) == [] and _items(second) == {}

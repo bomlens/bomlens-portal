@@ -6,7 +6,7 @@ Revision ID: 0160
 Revises: 0159
 Create Date: 2026-12-31
 
-Kind: schema (three tables, five columns, two CHECK constraints, one trigger)
+Kind: schema (three tables, six columns, two CHECK constraints, one trigger)
 Forward-only: yes
 
 What:
@@ -20,7 +20,7 @@ What:
     origin and generation.
   - ``source_match_results``: ``bundle_id``, ``review_outcome`` and
     ``review_detail``. ``source_match_evidence``: ``excluded``.
-    ``source_match_reviews``: ``problem``.
+    ``source_match_reviews``: ``problem`` and ``repository_sha256``.
   - GRANT to ``trustedoss_app``: DELETE on the items and UPDATE on the bundles.
     0014's default privileges give SELECT and INSERT, and the decisions get no
     more than that.
@@ -29,8 +29,10 @@ Notes:
   - Additions only. The tables start empty and the previous release does not
     read them. The new columns are nullable or have a constant default, so no
     table is rewritten.
-  - The CHECKs on tables that have rows are added NOT VALID and validated
-    afterwards, as in 0157; ``lock_timeout`` is 10 seconds.
+  - The CHECKs on tables that have rows are added NOT VALID and validated in the
+    same transaction, as in 0157. That does not shorten the lock, which is held
+    until the commit; the tables have one row for each matched scan or ref.
+    ``lock_timeout`` is 10 seconds.
 """
 
 from __future__ import annotations
@@ -206,6 +208,7 @@ def upgrade() -> None:
         _json("after_libraries", nullable=True),
         _json("allowed", nullable=True),
         _json("newly_blocking", nullable=True),
+        _json("recheck", nullable=True),
         _json("approval_settings", nullable=True),
         sa.Column("approved", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column("state", sa.String(16), nullable=False, server_default=sa.text("'queued'")),
@@ -225,6 +228,17 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             "state <> 'ready' OR expires_at IS NOT NULL", name="ck_source_match_bundles_ready"
+        ),
+        sa.CheckConstraint(
+            "state NOT IN ('ready', 'pending_approval', 'effective')"
+            " OR (before_libraries IS NOT NULL AND base_libraries IS NOT NULL"
+            " AND after_libraries IS NOT NULL AND allowed IS NOT NULL"
+            " AND newly_blocking IS NOT NULL AND recheck IS NOT NULL)",
+            name="ck_source_match_bundles_computed",
+        ),
+        sa.CheckConstraint(
+            "state <> 'effective' OR approval_settings IS NOT NULL",
+            name="ck_source_match_bundles_confirmed",
         ),
     )
     for state in ("effective", "pending_approval"):
@@ -261,6 +275,9 @@ def upgrade() -> None:
         ),
     )
     op.add_column("source_match_reviews", sa.Column("problem", sa.String(16), nullable=True))
+    op.add_column(
+        "source_match_reviews", sa.Column("repository_sha256", sa.String(64), nullable=True)
+    )
     for table, name, condition in (
         (
             "source_match_results",

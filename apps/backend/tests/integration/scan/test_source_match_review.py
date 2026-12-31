@@ -10,12 +10,17 @@ import json
 import shutil
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
+import structlog
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
@@ -23,9 +28,9 @@ from integrations.bomlens.contract import load_manifest, read_output
 from integrations.bomlens.stage1_names import ComponentNames, LicenseEntryNames
 from models import ComponentVersion, License, LicenseFinding, ScanComponent
 from models.source_match import SourceMatchItem, SourceMatchReview
-from services import source_match_files, source_match_items
+from services import source_match, source_match_files, source_match_items
 from services.source_match_files import PORTAL_BEFORE_ROLE, read_kept, review_dir
-from tasks import source_match_before
+from tasks import source_match_before, source_match_result
 from tasks._scan_pipeline import mark_succeeded
 from tasks.bomlens_result import apply_bomlens_result
 from tasks.source_match_before import read_before
@@ -230,6 +235,122 @@ def test_a_file_over_the_limit_leaves_the_match_and_nothing_to_decide(
     assert result is not None and (result.status, result.review_count) == ("verified", 4)
     assert review.problem == "too_large" and _items(review.id) == {}
     assert PORTAL_BEFORE_ROLE not in {entry["role"] for entry in review.files.values()}
+
+
+def _fails(error: BaseException) -> Any:
+    def step(*_args: Any, **_more: Any) -> Any:
+        raise error
+
+    return step
+
+
+#: What each step of keeping a review calls.
+STEPS = [
+    ("tasks.source_match_result.read_items", "unreadable"),
+    ("tasks.source_match_result.library_digests", "unreadable"),
+    ("tasks.bomlens_result.portal_before", "unreadable"),
+]
+
+
+def _succeeded_without_items(world: MatchWorld, scan_id: uuid.UUID, problem: str) -> None:
+    result, review = world.result(scan_id), _review(world, scan_id)
+    assert result is not None and (result.status, result.review_count) == ("verified", 4)
+    assert (review.problem, _items(review.id)) == (problem, {})
+    assert _stored_match(scan_id)
+    with sync_session_scope() as session:
+        status = session.scalar(sa.text("SELECT status FROM scans WHERE id = :s"), {"s": scan_id})
+    assert status == "succeeded"
+    assert {c["name"] for c in world.evidence()["main"].components} == {"alpha", "gamma", "delta"}
+
+
+@pytest.mark.parametrize(("step", "problem"), STEPS)
+@pytest.mark.parametrize(
+    "error", [KeyError("name"), RecursionError(), MemoryError(), ValueError("secret-path")]
+)
+def test_a_scan_succeeds_whatever_goes_wrong_with_its_review(
+    world: MatchWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    step: str,
+    problem: str,
+    error: Exception,
+) -> None:
+    monkeypatch.setattr(step, _fails(error))
+    with structlog.testing.capture_logs() as logs:
+        scan_id = _scan(world, "contest")
+    _succeeded_without_items(world, scan_id, problem)
+    (said,) = (entry for entry in logs if entry.get("error") == type(error).__name__)
+    assert "secret-path" not in str(said)
+
+
+def test_a_scan_succeeds_when_the_database_refuses_an_item(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One the reader lets through and a column does not hold."""
+    real = source_match_items.read_items
+
+    def read(*args: Any) -> Any:
+        found = real(*args)
+        first, *rest = found.items
+        return replace(found, items=(*rest, replace(first, tier="t" * 40)))
+
+    monkeypatch.setattr("tasks.source_match_result.read_items", read)
+    with structlog.testing.capture_logs() as logs:
+        scan_id = _scan(world, "contest")
+    _succeeded_without_items(world, scan_id, "unreadable")
+    assert [e["error"] for e in logs if e["event"] == "source_match_items_not_stored"] == [
+        "DataError"
+    ]
+
+
+@pytest.mark.parametrize("step", [*(step for step, _ in STEPS), "ITEMS"])
+def test_the_time_limit_still_ends_the_scan(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    if step.endswith("ITEMS"):
+        real = postgresql.insert
+
+        def insert(table: Any) -> Any:
+            if table is SourceMatchItem:
+                raise SoftTimeLimitExceeded
+            return real(table)
+
+        monkeypatch.setattr(source_match, "insert", insert)
+    else:
+        monkeypatch.setattr(step, _fails(SoftTimeLimitExceeded()))
+    with pytest.raises(SoftTimeLimitExceeded):
+        _scan(world, "contest")
+
+
+def test_a_queue_over_the_limit_leaves_the_match_and_nothing_to_decide(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = load_manifest(MATCH / "contest").output("match-review.queue")
+    assert output is not None
+    monkeypatch.setattr(source_match_result, "MAX_QUEUE_BYTES", output.bytes)
+    assert _review(world, _scan(world, "contest")).problem is None
+    monkeypatch.setattr(source_match_result, "MAX_QUEUE_BYTES", output.bytes - 1)
+    _succeeded_without_items(world, _scan(world, "contest", hour=1), "too_large")
+
+
+def test_digests_that_do_not_fit_are_left_out_and_the_match_counts(
+    world: MatchWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def size() -> int:
+        text = json.dumps(world.evidence()["main"].components, ensure_ascii=False)
+        return len(text.encode())
+
+    _scan(world, "same-purl")
+    full = size()
+    assert "files_sha256" in json.dumps(world.evidence()["main"].components)
+    monkeypatch.setattr(source_match, "MAX_EVIDENCE_BYTES", full - 1)
+    scan_id = _scan(world, "same-purl", hour=1)
+    result = world.result(scan_id)
+    assert result is not None and (result.status, result.reason) == ("verified", None)
+    without = world.evidence()["main"].components
+    assert without[0]["also"] and "files_sha256" not in json.dumps(without)
+    monkeypatch.setattr(source_match, "MAX_EVIDENCE_BYTES", size() - 1)
+    result = world.result(_scan(world, "same-purl", hour=2))
+    assert result is not None and result.reason == "evidence_too_large"
 
 
 def test_too_many_items_leave_the_match_and_nothing_to_decide(
