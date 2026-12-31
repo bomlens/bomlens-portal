@@ -693,7 +693,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && cargo --version
 
-# ---- Gradle 8.14.6 (Apache-2.0). -------------------------------------------
+# ---- Gradle 8.14.9 (Apache-2.0). -------------------------------------------
 # Debian's gradle is 4.4.x — too old for any modern Java project. Install
 # the upstream zip into /opt/gradle-${GRADLE_VERSION} and symlink the
 # launcher onto PATH. SHA-256 pinned as a build-time constant (the same
@@ -717,9 +717,12 @@ RUN apt-get update \
 # -68497, -91776, -91777, -75140). 8.14.6 bundles jackson 2.18.11, jsoup
 # 1.23.2 and bcprov / bcpg 1.85 (checked by listing the release zip), which
 # also retires the Gradle-jar entries in .trivyignore.
-# Hash from https://services.gradle.org/distributions/gradle-8.14.6-bin.zip.sha256
-ENV GRADLE_VERSION=8.14.6 \
-    GRADLE_SHA256=7988ed071b2a07900e2ec715fca15c6ab72bce6db433af301fa7fa7e9407bd24 \
+# 8.14.6 -> 8.14.9 (2026-12-10): 8.14.6's sshd-core 2.15.0 and guava 33.4.6
+# were flagged (CVE-2026-56624, CVE-2026-102554). 8.14.9 bundles sshd-core
+# 2.20.1, guava 33.7.2, jackson 2.18.12 and bcprov 1.86.
+# Hash from https://services.gradle.org/distributions/gradle-8.14.9-bin.zip.sha256
+ENV GRADLE_VERSION=8.14.9 \
+    GRADLE_SHA256=a74b0d619ee5e00f660528209c00d653b176ff2bdd98f449573c5817c74cb8ff \
     GRADLE_HOME=/opt/gradle
 RUN set -eux; \
     curl -fsSL -o /tmp/gradle.zip \

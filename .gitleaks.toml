@@ -51,4 +51,7 @@ regexes = [
   '''UatAdminPassword[0-9!]*''',
   # Documentation / example placeholders.
   '''REPLACE_ME[A-Z0-9_]*''',
+  # The made-up match service key that apps/frontend/tests/e2e/
+  # source_match.spec.ts types into the form. The whole value, nothing else.
+  '''^e2e-placeholder-match-key$''',
 ]
