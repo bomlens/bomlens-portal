@@ -70,8 +70,10 @@ from services.source_match_gate import (
     CHECK_CVE,
     CRITICAL_CVE,
     EPSS,
+    EPSS_NO_DATA,
     FORBIDDEN_LICENSE,
     KEV,
+    KEV_NO_DATA,
     MALICIOUS,
     LibraryFacts,
     MatchRecord,
@@ -80,8 +82,6 @@ from services.source_match_gate import (
     load_records,
 )
 
-EPSS_NO_DATA: Final = "epss_no_data"
-KEV_NO_DATA: Final = "kev_no_data"
 COMPONENT_APPROVAL: Final = "component_approval"
 OPEN_VULNERABILITY: Final = "open_vulnerability"
 #: A package URL the scan did not have, so nothing is known about its CVEs.

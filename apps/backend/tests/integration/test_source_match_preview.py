@@ -489,6 +489,29 @@ async def test_kept_files_that_are_not_the_scans(
     assert bundle.after_libraries is None
 
 
+@pytest.mark.parametrize("over", [0, 1])
+async def test_the_files_and_the_decisions_have_one_limit(
+    asked: tuple[uuid.UUID, uuid.UUID],
+    recorded: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    over: int,
+) -> None:
+    review_id, bundle_id = asked
+    with sync_session_scope() as session:
+        size = session.scalar(
+            sa.text(
+                "SELECT r.total_bytes + octet_length(b.document::text)"
+                " + octet_length(b.premises::text) FROM source_match_bundles b"
+                " JOIN source_match_reviews r ON r.id = b.review_id WHERE b.id = :id"
+            ),
+            {"id": bundle_id},
+        )
+    assert size
+    monkeypatch.setattr(compute, "MAX_INPUT_BYTES", size - over)
+    assert await _run(bundle_id) == ("input_too_large" if over else "ready")
+    assert bool(recorded.calls) is not bool(over)
+
+
 async def test_a_list_that_is_not_the_stored_one(
     monkeypatch: pytest.MonkeyPatch, asked: tuple[uuid.UUID, uuid.UUID], recorded: Engine
 ) -> None:

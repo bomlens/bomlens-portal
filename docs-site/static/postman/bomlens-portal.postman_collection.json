@@ -77027,7 +77027,7 @@
                   "disabled": false,
                   "key": "ref",
                   "value": "string",
-                  "description": "Optional branch anchor: evaluate against the newest succeeded scan of this normalized git ref (``main``, ``pr-12``) instead of the project's main line. A CI job should pass its own ref so its verdict cannot be decided by a scan of a different branch. Exact: a ref with no succeeded scan yields the no-signal pass, never another branch's findings. Ignored when ``scan_id`` is given, which is more specific."
+                  "description": "Optional branch anchor: evaluate against the newest succeeded scan of this normalized git ref (``main``, ``pr-12``) instead of the project's main line. A CI job should pass its own ref so its verdict cannot be decided by a scan of a different branch. Exact: a ref with no succeeded scan yields the no-signal pass, never another branch's findings. Ignored when ``scan_id`` is given, which is more specific. A branch and a tag can share a name, so give the full one (``refs/heads/main``): with ``commit_sha``, only then do decisions on the source match that were approved for the ref count."
                 },
                 {
                   "disabled": false,

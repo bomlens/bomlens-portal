@@ -82,13 +82,14 @@ from services.source_match_effect import (
 )
 from services.source_match_premises import connected
 from services.source_match_preview import ENGINE_FAILED, INTERNAL_ERROR, effective_bundle
-from services.source_match_switch import lock_project, lock_registration
+from services.source_match_switch import lock_project, lock_registration, why_off
 from tasks._scan_pipeline import ScanSaveDeferred, run_save_step
 from tasks.source_match_compute import (
     Applied,
     ComputeFailed,
     Decisions,
     Inputs,
+    check_size,
     copy_files,
     inputs_of,
     rechecks,
@@ -141,12 +142,20 @@ class _Changed(Exception):
 
 
 @dataclass(frozen=True)
+class _Found:
+    bundle_id: uuid.UUID
+    #: Of the scan's own ref and origin, not of the default branch.
+    own: bool
+    place: tuple[str | None, str]
+
+
+@dataclass(frozen=True)
 class _Given:
     bundle_id: uuid.UUID
     decisions: Decisions
     allowed: Sequence[dict[str, Any]]
     approved: bool
-    #: Of the scan's own ref and origin, not of the default branch.
+    #: As in :class:`_Found`.
     own: bool
     place: tuple[str | None, str]
 
@@ -157,6 +166,8 @@ class _Worked:
 
     given: _Given
     inputs: Inputs
+    #: The approval setting they were chosen under.
+    mode: str
     before: list[dict[str, Any]]
     #: The decisions that are applied, by their place.
     places: Collection[int]
@@ -166,7 +177,7 @@ class _Worked:
     chosen: Chosen
 
 
-def _bundle_for(session: Session, scan: Scan, generation: int) -> _Given | None:
+def _bundle_for(session: Session, scan: Scan, generation: int) -> _Found | None:
     """The bundle whose decisions the scan gets."""
     ref, origin = evidence_key(scan)
     own = None
@@ -179,16 +190,8 @@ def _bundle_for(session: Session, scan: Scan, generation: int) -> _Given | None:
         places.append((default, ORIGIN_BRANCH))
     for place in places:
         bundle_id = session.scalar(effective_bundle(scan.project_id, *place, generation))
-        bundle = session.get(SourceMatchBundle, bundle_id) if bundle_id is not None else None
-        if bundle is not None:
-            return _Given(
-                bundle.id,
-                Decisions.of(bundle),
-                bundle.allowed or (),
-                bundle.approved,
-                place == own,
-                place,
-            )
+        if bundle_id is not None:
+            return _Found(bundle_id, place == own, place)
     return None
 
 
@@ -209,12 +212,26 @@ def _load(scan_uuid: uuid.UUID) -> tuple[_Given, Inputs, str] | None:
         result = session.get(SourceMatchResult, scan_uuid)
         if scan is None or result is None or result.status != MATCH_VERIFIED:
             return None
+        if why_off(session, scan.project_id, result.generation) is not None:
+            return None
         review = session.scalar(
             select(SourceMatchReview).where(SourceMatchReview.scan_id == scan_uuid)
         )
-        given = _bundle_for(session, scan, result.generation) if review is not None else None
-        if review is None or given is None or review.problem is not None:
+        found = _bundle_for(session, scan, result.generation) if review is not None else None
+        if review is None or found is None or review.problem is not None:
             return None
+        check_size(session, review, (found.bundle_id,))
+        bundle = session.get(SourceMatchBundle, found.bundle_id)
+        if bundle is None:
+            return None
+        given = _Given(
+            bundle.id,
+            Decisions.of(bundle),
+            bundle.allowed or (),
+            bundle.approved,
+            found.own,
+            found.place,
+        )
         ref, origin = given.place
         inputs = inputs_of(
             session,
@@ -312,6 +329,7 @@ def _work_out(given: _Given, inputs: Inputs, mode: str) -> _Worked:
     return _Worked(
         given,
         inputs,
+        mode,
         before,
         places,
         recheck,
@@ -338,12 +356,27 @@ def _made_by(worked: _Worked, item: Mapping[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
+def _without_data(
+    facts: Facts, gone: Collection[str], let_go: Collection[Hit]
+) -> list[dict[str, Any]]:
+    """Of a block for data that is missing altogether, which is of no package: the
+    CVEs of the packages that go, for each of which there was none."""
+    rules = sorted(hit.rule for hit in let_go if hit.purl is None)
+    return [
+        {"rule": rule, "purl": row.purl, "value": row.cve}
+        for rule in rules
+        for row in facts.findings
+        if row.purl in gone
+    ]
+
+
 def _excluded(
     worked: _Worked,
     of: tuple[str | None, str],
     before: Sequence[dict[str, Any]],
     after: Sequence[dict[str, Any]],
     dropped: Sequence[dict[str, Any]],
+    without_data: Sequence[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """What the decisions took out of the components (``before`` and ``after`` as the
     evidence has them) and of the evidence that is carried on (``dropped``)."""
@@ -381,7 +414,7 @@ def _excluded(
             decisions=_made_by(worked, item),
             allowed=[
                 entry
-                for entry in (worked.given.allowed if worked.given.own else ())
+                for entry in (*(worked.given.allowed if worked.given.own else ()), *without_data)
                 if entry["purl"] in (item["purl"], purl_without_version(item["purl"]))
             ],
         )
@@ -457,7 +490,12 @@ def _save(scan_uuid: uuid.UUID, worked: _Worked, swap: Swap) -> bool:
         seen = carried_now(session, scan, result.evidence or {})
         if now is None or now.bundle_id != worked.given.bundle_id or seen != inputs.carried:
             raise _Changed
+        if why_off(session, scan.project_id, result.generation) is not None:
+            raise _Changed
         mode = _mode(session, scan.project_id)
+        if not worked.given.own and mode != worked.mode:
+            # Which of the default branch's decisions are taken depends on it.
+            raise _Changed
         facts = _facts(scan.project_id, scan_uuid, (worked.before, applied.libraries))
         gone, new = _let_go(worked.before, applied.libraries, facts)
         held = _judge(worked, facts, gone, new, mode)
@@ -475,7 +513,7 @@ def _save(scan_uuid: uuid.UUID, worked: _Worked, swap: Swap) -> bool:
         # Also where only what is said of a hidden library is different.
         changes = held is None and bool(applied.gone)
         if changes:
-            _note(session, scan, result, worked, facts, seen)
+            _note(session, scan, result, worked, facts, seen, gone)
             swap(session, worked.chosen)
         session.commit()
     return changes
@@ -488,9 +526,11 @@ def _note(
     worked: _Worked,
     facts: Facts,
     seen: list[dict[str, Any]],
+    let_go: Collection[Hit],
 ) -> None:
     applied = worked.chosen.applied
     before = with_critical_cves(session, scan.id, (result.evidence or {})["components"])
+    gone = gone_purls(applied.libraries, worked.before, facts.rules)
     outcome = outcome_of(
         applied.matched,
         worked.inputs.digests,
@@ -507,6 +547,7 @@ def _note(
         before,
         found["components"],
         [item for item in seen if item not in stay],
+        _without_data(facts, gone, let_go),
     )
     cves = {item["purl"]: item["critical_cves"] for item in before}
     if not fits(
@@ -517,7 +558,6 @@ def _note(
         ]
     ):
         raise EvidenceTooLarge
-    gone = gone_purls(applied.libraries, worked.before, facts.rules)
     note_decisions(
         session,
         result,
@@ -530,6 +570,16 @@ def _note(
     )
     result.included_count = sum(not x.declared for x in outcome.components)
     session.flush()
+
+
+def _saved(scan_uuid: uuid.UUID, worked: _Worked) -> bool | None:
+    """Whether :func:`_save` put the decisions in place. ``None``: it saved nothing.
+    Each run starts with a row that names no bundle."""
+    with sync_session_scope() as session:
+        result = session.get(SourceMatchResult, scan_uuid)
+        if result is None or result.bundle_id != worked.given.bundle_id:
+            return None
+        return result.review_outcome == OUTCOME_APPLIED and bool(worked.chosen.applied.gone)
 
 
 def _failed(scan_uuid: uuid.UUID, reason: str) -> None:
@@ -551,7 +601,17 @@ def _try(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
     if seconds_left(scan_uuid)() < MIN_SECONDS_LEFT:
         raise ComputeFailed(NO_TIME_LEFT)
     worked = _work_out(*loaded)
-    changed = run_save_step(scan_uuid, lambda: _save(scan_uuid, worked, swap))
+    try:
+        changed = run_save_step(scan_uuid, lambda: _save(scan_uuid, worked, swap))
+    except (SoftTimeLimitExceeded, ScanSaveDeferred, _Changed):
+        raise
+    except Exception as exc:  # noqa: BLE001 - raised again unless it was saved
+        # The answer to a commit can be lost, and the scan is as it says then.
+        saved = _saved(scan_uuid, worked)
+        if saved is None:
+            raise
+        log.warning("source_match_apply_answer_lost", error=type(exc).__name__)
+        changed = saved
     return worked.chosen if changed else None
 
 

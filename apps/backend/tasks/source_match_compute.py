@@ -15,9 +15,9 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
-from sqlalchemy import select
+from sqlalchemy import Text, cast, func, select
 from sqlalchemy.orm import Session
 
 from core.config import workspace_root
@@ -33,7 +33,12 @@ from services.source_match_decisions import scope_of
 from services.source_match_files import PORTAL_BEFORE_ROLE, read_kept
 from services.source_match_items import digests_of, pins
 from services.source_match_premises import Item, Now, left_out, to_recheck
-from services.source_match_preview import ENGINE_DIFFERS, RESCAN_NEEDED, RESULT_DIFFERS
+from services.source_match_preview import (
+    ENGINE_DIFFERS,
+    INPUT_TOO_LARGE,
+    RESCAN_NEEDED,
+    RESULT_DIFFERS,
+)
 from tasks.source_match_before import Before, read_before
 from tasks.source_match_rebuild import (
     MatchFiles,
@@ -92,6 +97,31 @@ class Applied:
     matched: tuple[MatchedLibrary, ...] = ()
     #: The engine's SBOM without them. ``None``: it is the one the scan has.
     reviewed: VerifiedOutput | None = None
+
+
+#: What one run works on: the kept files, and the decisions as JSON. The Compose
+#: file gives the engine's worker 1 GiB and two runs at a time. The worker itself and
+#: each of its processes take about 110 MiB, which leaves some 340 MiB a run. A MiB of
+#: files needs about 10 there and a MiB of decisions 12.5 (measured), so this needs up
+#: to 250 and leaves the rest to what the scan has open.
+MAX_INPUT_BYTES: Final = 20 * 1024 * 1024
+
+
+def check_size(
+    session: Session, review: SourceMatchReview, bundle_ids: Collection[uuid.UUID | None]
+) -> None:
+    """Refuse what the worker has no memory for, before any of it is read."""
+    row = SourceMatchBundle
+    decisions = session.scalar(
+        select(
+            func.sum(
+                func.octet_length(cast(row.document, Text))
+                + func.octet_length(cast(row.premises, Text))
+            )
+        ).where(row.id.in_([x for x in bundle_ids if x is not None]))
+    )
+    if review.total_bytes + int(decisions or 0) > MAX_INPUT_BYTES:
+        raise ComputeFailed(INPUT_TOO_LARGE)
 
 
 def inputs_of(
@@ -265,7 +295,9 @@ __all__ = [
     "ComputeFailed",
     "Decisions",
     "Inputs",
+    "MAX_INPUT_BYTES",
     "apply",
+    "check_size",
     "copy_files",
     "inputs_of",
     "rechecks",

@@ -27,7 +27,7 @@ import asyncio
 import heapq
 import json
 import uuid
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Literal, NamedTuple
@@ -52,7 +52,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import Component, ComponentVersion, Project, Scan, SecurityFinding
 from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
-from models.source_match import MATCH_VERIFIED, SourceMatchResult
+from models.source_match import (
+    MATCH_VERIFIED,
+    ORIGIN_BRANCH,
+    ORIGIN_OTHER_REF,
+    SourceMatchResult,
+)
 from services.baseline_scan import baseline_scan_condition
 from services.license_expression import license_ids
 from services.malicious import malicious_catalog
@@ -78,7 +83,10 @@ EPSS: Final = "epss"
 KEV: Final = "kev"
 #: What the per-gate check counts besides: its severity, or a stored priority.
 CHECK_CVE: Final = "check_cve"
-_CVE_RULES: Final = frozenset({CRITICAL_CVE, EPSS, KEV, CHECK_CVE})
+#: No data at all, where that blocks. Kept with each CVE there was none for.
+EPSS_NO_DATA: Final = "epss_no_data"
+KEV_NO_DATA: Final = "kev_no_data"
+_CVE_RULES: Final = frozenset({CRITICAL_CVE, EPSS, KEV, CHECK_CVE, EPSS_NO_DATA, KEV_NO_DATA})
 #: ``hidden_by`` of a library that decisions took out.
 EXCLUDED_BY_DECISION: Final = "excluded_by_decision"
 
@@ -259,6 +267,50 @@ def approved_in(row: Any) -> ColumnElement[bool]:
     return func.jsonb_path_exists(
         row.evidence, literal_column("'$.excluded[*].allowed[*]'::jsonpath")
     )
+
+
+def origin_named(ref: str | None) -> str | None:
+    """The origin (``models.source_match.SCAN_ORIGINS``) of a ref as a caller names
+    it. ``None`` for a bare name, which a branch and a tag can both have."""
+    name = (ref or "").strip()
+    if name.startswith("refs/heads/"):
+        return ORIGIN_BRANCH
+    return ORIGIN_OTHER_REF if name.startswith("refs/") else None
+
+
+def approved_key(row: Any) -> ColumnElement[Any]:
+    """The ref and origin the approvals of :func:`approved_in` were given for."""
+    of: ColumnElement[Any] = row.evidence["excluded"][0]["of"]
+    return of
+
+
+def approvals_left_out(
+    approved: bool, key: Sequence[Any] | None, ref: str | None, origin: str | None, *, commit: bool
+) -> bool:
+    """Whether a scan is judged without its approvals (:func:`approved_key`) for who
+    asks about ``ref``. Asked by a commit (``commit``), only those of that ref count.
+    Else the scan is that ref's or was named itself, and they count unless ``ref`` is
+    a branch and they are of a tag of its name, or the other way round."""
+    if not approved or list(key or ()) == [ref, origin]:
+        return False
+    return commit or (origin is not None and list(key or ())[:1] == [ref])
+
+
+async def left_out_for(
+    session: AsyncSession, scan_id: uuid.UUID, ref: str | None, origin: str | None
+) -> bool:
+    """:func:`approvals_left_out` of a scan that nobody asked for by a commit."""
+    if ref is None or origin is None:
+        return False
+    row = SourceMatchResult
+    found = (
+        await session.execute(
+            select(func.coalesce(approved_in(row), False), approved_key(row)).where(
+                row.scan_id == scan_id
+            )
+        )
+    ).one_or_none()
+    return found is not None and approvals_left_out(found[0], found[1], ref, origin, commit=False)
 
 
 def _array(values: Collection[Any], kind: Any) -> Any:
@@ -623,7 +675,13 @@ __all__ = [
     "CRITICAL_CVE",
     "EPSS",
     "KEV",
+    "EPSS_NO_DATA",
+    "KEV_NO_DATA",
+    "approvals_left_out",
     "approved_in",
+    "approved_key",
+    "left_out_for",
+    "origin_named",
     "EXCLUDED_BY_DECISION",
     "FORBIDDEN_LICENSE",
     "MALICIOUS",

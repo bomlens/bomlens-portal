@@ -113,7 +113,19 @@ from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 import structlog
-from sqlalchemy import String, and_, bindparam, case, cast, false, func, or_, select
+from sqlalchemy import (
+    String,
+    and_,
+    bindparam,
+    case,
+    cast,
+    false,
+    func,
+    literal,
+    or_,
+    select,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -159,7 +171,14 @@ from services.security_finding_read_service import (
     gate_occurrence_released,
     gate_occurrence_releasing_ids,
 )
-from services.source_match_gate import SOURCE_MATCH_UNVERIFIED, VerdictState, approved_in
+from services.source_match_gate import (
+    SOURCE_MATCH_UNVERIFIED,
+    VerdictState,
+    approvals_left_out,
+    approved_in,
+    approved_key,
+    left_out_for,
+)
 
 log = structlog.get_logger("services.gate_checks")
 
@@ -523,21 +542,31 @@ async def _scan_row(session: AsyncSession, scan_id: uuid.UUID) -> Any:
 
 
 async def _scan_of_commit(
-    session: AsyncSession, project_id: uuid.UUID, commit_sha: str, ref: str | None
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    commit_sha: str,
+    ref: str | None,
+    origin: str | None,
 ) -> tuple[uuid.UUID | None, bool]:
     """The scan a commit is judged on, and whether to judge it as if nothing had been
     approved for its source match.
 
     An approval is for one ref, and several can hold the commit. So where a scan of
-    it has something approved, that of ``ref`` goes first. Without one it is the
-    newest that has nothing approved, and when there is none either, what was
-    approved does not count. For every other project it is the newest scan."""
+    it has something approved, the newest of ``ref`` is taken, and where ``ref`` has
+    none, the newest. What was approved for another ref does not count. A branch and
+    a tag can have one name, so without ``origin`` nothing approved counts. For every
+    other project it is the newest scan."""
     approved = func.coalesce(approved_in(SourceMatchResult), False)
     of_ref = false() if ref is None else func.coalesce(Scan.ref == ref, False)
+    of_key = func.coalesce(
+        approved_key(SourceMatchResult) == literal([ref, origin], JSONB), False
+    )
+    # By the name: a scan says its origin only with something approved. One of a tag
+    # with the branch's name is judged without that.
     named = and_(func.bool_or(approved).over(), of_ref)
     row = (
         await session.execute(
-            select(Scan.id, and_(approved, ~named))
+            select(Scan.id, and_(approved, ~of_key))
             .outerjoin(SourceMatchResult, SourceMatchResult.scan_id == Scan.id)
             .where(
                 Scan.project_id == project_id,
@@ -545,7 +574,7 @@ async def _scan_of_commit(
                 Scan.scanned_sha == commit_sha,
             )
             .order_by(
-                case((named, 0), (~approved, 1), else_=2),
+                case((named, 0), else_=1),
                 Scan.created_at.desc(),
                 Scan.completed_at.desc(),
                 Scan.id.desc(),
@@ -582,6 +611,7 @@ async def _resolve_sca_scan(
     commit_sha: str | None,
     scan_id: uuid.UUID | None,
     ref: str | None = None,
+    origin: str | None = None,
 ) -> _ScaScan:
     if scan_id is not None:
         row = (
@@ -590,8 +620,8 @@ async def _resolve_sca_scan(
                     Scan.id,
                     Scan.scanned_sha,
                     Scan.sha_source,
-                    Scan.ref,
                     func.coalesce(approved_in(SourceMatchResult), False).label("approved"),
+                    approved_key(SourceMatchResult).label("approved_key"),
                 )
                 .outerjoin(SourceMatchResult, SourceMatchResult.scan_id == Scan.id)
                 .where(
@@ -604,17 +634,19 @@ async def _resolve_sca_scan(
         if row is None:
             raise ChecksScanNotFound(f"scan {scan_id} is not a succeeded scan of the project")
         mismatch = commit_sha is not None and row.scanned_sha != commit_sha
-        # For a commit, as in _scan_of_commit. Alone, it is the scan that is asked about.
-        of_ref = ref is not None and row.ref == ref
         return _ScaScan(
             "baseline_sha_mismatch" if mismatch else None,
             row.id,
             row.scanned_sha,
             row.sha_source,
-            without_approvals=commit_sha is not None and row.approved and not of_ref,
+            without_approvals=approvals_left_out(
+                row.approved, row.approved_key, ref, origin, commit=commit_sha is not None
+            ),
         )
     if commit_sha is not None:
-        newest, without_approvals = await _scan_of_commit(session, project_id, commit_sha, ref)
+        newest, without_approvals = await _scan_of_commit(
+            session, project_id, commit_sha, ref, origin
+        )
         if newest is not None:
             found = await _scan_row(session, newest)
             return _ScaScan(
@@ -636,7 +668,13 @@ async def _resolve_sca_scan(
     if current is None:
         return _ScaScan("no_run")
     latest = await _scan_row(session, current)
-    return _ScaScan(None, latest.id, latest.scanned_sha, latest.sha_source)
+    return _ScaScan(
+        None,
+        latest.id,
+        latest.scanned_sha,
+        latest.sha_source,
+        await left_out_for(session, latest.id, ref, origin),
+    )
 
 
 async def _sca_counts(
@@ -1727,10 +1765,11 @@ async def _evaluate(
     commit_sha: str | None,
     scan_id: uuid.UUID | None,
     ref: str | None,
+    origin: str | None,
     evaluated: GateResult | None,
 ) -> tuple[CheckResult, ...]:
     policies = await resolve_check_policies(session, project_id)
-    resolved = await _resolve_sca_scan(session, project_id, commit_sha, scan_id, ref)
+    resolved = await _resolve_sca_scan(session, project_id, commit_sha, scan_id, ref, origin)
     sca = await _sca_check(session, project_id, policies[SCA], resolved, evaluated)
     # Without a commit asked for, the upload gates read the commit the
     # scan's worker verified, if it recorded one.
@@ -1747,6 +1786,7 @@ async def evaluate_checks(
     commit_sha: str | None = None,
     scan_id: uuid.UUID | None = None,
     ref: str | None = None,
+    origin: str | None = None,
 ) -> ChecksEvaluation:
     """Every gate's result for ``project`` at ``commit_sha`` or ``scan_id``
     (both: the scan must have scanned that commit), in one read-only
@@ -1756,12 +1796,13 @@ async def evaluate_checks(
     is then that ref's current result instead of the project's, and a ref
     with none is ``no_run`` (no other branch's scan stands in). With a commit
     alone it matters where something was approved for a scan of it
-    (:func:`_scan_of_commit`)."""
+    (:func:`_scan_of_commit`), which counts only with the ``origin`` of ``ref``
+    (``services.source_match_gate.origin_named``)."""
     project_id = project.id if isinstance(project, Project) else project
     commit = normalize_commit_sha(commit_sha)
     async with checks_snapshot(session):
         return await evaluate_checks_in_snapshot(
-            session, project_id, commit_sha=commit, scan_id=scan_id, ref=ref
+            session, project_id, commit_sha=commit, scan_id=scan_id, ref=ref, origin=origin
         )
 
 
@@ -1797,6 +1838,7 @@ async def evaluate_checks_in_snapshot(
     commit_sha: str | None = None,
     scan_id: uuid.UUID | None = None,
     ref: str | None = None,
+    origin: str | None = None,
     evaluated: GateResult | None = None,
 ) -> ChecksEvaluation:
     """:func:`evaluate_checks` inside a :func:`checks_snapshot` the caller
@@ -1808,7 +1850,7 @@ async def evaluate_checks_in_snapshot(
     assert session.in_transaction(), "call inside checks_snapshot"
     commit = commit_sha
     evaluated_at = datetime.now(tz=UTC)
-    checks = await _evaluate(session, project_id, commit, scan_id, ref, evaluated)
+    checks = await _evaluate(session, project_id, commit, scan_id, ref, origin, evaluated)
     log.info(
         "gate_checks.evaluated",
         project_id=str(project_id),

@@ -778,6 +778,8 @@ def apply_bomlens_result(
             document, _ = sbom_for_persistence(chosen.sbom, container_image=container_image)
             return restore_listed_names(document, stage1_names or {})
 
+        replaced = 0
+
         def swap(session: Session, chosen: Chosen) -> None:
             """Put the scan with the decisions in the place of the one just stored."""
             forget_matched_components(session, scan_uuid=scan_uuid, noted=noted)
@@ -786,8 +788,8 @@ def apply_bomlens_result(
             )
             _record_scope(session, scan_uuid, stored_as(chosen))
             gone = _addresses(sbom.document) - _addresses(chosen.sbom)
-            nonlocal inserted
-            inserted = persist_trivy_findings(
+            nonlocal replaced
+            replaced = persist_trivy_findings(
                 session, scan_uuid=scan_uuid, trivy_report=_report_without(trivy_report, gone)
             )
             _replace_artifact(
@@ -812,6 +814,7 @@ def apply_bomlens_result(
             _restore(trivy_path, trivy)
         else:
             persisted = stored_as(chosen)
+            inserted = replaced
     return AppliedBomLensResult(
         result=result,
         sbom_path=sbom_path,

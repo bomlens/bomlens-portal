@@ -128,7 +128,7 @@ from services.scan_resolution import (
     resolve_snapshot_scan_id,
 )
 from services.scan_service import normalize_ref
-from services.source_match_gate import EvidenceVerdict
+from services.source_match_gate import EvidenceVerdict, origin_named
 from services.stated_gate import StatedVerdict, reads_exceptions, stated_verdict, verdict_snapshot
 from services.upgrade_recommendation import (
     FindingSignal,
@@ -419,6 +419,7 @@ async def _gate_result_with_checks(
     *,
     scan_id: uuid.UUID | None,
     ref: str | None,
+    origin: str | None,
     commit_sha: str | None,
     viewing: bool,
 ) -> Response:
@@ -475,7 +476,7 @@ async def _gate_result_with_checks(
                 type_=GATE_SCAN_NOT_SELECTABLE_TYPE,
             )
         gate_verdict = await stated_verdict(
-            session, project_id, scan_id=resolved_scan_id, ref=ref
+            session, project_id, scan_id=resolved_scan_id, ref=ref, origin=origin
         )
         current = viewing and await _is_current_result(
             session, project_id, gate_verdict.result.scan_id, ref=ref
@@ -488,6 +489,7 @@ async def _gate_result_with_checks(
             commit_sha=commit,
             scan_id=scan_id,
             ref=ref,
+            origin=origin,
             evaluated=gate_verdict.evaluated,
         )
 
@@ -584,7 +586,10 @@ async def get_gate_result_endpoint(
             "project's main line. A CI job should pass its own ref so its verdict "
             "cannot be decided by a scan of a different branch. Exact: a ref with "
             "no succeeded scan yields the no-signal pass, never another branch's "
-            "findings. Ignored when ``scan_id`` is given, which is more specific."
+            "findings. Ignored when ``scan_id`` is given, which is more specific. A "
+            "branch and a tag can share a name, so give the full one "
+            "(``refs/heads/main``): with ``commit_sha``, only then do decisions on "
+            "the source match that were approved for the ref count."
         ),
     ),
     commit_sha: str | None = Query(
@@ -631,6 +636,7 @@ async def get_gate_result_endpoint(
             project_id,
             scan_id=scan_id,
             ref=normalize_ref(ref),
+            origin=origin_named(ref),
             commit_sha=commit_sha,
             viewing=view == VIEW_SNAPSHOT and not actor.via_api_key,
         )
@@ -655,7 +661,11 @@ async def get_gate_result_endpoint(
         # pinned and when the named branch has no succeeded scan, and only the ref
         # tells evaluate_gate which of the two it is.
         gate_verdict = await stated_verdict(
-            session, project_id, scan_id=resolved_scan_id, ref=normalize_ref(ref)
+            session,
+            project_id,
+            scan_id=resolved_scan_id,
+            ref=normalize_ref(ref),
+            origin=origin_named(ref),
         )
     body = _build_response_body(gate_verdict)
     return Response(
@@ -803,7 +813,12 @@ async def get_gate_result_sarif_endpoint(
 
     if await reads_exceptions(session, project_id):
         return await _sarif_of_the_verdict(
-            request, session, project_id, scan_id=scan_id, ref=normalize_ref(ref)
+            request,
+            session,
+            project_id,
+            scan_id=scan_id,
+            ref=normalize_ref(ref),
+            origin=origin_named(ref),
         )
 
     try:
@@ -839,6 +854,7 @@ async def _sarif_of_the_verdict(
     *,
     scan_id: uuid.UUID | None,
     ref: str | None,
+    origin: str | None,
 ) -> Response:
     """The SARIF document of the scan and verdict ``gate-result`` answers for
     the same anchors. All of it reads one snapshot, as the gate does: a scan
@@ -853,7 +869,13 @@ async def _sarif_of_the_verdict(
         # The caller chose this document because exceptions are read; the
         # verdict in it follows that answer, not a change made since.
         verdict = await stated_verdict(
-            session, project_id, scan_id=resolved_scan_id, ref=ref, listed=True, reflects=True
+            session,
+            project_id,
+            scan_id=resolved_scan_id,
+            ref=ref,
+            origin=origin,
+            listed=True,
+            reflects=True,
         )
         left_out = verdict.left_out or frozenset()
         slug = (

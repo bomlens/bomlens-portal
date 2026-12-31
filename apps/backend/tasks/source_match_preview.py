@@ -74,6 +74,7 @@ from tasks.source_match_compute import (
     Decisions,
     Inputs,
     apply,
+    check_size,
     copy_files,
     inputs_of,
     undecided,
@@ -189,13 +190,16 @@ def _end(
 
 def _load(bundle_id: uuid.UUID) -> Inputs:
     with sync_session_scope() as session:
+        row = SourceMatchBundle
+        review_id, base_id = session.execute(
+            select(row.review_id, row.base_bundle_id).where(row.id == bundle_id)
+        ).one_or_none() or (None, None)
+        review = session.get(SourceMatchReview, review_id) if review_id is not None else None
+        if review is None or review.scan_id is None:
+            raise ComputeFailed(RESCAN_NEEDED)
+        check_size(session, review, (bundle_id, base_id))
         bundle = session.get(SourceMatchBundle, bundle_id)
-        review = (
-            session.get(SourceMatchReview, bundle.review_id)
-            if bundle is not None and bundle.review_id is not None
-            else None
-        )
-        if bundle is None or review is None or review.scan_id is None:
+        if bundle is None:
             raise ComputeFailed(RESCAN_NEEDED)
         if bundle.input_sha256 != {n: entry["sha256"] for n, entry in review.files.items()}:
             raise ComputeFailed(RESCAN_NEEDED)

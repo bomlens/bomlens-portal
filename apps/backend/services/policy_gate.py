@@ -163,6 +163,7 @@ from services.source_match_gate import (
     batches,
     blocking_clause,
     judge,
+    left_out_for,
     load_facts,
     load_records,
     matched_scans,
@@ -2336,6 +2337,7 @@ async def evaluate_gate(
     *,
     scan_id: uuid.UUID | None = None,
     ref: str | None = None,
+    origin: str | None = None,
     without_approvals: bool = False,
 ) -> GateResult:
     """Compute the build-gate verdict for ``project_id``.
@@ -2360,7 +2362,9 @@ async def evaluate_gate(
     the exact confusion the ref anchor exists to prevent.
 
     ``without_approvals`` judges the libraries a source match review took out of
-    the scan as if nothing had been approved about them.
+    the scan as if nothing had been approved about them. So does an ``origin`` of
+    ``ref`` (``services.source_match_gate.origin_named``) that says it is a branch
+    where they were approved for a tag of its name, or the other way round.
     """
     if scan_id is None:
         scan_id = await _latest_succeeded_scan_id(session, project_id, ref=ref)
@@ -2368,6 +2372,8 @@ async def evaluate_gate(
             # Unit 4-06: a ref whose only succeeded scans pin older commits is
             # judged on the newest of them rather than passed with no signal.
             scan_id = await gate_fallback_scan_id(session, project_id, ref)
+    if scan_id is not None and not without_approvals:
+        without_approvals = await left_out_for(session, scan_id, ref, origin)
     evaluation = (
         await _evaluate(session, {project_id: scan_id}, without_approvals=without_approvals)
     )[project_id]
