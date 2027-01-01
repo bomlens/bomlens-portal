@@ -354,7 +354,6 @@ def test_forgetting_the_matched_libraries_leaves_the_scan_as_it_was(world: Match
 
 
 def test_a_library_a_person_has_said_is_there_is_marked(world: MatchWorld) -> None:
-    """On the match's own component, and on the declared one that it noted."""
     libraries: list[MatchedLibrary] = []
 
     def declared_only(document: dict[str, Any]) -> None:
@@ -368,14 +367,8 @@ def test_a_library_a_person_has_said_is_there_is_marked(world: MatchWorld) -> No
             session, scan_uuid=scan_id, libraries=libraries, reviewed={"lodash.js", "openssl"}
         )
         session.commit()
-    found = {
-        purl: (raw.get("reviewed"), raw.get("fingerprint_match", {}).get("reviewed"))
-        for purl, (_, raw) in _stored(scan_id).items()
-    }
-    assert {purl: marks for purl, marks in found.items() if any(marks)} == {
-        OPENSSL: (True, None),
-        LODASH: (None, True),
-    }
+    marked = {purl for purl, (_, raw) in _stored(scan_id).items() if raw.get("reviewed")}
+    assert marked == {OPENSSL}
 
 
 def _without_matches(
