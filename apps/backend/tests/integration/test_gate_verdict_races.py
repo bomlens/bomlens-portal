@@ -35,7 +35,7 @@ from core.db import sync_session_scope
 from models import GateVerdict, Project, Scan, SecurityCheckRun
 from services import gate_verdict_retention, security_check_retention
 from services import gate_verdict_service as service
-from services.gate_verdict_service import EvidenceMissing, record_verdict
+from services.gate_verdict_service import AskedEntry, EvidenceMissing, record_verdict
 from tasks import scan_retention
 from tasks.security_check_retention import security_check_retention_task
 from tests._db_required import migrate_to_head
@@ -107,7 +107,11 @@ async def write(
         checks=checks,
         overall="pass" if target_state == "success" else "fail",
         target_state=target_state,
-        asked=() if other_scan_id is None else [(None, scan_id), (OTHER_REF, other_scan_id)],
+        asked=(
+            ()
+            if other_scan_id is None
+            else [AskedEntry(None, scan_id), AskedEntry(OTHER_REF, other_scan_id)]
+        ),
     )
 
 

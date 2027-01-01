@@ -271,11 +271,26 @@ def test_a_blocked_source_match_says_why(reason: str | None, pending: bool, said
     assert plan_status([check]).description == f"Blocked: sca {said}"
 
 
-@pytest.mark.parametrize("code", sorted(set(get_args(GateBlocker)) - {"critical"}))
+@pytest.mark.parametrize(
+    "code", [*sorted(set(get_args(GateBlocker)) - {"critical"}), gate_checks.REASON_TOO_MANY_REFS]
+)
 def test_every_blocker_code_has_words_in_both_languages(code: str) -> None:
     from services.host_text import TEXT
 
     assert all(f"blocker_{code}" in t for t in TEXT.values())
+
+
+@pytest.mark.parametrize(
+    ("language", "said"),
+    [
+        ("en", "Blocked: sca asked for as more refs than can be judged"),
+        ("ko", "차단: sca 판정할 수 있는 것보다 많은 ref로 요청함"),
+    ],
+)
+def test_a_commit_of_too_many_refs_says_so(language: str, said: str) -> None:
+    """In place of the code, which has no meaning to a reader of the host."""
+    check = gate(state="violation", blocked_by=(gate_checks.REASON_TOO_MANY_REFS,))
+    assert plan_status([check], language=language).description == said
 
 
 def test_the_flow_checks_verdict_keeps_its_reason_at_the_shortest_limit() -> None:
@@ -1002,6 +1017,7 @@ def test_the_openapi_cache_is_keyed_on_the_switch(monkeypatch: pytest.MonkeyPatc
     assert on - off == {
         "/v1/projects/{project_id}/gate-verdicts",
         "/v1/projects/{project_id}/gate-verdicts/{verdict_id}",
+        "/v1/projects/{project_id}/gate-verdicts/{verdict_id}/clear-refs",
     }
     operation = app.openapi()["paths"]["/v1/projects/{project_id}/gate-verdicts"]["post"]
     schema = operation["requestBody"]["content"]["application/json"]["schema"]

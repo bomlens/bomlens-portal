@@ -903,6 +903,11 @@
       "gate": "role>=viewer"
     },
     {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/gate-verdicts/{verdict_id}/clear-refs",
+      "gate": "role>=group_admin"
+    },
+    {
       "method": "GET",
       "path": "/v1/projects/{project_id}/governance",
       "gate": "role>=viewer"

@@ -4618,6 +4618,87 @@ async def test_gate_verdict_conflicts_stay_behind_the_permission_gate(
     assert answers["member"].json()["type"].endswith("gate-verdict-" + slug)
 
 
+# POST .../gate-verdicts/{verdict_id}/clear-refs: its own 409, a verdict that is not
+# in force any more, and an archived project. A developer may ask for a verdict, but
+# not clear its refs.
+
+
+@pytest.mark.parametrize("state", ["superseded", "archived"])
+async def test_clearing_the_refs_of_a_verdict_hides_its_state(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    from datetime import UTC, datetime
+
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy import update
+
+    from api.v1.gate_verdicts import router
+    from core.config import GATE_VERDICT_REPOST_TASK
+    from models import GateVerdict, Project
+    from services.gate_verdict_service import status_name_for
+    from tasks.celery_app import celery_app
+    from tests._security_check_upload import build_app, issue_key, jwt_for
+
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
+    monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "false")
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        "gate-verdict-repost",
+        {"task": GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
+    )
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    elsewhere = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team)
+    people = {}
+    for who, group, role in (
+        ("outsider", elsewhere, "group_admin"),
+        ("viewer", team, "viewer"),
+        ("developer", team, "developer"),
+        ("admin", team, "group_admin"),
+    ):
+        people[who] = await make_user(db_session)
+        await make_membership(db_session, user=people[who], team=group, role=role)
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, class_=AsyncSession)
+    _, key = await issue_key(factory, issuer=people["developer"], project_id=project.id)
+    verdict = GateVerdict(
+        project_id=project.id,
+        commit_sha="c" * 40,
+        status_name=await status_name_for(db_session, project),
+        is_head=state != "superseded",
+        checks=[],
+        overall="fail",
+        target_state="failure",
+    )
+    db_session.add(verdict)
+    if state == "archived":
+        await db_session.execute(
+            update(Project).where(Project.id == project.id).values(archived_at=datetime.now(UTC))
+        )
+    await db_session.commit()
+
+    app = build_app()
+    app.include_router(router)
+    expected = {"outsider": 404, "viewer": 403, "developer": 403, "key": 401, "admin": 409}
+    bearers = {who: jwt_for(user) for who, user in people.items()} | {"key": key}
+    path = f"/v1/projects/{project.id}/gate-verdicts/{verdict.id}/clear-refs"
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        answers = {
+            who: await client.post(path, headers={"authorization": f"Bearer {bearer}"})
+            for who, bearer in bearers.items()
+        }
+    if getattr(app.state, "engine", None) is not None:
+        await app.state.engine.dispose()
+    assert {who: answer.status_code for who, answer in answers.items()} == expected
+    for who in ("outsider", "viewer", "developer", "key"):
+        said = answers[who].json()
+        assert "superseded" not in str(said) and "archived" not in str(said), who
+    slug = {"superseded": "verdict-superseded", "archived": "project-archived"}[state]
+    assert answers["admin"].json()["type"].endswith("gate-verdict-" + slug)
+
+
 @pytest.mark.parametrize("archived", [False, True])
 @pytest.mark.parametrize("has_row", [True, False])
 async def test_scan_schedule_state_stays_behind_the_permission_gate(

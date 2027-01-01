@@ -52,9 +52,14 @@ from integrations.vcs import (
     VcsNotFound,
     VcsUnauthorized,
 )
-from models import GateVerdict, Membership, Project, Scan, SecurityCheckPolicy
+from models import AuditLog, GateVerdict, Membership, Project, Scan, SecurityCheckPolicy
 from services import gate_verdict_posting as posting
-from services import gate_verdict_service, sca_comment, vcs_connection_service
+from services import (
+    gate_verdict_refs,
+    gate_verdict_service,
+    sca_comment,
+    vcs_connection_service,
+)
 from services.gate_verdict_posting import submit_verdict
 from services.gate_verdict_service import HEAD_LOCK_CLASS
 from services.vcs_connection_service import (
@@ -846,6 +851,8 @@ async def test_the_ref_is_answered_and_a_malformed_one_is_none(
 async def test_every_ref_a_commit_was_asked_for_is_answered(
     world: World, client: AsyncClient, host: Host
 ) -> None:
+    main = scan_of(world, SHA, scan_metadata={"ref": "refs/heads/main"})
+    tag = scan_of(world, SHA, ref="v1", scan_metadata={"ref": "refs/tags/v1"})
     sent = ("refs/heads/main", "refs/tags/v1", None, "refs/heads/main", "v1")
     for ref in sent:
         response = await post(client, world, **({} if ref is None else {"ref": ref}))
@@ -854,8 +861,115 @@ async def test_every_ref_a_commit_was_asked_for_is_answered(
     # Nothing is approved, so the result is the same for all: that of the one that asked.
     assert body["ref"] is None
     assert body["asked_refs"] == ["refs/heads/main", "refs/tags/v1", None]
+    # Nothing is approved, so all are judged on the commit's newest scan.
+    assert main != tag
+    result = {"state": "success", "scan_id": str(tag), "kept": True}
+    assert body["ref_results"] == [{"ref": ref, **result} for ref in body["asked_refs"]]
     stored = await read(client, world, f"/{body['id']}", member(world))
-    assert stored.json()["asked_refs"] == body["asked_refs"]
+    for name in ("asked_refs", "ref_results"):
+        assert stored.json()[name] == body[name]
+    unknown = (await post(client, world, ref="refs/heads/none")).json()
+    assert unknown["ref_results"][-1] == {**result, "ref": "refs/heads/none", "kept": False}
+
+
+def _administered(world: World) -> dict[str, str]:
+    world.s.execute(
+        sa.update(Membership)
+        .where(Membership.user_id == world.member.id)
+        .values(role="group_admin")
+    )
+    world.s.commit()
+    return member(world)
+
+
+async def clear(
+    client: AsyncClient, world: World, verdict_id: Any, headers: dict[str, str]
+) -> httpx.Response:
+    return await client.post(f"{url(world)}/{verdict_id}/clear-refs", headers=headers)
+
+
+async def test_a_group_admin_clears_the_refs_of_a_commit(
+    world: World,
+    client: AsyncClient,
+    host: Host,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A commit of too many refs passes again, and the audit log has who did it."""
+    monkeypatch.setattr(gate_verdict_refs, "MAX_ASKED_REFS", 1)
+    for ref in ("main", "other"):
+        newest = scan_of(world, SHA, ref=ref, scan_metadata={"ref": ref})
+    for ref in ("main", "other"):
+        blocked = (await post(client, world, ref=f"refs/heads/{ref}")).json()
+    assert blocked["target_state"] == "failure"
+    response = await clear(client, world, blocked["id"], _administered(world))
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert (body["target_state"], body["posted"], body["asked_refs"]) == ("success", True, [None])
+    assert body["ref_results"] == [
+        {"ref": None, "state": "success", "scan_id": str(newest), "kept": False}
+    ]
+    # To the pipeline of the verdict before.
+    assert [(x["state"], x["pipeline_id"]) for x in host.posts] == [
+        ("success", 7),
+        ("failed", 7),
+        ("success", 7),
+    ]
+    async with db_factory() as session:
+        row = (
+            await session.scalars(
+                select(AuditLog).where(
+                    AuditLog.target_table == "gate_verdicts",
+                    AuditLog.target_id == body["id"],
+                    AuditLog.action == "create",
+                )
+            )
+        ).one()
+    assert row.actor_user_id == world.member.id
+    assert row.diff["cleared_refs"] == ["refs/heads/main", None]
+    assert (await heads(db_factory, world.project.id))[-1].created_by_user_id == world.member.id
+    # The one before it is not in force any more.
+    again = await clear(client, world, blocked["id"], member(world))
+    assert (again.status_code, again.json()["type"]) == (409, PROBLEM + "verdict-superseded")
+
+
+async def test_who_may_clear_the_refs_of_a_commit(
+    world: World,
+    client: AsyncClient,
+    host: Host,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    verdict = (await post(client, world)).json()
+    _, key = await issue_key(db_factory, issuer=world.member, project_id=world.project.id)
+    refused = [
+        (member(world), 403),
+        # An admin of nothing is refused whatever the project (the matrix has the admin
+        # of another group, who gets 404).
+        (bearer(jwt_for(world.stranger)), 403),
+        (bearer(key), 401),
+        ({}, 401),
+    ]
+    for headers, expected in refused:
+        response = await clear(client, world, verdict["id"], headers)
+        assert response.status_code == expected, response.text
+    admin = _administered(world)
+    missing = await clear(client, world, uuid.uuid4(), admin)
+    assert (missing.status_code, missing.json()["title"]) == (404, "Verdict Not Found")
+    sibling = Project(
+        team_id=world.group.id, name=f"S {world.suffix}", slug=f"s-{world.suffix.lower()}"
+    )
+    world.s.add(sibling)
+    world.s.commit()
+    through = f"/v1/projects/{sibling.id}/gate-verdicts/{verdict['id']}/clear-refs"
+    assert (await client.post(through, headers=admin)).status_code == 404
+    assert len(await heads(db_factory, world.project.id)) == 1
+    monkeypatch.setenv("GATE_VERDICT_RATE_LIMIT", "1/minute")
+    assert (await clear(client, world, verdict["id"], admin)).status_code == 201
+    limited = await clear(client, world, verdict["id"], admin)
+    assert (limited.status_code, limited.json()["type"]) == (429, PROBLEM + "rate-limited")
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "false")
+    assert (await clear(client, world, verdict["id"], admin)).status_code == 404
 
 
 async def test_an_oversized_body_is_422(world: World, client: AsyncClient, host: Host) -> None:

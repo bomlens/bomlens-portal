@@ -17,6 +17,11 @@ states: an archived project, a busy commit, no free status name, evidence
 that changed while writing (409). A post that fails is not an error: the
 verdict is stored and the answer is 201 with ``posted: false`` and a reason.
 
+``POST .../gate-verdicts/{verdict_id}/clear-refs`` empties the list of refs a
+commit is judged for and judges it again. It takes a JWT and a group admin of the
+project: 404 and 403 as above, the same 404 for a verdict of another project, and
+then the states (409), one of them a verdict that is not in force any more.
+
 The reads (``GET .../gate-verdicts`` and ``.../gate-verdicts/{verdict_id}``)
 take a JWT and follow the other project reads: 404 for a caller who may not see
 the project, and the same 404 for a verdict of another project.
@@ -59,6 +64,7 @@ from schemas.gate_verdict import (
     GateVerdictCreate,
     GateVerdictDetailOut,
     GateVerdictOut,
+    GateVerdictRefOut,
     GateVerdictSummaryOut,
     StoredGateCheck,
 )
@@ -68,7 +74,11 @@ from services.gate_checks import normalize_commit_sha
 from services.host_text import job_log_summary, verdict_links
 from services.security_check_access import Uploader, authorize_upload
 from services.security_check_errors import UploadProjectNotFound, UploadRoleInsufficient
-from services.security_check_project_access import VIEW_MIN_ROLE, authorize_project
+from services.security_check_project_access import (
+    MANAGE_MIN_ROLE,
+    VIEW_MIN_ROLE,
+    authorize_project,
+)
 from services.security_check_project_errors import SecurityCheckProblem
 
 log = structlog.get_logger("api.gate_verdicts")
@@ -118,6 +128,11 @@ _REFUSALS: dict[type[posting.VerdictRequestError], tuple[int, str, str]] = {
         status.HTTP_409_CONFLICT,
         "Status Name Unavailable",
         "No commit status name is free for this project on its repository.",
+    ),
+    posting.VerdictSuperseded: (
+        status.HTTP_409_CONFLICT,
+        "Verdict Superseded",
+        "This is not the verdict in force of its commit. Open the newest one.",
     ),
     posting.VerdictEvidenceChanged: (
         status.HTTP_409_CONFLICT,
@@ -238,6 +253,18 @@ async def _read_body(request: Request) -> GateVerdictCreate:
     return body
 
 
+def _ref_results(verdict: GateVerdict) -> list[GateVerdictRefOut]:
+    return [
+        GateVerdictRefOut(
+            ref=one.ref,
+            state=one.state,  # type: ignore[arg-type]
+            scan_id=one.scan_id,
+            kept=one.kept,
+        )
+        for one in gate_verdict_service.asked_entries(verdict)
+    ]
+
+
 def _answer(submitted: posting.SubmittedVerdict) -> GateVerdictOut:
     verdict = submitted.verdict
     links = verdict_links(verdict.project_id, verdict.id, submitted.checks, submitted.violations)
@@ -247,6 +274,7 @@ def _answer(submitted: posting.SubmittedVerdict) -> GateVerdictOut:
         commit_sha=verdict.commit_sha,
         ref=verdict.ref,
         asked_refs=[ref for ref, _scan in gate_verdict_service.asked_of(verdict)],
+        ref_results=_ref_results(verdict),
         status_name=verdict.status_name,
         overall=verdict.overall,  # type: ignore[arg-type]
         target_state=verdict.target_state,  # type: ignore[arg-type]
@@ -346,15 +374,86 @@ async def post_gate_verdict(
             created_by_api_key_id=poster.key.id if poster.key else None,
         )
     except posting.VerdictRequestError as exc:
-        status_code, title, detail = _REFUSALS[type(exc)]
-        log.info("gate_verdict.refused", code=exc.code, status_code=status_code)
-        if status_code == status.HTTP_429_TOO_MANY_REQUESTS:
-            return _too_many(request, detail, 1, exc.code.replace("_", "-"))
-        return _problem(request, status_code, title, detail, exc.code.replace("_", "-"))
+        return _refused(request, exc)
 
     return JSONResponse(
         _answer(submitted).model_dump(mode="json"), status_code=status.HTTP_201_CREATED
     )
+
+
+def _refused(request: Request, exc: posting.VerdictRequestError) -> JSONResponse:
+    status_code, title, detail = _REFUSALS[type(exc)]
+    slug = exc.code.replace("_", "-")
+    log.info("gate_verdict.refused", code=exc.code, status_code=status_code)
+    if status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+        return _too_many(request, detail, 1, slug)
+    return _problem(request, status_code, title, detail, slug)
+
+
+@router.post(
+    "/projects/{project_id}/gate-verdicts/{verdict_id}/clear-refs",
+    status_code=status.HTTP_201_CREATED,
+    response_model=GateVerdictOut,
+    responses={
+        404: {
+            "description": "No such project or verdict for the caller, or GATE_VERDICTS_ENABLED "
+            "is off."
+        },
+        409: {
+            "description": "Not the verdict in force (`verdict-superseded`), archived project, "
+            "busy commit, no free status name, or evidence that changed meanwhile."
+        },
+        429: {"description": "Over GATE_VERDICT_RATE_LIMIT, or the project's write slots taken."},
+    },
+    summary="Forget the refs a commit was asked for and judge it again",
+    description=(
+        "Empties `asked_refs` of the verdict in force of a commit, judges the commit once "
+        "as a request without a ref, for which no decision approved for a ref counts, and "
+        "posts the result. The next request starts a new list. Needs the group admin role; "
+        "the audit log has the refs that were forgotten."
+    ),
+)
+async def clear_gate_verdict_refs(
+    project_id: uuid.UUID,
+    verdict_id: uuid.UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role(MANAGE_MIN_ROLE)),
+) -> JSONResponse:
+    try:
+        await authorize_project(session, actor, project_id, minimum_role=MANAGE_MIN_ROLE)
+    except SecurityCheckProblem as exc:
+        return _read_refused(request, exc)
+    retry_after = await _rate_limited(request)
+    if retry_after is not None:
+        return _too_many(
+            request, "Too many gate verdict writes; try again later.", retry_after, "rate-limited"
+        )
+    verdict = await gate_verdict_service.project_verdict(session, project_id, verdict_id)
+    if verdict is None:
+        return _verdict_not_found(request)
+    commit_sha = verdict.commit_sha
+    # As in post_gate_verdict: never two connections of the pool.
+    engine = session.bind
+    assert isinstance(engine, AsyncEngine)
+    await session.commit()
+    try:
+        submitted = await posting.submit_verdict(
+            engine,
+            project_id=project_id,
+            commit_sha=commit_sha,
+            clear_refs_of=verdict_id,
+            created_by_user_id=actor.id,
+        )
+    except posting.VerdictRequestError as exc:
+        return _refused(request, exc)
+    return JSONResponse(
+        _answer(submitted).model_dump(mode="json"), status_code=status.HTTP_201_CREATED
+    )
+
+
+def _verdict_not_found(request: Request) -> JSONResponse:
+    return _problem(request, status.HTTP_404_NOT_FOUND, "Verdict Not Found", "Verdict not found.")
 
 
 def _checks(verdict: GateVerdict) -> list[StoredGateCheck]:
@@ -468,14 +567,13 @@ async def get_gate_verdict(
         return _read_refused(request, exc)
     verdict = await gate_verdict_service.project_verdict(session, project_id, verdict_id)
     if verdict is None:
-        return _problem(
-            request, status.HTTP_404_NOT_FOUND, "Verdict Not Found", "Verdict not found."
-        )
+        return _verdict_not_found(request)
     checks = _checks(verdict)
     return GateVerdictDetailOut(
         **_summary_fields(verdict, checks),
         ref=verdict.ref,
         asked_refs=[ref for ref, _scan in gate_verdict_service.asked_of(verdict)],
+        ref_results=_ref_results(verdict),
         description=verdict.delivery_description,
         sha_source=verdict.sha_source,
         evidence_scan_id=verdict.evidence_scan_id,

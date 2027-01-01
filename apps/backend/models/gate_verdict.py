@@ -25,9 +25,11 @@ and posts them; unit 4-13 re-evaluates and reposts. Writes go through
   (revision 1 of the stage 3 plan: after the window only the JSON is kept).
 * ``ref`` and ``asked_refs``: a commit has one status, and can be asked for as
   several refs. ``asked_refs`` names each of them (null for a request without a
-  ref) with the scan it was judged on; ``ref`` is the one whose result, the worst
-  of them, the rest of the row holds. ``more`` on the entry without a ref says that
-  there were more than are kept; the SCA gate does not pass then.
+  ref) with the scan it was judged on and its status (``state``); ``ref`` is the one
+  whose result, the worst of them, the rest of the row holds. ``once`` marks one that
+  the next verdict does not take over (``services.gate_verdict_refs``). ``more`` on the
+  entry without a ref says that there were more than are kept; the SCA gate does not
+  pass then.
 * ``target_state``: what the host is told: ``success``, ``failure``,
   ``pending`` or ``error``. A verdict whose evidence is gone keeps its state
   (closed: it never becomes success).

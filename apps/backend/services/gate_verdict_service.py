@@ -43,6 +43,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator, Iterable, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -67,7 +68,6 @@ from models.gate_verdict import (
     GATE_VERDICT_SHA_SOURCES,
     GATE_VERDICT_TARGET_STATES,
     MAX_ASKED,
-    MAX_ASKED_REFS,
     MAX_CHECKS,
     MAX_CHECKS_BYTES,
     MAX_EVIDENCE_RUN_IDS,
@@ -725,22 +725,44 @@ def ref_key(ref: str | None) -> tuple[str | None, str | None]:
     return (None, None) if name is None else (normalize_ref(name), origin_named(name))
 
 
-#: A ref a commit was asked for (``None``: a request without one) and the scan it was
-#: judged on for that ref.
-Asked = tuple[str | None, uuid.UUID | None]
+@dataclass(frozen=True)
+class AskedEntry:
+    """A ref a commit was asked for, and its result."""
+
+    #: ``None``: a request without one.
+    ref: str | None
+    #: The scan the commit was judged on for it.
+    scan_id: uuid.UUID | None = None
+    #: The status the commit would have for it alone (``target_state``). ``None`` in a
+    #: verdict of before it was stored.
+    state: str | None = None
+    #: Whether the next verdict of the commit takes it over
+    #: (``services.gate_verdict_refs``).
+    kept: bool = True
 
 
-def asked_of(verdict: GateVerdict) -> list[Asked]:
-    """Every ref the verdict's commit was asked for, in the order they first asked,
-    with the scan of each. A verdict that lists none was judged for its own ref, on
-    the scan its checks name."""
+def asked_entries(verdict: GateVerdict) -> list[AskedEntry]:
+    """Every ref the verdict's commit was judged for, in the order they first asked.
+    A verdict that lists none was judged for its own ref, on the scan its checks
+    name."""
     if verdict.asked_refs is None:
         scans, _runs = _evidence_in(verdict.checks or [])
-        return [(verdict.ref, scans[0] if scans else None)]
+        scan_id = scans[0] if scans else None
+        return [AskedEntry(verdict.ref, scan_id, verdict.target_state)]
     return [
-        (one["ref"], None if one["scan_id"] is None else uuid.UUID(one["scan_id"]))
+        AskedEntry(
+            one["ref"],
+            None if one["scan_id"] is None else uuid.UUID(one["scan_id"]),
+            one.get("state"),
+            kept=not one.get("once"),
+        )
         for one in verdict.asked_refs
     ]
+
+
+def asked_of(verdict: GateVerdict) -> list[tuple[str | None, uuid.UUID | None]]:
+    """The ref and the scan of each of :func:`asked_entries`."""
+    return [(one.ref, one.scan_id) for one in asked_entries(verdict)]
 
 
 def asked_more(verdict: GateVerdict) -> bool:
@@ -749,27 +771,11 @@ def asked_more(verdict: GateVerdict) -> bool:
     return any(one.get("more") for one in verdict.asked_refs or ())
 
 
-def refs_with(
-    refs: Sequence[str | None], ref: str | None
-) -> tuple[list[str | None], str | None, bool]:
-    """``refs`` with ``ref`` among them, what ``ref`` is judged as, and whether it is
-    one more than ``MAX_ASKED_REFS``. That one is not listed: the entry without a ref
-    stands for it (:func:`asked_more`)."""
-    more = (
-        ref is not None
-        and ref not in refs
-        and sum(one is not None for one in refs) >= MAX_ASKED_REFS
-    )
-    if more:
-        ref = None
-    return ([*refs] if ref in refs else [*refs, ref]), ref, more
-
-
 def _asked_records(
-    asked: Sequence[Asked], ref: str | None, more: bool
+    asked: Sequence[AskedEntry], ref: str | None, more: bool
 ) -> list[dict[str, Any]] | None:
     """``asked_refs`` as stored, checked against the verdict's own ``ref``."""
-    refs = [one for one, _scan in asked]
+    refs = [one.ref for one in asked]
     if more and None not in refs:
         raise ValueError("asked needs an entry without a ref when there are more refs")
     if not asked:
@@ -780,11 +786,19 @@ def _asked_records(
         raise ValueError("asked must hold full names of refs, the verdict's own among them")
     return [
         {
-            "ref": one,
-            "scan_id": None if scan is None else str(_uuid(scan, "asked[].scan_id")),
-            **({"more": True} if more and one is None else {}),
+            "ref": one.ref,
+            "scan_id": (
+                None if one.scan_id is None else str(_uuid(one.scan_id, "asked[].scan_id"))
+            ),
+            "state": (
+                None
+                if one.state is None
+                else _one_of(one.state, GATE_VERDICT_TARGET_STATES, "asked[].state")
+            ),
+            **({} if one.kept else {"once": True}),
+            **({"more": True} if more and one.ref is None else {}),
         }
-        for one, scan in asked
+        for one in asked
     ]
 
 
@@ -798,7 +812,7 @@ async def record_verdict(
     overall: str,
     target_state: str,
     ref: str | None = None,
-    asked: Sequence[Asked] = (),
+    asked: Sequence[AskedEntry] = (),
     more_asked: bool = False,
     evidence_scan_id: uuid.UUID | None = None,
     evidence_run_ids: Sequence[uuid.UUID] = (),
@@ -882,7 +896,7 @@ async def record_verdict(
             sha=sha,
             ref=ref,
             asked_refs=asked_refs,
-            other_scan_ids=[scan for _ref, scan in asked if scan is not None],
+            other_scan_ids=[one.scan_id for one in asked if one.scan_id is not None],
             status_name=status_name,
             records=records,
             overall=overall,
@@ -1242,7 +1256,6 @@ async def project_verdict(
 
 
 __all__ = [
-    "Asked",
     "HEAD_LOCK_CLASS",
     "SLOT_LOCK_CLASS",
     "PROJECT_DELETION_REQUEST_ID",
@@ -1260,10 +1273,11 @@ __all__ = [
     "stored_checks_size",
     "evidence_of",
     "head_key",
+    "AskedEntry",
+    "asked_entries",
     "asked_more",
     "asked_of",
     "head_verdict",
-    "refs_with",
     "hold_head_lock",
     "lock_head",
     "mark_sending",

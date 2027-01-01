@@ -31,7 +31,7 @@ sidebar_label: 감사 로그
 | `target_table` | text | 영향 받은 객체가 속한 테이블(`projects`, `groups`, `users`, `vulnerability_findings` 등). `backups`처럼 테이블이 아닌 이름을 쓰는 이벤트도 있습니다. |
 | `target_id` | String(64) | 영향 받은 객체의 식별자. |
 | `request_id` | text | 구조화 로그(`X-Request-ID`)와 상관. |
-| `diff` | jsonb | 바뀐 열의 새 값만 담습니다(이전 값은 없음). 상태 변경에는 `previous_status`, `new_status`가, 결과 판정에는 `verdict_status`가 더해집니다. PII는 마스킹(`mask_pii`). |
+| `diff` | jsonb | 바뀐 열의 새 값만 담습니다(이전 값은 없음). 상태 변경에는 `previous_status`, `new_status`가, 결과 판정에는 `verdict_status`가 더해집니다. [게이트 판정](../reference/gate-verdicts-api.md#refs)에는 삭제되어 뺀 ref(`deleted_refs`)와 그룹 관리자가 비운 ref(`cleared_refs`)가 더해집니다. PII는 마스킹(`mask_pii`). |
 | `ip` | inet | 출처 IP. |
 | `user_agent` | text | 잘린 UA 문자열. |
 

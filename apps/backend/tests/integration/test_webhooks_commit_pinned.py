@@ -32,10 +32,10 @@ from sqlalchemy import select, update
 
 from core.crypto import encrypt_secret
 from core.db import sync_session_scope
-from models import Project, Scan, ScanFollowup
+from models import GateVerdict, Project, Scan, ScanFollowup
 from models.auth import AuditLog
 from models.source_match import SourceMatchBundle
-from services import webhook_service
+from services import gate_verdict_triggers, webhook_service
 from services.engine_login import CHANGE_REQUEST_KEY
 from services.source_match_preview import end_bundles_of_deleted_ref
 from tests._db_required import migrate_to_head
@@ -492,6 +492,73 @@ async def test_a_deleted_ref_ends_its_source_match_decisions(
     ) == [
         ("source_match_bundles", team_id, "gone", origin, 2) for origin in ("branch", "other_ref")
     ]
+
+
+@pytest.mark.parametrize("provider", ["github", "gitlab"])
+async def test_a_deleted_ref_has_the_verdicts_of_its_commits_judged_again(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    """Where the commit was asked for as another ref too."""
+    from core.config import GATE_VERDICT_REPOST_TASK
+    from tasks.celery_app import celery_app
+
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        "gate-verdict-repost",
+        {"task": GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
+    )
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
+    sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(gate_verdict_triggers, "_send", sent.append)
+    url, secret = await _project(client, provider)
+    factory = await _factory(client)
+
+    def verdict(sha: str, head: bool, *refs: str) -> GateVerdict:
+        return GateVerdict(
+            project_id=project_id,
+            commit_sha=sha * 40,
+            status_name="bomlens-portal/x",
+            is_head=head,
+            checks=[],
+            overall="fail",
+            target_state="failure",
+            ref=f"refs/{refs[0]}",
+            asked_refs=[{"ref": f"refs/{ref}", "scan_id": None} for ref in refs],
+        )
+
+    async with factory() as session:
+        project_id = await session.scalar(select(Project.id).where(Project.git_url == url))
+        session.add_all(
+            [
+                verdict("a", True, "heads/both", "tags/both"),
+                verdict("b", True, "heads/alone"),
+                verdict("c", False, "heads/before", "heads/both"),
+            ]
+        )
+        await session.commit()
+
+    async def judged_again(ref: str) -> bool:
+        sent.clear()
+        if provider == "github":
+            push = {**_github_push(url, "0" * 40), "ref": ref, "deleted": True}
+            await _github(client, "push", push, secret)
+        else:
+            push = {**_gitlab_push(url, None), "ref": ref, "after": "0" * 40}
+            event = "Tag Push Hook" if ref.startswith("refs/tags/") else "Push Hook"
+            await _gitlab(client, event, push, secret)
+        assert sent in ([], [{"project_ids": [str(project_id)], "cause": "ref_deleted"}])
+        return bool(sent)
+
+    for ref, expected in (
+        ("refs/heads/both", True),
+        ("refs/tags/both", True),
+        ("refs/heads/alone", False),
+        ("refs/heads/before", False),
+        ("refs/heads/other", False),
+    ):
+        assert await judged_again(ref) is expected, ref
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "false")
+    assert not await judged_again("refs/heads/both")
 
 
 @pytest.mark.parametrize("broken", ["ending", "commit"])

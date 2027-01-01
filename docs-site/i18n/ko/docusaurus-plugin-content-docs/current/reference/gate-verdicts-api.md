@@ -54,11 +54,9 @@ API 키나 사용자의 액세스 토큰을 받습니다. 호출자는 SARIF 업
   소스 매칭 결정을 셉니다. 이름만 보내거나 형식이 맞지 않아도 거절하지 않고 ref 없는
   요청으로 다루며, 이때는 승인된 결정을 세지 않습니다. 커밋의 상태는 하나이므로, 한
   커밋을 여러 ref로 물으면 ref마다 판정해 가장 나쁜 결과를 게시합니다. 모든 ref가
-  통과해야 `success`입니다. 응답의 `asked_refs`는 그동안 물은 ref의 목록이고(ref 없는
-  요청은 null) `ref`는 판정에 담긴 결과의 ref입니다. 한 번 물은 ref는 그 커밋의 목록에
-  남으며 [재평가](#reevaluation)도 같은 ref들로 판정합니다. 목록에는 ref를 64개까지
-  둡니다. 더 많은 ref로 물은 커밋은 통과하지 않습니다. SCA 게이트가 `too_many_refs`로
-  실패하고, 목록에서는 null이 나머지 ref를 나타냅니다. 판정에 담긴 결과가 다른 ref의
+  통과해야 `success`입니다. 응답의 `asked_refs`는 판정한 ref의 목록이고(ref 없는
+  요청은 null) `ref`는 판정에 담긴 결과의 ref입니다. 다음 요청이 이어받는 ref는
+  [커밋을 판정하는 ref](#refs)에서 설명합니다. 판정에 담긴 결과가 다른 ref의
   것이면 요청한 ref는 감사 로그(`requested_ref`)에 남습니다. 풀 리퀘스트의
   ref(`refs/pull/<n>/head`, 액션은 포크에서 온 풀 리퀘스트에 이 ref를 보냅니다)와 병합
   결과 파이프라인에서는 승인된 결정을 세지 않습니다. 브랜치로 보낸 풀 리퀘스트는 그
@@ -86,6 +84,54 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
     -H "Content-Type: application/json" \
     -d "{\"commit_sha\":\"${CI_COMMIT_SHA}\",\"pipeline_id\":${CI_PIPELINE_ID},\"repository\":\"${CI_PROJECT_PATH}\",\"ref\":\"refs/heads/${CI_COMMIT_BRANCH}\"}"
 ```
+
+## 커밋을 판정하는 ref {#refs}
+
+요청이 오면 그 요청의 ref와 앞 판정의 ref로 커밋을 판정합니다. 앞 판정에서 이어받는
+것은 다음과 같습니다.
+
+- 그 ref로 이 커밋을 스캔해 성공한 기록이 있는 ref
+- ref 없는 요청(목록에서는 null)
+
+그런 스캔이 없는 ref는 그 요청에서만 셉니다. 다음 요청까지 이 커밋을 스캔한 기록이
+생기지 않으면 목록에서 빠집니다. 응답의 `ref_results`에는 ref마다 상태, 판정에 쓴 스캔,
+다음 판정이 이어받는지(`kept`)가 있습니다. [재평가](#reevaluation)는 저장된 판정의 ref로
+판정합니다.
+
+브랜치나 태그를 삭제하면 다음 판정이나 재평가에서 그 ref를 빼고, 그 판정의 감사 로그
+행(`deleted_refs`)에 남깁니다. 포털은 프로젝트의 [웹훅](../ci-integration/webhooks.md)으로
+삭제를 알게 되므로(GitLab에서 태그 삭제는 태그 푸시 이벤트로 알게 됩니다), 웹훅이 없으면
+삭제한 ref도 목록에 남습니다. 판정의 ref가 모두
+삭제되었으면 재평가는 그 ref들을 그대로 둡니다. 같은 이름으로 다시 만든 ref는 첫
+스캔부터 셉니다.
+
+목록에는 ref를 64개까지 둡니다. 더 많은 ref로 스캔한 커밋은 통과하지 않습니다. SCA
+게이트가 `too_many_refs`로 실패하고, 목록에서는 null이 나머지 ref를 나타냅니다.
+
+### 목록 비우기 {#clear-refs}
+
+`POST /v1/projects/{project_id}/gate-verdicts/{verdict_id}/clear-refs`는 목록을 비우고 커밋을
+다시 판정합니다. 로그인한 사용자의 토큰(API 키 아님)과 `group_admin` 역할이 필요하고
+본문은 없습니다. `verdict_id`는 그 커밋에 지금 적용 중인 판정입니다. 커밋은 ref 없는
+요청으로 한 번 판정하므로 승인된 결정을 세지 않으며, 결과는 같은 파이프라인에
+게시합니다. 다음 요청부터 목록을 새로 시작하므로, 세어야 할 ref의 파이프라인을 다시
+실행하세요. 응답은 판정 요청의 응답과 같습니다. 새 판정의 감사 로그 행에는 실행한
+사람, 비운 ref(`cleared_refs`), 앞 판정(`previous_verdict_id`)이 남습니다.
+
+### 태그의 결정 승인 {#tag}
+
+소스 매칭 결정은 브랜치나 태그 하나에 승인하고, 그 ref의 다음 스캔부터 적용됩니다.
+브랜치에 승인한 결정은 같은 커밋의 태그에 세지 않으며, 그 반대도 같습니다. 소스 매칭
+결정이 필요한 태그는 다음 순서로 배포합니다.
+
+1. 태그를 푸시합니다. 태그의 파이프라인이 태그를 스캔하고 `refs/tags/<name>`으로
+   판정을 요청합니다.
+2. 그 태그에 필요한 결정을 승인받습니다.
+3. 태그의 파이프라인을 다시 실행합니다. 새 스캔에 결정이 적용되고, 그 스캔으로
+   커밋을 판정합니다.
+
+커밋의 상태는 하나이므로, 브랜치로도 판정을 요청한 커밋은 브랜치까지 통과해야
+`success`입니다.
 
 ## 상태가 말하는 것 {#status}
 
@@ -193,6 +239,9 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
   "commit_sha": "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64",
   "ref": "refs/heads/main",
   "asked_refs": ["refs/heads/main"],
+  "ref_results": [
+    {"ref": "refs/heads/main", "state": "failure", "scan_id": "6f1c…", "kept": true}
+  ],
   "status_name": "bomlens-portal/payments-api",
   "overall": "fail",
   "target_state": "failure",
@@ -301,6 +350,7 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 - 판정의 근거 스캔을 재매칭했을 때
 - 기준 출처를 전환했거나 근거 업로드 키를 지정하거나 철회했을 때
 - 프로젝트를 다른 그룹으로 옮겼거나 그룹을 다른 그룹 아래로 옮겼을 때
+- 브랜치나 태그를 삭제했을 때(그 커밋을 다른 ref로도 물은 경우만)
 - 다시 계산한 탐지 결과의 우선순위 등급이 바뀌었을 때(`BLOCK_PRIORITY_ENABLED`가 켜져
   있고 그 게이트의 정책 중 [우선순위 기준](check-policies-api.md#block-priority)을 정한
   것이 있는 경우만)
@@ -320,8 +370,8 @@ SCA 게이트가 차단 모드이면 실패합니다(`baseline_sha_mismatch`). �
 수 없기 때문입니다. 포털은 끝난 스캔의 커밋 기록을 지우지 않으므로, 이 경우는 스캔
 행이 포털 밖에서 바뀌었다는 뜻입니다.
 
-상태, 설명, `overall`, 판정이 기록하는 예외, 게이트별 건수와 사유와 적용 방식이 모두
-같으면 아무것도 저장하거나 게시하지 않습니다. 줄인 문구 뒤에서 critical 결과가 2건에서
+상태, 설명, `overall`, 판정이 기록하는 예외, 게이트별 건수와 사유와 적용 방식, ref
+목록과 ref별 상태가 모두 같으면 아무것도 저장하거나 게시하지 않습니다. 줄인 문구 뒤에서 critical 결과가 2건에서
 3건이 된 경우처럼 설명에 보이지 않는 내용만 다르면, 이전 판정의 게시 정보를 이어받은 새
 판정을 저장하고 게시는 하지 않습니다. 이때 호스트의 상태는 이전 판정으로 연결되며, 그
 화면의 이력에 새 판정이 나옵니다. 그 밖에 다르면 사람도 키도 아닌 주체로 새 판정을 저장하고, 저장된 `pipeline_id`로
@@ -414,6 +464,11 @@ SCA 게이트가 차단 모드이면 실패합니다(`baseline_sha_mismatch`). �
 | 쓰기에 필요한 잠금(그 커밋의 잠금, 또는 보존 정리 작업이 잡은 근거)이 10초 넘게 잡혀 있음 | `409` | `…/gate-verdict-verdict-busy` |
 | 그 저장소에서 프로젝트가 쓸 상태 이름이 남아 있지 않음 | `409` | `…/gate-verdict-status-name-unavailable` |
 | 판정을 쓰는 사이에 근거가 바뀜 | `409` | `…/gate-verdict-evidence-changed` |
+
+[목록 비우기](#clear-refs)는 API 키를 `401`, `group_admin` 미만의 역할을 `403`으로 거절하고,
+그 프로젝트의 것이 아닌 판정에는 `404`(`Verdict Not Found`)로 답합니다. 더 이상 적용 중이
+아닌 판정이면 `409` `…/gate-verdict-verdict-superseded`입니다. 호출 한도와 나머지 `409`는
+위 표와 같습니다.
 
 `…`는 `https://docs.trustedoss.io/errors`를 줄인 것입니다. 프로젝트의 404와 역할의
 403이 언제나 먼저이므로, 프로젝트 밖의 호출자는 본문의 형식이나 프로젝트의 상태를

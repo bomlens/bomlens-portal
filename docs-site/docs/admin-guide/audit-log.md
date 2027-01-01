@@ -31,7 +31,7 @@ Each entry has:
 | `target_table` | text | Table the affected object lives in (`projects`, `groups`, `users`, `vulnerability_findings`, …). A few events use a name that is not a table, such as `backups`. |
 | `target_id` | String(64) | The affected object's identifier. |
 | `request_id` | text | Correlates with structured logs (`X-Request-ID`). |
-| `diff` | jsonb | The new values of the columns that changed (not the old values). A status change adds `previous_status` and `new_status`; a finding verdict adds `verdict_status`. PII is masked (`mask_pii`). |
+| `diff` | jsonb | The new values of the columns that changed (not the old values). A status change adds `previous_status` and `new_status`; a finding verdict adds `verdict_status`. A [gate verdict](../reference/gate-verdicts-api.md#refs) adds the refs that were left out as deleted (`deleted_refs`) or cleared by a group admin (`cleared_refs`). PII is masked (`mask_pii`). |
 | `ip` | inet | Source IP. |
 | `user_agent` | text | Truncated UA string. |
 
