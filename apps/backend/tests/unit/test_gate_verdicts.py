@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import re
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 
@@ -36,11 +37,12 @@ from models.scan import COMMIT_SHA_PATTERN
 from services.gate_checks import CheckResult, SeverityCounts
 from services.gate_verdict_service import (
     SUFFIX_LENGTHS,
+    AskedEntry,
+    asked_entries,
     asked_more,
     asked_of,
     check_record,
     evidence_of,
-    refs_with,
     repository_key,
     status_name_of,
     status_slug,
@@ -442,24 +444,6 @@ def test_the_migration_freezes_how_many_refs_are_kept() -> None:
     assert MAX_ASKED == MAX_ASKED_REFS + 1
 
 
-def test_a_ref_is_added_once_in_the_order_they_asked() -> None:
-    assert refs_with([], "a") == (["a"], "a", False)
-    assert refs_with(["a"], None) == (["a", None], None, False)
-    assert refs_with(["a", None], "b") == (["a", None, "b"], "b", False)
-    assert refs_with(["a", None, "b"], None) == (["a", None, "b"], None, False)
-    assert refs_with(["a", None, "b"], "a") == (["a", None, "b"], "a", False)
-
-
-def test_a_ref_past_the_most_that_are_kept_is_not_listed() -> None:
-    full: list[str | None] = [str(at) for at in range(MAX_ASKED_REFS)]
-    assert refs_with(full[:-1], "x") == ([*full[:-1], "x"], "x", False)
-    assert refs_with(full, "x") == ([*full, None], None, True)
-    assert refs_with([None, *full], "x") == ([None, *full], None, True)
-    assert refs_with(full, "0") == (full, "0", False)
-    assert refs_with(full, None) == ([*full, None], None, False)
-    assert len([*full, None]) == MAX_ASKED
-
-
 def test_a_verdict_says_when_there_were_more_refs() -> None:
     one, none = {"ref": "r", "scan_id": None}, {"ref": None, "scan_id": None}
     assert not asked_more(GateVerdict(asked_refs=None))
@@ -474,3 +458,26 @@ def test_a_verdict_without_a_list_was_asked_for_as_its_own_ref() -> None:
     assert asked_of(GateVerdict(ref=None, checks=[])) == [(None, None)]
     listed = [{"ref": "r", "scan_id": str(scan)}, {"ref": None, "scan_id": None}]
     assert asked_of(GateVerdict(asked_refs=listed)) == [("r", scan), (None, None)]
+
+
+def test_what_a_verdict_says_of_each_ref() -> None:
+    scan = uuid.uuid4()
+    # Before the status of each was stored, and after.
+    old = {"ref": "r", "scan_id": str(scan)}
+    new = {**old, "ref": None, "state": "failure", "once": True}
+    assert asked_entries(GateVerdict(asked_refs=[old, new])) == [
+        AskedEntry("r", scan, None, kept=True),
+        AskedEntry(None, scan, "failure", kept=False),
+    ]
+    assert asked_entries(GateVerdict(ref="r", checks=[], target_state="pending")) == [
+        AskedEntry("r", None, "pending")
+    ]
+    # When it was not stored when a ref asked, it was not after the verdict.
+    at, before = datetime(2027, 1, 2, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC)
+    waiting = [{"ref": "w", "asked_at": before.isoformat()}]
+    listed = [old, {**new, "asked_at": before.isoformat(), "waiting": waiting}]
+    [one, other] = asked_entries(GateVerdict(asked_refs=listed, created_at=at))
+    assert (one.asked_at, other.asked_at) == (at, before)
+    assert [(name.ref, name.kept, name.asked_at) for name in other.waiting] == [
+        ("w", False, before)
+    ]

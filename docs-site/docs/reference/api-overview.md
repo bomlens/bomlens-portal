@@ -415,6 +415,7 @@ GET    /v1/projects/{id}/gate-result          ?commit_sha= and checks[] with GAT
 POST   /v1/projects/{id}/gate-verdicts        stores and posts a commit status, with GATE_VERDICTS_ENABLED
 GET    /v1/projects/{id}/gate-verdicts        stored verdicts, newest first, with GATE_VERDICTS_ENABLED
 GET    /v1/projects/{id}/gate-verdicts/{vid}  one stored verdict
+POST   /v1/projects/{id}/gate-verdicts/{vid}/clear-refs  empties the refs of the commit and judges it again
 
 GET    /v1/gate-policies/teams/{team_id}     returns ETag
 PUT    /v1/gate-policies/teams/{team_id}     # If-Match / If-None-Match optional, 409 on mismatch

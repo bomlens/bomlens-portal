@@ -91,11 +91,37 @@ _REF_DESCRIPTION = (
     "that gave no full name, for which no decision approved for a ref counts."
 )
 _ASKED_REFS_DESCRIPTION = (
-    "Every ref the commit was asked for under this status name so far, in the order they "
-    "first asked; null stands for a request without a full name. At most 64 refs are "
-    "kept. Asked for as more, null is in the list and the SCA gate does not pass "
-    "(`too_many_refs`)."
+    "Every ref the commit was judged for, in the order they first asked; null stands for "
+    "a request without a full name. The next verdict takes over the refs that have a "
+    "succeeded scan of the commit and were not deleted since (`ref_results[].kept`), at "
+    "most 64. Asked for as more, null is in the list and the SCA gate does not pass "
+    "(`too_many_refs`). In a full list null also stands for refs without a scan."
 )
+_REF_RESULTS_DESCRIPTION = "The result of the commit for each of `asked_refs`, in that order."
+
+
+class GateVerdictRefOut(BaseModel):
+    """What a commit came to for one of the refs it was judged for."""
+
+    ref: str | None = Field(
+        description="The full name of the ref; null for a request without one."
+    )
+    state: Literal["success", "failure", "pending", "error"] | None = Field(
+        description=(
+            "The status the commit would have for this ref alone. Null in a verdict stored "
+            "before this was recorded."
+        )
+    )
+    scan_id: uuid.UUID | None = Field(
+        description="The scan the SCA gate judged for this ref; null without one."
+    )
+    kept: bool = Field(
+        description=(
+            "Whether the commit's next verdict is judged for it too. False for a ref "
+            "without a succeeded scan of the commit: the next one leaves it out unless it "
+            "has one by then, or one is queued or running."
+        )
+    )
 
 
 class GateVerdictOut(BaseModel):
@@ -110,6 +136,9 @@ class GateVerdictOut(BaseModel):
     )
     asked_refs: list[str | None] = Field(
         default_factory=list, description=_ASKED_REFS_DESCRIPTION
+    )
+    ref_results: list[GateVerdictRefOut] = Field(
+        default_factory=list, description=_REF_RESULTS_DESCRIPTION
     )
     status_name: str = Field(
         description=(
@@ -273,6 +302,9 @@ class GateVerdictDetailOut(GateVerdictSummaryOut):
     asked_refs: list[str | None] = Field(
         default_factory=list, description=_ASKED_REFS_DESCRIPTION
     )
+    ref_results: list[GateVerdictRefOut] = Field(
+        default_factory=list, description=_REF_RESULTS_DESCRIPTION
+    )
     description: str | None = Field(description="The status description as posted.")
     sha_source: str | None
     evidence_scan_id: uuid.UUID | None
@@ -304,6 +336,7 @@ __all__ = [
     "GateVerdictCreate",
     "GateVerdictDetailOut",
     "GateVerdictOut",
+    "GateVerdictRefOut",
     "GateVerdictSummaryOut",
     "ReevaluationNote",
     "StoredGateCheck",

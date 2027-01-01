@@ -22,25 +22,39 @@ import hashlib
 import sys
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from core.db import sync_session_scope
-from models import GateVerdict, Project, Scan, SecurityCheckRun
-from services import gate_verdict_retention, security_check_retention
+from models import AuditLog, GateVerdict, Project, Scan, SecurityCheckRun
+from services import (
+    gate_checks,
+    gate_verdict_refs,
+    gate_verdict_retention,
+    security_check_retention,
+)
+from services import gate_verdict_posting as posting
 from services import gate_verdict_service as service
-from services.gate_verdict_service import EvidenceMissing, record_verdict
+from services.gate_verdict_service import (
+    AskedEntry,
+    EvidenceMissing,
+    asked_entries,
+    asked_more,
+    record_verdict,
+)
+from services.source_match_preview import end_bundles_of_deleted_ref
 from tasks import scan_retention
 from tasks.security_check_retention import security_check_retention_task
 from tests._db_required import migrate_to_head
 from tests._helpers import make_organization, make_project, make_scan, make_team
 from tests._security_check_ingest import get_run, ingest_run, seed_upload
+from tests.integration.test_gate_verdict_endpoint import engine_of, no_publisher
 from tests.unit.integrations.sarif import _fixtures as fx
 
 pytestmark = pytest.mark.integration
@@ -107,7 +121,11 @@ async def write(
         checks=checks,
         overall="pass" if target_state == "success" else "fail",
         target_state=target_state,
-        asked=() if other_scan_id is None else [(None, scan_id), (OTHER_REF, other_scan_id)],
+        asked=(
+            ()
+            if other_scan_id is None
+            else [AskedEntry(None, scan_id), AskedEntry(OTHER_REF, other_scan_id)]
+        ),
     )
 
 
@@ -447,3 +465,244 @@ async def test_sweep_first_the_content_step_refuses_a_success_on_the_run(
 
     assert run_exists(run_id)
     assert get_run(run_id).document_path is None
+
+
+# ---------------------------------------------------------------------------
+# The refs of a commit
+# ---------------------------------------------------------------------------
+
+MAIN = "refs/heads/main"
+
+
+async def ref_scan(
+    factory: async_sessionmaker[Any], project: Project, ref: str, status: str
+) -> uuid.UUID:
+    async with factory() as session:
+        scan = await make_scan(
+            session, project=project, status=status, ref=ref.removeprefix("refs/heads/")
+        )
+        scan.scan_metadata = {"ref": ref}
+        scan.scanned_sha = SHA
+        await session.commit()
+        return scan.id
+
+
+async def asked_for(
+    factory: async_sessionmaker[Any], project: Project, ref: str | None, **values: Any
+) -> GateVerdict:
+    submitted = await posting.submit_verdict(
+        engine_of(factory),
+        project_id=project.id,
+        commit_sha=SHA,
+        ref=ref,
+        resolver=no_publisher,
+        **values,
+    )
+    return submitted.verdict
+
+
+def after_the_snapshot(
+    monkeypatch: pytest.MonkeyPatch, then: Callable[[], Awaitable[None]]
+) -> None:
+    """Run ``then`` once, when a verdict was judged and is not written yet."""
+    real = gate_checks.evaluate_refs_in_snapshot
+
+    async def judged(*args: Any, **kwargs: Any) -> Any:
+        found = await real(*args, **kwargs)
+        monkeypatch.setattr(posting, "evaluate_refs_in_snapshot", real)
+        await then()
+        return found
+
+    monkeypatch.setattr(posting, "evaluate_refs_in_snapshot", judged)
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+@pytest.mark.parametrize("by", ["request", "clear"])
+async def test_a_scan_that_succeeds_while_a_verdict_is_written(
+    db_factory: async_sessionmaker[Any],
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    by: str,
+    status: str,
+) -> None:
+    await ref_scan(db_factory, project, MAIN, "succeeded")
+    scan_id = await ref_scan(db_factory, project, OTHER_REF, status)
+    if status == "queued":
+        async with db_factory() as session:
+            await session.execute(
+                update(Scan).where(Scan.id == scan_id).values(scanned_sha=None)
+            )
+            await session.commit()
+    await asked_for(db_factory, project, MAIN)
+    verdict = await asked_for(db_factory, project, OTHER_REF)
+
+    async def succeed() -> None:
+        async with db_factory() as session:
+            await session.execute(
+                update(Scan)
+                .where(Scan.id == scan_id)
+                .values(status="succeeded", scanned_sha=SHA)
+            )
+            await session.commit()
+
+    def listed(verdict: GateVerdict) -> list[tuple[str | None, bool]]:
+        return [(one.ref, one.kept) for one in asked_entries(verdict)]
+
+    after_the_snapshot(monkeypatch, succeed)
+    if by == "request":
+        verdict = await asked_for(db_factory, project, MAIN)
+        assert listed(verdict) == [(MAIN, True), (OTHER_REF, False)]
+        # Whoever asks next.
+        verdict = await asked_for(db_factory, project, MAIN)
+        assert listed(verdict) == [(MAIN, True), (OTHER_REF, True)]
+    else:
+        # Nothing is left of the list, and the pipeline of that scan asks after it.
+        verdict = await asked_for(db_factory, project, None, clear_refs_of=verdict.id)
+        assert listed(verdict) == [(None, False)]
+        verdict = await asked_for(db_factory, project, OTHER_REF)
+        assert listed(verdict) == [(OTHER_REF, True)]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"status": "failed"}, {"scanned_sha": "d" * 40}, {"ref": "another"}],
+    ids=["failed", "another commit", "another ref"],
+)
+async def test_a_ref_is_not_waited_for_without_a_scan_on_its_way(
+    db_factory: async_sessionmaker[Any], project: Project, change: dict[str, Any]
+) -> None:
+    await ref_scan(db_factory, project, MAIN, "succeeded")
+    scan_id = await ref_scan(db_factory, project, OTHER_REF, "running")
+    for ref in (OTHER_REF, MAIN):
+        verdict = await asked_for(db_factory, project, ref)
+    assert [one.ref for one in asked_entries(verdict)] == [OTHER_REF, MAIN]
+    async with db_factory() as session:
+        await session.execute(update(Scan).where(Scan.id == scan_id).values(**change))
+        await session.commit()
+    verdict = await asked_for(db_factory, project, MAIN)
+    assert [one.ref for one in asked_entries(verdict)] == [MAIN]
+
+
+@pytest.mark.parametrize("by", ["request", "re-evaluation"])
+async def test_a_ref_that_had_no_room_is_scanned_later(
+    db_factory: async_sessionmaker[Any],
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    by: str,
+) -> None:
+    """It is one more than are kept from then on."""
+    monkeypatch.setattr(gate_verdict_refs, "MAX_ASKED_REFS", 1)
+    await ref_scan(db_factory, project, MAIN, "succeeded")
+    scan_id = await ref_scan(db_factory, project, OTHER_REF, "running")
+    for ref in (MAIN, OTHER_REF, MAIN):
+        verdict = await asked_for(db_factory, project, ref)
+    assert (verdict.target_state, asked_more(verdict)) == ("success", False)
+    [main, nameless] = asked_entries(verdict)
+    assert (main.ref, nameless.ref) == (MAIN, None)
+    assert [name.ref for name in nameless.waiting] == [OTHER_REF]
+    async with db_factory() as session:
+        await session.execute(
+            update(Scan).where(Scan.id == scan_id).values(status="succeeded")
+        )
+        await session.commit()
+    if by == "request":
+        verdict = await asked_for(db_factory, project, MAIN)
+    else:
+        again = await posting.reevaluate_head(
+            engine_of(db_factory),
+            project_id=project.id,
+            commit_sha=SHA,
+            status_name=verdict.status_name,
+            resolver=no_publisher,
+            cause="test",
+        )
+        async with db_factory() as session:
+            verdict = await session.get(GateVerdict, again.verdict_id)
+    assert (verdict.target_state, asked_more(verdict)) == ("failure", True)
+
+
+async def test_a_ref_deleted_while_its_verdict_is_written(
+    db_factory: async_sessionmaker[Any], project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await ref_scan(db_factory, project, MAIN, "succeeded")
+    await ref_scan(db_factory, project, OTHER_REF, "succeeded")
+    await asked_for(db_factory, project, MAIN)
+
+    async def deletion() -> None:
+        async with db_factory() as session:
+            row = await session.get(Project, project.id)
+            at = await session.scalar(select(func.now()))
+            await end_bundles_of_deleted_ref(session, row, OTHER_REF, at=at)
+            await session.commit()
+
+    after_the_snapshot(monkeypatch, deletion)
+    verdict = await asked_for(db_factory, project, OTHER_REF)
+    assert [one.ref for one in asked_entries(verdict)] == [MAIN, OTHER_REF]
+    verdict = await asked_for(db_factory, project, MAIN)
+    assert [one.ref for one in asked_entries(verdict)] == [MAIN]
+
+
+async def test_a_deletion_told_after_another_ref_asked(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    """It counts from when it was, not from the newest verdict."""
+    await ref_scan(db_factory, project, MAIN, "succeeded")
+    await ref_scan(db_factory, project, OTHER_REF, "succeeded")
+    await asked_for(db_factory, project, OTHER_REF)
+    async with db_factory() as session:
+        at = await session.scalar(select(func.now()))
+    await asked_for(db_factory, project, MAIN)
+    async with db_factory() as session:
+        row = await session.get(Project, project.id)
+        await end_bundles_of_deleted_ref(session, row, OTHER_REF, at=at)
+        await session.commit()
+    verdict = await asked_for(db_factory, project, MAIN)
+    assert [one.ref for one in asked_entries(verdict)] == [MAIN]
+
+
+async def test_a_deleted_ref_stays_when_the_evidence_of_another_is_gone(
+    db_factory: async_sessionmaker[Any], project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the audit log says was left out is not in the verdict, and the other way
+    round."""
+    await ref_scan(db_factory, project, OTHER_REF, "succeeded")
+    scan_id = await ref_scan(db_factory, project, MAIN, "succeeded")
+    for ref in (MAIN, OTHER_REF):
+        verdict = await asked_for(db_factory, project, ref)
+    assert verdict.target_state == "success"
+    async with db_factory() as session:
+        row = await session.get(Project, project.id)
+        await end_bundles_of_deleted_ref(session, row, OTHER_REF, at=ago(-1))
+        await session.commit()
+
+    async def remove() -> None:
+        async with db_factory() as session:
+            await session.execute(delete(Scan).where(Scan.id == scan_id))
+            await session.commit()
+
+    after_the_snapshot(monkeypatch, remove)
+    again = await posting.reevaluate_head(
+        engine_of(db_factory),
+        project_id=project.id,
+        commit_sha=SHA,
+        status_name=verdict.status_name,
+        resolver=no_publisher,
+        cause="test",
+    )
+    assert (again.outcome, again.reason) == ("changed", "evidence_gone")
+
+    async def told(verdict_id: uuid.UUID | None) -> tuple[list[str | None], Any]:
+        async with db_factory() as session:
+            head = await session.get(GateVerdict, verdict_id)
+            diff = await session.scalar(
+                select(AuditLog.diff).where(
+                    AuditLog.target_id == str(verdict_id), AuditLog.action == "create"
+                )
+            )
+        return [one.ref for one in asked_entries(head)], (diff or {}).get("deleted_refs")
+
+    assert await told(again.verdict_id) == ([MAIN, OTHER_REF], None)
+    # The next one leaves it out and says so.
+    await ref_scan(db_factory, project, MAIN, "succeeded")
+    verdict = await asked_for(db_factory, project, MAIN)
+    assert await told(verdict.id) == ([MAIN], [OTHER_REF])

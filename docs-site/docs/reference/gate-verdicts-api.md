@@ -62,10 +62,8 @@ The body is JSON:
   several refs is judged for each of them, and the worst result is posted: the
   status is `success` only when every ref passes. `asked_refs` of the response
   lists them (null for a request without a ref), and `ref` is the one whose result
-  the verdict holds. A ref stays in the list for that commit, and a
-  [re-evaluation](#reevaluation) judges the commit for the same refs. At most 64
-  refs are kept. A commit asked for as more does not pass: the SCA gate fails with
-  `too_many_refs`, and null stands for the others in the list. The audit log
+  the verdict holds. [Which refs a commit is judged for](#refs) says which of them
+  the next request takes over. The audit log
   has the ref of a request when the verdict holds the result of another
   (`requested_ref`). Under the ref of a pull request (`refs/pull/<n>/head`, which the
   action sends for one from a fork) or in a merged results pipeline, approved
@@ -96,6 +94,57 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
     -H "Content-Type: application/json" \
     -d "{\"commit_sha\":\"${CI_COMMIT_SHA}\",\"pipeline_id\":${CI_PIPELINE_ID},\"repository\":\"${CI_PROJECT_PATH}\",\"ref\":\"refs/heads/${CI_COMMIT_BRANCH}\"}"
 ```
+
+## Which refs a commit is judged for {#refs}
+
+A request judges the commit for its own ref and for the refs of the verdict before it.
+It takes over:
+
+- a ref with a succeeded scan of the commit, made for that ref;
+- a request without a ref, listed as null.
+
+A ref without such a scan counts for its own request alone. The next request leaves
+it out, unless the ref has a scan of the commit by then or one is queued or running. `ref_results` of the response
+gives the status, the scan and whether the ref is kept (`kept`) for each one. A
+[re-evaluation](#reevaluation) judges the refs of the stored verdict.
+
+When a branch or tag is deleted, the next verdict or re-evaluation leaves it out, and the
+audit log row of that verdict lists it (`deleted_refs`). The portal learns of a deletion
+from the [webhook](../ci-integration/webhooks.md) of the project (on GitLab, that of a tag
+from its tag push events), so without one a deleted ref stays. If every ref of a verdict
+was deleted, a re-evaluation keeps them. A deletion from before the ref last asked or was
+last scanned does not count: the ref was made again under the same name.
+
+At most 64 refs are kept. A commit that was scanned for more does not pass: the SCA gate
+fails with `too_many_refs`, and null stands for the others in the list. That stays so after
+refs are deleted, until the list is [cleared](#clear-refs). While the list is full, null also
+stands for a ref without a scan, which does not fail the commit by itself.
+
+### Clearing the list {#clear-refs}
+
+`POST /v1/projects/{project_id}/gate-verdicts/{verdict_id}/clear-refs` empties the list and
+judges the commit again. It takes a signed-in user's token (not an API key) with the
+`group_admin` role, and no body. `verdict_id` is the verdict in force of the commit.
+The commit is judged once as a request without a ref, for which no approved decision counts,
+and the result is posted to the same pipeline. The next request starts a new list, so run
+the pipelines whose refs should count again. The answer is that of a request, and the
+audit log row of the new verdict has the person, the refs that were cleared (`cleared_refs`) and
+the verdict before it (`previous_verdict_id`).
+
+### Approving decisions for a tag {#tag}
+
+A decision on the source match is approved for one branch or tag and takes effect at its next
+scan. An approval for a branch does not count for a tag on the same commit, and the
+reverse. To release a tag whose source match needs a decision:
+
+1. Push the tag. Its pipeline scans the tag and asks for a verdict with
+   `refs/tags/<name>`.
+2. Have the decisions approved for the tag.
+3. Run the tag's pipeline again. Its scan applies the decisions, and its request judges the
+   commit with them.
+
+The commit has one status, so if its branch asked for a verdict too, the status is
+`success` only when the branch also passes.
 
 ## What the status says {#status}
 
@@ -219,6 +268,9 @@ A stored verdict answers `201 Created`:
   "commit_sha": "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64",
   "ref": "refs/heads/main",
   "asked_refs": ["refs/heads/main"],
+  "ref_results": [
+    {"ref": "refs/heads/main", "state": "failure", "scan_id": "6f1c…", "kept": true}
+  ],
   "status_name": "bomlens-portal/payments-api",
   "overall": "fail",
   "target_state": "failure",
@@ -339,6 +391,7 @@ the status is posted again only when the result is different:
 - a baseline source switched, or a baseline upload key designated or
   revoked;
 - a project moved to another group, or a group moved under another one;
+- a branch or tag deleted, when the commit was asked for as another ref too;
 - a recomputed finding priority moved to another tier, while
   `BLOCK_PRIORITY_ENABLED` is on and a policy of that gate sets a
   [priority threshold](check-policies-api.md#block-priority).
@@ -363,8 +416,8 @@ on that scan and fails (`baseline_sha_mismatch`) where the SCA gate blocks,
 because its pass can no longer be checked. The portal never clears the commit of
 a finished scan, so this means the scan's row was changed outside it.
 
-When the status, its description, `overall`, the exceptions the verdict records
-and each gate's counts, reasons and enforcement are the same, nothing is stored
+When the status, its description, `overall`, the exceptions the verdict records,
+each gate's counts, reasons and enforcement, and the refs with the status of each are the same, nothing is stored
 or posted. When only details the description does not show differ, such as three
 critical findings instead of two behind a shortened text, a new verdict is
 stored with the delivery of the old one and nothing is posted; the status on
@@ -476,6 +529,11 @@ Errors are `application/problem+json`, judged in this order:
 | A lock the write needs (the commit's, or evidence a retention sweep holds) was held over 10 seconds | `409` | `…/gate-verdict-verdict-busy` |
 | No status name free for the project on its repository | `409` | `…/gate-verdict-status-name-unavailable` |
 | The evidence changed while the verdict was written | `409` | `…/gate-verdict-evidence-changed` |
+
+[Clearing the list of refs](#clear-refs) refuses an API key with `401` and a role below
+`group_admin` with `403`, and answers `404` (`Verdict Not Found`) for a verdict that is not
+the project's. A verdict that is not in force any more is `409`
+`…/gate-verdict-verdict-superseded`. The limits and the other `409` rows apply as above.
 
 `…` stands for `https://docs.trustedoss.io/errors`. The project's 404 and the
 role's 403 always come first, so a caller outside the project learns nothing

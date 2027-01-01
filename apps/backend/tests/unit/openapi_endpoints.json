@@ -1073,6 +1073,10 @@
   "POST /v1/projects/{project_id}/gate-verdicts": [
     "project_id"
   ],
+  "POST /v1/projects/{project_id}/gate-verdicts/{verdict_id}/clear-refs": [
+    "project_id",
+    "verdict_id"
+  ],
   "POST /v1/projects/{project_id}/remediation/npm/dry-run": [
     "project_id"
   ],
