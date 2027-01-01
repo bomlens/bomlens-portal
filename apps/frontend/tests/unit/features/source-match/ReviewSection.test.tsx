@@ -223,7 +223,10 @@ describe("the matches of a scan", () => {
       throw problem(404);
     };
     const { container } = show(true);
-    await waitFor(() => expect(container.textContent).toBe(""));
+    await waitFor(() =>
+      expect(screen.queryByTestId("source-match-review-loading")).toBeNull(),
+    );
+    expect(container.textContent).toBe("");
     expect(reads).toEqual([`${BASE}/items`]);
   });
 
@@ -232,7 +235,10 @@ describe("the matches of a scan", () => {
       throw problem(403);
     };
     const { container } = show();
-    await waitFor(() => expect(container.textContent).toBe(""));
+    await waitFor(() =>
+      expect(screen.queryByTestId("source-match-review-loading")).toBeNull(),
+    );
+    expect(container.textContent).toBe("");
   });
 
   it("reads the next page of the review the first one was of", async () => {
