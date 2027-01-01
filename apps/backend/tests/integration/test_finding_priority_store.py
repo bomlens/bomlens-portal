@@ -110,7 +110,12 @@ def on(monkeypatch: pytest.MonkeyPatch, sent: list[dict[str, Any]]) -> list[dict
 
 
 def _cve() -> str:
-    return f"CVE-2099-{uuid.uuid4().int % 10**7:07d}"
+    """One that no test before this one left in the catalogue."""
+    with sync_session_scope() as s:
+        while True:
+            cve = f"CVE-2099-{uuid.uuid4().int % 10**12:012d}"
+            if s.scalar(select(Vulnerability.id).where(Vulnerability.external_id == cve)) is None:
+                return cve
 
 
 def _project(*, archived: bool = False) -> tuple[uuid.UUID, uuid.UUID, User]:
