@@ -18,13 +18,15 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Final
 
-from sqlalchemy import and_, case, func, literal, or_, select
-from sqlalchemy.dialects.postgresql import JSONPATH
+from sqlalchemy import and_, case, column, func, literal, or_, select, true
+from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import CurrentUser
 from models import Organization, Project, Team
 from models.source_match import (
+    BUNDLE_COMPUTING,
+    BUNDLE_QUEUED,
     DECISION_LATER,
     ORIGIN_BRANCH,
     STATE_DECIDED,
@@ -146,6 +148,18 @@ async def items_page(
     ).one_or_none() or (0, None, None)
     detail = detail or {}
     place = (project_id, review.ref, review.origin, generation or 0)
+    # Before the list: a decision saved in between is in the list and not in the tag,
+    # so the next change is refused. The other way round it would be overwritten unseen.
+    tag = decisions_tag(
+        generation or 0,
+        await last_sequence(
+            session,
+            project_id,
+            ref=review.ref,
+            origin=review.origin,
+            generation=generation or 0,
+        ),
+    )
     decided = SourceMatchDecision
     last = (
         select(
@@ -213,16 +227,6 @@ async def items_page(
     shown = rows[:limit]
     recheck = {entry["item_number"]: entry["reason"] for entry in detail.get("recheck") or ()}
     proposed = set(detail.get("proposals") or ())
-    tag = decisions_tag(
-        generation or 0,
-        await last_sequence(
-            session,
-            project_id,
-            ref=review.ref,
-            origin=review.origin,
-            generation=generation or 0,
-        ),
-    )
     return SourceMatchItemList.model_validate(
         {
             "review_id": review.id,
@@ -331,31 +335,60 @@ def _parts(libraries: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], dict
     }
 
 
-def _described(bundle: SourceMatchBundle) -> dict[str, Any]:
-    recheck = {entry["index"]: entry["reason"] for entry in bundle.recheck or ()}
-    decisions = [
-        {
-            "sequence": decision["sequence"],
-            "item_number": decision["item_number"],
-            "kind": decision["item_kind"],
-            "name": decision["item_name"],
-            "decision": entry["decision"],
-            "reason": entry.get("reason"),
-            "declared_as": entry.get("declared_as"),
-            "recheck_reason": recheck.get(place),
-        }
-        for place, (decision, entry) in enumerate(
-            zip(bundle.premises["decisions"], bundle.document, strict=True)
+async def _decisions_of(
+    session: AsyncSession, bundle_id: uuid.UUID
+) -> tuple[int, list[dict[str, Any]]]:
+    """How many it has, and the first of them without the files and libraries they
+    pin: those are megabytes."""
+    row = SourceMatchBundle
+    about, entry = (
+        func.jsonb_array_elements(values)
+        .table_valued(column("value", JSONB), with_ordinality="n", name=name)
+        .render_derived()
+        for name, values in (("about", row.premises["decisions"]), ("entry", row.document))
+    )
+    found = (
+        await session.execute(
+            select(
+                func.jsonb_array_length(row.document),
+                about.c.value["sequence"],
+                about.c.value["item_number"],
+                about.c.value["item_kind"],
+                about.c.value["item_name"],
+                entry.c.value["decision"],
+                entry.c.value["reason"],
+                entry.c.value["declared_as"],
+            )
+            .select_from(row)
+            .join(about, true())
+            .join(entry, entry.c.n == about.c.n)
+            .where(row.id == bundle_id, about.c.n <= MAX_BUNDLE_ENTRIES)
+            .order_by(about.c.n)
         )
+    ).all()
+    names = ("sequence", "item_number", "kind", "name", "decision", "reason", "declared_as")
+    return found[0][0] if found else 0, [
+        dict(zip(names, values[1:], strict=True)) for values in found
     ]
-    before, after = _parts(bundle.before_libraries or ()), _parts(bundle.after_libraries or ())
+
+
+def _described(
+    found: Any, decisions: tuple[int, list[dict[str, Any]]]
+) -> dict[str, Any]:
+    recheck = {entry["index"]: entry["reason"] for entry in found.recheck or ()}
+    before, after = _parts(found.before_libraries or ()), _parts(found.after_libraries or ())
     lists: dict[str, Sequence[dict[str, Any]]] = {
-        "decisions": decisions,
         "removed": [before[key] for key in sorted(before.keys() - after.keys())],
-        "allowed": bundle.allowed or [],
-        "newly_blocking": bundle.newly_blocking or [],
+        "allowed": found.allowed or [],
+        "newly_blocking": found.newly_blocking or [],
     }
-    described: dict[str, Any] = {}
+    described: dict[str, Any] = {
+        "decisions_count": decisions[0],
+        "decisions": [
+            {**entry, "recheck_reason": recheck.get(place)}
+            for place, entry in enumerate(decisions[1])
+        ],
+    }
     for name, entries in lists.items():
         described[name] = entries[:MAX_BUNDLE_ENTRIES]
         described[f"{name}_count"] = len(entries)
@@ -367,13 +400,41 @@ async def bundle_view(
 ) -> SourceMatchBundleOut:
     project, role = await reach_bundle(session, actor, project_id, bundle_id)
     require_role(role, REVIEW_READ_MIN_ROLE)
+    row = SourceMatchBundle
+    computed = row.state.not_in((BUNDLE_QUEUED, BUNDLE_COMPUTING))
     bundle = (
-        await session.scalars(
-            select(SourceMatchBundle)
-            .where(SourceMatchBundle.id == bundle_id)
-            .execution_options(populate_existing=True)
+        await session.execute(
+            select(
+                row.id,
+                row.ref,
+                row.origin,
+                row.generation,
+                row.state,
+                row.failure_reason,
+                row.review_id,
+                row.last_sequence,
+                row.change_request_id,
+                row.approved,
+                row.queued_at,
+                row.confirmed_at,
+                row.expires_at,
+                (row.input_sha256 == literal({}, JSONB)).label("details_deleted"),
+                computed.label("computed"),
+                # While it is asked for every few seconds, nothing large is read.
+                *(
+                    case((computed, part)).label(part.key)
+                    for part in (
+                        row.before_libraries,
+                        row.after_libraries,
+                        row.allowed,
+                        row.newly_blocking,
+                        row.recheck,
+                    )
+                ),
+            ).where(row.id == bundle_id)
         )
     ).one()
+    decisions = await _decisions_of(session, bundle_id) if bundle.computed else (0, [])
     review = (
         await session.get(SourceMatchReview, bundle.review_id)
         if bundle.review_id is not None
@@ -412,8 +473,8 @@ async def bundle_view(
             "requested_at": bundle.queued_at,
             "confirmed_at": bundle.confirmed_at,
             "expires_at": bundle.expires_at,
-            "details_deleted": not bundle.input_sha256,
-            **await asyncio.to_thread(_described, bundle),
+            "details_deleted": bundle.details_deleted,
+            **await asyncio.to_thread(_described, bundle, decisions),
         }
     )
 

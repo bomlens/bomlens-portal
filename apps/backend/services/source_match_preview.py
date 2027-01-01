@@ -29,10 +29,12 @@ from typing import Any, Final
 import structlog
 from sqlalchemy import (
     ColumnElement,
+    DateTime,
     Integer,
     Select,
     Text,
     Update,
+    and_,
     cast,
     extract,
     func,
@@ -41,7 +43,7 @@ from sqlalchemy import (
     select,
     update,
 )
-from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
+from sqlalchemy.dialects.postgresql import JSONB, UUID, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import get_audit_context
@@ -58,12 +60,13 @@ from models.source_match import (
     OPEN_BUNDLE_STATES,
     SourceMatchBundle,
     SourceMatchDecision,
+    SourceMatchDeletedRef,
     SourceMatchEvidence,
     SourceMatchReview,
 )
 from services import change_request_service as crs
 from services.scan_service import normalize_ref
-from services.source_match import evidence_key
+from services.source_match import evidence_key, scan_of_ref
 from services.source_match_access import (
     SourceMatchBusy,
     SourceMatchConflict,
@@ -208,13 +211,33 @@ async def end_bundles_of_deleted_ref(
     session: AsyncSession, project: Project, ref: str | None, *, at: datetime
 ) -> int:
     """The host said ``at`` that ``ref`` (as it names it) was deleted. One made again
-    under the name starts without the decisions of before. Does not commit."""
+    under the name starts without the decisions of before, and what was reviewed until
+    then is not used for it
+    (:func:`services.source_match_decisions.refuse_deleted_ref`). Does not commit."""
     scan = Scan(kind="source", ref=normalize_ref(ref), scan_metadata={"ref": ref})
     name, origin = evidence_key(scan)
     if ref is None or name is None:
         return 0
     row, evidence = SourceMatchBundle, SourceMatchEvidence
     await session.execute(lock_project(project.id, exclusive=True))
+    gone = SourceMatchDeletedRef
+    of_scans = scan_of_ref(project.id, name)
+    record = insert(gone).from_select(
+        ["project_id", "ref", "origin", "deleted_at"],
+        select(
+            literal(project.id, UUID(as_uuid=True)),
+            literal(name),
+            literal(origin),
+            literal(at, DateTime(timezone=True)),
+        ).where(of_scans),
+    )
+    await session.execute(
+        record.on_conflict_do_update(
+            index_elements=[gone.project_id, gone.ref, gone.origin],
+            # An earlier delivery can come again.
+            set_={"deleted_at": func.greatest(gone.deleted_at, record.excluded.deleted_at)},
+        )
+    )
     # What its scans were allowed is not for a branch of the same name either.
     item = func.jsonb_array_elements(evidence.excluded).table_valued(
         "value", with_ordinality="n"
@@ -325,6 +348,38 @@ def _refuse_incomplete(review: SourceMatchReview) -> None:
         raise SourceMatchConflict("rescan_needed", "scan again to preview the decisions")
 
 
+async def _as_asked_before(
+    session: AsyncSession, project: Project, of_same: tuple[ColumnElement[bool], ...]
+) -> SourceMatchBundle | None:
+    """The preview the same request made before, whose answer may have been lost: one
+    that is under way, or that can still be confirmed."""
+    from services.source_match_confirm import refuse_changed
+
+    row = SourceMatchBundle
+    found = (
+        await session.scalars(
+            select(row)
+            .where(
+                *of_same,
+                or_(
+                    row.state.in_(_RUNNING),
+                    and_(row.state == BUNDLE_READY, row.expires_at > func.clock_timestamp()),
+                ),
+            )
+            .order_by(row.queued_at.desc(), row.id)
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    if found is None or found.state != BUNDLE_READY:
+        return found
+    try:
+        await refuse_changed(session, project, found)
+    except SourceMatchConflict:
+        return None
+    return found
+
+
 async def request_preview(
     session: AsyncSession,
     actor: CurrentUser,
@@ -334,7 +389,8 @@ async def request_preview(
     expected: str | None,
     enqueue: Callable[[uuid.UUID], Any] | None = None,
 ) -> SourceMatchBundle:
-    """Pin the decisions of the review's ref and have them computed. Commits.
+    """Pin the decisions of the review's ref and have them computed. Commits. Asked
+    for again without a change, it is the same preview.
 
     ``expected`` is the tag of the decisions the caller has read. The refusals are
     those of ``services.source_match_decisions.save_decisions``, in its order."""
@@ -364,12 +420,27 @@ async def request_preview(
         base_id = await session.scalar(effective_bundle(project_id, ref, origin, generation))
         if not last or (not decisions and base_id is None):
             raise SourceMatchConflict("no_decisions", "there is no decision to preview")
+        tag = decisions_tag(generation, last)
+        if expected == tag:
+            same = await _as_asked_before(
+                session,
+                project,
+                (
+                    *of_place,
+                    row.review_id == review.id,
+                    row.last_sequence == last,
+                    row.base_bundle_id.is_not_distinct_from(base_id),
+                ),
+            )
+            if same is not None:
+                await session.commit()
+                return same
         if await session.scalar(
             select(row.id).where(row.project_id == project_id, row.state.in_(_RUNNING)).limit(1)
         ):
             raise SourceMatchConflict("already_computing", "a preview is being computed")
-        if expected != decisions_tag(generation, last):
-            raise SourceMatchStale(decisions_tag(generation, last))
+        if expected != tag:
+            raise SourceMatchStale(tag)
         pinned = await asyncio.to_thread(_pin, decisions)
         await session.execute(
             update(row)

@@ -344,6 +344,26 @@ class SourceMatchEvidence(Base):
     )
 
 
+class SourceMatchDeletedRef(Base):
+    """When the code host last said that a ref was deleted. What was reviewed in the
+    scans up to then is not for a ref made again under the name."""
+
+    __tablename__ = "source_match_deleted_refs"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID_PK, ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    ref: Mapped[str] = mapped_column(String(255), primary_key=True)
+    origin: Mapped[str] = mapped_column(String(16), primary_key=True)
+    deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            f"origin IN {sql_in_list(SCAN_ORIGINS)}", name="ck_source_match_deleted_refs_origin"
+        ),
+    )
+
+
 class SourceMatchReview(Base):
     __tablename__ = "source_match_reviews"
 
@@ -683,6 +703,7 @@ __all__ = [
     "WITHDRAWN_REASONS",
     "SourceMatchBundle",
     "SourceMatchDecision",
+    "SourceMatchDeletedRef",
     "SourceMatchEvidence",
     "SourceMatchItem",
     "SourceMatchResult",

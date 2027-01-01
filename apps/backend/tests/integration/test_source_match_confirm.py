@@ -27,6 +27,7 @@ from models import (
     GatePolicy,
     Organization,
     Project,
+    Scan,
     ScanComponent,
     Team,
     Vulnerability,
@@ -34,7 +35,12 @@ from models import (
 )
 from models.auth import AuditLog, Membership
 from models.change_request import ChangeRequest
-from models.source_match import SourceMatchBundle, SourceMatchItem, SourceMatchReview
+from models.source_match import (
+    SourceMatchBundle,
+    SourceMatchDeletedRef,
+    SourceMatchItem,
+    SourceMatchReview,
+)
 from services import change_request_service as crs
 from services import source_match_confirm, source_match_preview
 from services.source_match_access import (
@@ -44,6 +50,7 @@ from services.source_match_access import (
     SourceMatchForbidden,
 )
 from services.source_match_confirm import Confirmed, confirm_bundle, request_key
+from services.source_match_preview import end_bundles_of_deleted_ref
 from services.source_match_retention import held_for_approval, sweep
 from services.source_match_switch import lock_project
 from tasks.change_request_expiry import change_request_expiry_task
@@ -350,8 +357,8 @@ async def _cancel(case: Case, request_id: uuid.UUID) -> None:
         await crs.cancel_request(session, case.people["developer"], request_id)
 
 
-def _overdue(request_id: uuid.UUID) -> None:
-    past = datetime.now(UTC) - timedelta(minutes=1)
+def _overdue(request_id: uuid.UUID, by: timedelta = timedelta(minutes=1)) -> None:
+    past = datetime.now(UTC) - by
     with sync_session_scope() as session:
         session.execute(
             sa.update(ChangeRequest)
@@ -473,6 +480,31 @@ async def test_nobody_approves_their_own_request(case: Case) -> None:
     with pytest.raises(crs.ChangeRequestSelfDecision):
         await case.decide(confirmed.change_request_id, "group_admin")
     assert _bundle(bundle_id).state == "pending_approval"
+
+
+async def test_nobody_approves_the_preview_they_made(case: Case) -> None:
+    """Whoever asked to confirm it. They may still say no."""
+    bundle_id, request_id = await _asked(case)
+    maker = await case.person("group_admin")
+    _set(bundle_id, requested_by_user_id=maker.id)
+    with pytest.raises(crs.ChangeRequestSelfDecision):
+        await case.decide(request_id)
+    # Also not one that is out of time.
+    _overdue(request_id)
+    with pytest.raises(crs.ChangeRequestSelfDecision):
+        await case.decide(request_id)
+    _overdue(request_id, by=timedelta(days=-1))
+    assert _bundle(bundle_id).state == "pending_approval"
+    await case.decide(request_id, approve=False)
+    assert _bundle(bundle_id).state == "rejected"
+
+
+@pytest.mark.parametrize("who", ["group_admin", "group_admin other"])
+async def test_somebody_who_made_neither_approves(case: Case, who: str) -> None:
+    bundle_id, request_id = await _asked(case)
+    _set(bundle_id, requested_by_user_id=None)
+    await case.decide(request_id, who)
+    assert _bundle(bundle_id).state == "effective"
 
 
 @pytest.mark.parametrize("who", ["stranger", "viewer", "developer other"])
@@ -845,6 +877,35 @@ async def test_a_preview_that_ends_while_it_is_confirmed(
     assert _bundle(bundle_id).state == "expired"
 
 
+@pytest.mark.parametrize("when", ["in the wait", "in the checks"])
+async def test_a_preview_whose_time_is_over_meanwhile(
+    case: Case, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """The time counts when it is confirmed, not when the request came."""
+    await case.scan()
+    bundle_id = await case.preview(*GROUP)
+    await case.person("developer")
+    if when == "in the checks":
+        real = source_match_confirm.refuse_changed
+
+        async def slow(*given: Any) -> None:
+            await real(*given)
+            _set(bundle_id, expires_at=sa.text("clock_timestamp()"))
+
+        monkeypatch.setattr(source_match_confirm, "refuse_changed", slow)
+        assert await _reason(case.confirm(bundle_id)) == "preview_expired"
+    else:
+        with sync_session_scope() as session:
+            session.execute(lock_project(case.world.project_id, exclusive=True))
+            call = asyncio.create_task(case.confirm(bundle_id))
+            await asyncio.sleep(1)
+            assert not call.done()
+            _set(bundle_id, expires_at=sa.text("clock_timestamp()"))
+            session.rollback()
+        assert await _reason(call) == "preview_expired"
+    assert _bundle(bundle_id).state == "ready"
+
+
 async def test_an_administrator_of_everything_who_is_none_after_the_wait(case: Case) -> None:
     await case.scan()
     bundle_id = await case.preview(*GROUP)
@@ -891,6 +952,93 @@ async def test_a_role_that_was_lost_during_the_wait_counts(case: Case) -> None:
 
 
 # ---------------------------------------------------------------------------
+# A branch that was deleted
+# ---------------------------------------------------------------------------
+
+
+async def _deleted(case: Case, ref: str, at: datetime) -> None:
+    async with case.db() as session:
+        project = await session.get(Project, case.world.project_id)
+        await end_bundles_of_deleted_ref(session, project, ref, at=at)
+        await session.commit()
+
+
+def _deletions(world: MatchWorld) -> dict[tuple[str, str], datetime]:
+    row = SourceMatchDeletedRef
+    with sync_session_scope() as session:
+        found = session.execute(
+            select(row.ref, row.origin, row.deleted_at).where(row.project_id == world.project_id)
+        )
+        return {(ref, origin): at for ref, origin, at in found}
+
+
+@pytest.mark.parametrize("previewed", ["before", "after"])
+async def test_what_was_reviewed_goes_with_its_branch(case: Case, previewed: str) -> None:
+    """Also a preview that was asked for when the deletion was not known here yet."""
+    at = case.world.start + timedelta(minutes=30)
+    await case.scan(ref="feature")
+    bundle_id = await case.preview(*GROUP)
+    if previewed == "before":
+        _set(bundle_id, queued_at=at - timedelta(minutes=10))
+    await _deleted(case, "refs/heads/feature", at)
+    reason = "preview_superseded" if previewed == "before" else "ref_deleted"
+    assert await _reason(case.confirm(bundle_id)) == reason
+    assert await _reason(case.preview()) == "ref_deleted"
+    assert await _reason(case.preview(("openssl", "ours", None))) == "ref_deleted"
+
+    # One made again under the name is scanned, and then reviewed.
+    tag = case.tag
+    await case.scan(ref="feature", hour=1)
+    case.tag = tag
+    assert (await case.confirm(await case.preview(*GROUP))).state == "effective"
+
+
+async def test_a_scan_that_ran_while_its_branch_was_deleted(case: Case) -> None:
+    await case.scan(ref="feature")
+    await _deleted(case, "refs/heads/feature", case.world.start + timedelta(minutes=90))
+    await case.scan(ref="feature", hour=1)
+    assert await _reason(case.preview(*GROUP)) == "ref_deleted"
+
+
+async def test_an_approval_for_a_branch_that_was_deleted(case: Case) -> None:
+    _organization(case.world, policy_change_approval="all")
+    await case.scan(ref="feature")
+    bundle_id = await case.preview(*GROUP)
+    confirmed = await case.confirm(bundle_id)
+    assert confirmed.change_request_id is not None
+    await _deleted(case, "refs/heads/feature", case.world.start + timedelta(minutes=30))
+    with pytest.raises(crs.ChangeRequestApplyUnavailable, match="deleted"):
+        await case.decide(confirmed.change_request_id)
+    assert _bundle(bundle_id).state == "pending_approval"
+
+
+async def test_a_deletion_is_of_one_ref(case: Case) -> None:
+    await case.scan()
+    bundle_id = await case.preview(*GROUP)
+    at = case.world.start + timedelta(minutes=30)
+    await _deleted(case, "refs/heads/feature", at)
+    assert _deletions(case.world) == {}
+    for ref in ("refs/tags/main", "refs/heads/feature"):
+        await _deleted(case, ref, at)
+    assert set(_deletions(case.world)) == {("main", "other_ref")}
+    assert (await case.confirm(bundle_id)).state == "effective"
+
+
+async def test_the_last_deletion_counts_while_there_are_scans(case: Case) -> None:
+    await case.scan()
+    first, last = (case.world.start + timedelta(minutes=x) for x in (10, 30))
+    for at in (first, last, first):
+        await _deleted(case, "refs/heads/main", at)
+    assert _deletions(case.world) == {("main", "branch"): last}
+    assert sweep(datetime.now(UTC))["deleted_refs"] == 0
+    with sync_session_scope() as session:
+        session.execute(sa.delete(Scan).where(Scan.project_id == case.world.project_id))
+        session.commit()
+    sweep(datetime.now(UTC))
+    assert _deletions(case.world) == {}
+
+
+# ---------------------------------------------------------------------------
 # Size and cleanup
 # ---------------------------------------------------------------------------
 
@@ -902,6 +1050,8 @@ async def test_what_is_too_large_to_compute_is_not_queued(
     await case.scan()
     ready = await case.preview(*GROUP)
     row = _bundle(ready)
+    # Asked for again, one that can still be confirmed is the answer.
+    _set(ready, expires_at=datetime.now(UTC) - timedelta(minutes=1))
     with sync_session_scope() as session:
         size = session.scalar(source_match_preview.decisions_size((ready,)))
         total = session.scalars(

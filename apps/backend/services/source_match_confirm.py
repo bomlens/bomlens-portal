@@ -30,7 +30,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 import structlog
-from sqlalchemy import Update, func, select, update
+from sqlalchemy import Update, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import bind_audit_team, get_audit_context
@@ -67,7 +67,7 @@ from services.source_match_access import (
     reachable_project,
     writing,
 )
-from services.source_match_decisions import clean_text, scope_of
+from services.source_match_decisions import clean_text, refuse_deleted_ref, scope_of
 from services.source_match_effect import approval_needed, compare, hits_in
 from services.source_match_files import PORTAL_BEFORE_ROLE, read_kept, repository_digest
 from services.source_match_items import pins
@@ -180,6 +180,7 @@ async def refuse_changed(
         raise SourceMatchConflict("rescan_needed", "the scan of the preview is gone; scan again")
     if review.repository_sha256 != repository_digest(project.git_url):
         raise SourceMatchConflict("rescan_needed", "the repository changed since this scan")
+    await refuse_deleted_ref(session, review)
     effect = await compare(
         session,
         project_id=project.id,
@@ -294,11 +295,11 @@ async def _whole(
     session: AsyncSession, *where: Any
 ) -> tuple[SourceMatchBundle | None, bool]:
     """The bundle, and whether its time to be confirmed is over by the clock of the
-    database, which wrote it."""
+    database, which wrote it. Not ``now()``: that is before the wait for the locks."""
     row = SourceMatchBundle
     found = (
         await session.execute(
-            select(row, func.coalesce(row.expires_at <= func.now(), False))
+            select(row, func.coalesce(row.expires_at <= func.clock_timestamp(), False))
             .where(*where)
             .execution_options(populate_existing=True)
         )
@@ -496,16 +497,23 @@ async def _ask(
 
 
 async def _move(session: AsyncSession, bundle: SourceMatchBundle, *, was: str, **to: Any) -> None:
-    """From one state into the next, unless a cleanup was faster."""
+    """From one state into the next, unless its time is over or a cleanup was faster."""
     row = SourceMatchBundle
     moved = await session.scalar(
         update(row)
-        .where(row.id == bundle.id, row.state == was)
+        .where(
+            row.id == bundle.id,
+            row.state == was,
+            or_(row.expires_at.is_(None), row.expires_at > func.clock_timestamp()),
+        )
         .values(**to)
         .returning(row.id)
         .execution_options(synchronize_session=False)
     )
     if moved is None:
+        _, over = await _whole(session, row.id == bundle.id)
+        if over:
+            raise SourceMatchConflict(*_NOT_READY[BUNDLE_EXPIRED])
         raise _changed("the preview ended meanwhile")
 
 
@@ -584,6 +592,17 @@ async def bundle_authority(
     return role is not None and _has_at_least(role, PROJECT_WRITE_MIN_ROLE)
 
 
+async def previewed_by(session: AsyncSession, request: ChangeRequest) -> Sequence[uuid.UUID]:
+    """Who asked for the preview. Somebody else can have asked to confirm it."""
+    row = SourceMatchBundle
+    found = await session.scalars(
+        select(row.requested_by_user_id).where(
+            row.change_request_id == request.id, row.requested_by_user_id.is_not(None)
+        )
+    )
+    return [person for person in found if person is not None]
+
+
 async def apply_bundle_request(
     session: AsyncSession, actor: CurrentUser, request: ChangeRequest
 ) -> None:
@@ -654,6 +673,7 @@ __all__ = [
     "confirm_bundle",
     "effect_digest",
     "is_bundle_request",
+    "previewed_by",
     "reach_bundle",
     "refuse_changed",
     "request_key",

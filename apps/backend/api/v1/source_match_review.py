@@ -5,8 +5,8 @@
 Not included in ``main`` yet: it opens together with its screens.
 
 The route gate is a floor: the project is looked up first, and the role that counts
-is the caller's in its group. Decisions, previews and confirmations are for people:
-an API key reads only.
+is the caller's in its group. All of it is for people: an API key is no sign-in here
+and gets a 401.
 """
 
 from __future__ import annotations
@@ -49,14 +49,15 @@ router = APIRouter(prefix="/v1/projects/{project_id}/source-match", tags=["sourc
 #: Everybody who may do anything here reaches the lookup, which answers 404 first.
 _FLOOR = "viewer"
 _FORBIDDEN = {
-    "description": "The caller's role in the project's group is below developer, or an API key "
-    "asks for a change."
+    "description": "The caller's role in the project's group is below developer."
 }
+_NOT_A_PERSON = {"description": "Not signed in. An API key does not count."}
 _HIDDEN = {"description": "No such project, review or preview, or not yours to see."}
 _BUSY = {"description": "Another change is under way. Try again after `Retry-After`."}
 _LIMITED = {"description": "Too many requests by this user. Try again after `Retry-After`."}
 _CANNOT_DECIDE = (
     "`review_replaced`, only the latest review of a branch can be decided; `ref_unreadable`; "
+    "`ref_deleted`, the branch was deleted after this scan; "
     "`rescan_needed`; `matching_off`; `project_archived`; `too_many_decisions`; "
     "`review_too_large`, `review_unreadable` or `review_ambiguous`. Without a reason: the files "
     "of the review have been deleted."
@@ -65,6 +66,7 @@ _CANNOT_DECIDE = (
 
 def _responses(**more: Any) -> dict[int | str, dict[str, Any]]:
     return {
+        401: _NOT_A_PERSON,
         403: _FORBIDDEN,
         404: _HIDDEN,
         429: _LIMITED,
@@ -201,7 +203,10 @@ async def preview_source_match_decisions(
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role(_FLOOR)),
 ) -> Response:
-    """Nothing but the preview is written. Read it until it is `ready` or `failed`."""
+    """Nothing but the preview is written. Read it until it is `ready` or `failed`.
+
+    Asked for again with the same review and decisions, the answer is the preview there
+    is, as long as it is under way or can be confirmed."""
     try:
         bundle = await request_preview(
             session,
@@ -213,7 +218,8 @@ async def preview_source_match_decisions(
     except SourceMatchError as exc:
         return problem(request, exc)
     return answer(
-        SourceMatchPreviewOut(id=bundle.id, state="queued"), status.HTTP_202_ACCEPTED
+        SourceMatchPreviewOut.model_validate({"id": bundle.id, "state": bundle.state}),
+        status.HTTP_202_ACCEPTED
     )
 
 
@@ -251,8 +257,8 @@ async def get_source_match_bundle(
         on_409={
             "description": "`reason`: `preview_running`, `preview_failed`, `preview_superseded`, "
             "`preview_expired` or `preview_closed`; `preview_changed`, a new preview is needed; "
-            "`rescan_needed`; `matching_off`; `project_archived`; `request_open`, the branch has "
-            "an open request; `change_requests_disabled`."
+            "`rescan_needed`; `ref_deleted`; `matching_off`; `project_archived`; "
+            "`request_open`, the branch has an open request; `change_requests_disabled`."
         },
         on_422={"description": "`justification` is too long."},
         on_503=_BUSY,

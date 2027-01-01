@@ -39,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import get_audit_context
 from core.security import CurrentUser
-from models import Project
+from models import Project, Scan
 from models.auth import AuditLog
 from models.source_match import (
     BLOCKED_CANDIDATES_DIFFER,
@@ -51,6 +51,7 @@ from models.source_match import (
     ITEM_GROUP,
     ORIGIN_UNREADABLE,
     SourceMatchDecision,
+    SourceMatchDeletedRef,
     SourceMatchItem,
     SourceMatchResult,
     SourceMatchReview,
@@ -232,6 +233,24 @@ def _has_before(review: SourceMatchReview) -> bool:
     return any(entry.get("role") == PORTAL_BEFORE_ROLE for entry in review.files.values())
 
 
+async def refuse_deleted_ref(session: AsyncSession, review: SourceMatchReview) -> None:
+    """409 when the ref was deleted since its scan. One made again under the name has
+    to be scanned first."""
+    gone = SourceMatchDeletedRef
+    deleted = (
+        select(gone.ref)
+        .join(Scan, Scan.project_id == gone.project_id)
+        .where(
+            Scan.id == review.scan_id,
+            gone.ref == review.ref,
+            gone.origin == review.origin,
+            gone.deleted_at >= Scan.created_at,
+        )
+    )
+    if await session.scalar(deleted) is not None:
+        raise SourceMatchConflict("ref_deleted", "the branch was deleted after this scan")
+
+
 async def deciding_generation(
     session: AsyncSession, project: Project, review: SourceMatchReview
 ) -> int:
@@ -243,6 +262,7 @@ async def deciding_generation(
         raise SourceMatchConflict("ref_unreadable", "the branch of this scan is not known")
     if review.expires_at is not None:
         raise SourceMatchConflict("review_replaced", "this is not the latest review of its branch")
+    await refuse_deleted_ref(session, review)
     # Before what another scan would help with. Such a review has no items, and one
     # that was too large has no ``portal-before.json`` either.
     if review.problem is not None:

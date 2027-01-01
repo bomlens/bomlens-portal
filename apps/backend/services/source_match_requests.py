@@ -7,6 +7,7 @@ the action in its payload. One this release does not know is refused."""
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Sequence
 
 from sqlalchemy import Update
@@ -22,6 +23,7 @@ from services.source_match_confirm import (
     bundle_authority,
     close_bundle_request,
     is_bundle_request,
+    previewed_by,
 )
 from services.source_match_projects import apply_release_request
 
@@ -46,6 +48,10 @@ def closed(request: ChangeRequest, state: str) -> Sequence[Update]:
     return close_bundle_request(request, state) if is_bundle_request(request) else ()
 
 
+async def authors(session: AsyncSession, request: ChangeRequest) -> Sequence[uuid.UUID]:
+    return await previewed_by(session, request) if is_bundle_request(request) else ()
+
+
 crs.register_target_handler(
     SOURCE_MATCH,
     crs.TargetHandler(
@@ -54,8 +60,9 @@ crs.register_target_handler(
         authority=authority,
         changes_policy=False,
         closed=closed,
+        authors=authors,
     ),
 )
 
 
-__all__ = ["apply", "authority", "closed"]
+__all__ = ["apply", "authority", "authors", "closed"]

@@ -191,7 +191,9 @@ class SourceMatchBundleOut(BaseModel):
     expires_at: datetime | None
     details_deleted: bool = Field(description="It ended long ago and lists nothing any more.")
     decisions_count: int
-    decisions: list[SourceMatchBundleDecision]
+    decisions: list[SourceMatchBundleDecision] = Field(
+        description="This and the other lists are empty before the preview is computed."
+    )
     removed_count: int
     removed: list[SourceMatchBundleLibrary]
     allowed_count: int

@@ -221,6 +221,8 @@ GroupOf = Callable[[AsyncSession, ChangeRequest], Awaitable[uuid.UUID | None]]
 Authority = Callable[[AsyncSession, CurrentUser, ChangeRequest], Awaitable[bool]]
 #: What else changes when a request ends in the given state without being applied.
 Closed = Callable[[ChangeRequest, str], Sequence[Update]]
+#: Who made what the request asks for.
+Authors = Callable[[AsyncSession, ChangeRequest], Awaitable[Sequence[uuid.UUID]]]
 
 
 @dataclass(frozen=True)
@@ -238,6 +240,8 @@ class TargetHandler:
     so the other pending requests stay valid. A policy change still outdates it.
     ``closed`` gives the statements that belong to a rejection, a withdrawal and an
     expiry. They run in the same transaction, in the API and in the worker.
+    ``authors`` are people who made what is asked for, beside the requester. They
+    do not approve it either.
     """
 
     apply: Applier
@@ -245,6 +249,7 @@ class TargetHandler:
     authority: Authority | None = None
     changes_policy: bool = True
     closed: Closed | None = None
+    authors: Authors | None = None
 
 
 _HANDLERS: dict[str, TargetHandler] = {}
@@ -732,6 +737,14 @@ async def _principal_after_target(
         raise
 
 
+async def _authors(session: AsyncSession, row: ChangeRequest) -> Sequence[uuid.UUID]:
+    load_appliers()
+    handler = _HANDLERS.get(row.target_kind)
+    if handler is None or handler.authors is None:
+        return ()
+    return await handler.authors(session, row)
+
+
 async def _refuse_decider_without_authority(
     session: AsyncSession, decider: CurrentUser, locked: ChangeRequest
 ) -> TargetHandler | None:
@@ -858,7 +871,7 @@ async def decide_request(
     await _authorize_decider(session, actor, checked_group, request_id)
     approval_core.refuse_self_decision(
         actor.id,
-        [row.requested_by_user_id],
+        [row.requested_by_user_id, *(await _authors(session, row) if approve else ())],
         refuse=lambda: ChangeRequestSelfDecision(
             "the person who asked for this change cannot be the one who decides it"
         ),

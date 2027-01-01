@@ -35,12 +35,10 @@ from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import (
     ColumnElement,
     String,
-    and_,
     cast,
     delete,
     exists,
     func,
-    literal,
     null,
     or_,
     select,
@@ -58,12 +56,17 @@ from models.source_match import (
     BUNDLE_SUPERSEDED,
     OPEN_BUNDLE_STATES,
     SourceMatchBundle,
+    SourceMatchDeletedRef,
     SourceMatchEvidence,
     SourceMatchItem,
     SourceMatchReview,
 )
-from services.baseline_scan import REF_WHITESPACE, TAGS
-from services.source_match import default_branch_name, last_fetched_branch, on_default_branch
+from services.source_match import (
+    default_branch_name,
+    last_fetched_branch,
+    on_default_branch,
+    scan_of_ref,
+)
 from services.source_match_files import TEMP_PREFIX, remove_folder, review_dir, reviews_root
 
 log = structlog.get_logger("source_match.retention")
@@ -94,6 +97,7 @@ def sweep(now: datetime) -> dict[str, int]:
         ("expired", _delete_expired_files),
         ("over_limit", _delete_over_limit),
         ("evidence", _delete_evidence_of_gone_refs),
+        ("deleted_refs", _forget_deleted_refs),
         ("unrecorded", _delete_unrecorded_folders),
     ):
         try:
@@ -259,22 +263,10 @@ def _delete_over_limit(_now: datetime) -> int:
     return deleted
 
 
-def _no_scan_left(row: type[SourceMatchEvidence] | type[SourceMatchBundle]) -> Any:
-    # The three ways a scan has the key's ref (services.source_match.evidence_key),
-    # of any origin.
-    asked = func.btrim(Scan.scan_metadata["ref"].astext, REF_WHITESPACE)
-    return ~exists().where(
-        Scan.project_id == row.project_id,
-        or_(
-            Scan.ref.is_not_distinct_from(row.ref),
-            literal(TAGS) + Scan.ref == row.ref,
-            Scan.fetched_branch == row.ref,
-            and_(
-                Scan.ref.is_(None),
-                or_(asked == row.ref, asked == literal("refs/heads/") + row.ref),
-            ),
-        ),
-    )
+def _no_scan_left(
+    row: type[SourceMatchEvidence] | type[SourceMatchBundle] | type[SourceMatchDeletedRef],
+) -> Any:
+    return ~scan_of_ref(row.project_id, row.ref)
 
 
 def _of_gone_refs(
@@ -327,6 +319,19 @@ def _delete_evidence_of_gone_refs(_now: datetime) -> int:
         ).all()
         session.commit()
     return len(deleted)
+
+
+def _forget_deleted_refs(_now: datetime) -> int:
+    """With the last scan of the name, what was reviewed in one cannot be used."""
+    with sync_session_scope() as session:
+        forgotten = session.execute(
+            delete(SourceMatchDeletedRef)
+            .where(_no_scan_left(SourceMatchDeletedRef))
+            .returning(SourceMatchDeletedRef.ref)
+            .execution_options(synchronize_session=False)
+        ).all()
+        session.commit()
+    return len(forgotten)
 
 
 def _uuid(name: str) -> uuid.UUID | None:

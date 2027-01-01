@@ -38,11 +38,15 @@ from sqlalchemy import (
     ColumnElement,
     String,
     Text,
+    and_,
     case,
     cast,
     delete,
+    exists,
     func,
+    literal,
     literal_column,
+    or_,
     select,
     update,
 )
@@ -307,6 +311,21 @@ def _branch_scanned(ref: str | None, fetched: str | None, asked: Any) -> str | N
     """The branch the scan behind a nameless row was of, or ``None`` when git could
     not say: the one it got, or the one it asked for by name."""
     return fetched or ref or _raw_ref_key(asked)
+
+
+def scan_of_ref(project_id: Any, ref: Any) -> ColumnElement[bool]:
+    """Whether the project has a scan of ``ref``, of any origin. A scan has it in one
+    of three ways (:func:`evidence_key`)."""
+    asked = func.btrim(Scan.scan_metadata["ref"].astext, REF_WHITESPACE)
+    return exists().where(
+        Scan.project_id == project_id,
+        or_(
+            Scan.ref.is_not_distinct_from(ref),
+            literal(TAGS) + Scan.ref == ref,
+            Scan.fetched_branch == ref,
+            and_(Scan.ref.is_(None), or_(asked == ref, asked == literal("refs/heads/") + ref)),
+        ),
+    )
 
 
 def last_fetched_branch(project_id: Any) -> ScalarSelect[str | None]:

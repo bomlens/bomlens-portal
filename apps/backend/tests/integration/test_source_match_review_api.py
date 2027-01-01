@@ -7,6 +7,7 @@ They are mounted on an application of their own: ``main`` does not have them yet
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
@@ -19,6 +20,8 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from api.v1.change_requests import router as change_requests_router
@@ -51,6 +54,7 @@ from tests.integration.test_source_match_confirm import (
 from tests.integration.test_source_match_decisions import _items, _register
 from tests.integration.test_source_match_preview import (  # noqa: F401
     _bundle,
+    _decide,
     _run,
     _set,
     recorded,
@@ -208,7 +212,7 @@ async def test_from_the_list_to_decisions_in_force(api: Api) -> None:
     assert (waiting["state"], waiting["needs_approval"], waiting["decisions_count"]) == (
         "queued",
         None,
-        2,
+        0,
     )
     early = await api("developer", "POST", f"{bundle}/confirm", {})
     assert _said(early) == (409, "preview_running")
@@ -582,6 +586,102 @@ async def test_a_decision_of_an_earlier_scan(api: Api) -> None:
     page = (await api("developer", "GET", "/items")).json()
     alpha = next(x for x in page["items"] if x["name"] == "alpha")
     assert (alpha["state"], alpha["decision"]) == (alpha["tier"], None)
+
+
+async def test_a_list_read_while_somebody_decides(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its tag is not of a decision the list does not have."""
+    await api.case.scan()
+    await api.case.person("developer")
+    real = AsyncSession.execute
+    decided: list[str] = []
+
+    async def execute(session: AsyncSession, statement: Any, *more: Any, **named: Any) -> Any:
+        found = await real(session, statement, *more, **named)
+        if not decided and "file_count DESC" in str(
+            statement.compile(dialect=postgresql.dialect())
+            if isinstance(statement, sa.Select)
+            else ""
+        ):
+            decided.append("")
+            case = api.case
+            decided[0] = await _decide(
+                case.db, case.world, case.review_id, ("alpha", "ours", None), tag="1.0"
+            )
+        return found
+
+    monkeypatch.setattr(AsyncSession, "execute", execute)
+    page = (await api("developer", "GET", "/items")).json()
+    assert decided == ["1.1"] and all(x["decision"] is None for x in page["items"])
+    asked = await api(
+        "developer", "POST", "/preview", {"review_id": page["review_id"]}, page["etag"]
+    )
+    assert _said(asked) == (412, "1.1")
+
+
+async def test_what_reading_a_preview_reads(api: Api) -> None:
+    await api.case.scan()
+    bundle_id = await api.case.preview(*GROUP)
+    await api.case.person("developer")
+    statements: list[str] = []
+
+    def note(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+        statements.append(statement)
+
+    sa.event.listen(sa.Engine, "before_cursor_execute", note)
+    try:
+        for state in ("queued", "computing"):
+            _set(bundle_id, state=state)
+            statements.clear()
+            seen = (await api("developer", "GET", f"/bundles/{bundle_id}")).json()
+            assert seen["needs_approval"] is None
+            for name in ("decisions", "removed", "allowed", "newly_blocking"):
+                assert (seen[name], seen[f"{name}_count"]) == ([], 0)
+            assert statements and not any("document" in x or "premises" in x for x in statements)
+        _set(bundle_id, state="ready")
+        statements.clear()
+        seen = (await api("developer", "GET", f"/bundles/{bundle_id}")).json()
+    finally:
+        sa.event.remove(sa.Engine, "before_cursor_execute", note)
+    assert [(x["sequence"], x["name"], x["kind"]) for x in seen["decisions"]] == [
+        (1, "alpha", "group"),
+        (2, "src/shared/x.c", "contest"),
+    ]
+    assert seen["decisions_count"] == 2 and seen["removed"] and seen["allowed"]
+    # Never as they are: they pin thousands of files.
+    assert not any(
+        re.search(r"(document|premises)( AS \w+)?(,|\s+FROM)", x) for x in statements
+    ), statements
+
+
+async def test_the_limits_are_on(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A request too many is refused before anything is looked up."""
+    await api.case.scan()
+    await api.case.person("developer")
+    await api.case.person("developer other")
+    monkeypatch.delenv("RATELIMIT_DISABLED")
+    monkeypatch.setenv("API_READ_RATE_LIMIT", "2/minute")
+    monkeypatch.setenv("SECURITY_FINDING_MUTATION_RATE_LIMIT", "2/minute")
+    nobody = uuid.uuid4()
+    body = {"review_id": str(nobody)}
+    for method, paths in (
+        ("GET", ("/items", f"/items/{nobody}/files", f"/bundles/{nobody}")),
+        ("POST", ("/preview", "/decisions", f"/bundles/{nobody}/confirm")),
+    ):
+        for path in paths:
+            limiter.reset()
+            sent = None if method == "GET" else {} if "confirm" in path else dict(body)
+            if path == "/decisions":
+                sent = {**body, "decisions": [{"item_number": "1", "decision": "later"}]}
+            codes = [
+                (await api("developer", method, path, sent)).status_code for _ in range(3)
+            ]
+            assert codes == [200 if path == "/items" else 404] * 2 + [429], path
+            last = await api("developer", method, path, sent)
+            assert int(last.headers["retry-after"]) > 0
+            # By person.
+            assert (await api("developer other", method, path, sent)).status_code != 429
 
 
 async def test_a_preview_that_ended_long_ago(api: Api) -> None:
