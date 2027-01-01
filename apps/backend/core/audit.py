@@ -289,7 +289,9 @@ _EMAIL_ADDRESS = re.compile(
 # ``source_match_results``, ``_evidence``, ``_reviews`` and ``_items`` hold what the engine found,
 # written by the worker, with component lists of up to 2 MiB. ``source_match_decisions`` and
 # ``_bundles`` pin up to 20,000 file keys a row. A person's change to one of them has to write
-# its own audit row, as ``services.source_match_decisions`` does.
+# its own audit row, as ``services.source_match_decisions`` does. ``source_match_deleted_refs``
+# is what the code host reported. What ends with it has an audit row in
+# ``services.source_match_preview``.
 _NON_AUDITED_TABLES = frozenset(
     {
         "audit_logs",
@@ -312,6 +314,7 @@ _NON_AUDITED_TABLES = frozenset(
         "source_match_items",
         "source_match_decisions",
         "source_match_bundles",
+        "source_match_deleted_refs",
     }
 )
 
