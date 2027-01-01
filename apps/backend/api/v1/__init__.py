@@ -48,6 +48,7 @@ from .search import router as search_router
 from .search_results import router as search_results_router
 from .service_accounts import router as service_accounts_router
 from .source_match import router as source_match_router
+from .source_match_review import router as source_match_review_router
 from .source_tree import router as source_tree_router
 from .transition_approvals import router as transition_approvals_router
 from .user_anonymisation import router as user_anonymisation_router
@@ -104,6 +105,7 @@ __all__ = [
     "saved_searches_router",
     "search_results_router",
     "search_router",
+    "source_match_review_router",
     "source_match_router",
     "source_tree_router",
     "users_me_router",

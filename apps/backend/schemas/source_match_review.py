@@ -61,6 +61,14 @@ class SourceMatchLastDecision(BaseModel):
     on_this_scan: bool = Field(description="Made on this scan, not on an earlier one.")
 
 
+class SourceMatchProposal(BaseModel):
+    """What was decided about the item on the default branch."""
+
+    decision: str
+    reason: str | None
+    declared_as: str | None
+
+
 class SourceMatchItemOut(BaseModel):
     id: uuid.UUID
     item_number: str = Field(description="Names the item in a decision.")
@@ -82,7 +90,15 @@ class SourceMatchItemOut(BaseModel):
     proposed: bool = Field(
         description="Decided on the default branch. It takes a confirmation of its own here."
     )
+    proposal: SourceMatchProposal | None = Field(
+        description="That decision, while it is in force there."
+    )
     decision: SourceMatchLastDecision | None
+
+
+class SourceMatchPreviewOut(BaseModel):
+    id: uuid.UUID
+    state: BundleState
 
 
 class SourceMatchItemList(BaseModel):
@@ -97,6 +113,10 @@ class SourceMatchItemList(BaseModel):
         description="What became of the confirmed decisions in this scan."
     )
     outcome_reason: str | None
+    bundles: list[SourceMatchPreviewOut] = Field(
+        description="The previews of this branch that are open, the one in force and the "
+        "newest, the newest first."
+    )
     counts: dict[ItemState, int]
     items: list[SourceMatchItemOut]
     next_cursor: str | None
@@ -142,11 +162,6 @@ class SourceMatchPreviewIn(BaseModel):
     review_id: uuid.UUID
 
 
-class SourceMatchPreviewOut(BaseModel):
-    id: uuid.UUID
-    state: BundleState
-
-
 class SourceMatchBundleDecision(BaseModel):
     sequence: int
     item_number: str
@@ -181,6 +196,9 @@ class SourceMatchBundleOut(BaseModel):
     scan_id: uuid.UUID | None
     newer_scan: bool = Field(description="The branch was scanned again after this scan.")
     newer_decisions: bool = Field(description="Decisions were made that are not in it.")
+    same_commit_refs: list[str] = Field(
+        description="Other refs of the project whose finished source scans were of the same commit."
+    )
     needs_approval: bool | None = Field(
         description="Whether confirming it asks a second person. `null` before it is computed."
     )

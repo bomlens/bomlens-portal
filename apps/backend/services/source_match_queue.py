@@ -18,16 +18,19 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Final
 
-from sqlalchemy import and_, case, column, func, literal, or_, select, true
+from sqlalchemy import String, and_, case, cast, column, func, literal, or_, select, true
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from core.security import CurrentUser
-from models import Organization, Project, Team
+from models import Organization, Project, Scan, Team
 from models.source_match import (
     BUNDLE_COMPUTING,
+    BUNDLE_EFFECTIVE,
     BUNDLE_QUEUED,
     DECISION_LATER,
+    OPEN_BUNDLE_STATES,
     ORIGIN_BRANCH,
     STATE_DECIDED,
     STATE_RECHECK,
@@ -53,10 +56,12 @@ from services.source_match_access import (
     require_role,
 )
 from services.source_match_confirm import reach_bundle
-from services.source_match_decisions import decisions_tag, last_sequence, of_place
+from services.source_match_decisions import decisions_tag, in_force, last_sequence, of_place
 from services.source_match_effect import approval_needed, hits_in
+from services.source_match_preview import bundles_of_place
 
 _MAX_FILE_COUNT: Final = 2**31 - 1
+_MAX_REFS: Final = 50
 
 
 def _cursor(file_count: int, number: str) -> str:
@@ -227,6 +232,13 @@ async def items_page(
     shown = rows[:limit]
     recheck = {entry["item_number"]: entry["reason"] for entry in detail.get("recheck") or ()}
     proposed = set(detail.get("proposals") or ())
+    proposals = await _proposals(
+        session,
+        project_id,
+        generation or 0,
+        [item.item_number for item in shown if item.item_number in proposed],
+    )
+    bundles = await _bundles_to_show(session, place)
     return SourceMatchItemList.model_validate(
         {
             "review_id": review.id,
@@ -238,6 +250,7 @@ async def items_page(
             "etag": tag,
             "outcome": outcome,
             "outcome_reason": detail.get("reason"),
+            "bundles": bundles,
             "counts": {name: count for name, count in counts},
             "items": [
                 {
@@ -265,6 +278,7 @@ async def items_page(
                     if item.state == STATE_RECHECK
                     else None,
                     "proposed": item.item_number in proposed,
+                    "proposal": proposals.get(item.item_number),
                     "decision": None
                     if item.decision in (None, DECISION_LATER)
                     else {
@@ -283,6 +297,49 @@ async def items_page(
             else None,
         }
     )
+
+
+async def _proposals(
+    session: AsyncSession, project_id: uuid.UUID, generation: int, numbers: list[str]
+) -> dict[str, dict[str, Any]]:
+    """What is decided about those items on the default branch."""
+    if not numbers:
+        return {}
+    name = default_branch_name(
+        await session.scalar(select(Project.default_branch).where(Project.id == project_id)),
+        await session.scalar(select(last_fetched_branch(project_id))),
+    )
+    row = SourceMatchDecision
+    rows = await session.execute(
+        select(row.item_number, row.decision, row.reason, row.declared_as).where(
+            *in_force(project_id, name, ORIGIN_BRANCH, generation), row.item_number.in_(numbers)
+        )
+    )
+    return {
+        number: {"decision": decision, "reason": reason, "declared_as": declared_as}
+        for number, decision, reason, declared_as in rows
+    }
+
+
+async def _bundles_to_show(
+    session: AsyncSession, place: tuple[uuid.UUID, str | None, str, int]
+) -> list[dict[str, Any]]:
+    """For a reader who comes back: the page knows no preview it did not ask for."""
+    row = SourceMatchBundle
+    of = bundles_of_place(*place)
+    newest = select(row.id).where(*of).order_by(row.queued_at.desc(), row.id).limit(1)
+    rows = await session.execute(
+        select(row.id, row.state)
+        .where(
+            *of,
+            or_(
+                row.state.in_((*OPEN_BUNDLE_STATES, BUNDLE_EFFECTIVE)),
+                row.id == newest.scalar_subquery(),
+            ),
+        )
+        .order_by(row.queued_at.desc(), row.id)
+    )
+    return [{"id": found, "state": state} for found, state in rows]
 
 
 async def files_page(
@@ -395,6 +452,28 @@ def _described(
     return described
 
 
+async def _same_commit_refs(session: AsyncSession, scan_id: uuid.UUID) -> list[str]:
+    """The refs, other than its own, that were scanned at the commit of the scan."""
+    of, other = aliased(Scan), aliased(Scan)
+    return list(
+        await session.scalars(
+            select(other.ref)
+            .join(of, of.project_id == other.project_id)
+            .where(
+                of.id == scan_id,
+                other.scanned_sha == of.scanned_sha,
+                other.ref.is_not(None),
+                other.ref.is_distinct_from(of.ref),
+                cast(other.status, String) == "succeeded",
+                cast(other.kind, String) == "source",
+            )
+            .distinct()
+            .order_by(other.ref)
+            .limit(_MAX_REFS)
+        )
+    )
+
+
 async def bundle_view(
     session: AsyncSession, actor: CurrentUser, project_id: uuid.UUID, bundle_id: uuid.UUID
 ) -> SourceMatchBundleOut:
@@ -465,6 +544,9 @@ async def bundle_view(
             "scan_id": None if review is None else review.scan_id,
             "newer_scan": review is not None and review.expires_at is not None,
             "newer_decisions": last > bundle.last_sequence,
+            "same_commit_refs": []
+            if review is None or review.scan_id is None
+            else await _same_commit_refs(session, review.scan_id),
             "needs_approval": None
             if bundle.allowed is None
             else approval_needed(hits_in(bundle.allowed), mode),

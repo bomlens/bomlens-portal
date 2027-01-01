@@ -2,7 +2,8 @@
 # Copyright 2026 BomLens Portal contributors
 """Decide about a project's source match, preview the decisions and confirm them.
 
-Not included in ``main`` yet: it opens together with its screens.
+A project of an installation without a match service has nothing here: the list says
+404 and nothing can be decided.
 
 The route gate is a floor: the project is looked up first, and the role that counts
 is the caller's in its group. All of it is for people: an API key is no sign-in here
@@ -217,7 +218,7 @@ async def preview_source_match_decisions(
         return problem(request, exc)
     return answer(
         SourceMatchPreviewOut.model_validate({"id": bundle.id, "state": bundle.state}),
-        status.HTTP_202_ACCEPTED
+        status.HTTP_202_ACCEPTED,
     )
 
 

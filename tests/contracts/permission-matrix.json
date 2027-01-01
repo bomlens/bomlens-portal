@@ -1068,6 +1068,36 @@
       "gate": "role>=viewer"
     },
     {
+      "method": "GET",
+      "path": "/v1/projects/{project_id}/source-match/bundles/{bundle_id}",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/source-match/bundles/{bundle_id}/confirm",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/source-match/decisions",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project_id}/source-match/items",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project_id}/source-match/items/{item_id}/files",
+      "gate": "role>=viewer"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project_id}/source-match/preview",
+      "gate": "role>=viewer"
+    },
+    {
       "method": "POST",
       "path": "/v1/projects/{project_id}/source-match/release",
       "gate": "role>=viewer"

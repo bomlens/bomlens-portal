@@ -203,7 +203,7 @@ def effective_bundle(
 ) -> Select[tuple[uuid.UUID]]:
     row = SourceMatchBundle
     return select(row.id).where(
-        *_of_place(project_id, ref, origin, generation), row.state == BUNDLE_EFFECTIVE
+        *bundles_of_place(project_id, ref, origin, generation), row.state == BUNDLE_EFFECTIVE
     )
 
 
@@ -408,7 +408,7 @@ async def request_preview(
         generation = await deciding_generation(session, project, review)
         _refuse_incomplete(review)
         ref, origin = review.ref, review.origin
-        of_place = _of_place(project_id, ref, origin, generation)
+        of_place = bundles_of_place(project_id, ref, origin, generation)
         decisions = await current_decisions(
             session, project_id, ref=ref, origin=origin, generation=generation
         )
@@ -487,7 +487,7 @@ async def request_preview(
     return bundle
 
 
-def _of_place(
+def bundles_of_place(
     project_id: uuid.UUID, ref: str | None, origin: str, generation: int
 ) -> tuple[ColumnElement[bool], ...]:
     row = SourceMatchBundle
@@ -515,6 +515,7 @@ __all__ = [
     "RESULT_DIFFERS",
     "STOPPED",
     "SWEEP_EVERY",
+    "bundles_of_place",
     "decisions_size",
     "effective_bundle",
     "end_bundles_of_deleted_ref",

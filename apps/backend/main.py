@@ -66,6 +66,7 @@ from api.v1 import (
     search_results_router,
     search_router,
     service_accounts_router,
+    source_match_review_router,
     source_match_router,
     source_tree_router,
     transition_approvals_router,
@@ -584,6 +585,7 @@ app.include_router(report_format_templates_router)
 app.include_router(source_tree_router)
 # What a source match said about a scan. Reading only.
 app.include_router(source_match_router)
+app.include_router(source_match_review_router)
 # v2.2-b2: npm manifest-remediation dry-run (compute the edited package.json +
 # diff for vulnerable npm deps; no PR, no persistence — that is b3).
 app.include_router(remediation_router)

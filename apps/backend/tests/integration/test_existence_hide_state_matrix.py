@@ -46,7 +46,7 @@ reach a state-derived 409:
                                           422 a group admin gets; pinned over HTTP in
                                           test_source_match_settings_api.py
   - source match decisions, preview, confirmation and approval × computing,
-    superseded, expired, ended, another registration, archived project, more
+    superseded, expired, ended, another registration, deleted ref, archived project, more
     decisions than can be read
                                        → 401 (API key) / 404 (stranger, unknown id) /
                                           403 (viewer; who asked for an approval or
