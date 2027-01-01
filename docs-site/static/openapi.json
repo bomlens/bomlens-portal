@@ -2075,8 +2075,20 @@
                 "type": "null"
               }
             ],
-            "description": "True when only a source match says that the component has this license, which nobody has reviewed. Absent otherwise.",
+            "description": "True when only a source match says that the component has this license. Absent otherwise.",
             "title": "Source Match"
+          },
+          "source_match_reviewed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when a person has confirmed that library (`source_match`). Absent otherwise.",
+            "title": "Source Match Reviewed"
           },
           "source_path": {
             "anyOf": [
@@ -5341,8 +5353,20 @@
                 "type": "null"
               }
             ],
-            "description": "True when only a source match says that the component has this license, which nobody has reviewed. Absent otherwise.",
+            "description": "True when only a source match says that the component has this license. Absent otherwise.",
             "title": "Source Match"
+          },
+          "source_match_reviewed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when a person has confirmed that library (`source_match`). Absent otherwise.",
+            "title": "Source Match Reviewed"
           },
           "version": {
             "title": "Version",
@@ -28352,8 +28376,74 @@
         "title": "SourceMatchBranchEvidence",
         "type": "object"
       },
+      "SourceMatchBundleChange": {
+        "properties": {
+          "licenses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Licenses",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "previous_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Version"
+          },
+          "purl": {
+            "title": "Purl",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "purl",
+          "name",
+          "version",
+          "licenses",
+          "previous_version"
+        ],
+        "title": "SourceMatchBundleChange",
+        "type": "object"
+      },
       "SourceMatchBundleDecision": {
         "properties": {
+          "already_declared": {
+            "description": "The project declares the library, which stays as it is declared.",
+            "title": "Already Declared",
+            "type": "boolean"
+          },
+          "choice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choice"
+          },
           "decision": {
             "title": "Decision",
             "type": "string"
@@ -28407,6 +28497,27 @@
           "sequence": {
             "title": "Sequence",
             "type": "integer"
+          },
+          "unlisted_version": {
+            "description": "The match found no file in the version that was entered.",
+            "title": "Unlisted Version",
+            "type": "boolean"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "weaker_choice": {
+            "description": "Another library that claims the file has stricter license terms.",
+            "title": "Weaker Choice",
+            "type": "boolean"
           }
         },
         "required": [
@@ -28417,6 +28528,11 @@
           "decision",
           "reason",
           "declared_as",
+          "version",
+          "choice",
+          "unlisted_version",
+          "weaker_choice",
+          "already_declared",
           "recheck_reason"
         ],
         "title": "SourceMatchBundleDecision",
@@ -28462,6 +28578,17 @@
       },
       "SourceMatchBundleOut": {
         "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchBundleLibrary"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "added_count": {
+            "title": "Added Count",
+            "type": "integer"
+          },
           "allowed": {
             "description": "What is no longer held against the project.",
             "items": {
@@ -28489,6 +28616,18 @@
               }
             ],
             "title": "Change Request Id"
+          },
+          "changed": {
+            "description": "Libraries that get another version.",
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchBundleChange"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "changed_count": {
+            "title": "Changed Count",
+            "type": "integer"
           },
           "confirmed_at": {
             "anyOf": [
@@ -28669,6 +28808,10 @@
           "decisions",
           "removed_count",
           "removed",
+          "added_count",
+          "added",
+          "changed_count",
+          "changed",
           "allowed_count",
           "allowed",
           "newly_blocking_count",
@@ -28680,6 +28823,11 @@
       "SourceMatchCandidate": {
         "description": "A library the files may be of.",
         "properties": {
+          "library": {
+            "description": "Names it in the `choice` of a decision.",
+            "title": "Library",
+            "type": "string"
+          },
           "licenses": {
             "items": {
               "type": "string"
@@ -28704,13 +28852,20 @@
             },
             "title": "Versions",
             "type": "array"
+          },
+          "weaker": {
+            "description": "Another library that claims the file has stricter license terms.",
+            "title": "Weaker",
+            "type": "boolean"
           }
         },
         "required": [
+          "library",
           "name",
           "purls",
           "versions",
-          "licenses"
+          "licenses",
+          "weaker"
         ],
         "title": "SourceMatchCandidate",
         "type": "object"
@@ -28781,8 +28936,24 @@
       "SourceMatchDecisionIn": {
         "additionalProperties": false,
         "properties": {
+          "choice": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `library` of a candidate.",
+            "title": "Choice"
+          },
           "decision": {
             "enum": [
+              "add",
+              "version",
+              "origin",
               "ours",
               "coincidence",
               "declared",
@@ -28820,6 +28991,18 @@
               }
             ],
             "title": "Reason"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 400,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -29316,6 +29499,18 @@
       },
       "SourceMatchLastDecision": {
         "properties": {
+          "choice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The library a file came from: one of its `purls`, or its `library`.",
+            "title": "Choice"
+          },
           "decided_at": {
             "format": "date-time",
             "title": "Decided At",
@@ -29355,6 +29550,17 @@
           "sequence": {
             "title": "Sequence",
             "type": "integer"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -29362,6 +29568,8 @@
           "decision",
           "reason",
           "declared_as",
+          "version",
+          "choice",
           "decided_at",
           "on_this_scan"
         ],
@@ -29600,6 +29808,17 @@
       "SourceMatchProposal": {
         "description": "What was decided about the item on the default branch.",
         "properties": {
+          "choice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choice"
+          },
           "decision": {
             "title": "Decision",
             "type": "string"
@@ -29625,12 +29844,25 @@
               }
             ],
             "title": "Reason"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
           "decision",
           "reason",
-          "declared_as"
+          "declared_as",
+          "version",
+          "choice"
         ],
         "title": "SourceMatchProposal",
         "type": "object"

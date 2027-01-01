@@ -16,7 +16,7 @@ import asyncio
 import base64
 import json
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any, Final
 
 from sqlalchemy import String, and_, case, cast, column, func, literal, or_, select, true
@@ -32,7 +32,10 @@ from models.source_match import (
     BUNDLE_EXPIRED,
     BUNDLE_QUEUED,
     BUNDLE_READY,
+    DECISION_ADD,
     DECISION_LATER,
+    DECISION_ORIGIN,
+    DECISION_VERSION,
     OPEN_BUNDLE_STATES,
     ORIGIN_BRANCH,
     STATE_DECIDED,
@@ -49,7 +52,11 @@ from schemas.source_match_review import (
     SourceMatchFileList,
     SourceMatchItemList,
 )
-from services.source_match import default_branch_name, last_fetched_branch
+from services.source_match import (
+    CARRIED_NAME_DECLARED,
+    default_branch_name,
+    last_fetched_branch,
+)
 from services.source_match_access import (
     REVIEW_READ_MIN_ROLE,
     SourceMatchInvalid,
@@ -62,6 +69,7 @@ from services.source_match_access import (
 from services.source_match_confirm import reach_bundle
 from services.source_match_decisions import decisions_tag, in_force, last_sequence, of_place
 from services.source_match_effect import approval_needed, hits_in
+from services.source_match_premises import chosen_candidate, weaker_than_another
 from services.source_match_preview import bundles_of_place
 
 _MAX_FILE_COUNT: Final = 2**31 - 1
@@ -191,6 +199,8 @@ async def items_page(
             decided.decision,
             decided.reason,
             decided.declared_as,
+            decided.version,
+            decided.choice,
             decided.created_at,
             (decided.review_id == review.id).label("on_this_scan"),
         )
@@ -230,6 +240,8 @@ async def items_page(
         last.c.decision,
         last.c.reason,
         last.c.declared_as,
+        last.c.version.label("decided_version"),
+        last.c.choice,
         last.c.created_at,
         last.c.on_this_scan,
     )
@@ -291,7 +303,11 @@ async def items_page(
                         )
                     },
                     "candidates": [
-                        {key: c[key] for key in ("name", "purls", "versions", "licenses")}
+                        {
+                            **{key: c[key] for key in ("name", "purls", "versions", "licenses")},
+                            "library": c["name_key"],
+                            "weaker": weaker_than_another(c, item.candidates),
+                        }
                         for c in item.candidates
                     ],
                     "recheck_reason": recheck.get(item.item_number)
@@ -306,6 +322,8 @@ async def items_page(
                         "decision": item.decision,
                         "reason": item.reason,
                         "declared_as": item.declared_as,
+                        "version": item.decided_version,
+                        "choice": item.choice,
                         "decided_at": item.created_at,
                         "on_this_scan": bool(item.on_this_scan),
                     },
@@ -331,14 +349,13 @@ async def _proposals(
     )
     row = SourceMatchDecision
     rows = await session.execute(
-        select(row.item_number, row.decision, row.reason, row.declared_as).where(
+        select(
+            row.item_number, row.decision, row.reason, row.declared_as, row.version, row.choice
+        ).where(
             *in_force(project_id, name, ORIGIN_BRANCH, generation), row.item_number.in_(numbers)
         )
     )
-    return {
-        number: {"decision": decision, "reason": reason, "declared_as": declared_as}
-        for number, decision, reason, declared_as in rows
-    }
+    return {found.item_number: dict(found._mapping) for found in rows}
 
 
 async def _bundles_to_show(
@@ -412,6 +429,65 @@ def _parts(libraries: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], dict
     }
 
 
+def _compared(
+    libraries: Sequence[Mapping[str, Any]], decided: Sequence[Mapping[str, Any]]
+) -> dict[str, list[dict[str, Any]]]:
+    """What leaves the SBOM, what joins it, and what is there in another version."""
+    before, after = _parts(libraries), _parts(decided)
+    gone = dict(before)
+    for key in after:
+        gone.pop(key, None)
+    #: Of a library whose version was corrected, by its name and new address.
+    replaced = {
+        (x["purl"], part["name"]): x["replaces"]
+        for x in decided
+        if x.get("replaces")
+        for part in (x, *(x.get("also") or ()))
+    }
+    added, changed = [], []
+    for key in sorted(after):
+        part = after[key]
+        was = before.get(key) or next(
+            (
+                gone.pop((purl, part["name"]))
+                for purl in replaced.get(key, ())
+                if (purl, part["name"]) in gone
+            ),
+            None,
+        )
+        if was is None:
+            added.append(part)
+        elif was["version"] != part["version"]:
+            changed.append({**part, "previous_version": was["version"]})
+    return {"removed": [gone[key] for key in sorted(gone)], "added": added, "changed": changed}
+
+
+def _already_declared(libraries: Iterable[Mapping[str, Any]]) -> set[str]:
+    """The libraries that the project declares: a decision leaves those as they are."""
+    return {
+        str(part["name"]).lower()
+        for x in libraries
+        if x.get("declared") or x.get("absent") == CARRIED_NAME_DECLARED
+        for part in (x, *(x.get("also") or ()))
+    }
+
+
+def _marked(
+    entry: dict[str, Any], candidates: Sequence[dict[str, Any]], declared: Collection[str]
+) -> dict[str, Any]:
+    """The decision with what a person who reads it has to know about it."""
+    chosen = chosen_candidate(candidates, entry["choice"])
+    about = candidates[0] if entry["decision"] in (DECISION_ADD, DECISION_VERSION) else chosen
+    return {
+        **entry,
+        "unlisted_version": entry["version"] is not None
+        and about is not None
+        and entry["version"] not in about["versions"],
+        "weaker_choice": chosen is not None and weaker_than_another(chosen, candidates),
+        "already_declared": about is not None and str(about["name_key"]) in declared,
+    }
+
+
 async def _decisions_of(
     session: AsyncSession, bundle_id: uuid.UUID
 ) -> tuple[int, list[dict[str, Any]]]:
@@ -435,6 +511,16 @@ async def _decisions_of(
                 entry.c.value["decision"],
                 entry.c.value["reason"],
                 entry.c.value["declared_as"],
+                entry.c.value["version"],
+                entry.c.value["choice"],
+                case(
+                    (
+                        entry.c.value["decision"].astext.in_(
+                            (DECISION_ADD, DECISION_VERSION, DECISION_ORIGIN)
+                        ),
+                        about.c.value["premises"]["candidates"],
+                    )
+                ),
             )
             .select_from(row)
             .join(about, true())
@@ -443,7 +529,18 @@ async def _decisions_of(
             .order_by(about.c.n)
         )
     ).all()
-    names = ("sequence", "item_number", "kind", "name", "decision", "reason", "declared_as")
+    names = (
+        "sequence",
+        "item_number",
+        "kind",
+        "name",
+        "decision",
+        "reason",
+        "declared_as",
+        "version",
+        "choice",
+        "candidates",
+    )
     return found[0][0] if found else 0, [
         dict(zip(names, values[1:], strict=True)) for values in found
     ]
@@ -453,16 +550,20 @@ def _described(
     found: Any, decisions: tuple[int, list[dict[str, Any]]]
 ) -> dict[str, Any]:
     recheck = {entry["index"]: entry["reason"] for entry in found.recheck or ()}
-    before, after = _parts(found.before_libraries or ()), _parts(found.after_libraries or ())
+    after = found.after_libraries or ()
+    declared = _already_declared(after)
     lists: dict[str, Sequence[dict[str, Any]]] = {
-        "removed": [before[key] for key in sorted(before.keys() - after.keys())],
+        **_compared(found.before_libraries or (), after),
         "allowed": found.allowed or [],
         "newly_blocking": found.newly_blocking or [],
     }
     described: dict[str, Any] = {
         "decisions_count": decisions[0],
         "decisions": [
-            {**entry, "recheck_reason": recheck.get(place)}
+            {
+                **_marked(entry, entry.pop("candidates") or (), declared),
+                "recheck_reason": recheck.get(place),
+            }
             for place, entry in enumerate(decisions[1])
         ],
     }

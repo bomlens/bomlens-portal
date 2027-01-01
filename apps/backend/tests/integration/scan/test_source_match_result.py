@@ -369,6 +369,8 @@ def test_a_library_a_person_has_said_is_there_is_marked(world: MatchWorld) -> No
         session.commit()
     marked = {purl for purl, (_, raw) in _stored(scan_id).items() if raw.get("reviewed")}
     assert marked == {OPENSSL}
+    # On the declared package that it noted, with what it noted.
+    assert _stored(scan_id)[LODASH][1]["fingerprint_match"]["reviewed"] is True
 
 
 def _without_matches(

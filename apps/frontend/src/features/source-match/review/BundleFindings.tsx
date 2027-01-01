@@ -11,7 +11,7 @@ import { Notice } from "@/components/primer/Notice";
 import { TableFrame } from "@/components/primer/TableFrame";
 import "@/features/source-match/sourceMatchLocale";
 
-import type { Bundle, EffectEntry } from "./api";
+import type { Bundle, BundleLibrary, EffectEntry } from "./api";
 import { decisionText, effectText, recheckText } from "./reviewText";
 
 /** One list with its heading, which has the count of all entries. */
@@ -47,6 +47,18 @@ function Listed({
         </p>
       ) : null}
     </section>
+  );
+}
+
+function Library({ library, was }: { library: BundleLibrary; was?: string }) {
+  return (
+    <li className="break-words" title={library.purl}>
+      <span className="font-mono text-xs">
+        {[library.name, library.version].filter(Boolean).join(" ")}
+      </span>
+      {library.licenses.length > 0 ? ` (${library.licenses.join(", ")})` : null}
+      {was ? <span className="block text-xs text-muted-foreground">{was}</span> : null}
+    </li>
   );
 }
 
@@ -126,6 +138,9 @@ export function BundleNotes({ bundle }: { bundle: Bundle }) {
   );
 }
 
+/** What a reader has to know about a decision before it is confirmed. */
+const MARKS = ["already_declared", "unlisted_version", "weaker_choice"] as const;
+
 export function BundleFindings({ bundle }: { bundle: Bundle }) {
   const { t } = useTranslation("source_match");
   return (
@@ -141,15 +156,38 @@ export function BundleFindings({ bundle }: { bundle: Bundle }) {
           total={bundle.removed_count}
         >
           {bundle.removed.map((library, index) => (
-            <li key={index} className="break-words" title={library.purl}>
-              <span className="font-mono text-xs">
-                {[library.name, library.version].filter(Boolean).join(" ")}
-              </span>
-              {library.licenses.length > 0 ? ` (${library.licenses.join(", ")})` : null}
-            </li>
+            <Library key={index} library={library} />
           ))}
         </Listed>
       )}
+      {bundle.added_count > 0 ? (
+        <Listed
+          id="added"
+          title={t("review.bundle.added", { count: bundle.added_count })}
+          total={bundle.added_count}
+        >
+          {bundle.added.map((library, index) => (
+            <Library key={index} library={library} />
+          ))}
+        </Listed>
+      ) : null}
+      {bundle.changed_count > 0 ? (
+        <Listed
+          id="changed"
+          title={t("review.bundle.changed", { count: bundle.changed_count })}
+          total={bundle.changed_count}
+        >
+          {bundle.changed.map((library, index) => (
+            <Library
+              key={index}
+              library={library}
+              was={t("review.bundle.was", {
+                version: library.previous_version ?? t("review.bundle.no_version"),
+              })}
+            />
+          ))}
+        </Listed>
+      ) : null}
       <EffectLists
         allowed={bundle.allowed}
         allowedCount={bundle.allowed_count}
@@ -174,6 +212,16 @@ export function BundleFindings({ bundle }: { bundle: Bundle }) {
                   {`${t("review.bundle.not_used")}: ${recheckText(decision.recheck_reason, t)}`}
                 </span>
               ) : null}
+              {MARKS.filter((mark) => decision[mark]).map((mark) => (
+                <span
+                  key={mark}
+                  className="block text-xs font-semibold"
+                  data-testid="source-match-decision-mark"
+                  data-mark={mark}
+                >
+                  {t(`review.bundle.${mark}`)}
+                </span>
+              ))}
               {decision.reason ? (
                 <span className="block whitespace-pre-line text-xs text-muted-foreground">
                   {decision.reason}

@@ -93,9 +93,18 @@ function bundle(values: Partial<Bundle> = {}): Bundle {
         decision: "ours",
         reason: "we wrote it",
         declared_as: null,
+        version: null,
+        choice: null,
+        unlisted_version: false,
+        weaker_choice: false,
+        already_declared: false,
         recheck_reason: null,
       },
     ],
+    added_count: 0,
+    added: [],
+    changed_count: 0,
+    changed: [],
     removed_count: 1,
     removed: [
       { purl: "pkg:github/acme/alpha@1.0", name: "alpha", version: "1.0", licenses: ["GPL-3.0-only"] },
@@ -357,11 +366,102 @@ describe("a decision", () => {
     expect(screen.queryByTestId("source-match-decide-declared")).toBeNull();
   });
 
+  const CLAIMS = [
+    {
+      library: "strict",
+      name: "strict",
+      purls: ["pkg:github/acme/strict"],
+      versions: ["1.0"],
+      licenses: ["GPL-3.0-only"],
+      weaker: false,
+    },
+    {
+      library: "light",
+      name: "light",
+      purls: ["pkg:github/acme/light"],
+      versions: ["2.0"],
+      licenses: ["MIT"],
+      weaker: true,
+    },
+  ];
+
+  it.each([
+    ["add", "need_reason", "source-match-decide-reason", "checked", { reason: "checked" }],
+    ["version", "need_version", "source-match-decide-version-value", "3.0.9", { version: "3.0.9" }],
+  ] as const)("says that it is the library: %s", async (decision, _, field, text, sent) => {
+    show();
+    await openItem();
+    expect(screen.queryByTestId("source-match-decide-origin")).toBeNull();
+    await userEvent.click(screen.getByTestId(`source-match-decide-${decision}`));
+    expect(screen.getByTestId("source-match-decide-save")).toBeDisabled();
+    await userEvent.type(screen.getByTestId(field), text);
+    await userEvent.click(screen.getByTestId("source-match-decide-save"));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].body).toEqual({
+      review_id: "r1",
+      decisions: [{ item_number: "group:alpha", decision, ...sent }],
+    });
+  });
+
+  it("names the library a file came from, and says where another is stricter", async () => {
+    review = () => page({ items: [item({ kind: "contest", candidates: CLAIMS })] });
+    show();
+    await openItem();
+    for (const other of ["add", "version", "declared"]) {
+      expect(screen.queryByTestId(`source-match-decide-${other}`)).toBeNull();
+    }
+    expect(screen.getAllByTestId("source-match-weaker")).toHaveLength(1);
+    await userEvent.click(screen.getByTestId("source-match-decide-origin"));
+    await userEvent.type(screen.getByTestId("source-match-decide-reason"), "from its site");
+    expect(screen.getByTestId("source-match-decide-missing")).toHaveTextContent(
+      "Choose the library",
+    );
+    await userEvent.click(screen.getByRole("radio", { name: "pkg:github/acme/light (MIT)" }));
+    await userEvent.click(screen.getByTestId("source-match-decide-save"));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].body).toMatchObject({
+      decisions: [{ decision: "origin", choice: "light", reason: "from its site" }],
+    });
+  });
+
+  it.each([
+    ["pkg:github/acme/light", true],
+    ["pkg:github/acme/gone", false],
+  ])("fills in the library of a suggestion while it is a candidate: %s", async (choice, known) => {
+    review = () =>
+      page({
+        items: [
+          item({
+            kind: "contest",
+            candidates: CLAIMS,
+            proposed: true,
+            proposal: {
+              decision: "origin",
+              reason: "from its site",
+              declared_as: null,
+              version: null,
+              choice,
+            },
+          }),
+        ],
+      });
+    show();
+    await openItem();
+    expect(screen.getByTestId("source-match-proposal")).toHaveTextContent(choice);
+    await userEvent.click(screen.getByTestId("source-match-proposal-use"));
+    const chosen = screen.getByRole("radio", { name: "pkg:github/acme/light (MIT)" });
+    if (known) expect(chosen).toBeChecked();
+    else expect(chosen).not.toBeChecked();
+    expect(screen.getByTestId("source-match-decide-save")).toHaveProperty("disabled", !known);
+  });
+
   const theirs = {
     sequence: 9,
     decision: "coincidence",
     reason: "a <b>template</b>",
     declared_as: null,
+    version: null,
+    choice: null,
     decided_at: AT,
     on_this_scan: true,
   };
@@ -507,7 +607,7 @@ describe("a decision", () => {
         items: [
           item({
             proposed: true,
-            proposal: { decision: "ours", reason: "<img src=x>", declared_as: null },
+            proposal: { decision: "ours", reason: "<img src=x>", declared_as: null, version: null, choice: null },
           }),
         ],
       });
@@ -536,12 +636,14 @@ describe("a decision", () => {
           item({
             state: "decided",
             proposed: true,
-            proposal: { decision: "ours", reason: "r", declared_as: null },
+            proposal: { decision: "ours", reason: "r", declared_as: null, version: null, choice: null },
             decision: {
               sequence: 2,
               decision: "ours",
               reason: "r",
               declared_as: null,
+              version: null,
+              choice: null,
               decided_at: AT,
               on_this_scan: true,
             },
@@ -568,6 +670,8 @@ describe("a decision", () => {
               decision: "coincidence",
               reason: "a template",
               declared_as: null,
+              version: null,
+              choice: null,
               decided_at: AT,
               on_this_scan: false,
             },
@@ -705,6 +809,49 @@ describe("a preview", () => {
       body: { replace: false },
     });
     expect(screen.queryByTestId("source-match-confirm-form")).toBeNull();
+  });
+
+  it("says what joins, what gets another version and what to look at", async () => {
+    const library = { purl: "pkg:github/acme/beta@2.0", name: "beta", licenses: ["MIT"] };
+    const decided = bundle().decisions[0];
+    found = () =>
+      bundle({
+        added_count: 1,
+        added: [{ ...library, version: "2.0" }],
+        changed_count: 2,
+        changed: [
+          { ...library, name: "one", version: "3.0", previous_version: "1.0" },
+          { ...library, name: "two", version: "3.0", previous_version: null },
+        ],
+        decisions_count: 2,
+        decisions: [
+          { ...decided, decision: "version", version: "3.0", unlisted_version: true },
+          {
+            ...decided,
+            sequence: 2,
+            decision: "origin",
+            choice: "pkg:github/acme/beta",
+            weaker_choice: true,
+            already_declared: true,
+          },
+        ],
+      });
+    const drawer = await open();
+    expect(await within(drawer).findByTestId("source-match-added")).toHaveTextContent(
+      "beta 2.0 (MIT)",
+    );
+    const changed = within(drawer).getByTestId("source-match-changed");
+    expect(changed).toHaveTextContent("one 3.0 (MIT)Before: 1.0");
+    expect(changed).toHaveTextContent("two 3.0 (MIT)Before: no version");
+    const decisions = within(drawer).getAllByTestId("source-match-decision");
+    const marks = decisions.map((row) =>
+      within(row)
+        .getAllByTestId("source-match-decision-mark")
+        .map((mark) => mark.dataset.mark),
+    );
+    expect(marks).toEqual([["unlisted_version"], ["already_declared", "weaker_choice"]]);
+    expect(decisions[0]).toHaveTextContent("another version: 3.0");
+    expect(decisions[1]).toHaveTextContent("Copied from one library: pkg:github/acme/beta");
   });
 
   it("is shown as it is now once it turns out closed", async () => {

@@ -40,6 +40,7 @@ from models.source_match_registration import (
 )
 from services import source_match_decisions
 from services.api_key_service import issue_api_key
+from tasks import source_match_trivy
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -49,6 +50,7 @@ from tests._helpers import (
     principal_for,
 )
 from tests._source_match_settings import one_registration  # noqa: F401
+from tests._source_match_trivy import Trivy
 from tests._source_match_world import MatchWorld, remove_worlds
 from tests.integration.test_source_match_confirm import (
     GROUP,
@@ -576,6 +578,78 @@ async def test_an_administrator_of_another_group_is_a_stranger(api: Api) -> None
 
 
 # ---------------------------------------------------------------------------
+# Decisions that say what a library is
+# ---------------------------------------------------------------------------
+
+
+async def _decided(api: Api, name: str, given: dict[str, Any]) -> tuple[Any, Any]:
+    """Save one decision about the item and preview it: the item and the preview."""
+    page = (await api("developer", "GET", "/items")).json()
+    number = next(x["item_number"] for x in page["items"] if x["name"] == name)
+    body = {
+        "review_id": page["review_id"],
+        "decisions": [{"item_number": number, "reason": "we wrote it", **given}],
+    }
+    saved = await api("developer", "POST", "/decisions", body, page["etag"])
+    assert saved.status_code == 201, saved.text
+    asked = await api(
+        "developer", "POST", "/preview", {"review_id": page["review_id"]}, saved.json()["etag"]
+    )
+    assert asked.status_code == 202, asked.text
+    assert await _run(uuid.UUID(asked.json()["id"])) == "ready"
+    after = (await api("developer", "GET", "/items")).json()
+    seen = await api("developer", "GET", f"/bundles/{asked.json()['id']}")
+    return next(x for x in after["items"] if x["name"] == name), seen.json()
+
+
+@pytest.fixture
+def _no_cves(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(source_match_trivy, "run_trivy_sbom", Trivy({}))
+
+
+@pytest.mark.usefixtures("_no_cves")
+async def test_another_version_is_shown_with_the_one_before(api: Api) -> None:
+    await api.case.scan("matched")
+    item, seen = await _decided(api, "openssl", {"decision": "version", "version": "3.0.9"})
+    assert (item["state"], item["decision"]["version"], item["decision"]["choice"]) == (
+        "decided",
+        "3.0.9",
+        None,
+    )
+    assert (seen["removed_count"], seen["added_count"], seen["changed_count"]) == (0, 0, 1)
+    [changed] = seen["changed"]
+    assert (changed["name"], changed["version"], changed["previous_version"]) == (
+        "openssl",
+        "3.0.9",
+        "1.1.1w",
+    )
+    [decision] = seen["decisions"]
+    assert (decision["version"], decision["unlisted_version"]) == ("3.0.9", True)
+    assert (decision["weaker_choice"], decision["already_declared"]) == (False, False)
+
+
+@pytest.mark.usefixtures("_no_cves")
+async def test_a_library_that_joins(api: Api) -> None:
+    await api.case.scan("matched")
+    _, seen = await _decided(api, "single", {"decision": "add"})
+    assert [x["name"] for x in seen["added"]] == ["single"]
+    assert (seen["removed"], seen["changed"]) == ([], [])
+
+
+@pytest.mark.usefixtures("_no_cves")
+async def test_the_library_a_file_came_from(api: Api) -> None:
+    await api.case.scan("contest-copies")
+    [item] = (await api("developer", "GET", "/items")).json()["items"]
+    claims = {x["library"]: x["weaker"] for x in item["candidates"]}
+    assert claims == {"alpha": False, "beta": True}
+    item, seen = await _decided(api, item["name"], {"decision": "origin", "choice": "beta"})
+    assert item["decision"]["choice"] == "pkg:github/example/beta"
+    assert [x["name"] for x in seen["removed"]] == ["alpha"]
+    [decision] = seen["decisions"]
+    assert (decision["choice"], decision["weaker_choice"]) == ("pkg:github/example/beta", True)
+
+
+# ---------------------------------------------------------------------------
 # What is sent
 # ---------------------------------------------------------------------------
 
@@ -588,14 +662,17 @@ GOOD = {"item_number": "x", "decision": "ours", "reason": "r"}
     [
         [],
         [GOOD] * 201,
-        [{**GOOD, "decision": "version"}],
+        [{**GOOD, "decision": "versions"}],
         [{**GOOD, "decision": "OURS"}],
         [{**GOOD, "item_number": ""}],
         [{**GOOD, "item_number": "x" * 1_001}],
         [{**GOOD, "item_number": "x\0"}],
         [{**GOOD, "reason": "a\0b"}],
         [{**GOOD, "reason": "x" * 4_001}],
-        [{**GOOD, "version": "1"}],
+        [{**GOOD, "version": "1\0"}],
+        [{**GOOD, "version": "x" * 401}],
+        [{**GOOD, "choice": "x" * 2_001}],
+        [{**GOOD, "needs_sample": True}],
         [{"decision": "ours"}],
     ],
 )
@@ -746,7 +823,14 @@ async def test_what_reading_a_preview_reads(api: Api) -> None:
             statements.clear()
             seen = (await api("developer", "GET", f"/bundles/{bundle_id}")).json()
             assert seen["needs_approval"] is None
-            for name in ("decisions", "removed", "allowed", "newly_blocking"):
+            for name in (
+                "decisions",
+                "removed",
+                "added",
+                "changed",
+                "allowed",
+                "newly_blocking",
+            ):
                 assert (seen[name], seen[f"{name}_count"]) == ([], 0)
             assert statements and not any("document" in x or "premises" in x for x in statements)
         _set(bundle_id, state="ready")
@@ -907,7 +991,13 @@ async def test_a_suggestion_says_what_was_decided(api: Api) -> None:
     found = await suggested()
     # The second was taken back there since this scan.
     assert found == {
-        "alpha": {"decision": "ours", "reason": "we wrote it", "declared_as": None},
+        "alpha": {
+            "decision": "ours",
+            "reason": "we wrote it",
+            "declared_as": None,
+            "version": None,
+            "choice": None,
+        },
         "src/shared/x.c": None,
     }
 

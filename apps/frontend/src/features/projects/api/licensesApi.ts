@@ -159,8 +159,10 @@ export interface AffectedComponentByLicense {
   version: string;
   kind: LicenseFindingKind;
   source_path: string | null;
-  /** Only a source match, which nobody has reviewed, says so. */
+  /** Only a source match says so. */
   source_match?: true;
+  /** And somebody has confirmed that library. */
+  source_match_reviewed?: true;
 }
 
 export interface OsoriReference {

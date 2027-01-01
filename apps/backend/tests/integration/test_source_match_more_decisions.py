@@ -27,7 +27,6 @@ from integrations.bomlens.engine import BomLensEngineError
 from integrations.trivy import TrivyFailed
 from models import LicensePolicy, Project, ScanComponent, Team
 from models.source_match import SourceMatchDecision
-from services import source_match_decisions
 from services.eol import eol_catalog
 from services.malicious import malicious_catalog
 from services.source_match_access import SourceMatchInvalid
@@ -70,7 +69,6 @@ from tests.integration.test_source_match_preview import (
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("one_registration")]
 
-ALL = ("ours", "coincidence", "declared", "later", "add", "version", "origin")
 SINGLE = "pkg:github/example/single@3.0.0"
 NEWER = OPENSSL.replace("1.1.1w", "3.0.9")
 COPIED, LIGHTER = "pkg:github/example/alpha@1.0.0", "pkg:github/example/beta@1.0.0"
@@ -79,11 +77,6 @@ COPIED, LIGHTER = "pkg:github/example/alpha@1.0.0", "pkg:github/example/beta@1.0
 @pytest.fixture(scope="module", autouse=True)
 def _migrate_once() -> None:
     migrate_to_head()
-
-
-@pytest.fixture(autouse=True)
-def _accepted(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(source_match_decisions, "ACCEPTED_DECISIONS", ALL)
 
 
 @pytest.fixture

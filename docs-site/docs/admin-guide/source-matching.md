@@ -220,9 +220,9 @@ with a single administrator needs a super admin to approve it.
 - **Few vulnerabilities.** Most libraries found this way are named after a source
   repository, which the vulnerability data does not cover, so their vulnerabilities are not
   checked. An empty list does not mean that they have none. The Vulnerabilities tab says so.
-- **No other version.** People can say that a match is
-  [not the library](../user-guide/components-and-licenses.md#source-match-decide). They cannot
-  add a library or correct its version.
+- **Only what the service named.** People can
+  [confirm a match, correct its version or refuse it](../user-guide/components-and-licenses.md#source-match-decide).
+  They cannot add a library that the service did not find.
 - **A declared package wins.** A library with the name of a declared package is shown on
   the Identification tab and not counted. If it was counted before the declaration, the
   earlier evidence keeps counting, also after the copy's version or license changed.

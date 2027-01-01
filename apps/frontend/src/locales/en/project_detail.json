@@ -1082,7 +1082,8 @@
         "empty": "No affected components.",
         "source_path_label": "Source",
         "kind_label": "Kind",
-        "source_match": "Identified by source matching, not reviewed"
+        "source_match": "Identified by source matching, not reviewed",
+        "source_match_reviewed": "Identified by source matching, reviewed"
       },
       "affected_truncated": "Showing {{shown}} of {{total}} components. Open the Components tab to see the full list.",
       "cross_link_component": "View component",

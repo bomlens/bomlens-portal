@@ -19,7 +19,15 @@ import { ProblemError } from "@/lib/problem";
 export const ITEM_STATES = ["decide", "recheck", "decided", "auto", "reference"] as const;
 export type ItemState = (typeof ITEM_STATES)[number];
 /** `later` takes the decision before it back. */
-export const DECISIONS = ["ours", "coincidence", "declared", "later"] as const;
+export const DECISIONS = [
+  "add",
+  "version",
+  "origin",
+  "ours",
+  "coincidence",
+  "declared",
+  "later",
+] as const;
 export type Decision = (typeof DECISIONS)[number];
 
 export type BundleState =
@@ -38,6 +46,27 @@ interface Decided {
   decision: string;
   reason: string | null;
   declared_as: string | null;
+  version: string | null;
+  /** The library a file came from: a package URL of it, or its `library`. */
+  choice: string | null;
+}
+
+export interface Candidate {
+  /** Names it in the `choice` of a decision. */
+  library: string;
+  name: string;
+  purls: string[];
+  versions: string[];
+  licenses: string[];
+  /** Another library that claims the file has stricter license terms. */
+  weaker: boolean;
+}
+
+export interface BundleLibrary {
+  purl: string;
+  name: string;
+  version: string | null;
+  licenses: string[];
 }
 
 export interface ReviewItem {
@@ -50,7 +79,7 @@ export interface ReviewItem {
   reasons: string[];
   licenses: string[];
   versions: Record<string, number>;
-  candidates: { name: string; purls: string[]; versions: string[]; licenses: string[] }[];
+  candidates: Candidate[];
   file_count: number;
   /** Why nobody can decide about it. */
   blocked: string | null;
@@ -114,10 +143,19 @@ export interface Bundle {
     item_number: string;
     kind: string;
     name: string;
+    /** The match found no file in the version that was entered. */
+    unlisted_version: boolean;
+    weaker_choice: boolean;
+    /** The project declares the library, which stays as it is. */
+    already_declared: boolean;
     recheck_reason: string | null;
   })[];
   removed_count: number;
-  removed: { purl: string; name: string; version: string | null; licenses: string[] }[];
+  removed: BundleLibrary[];
+  added_count: number;
+  added: BundleLibrary[];
+  changed_count: number;
+  changed: (BundleLibrary & { previous_version: string | null })[];
   allowed_count: number;
   allowed: EffectEntry[];
   newly_blocking_count: number;

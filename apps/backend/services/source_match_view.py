@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from core.security import CurrentUser
-from models import LicenseFinding, Scan
+from models import ComponentVersion, LicenseFinding, Scan, ScanComponent
 from models.source_match import (
     EVIDENCE_ACTIVE,
     EVIDENCE_RELEASE_PENDING,
@@ -217,6 +217,28 @@ def found_by_match(scan_id: uuid.UUID) -> ColumnElement[bool]:
     return and_(func.bool_and(source == "scanoss"), scan_was_matched(scan_id))
 
 
+def match_was_reviewed(raw_data: Any) -> ColumnElement[bool]:
+    """Whether a person has said that the library of this ``scan_components`` row is
+    there: one the match added, or a declared one it also found."""
+    return or_(
+        func.coalesce(raw_data["reviewed"].astext, "") == "true",
+        func.coalesce(raw_data["fingerprint_match"]["reviewed"].astext, "") == "true",
+    )
+
+
+def reviewed_in_scan(scan_id: uuid.UUID) -> ColumnElement[bool]:
+    """:func:`match_was_reviewed` for a query with one row of ``ComponentVersion``."""
+    return (
+        exists()
+        .where(
+            ScanComponent.scan_id == scan_id,
+            ScanComponent.component_version_id == ComponentVersion.id,
+            match_was_reviewed(ScanComponent.raw_data),
+        )
+        .correlate(ComponentVersion)
+    )
+
+
 async def has_source_match(session: AsyncSession, project_id: uuid.UUID) -> bool:
     """Whether :func:`project_source_match` has anything to show, of any scan.
     For a caller who may read the project, which is who may read its match."""
@@ -239,6 +261,8 @@ __all__ = [
     "READ_MIN_ROLE",
     "found_by_match",
     "has_source_match",
+    "match_was_reviewed",
     "project_source_match",
+    "reviewed_in_scan",
     "scan_was_matched",
 ]

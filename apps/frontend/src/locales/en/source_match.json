@@ -220,6 +220,9 @@
       "other": "The engine did not accept it."
     },
     "decision": {
+      "add": "This library",
+      "version": "This library in another version",
+      "origin": "Copied from one library",
       "ours": "Our own code",
       "coincidence": "Coincidental match",
       "declared": "A package we already declare",
@@ -244,10 +247,14 @@
       "why": "Why it is listed",
       "files": "Files ({{count}})",
       "files_help": "Only names are shown, never what is in a file.",
-      "files_failed": "Could not load the files."
+      "files_failed": "Could not load the files.",
+      "weaker": "Another candidate has stricter license terms."
     },
     "form": {
       "legend": "What is it?",
+      "add_help": "The library is in the SBOM and is marked as reviewed.",
+      "version_help": "The library gets the version you enter, and its vulnerabilities are looked up again.",
+      "origin_help": "The file counts only for the library you choose. A library that has no other file leaves the SBOM.",
       "ours_help": "The library is taken out of the SBOM.",
       "coincidence_help": "The files are alike by chance. The library is taken out of the SBOM.",
       "declared_help": "It is part of a package the SBOM already has under another name. The library is taken out of the SBOM, and that package stays as it is declared.",
@@ -256,12 +263,17 @@
       "reason_help": "It is part of the SBOMs you export.",
       "name": "Name of the declared package",
       "name_help": "As it is in the SBOM.",
+      "version": "Version",
+      "version_field_help": "As the library writes it, for example 1.2.3. The preview says when the match did not find this version.",
+      "library": "Which library did the file come from?",
       "save": "Save the decision",
       "saved": "Saved. Preview the decisions to see what they change.",
-      "exception": "Is the match right, and the library allowed here? Then a group administrator adds a license exception on the Compliance tab instead. An exception applies at once, a decision from the next scan.",
+      "exception": "No decision allows a license. Is the library allowed here? Then a group administrator adds a license exception on the Compliance tab. An exception applies at once, a decision from the next scan.",
       "need_choice": "Choose what it is before you save.",
       "need_reason": "Enter a reason before you save.",
-      "need_name": "Enter the name of the declared package before you save."
+      "need_name": "Enter the name of the declared package before you save.",
+      "need_version": "Enter the version before you save.",
+      "need_library": "Choose the library before you save."
     },
     "bar": {
       "decided": "{{count}} decision on this scan",
@@ -299,8 +311,15 @@
       "same_commit": "These branches and tags were scanned at the same commit: {{refs}}. The decisions here do not count for them. Confirm decisions there as well if they need them.",
       "decisions": "Decisions ({{count}})",
       "not_used": "Not used",
+      "already_declared": "No effect on the library: the project declares it, and it stays as it is declared.",
+      "unlisted_version": "The match did not find this version.",
+      "weaker_choice": "Another library that claims this file has stricter license terms. Check where the file came from.",
       "removed": "Leaves the SBOM ({{count}})",
       "removed_none": "No library leaves the SBOM.",
+      "added": "Joins the SBOM ({{count}})",
+      "changed": "Gets another version ({{count}})",
+      "was": "Before: {{version}}",
+      "no_version": "no version",
       "allowed": "Problems that go away ({{count}})",
       "allowed_none": "No problem goes away.",
       "newly_blocking": "New problems ({{count}})",
@@ -397,6 +416,8 @@
       "change_requests_disabled": "This needs the approval of a second person, but change requests are switched off in this installation.",
       "reason": "Say why, in 2,000 characters or fewer and without control characters.",
       "declared_as": "The SBOM has no declared package of this name.",
+      "version": "Enter a version without spaces or control characters, in 200 characters or fewer.",
+      "choice": "This library cannot be chosen: it does not claim the file, or it shares its package URL with another one.",
       "justification": "Use 2,000 characters or fewer, without control characters.",
       "input_too_large": "The match result and its decisions are together over 20 MiB, which is too large for a preview. Take back decisions you do not need. If the match result alone is that large, use license exceptions instead."
     },

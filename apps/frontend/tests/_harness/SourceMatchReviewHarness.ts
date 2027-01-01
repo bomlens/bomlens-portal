@@ -55,6 +55,8 @@ interface Saved {
     decision: Decision;
     reason?: string;
     declared_as?: string;
+    version?: string;
+    choice?: string;
   }[];
 }
 
@@ -72,6 +74,8 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
         decision: "coincidence",
         reason: "generated from a template",
         declared_as: null,
+        version: null,
+        choice: null,
         decided_at: AT,
         on_this_scan: false,
       },
@@ -80,7 +84,7 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
       id: "i-suggested",
       name: "suggested",
       proposed: true,
-      proposal: { decision: "ours", reason: "written here", declared_as: null },
+      proposal: { decision: "ours", reason: "written here", declared_as: null, version: null, choice: null },
     }),
   ];
   private bundle: Bundle | null = null;
@@ -155,6 +159,8 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
         decision: one.decision,
         reason: one.reason ?? null,
         declared_as: one.declared_as ?? null,
+        version: one.version ?? null,
+        choice: one.choice ?? null,
         decided_at: AT,
         on_this_scan: true,
       };
@@ -163,7 +169,12 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
 
   private preview(): Bundle {
     const decided = this.items.filter((item) => item.state === "decided");
-    const purl = (item: ReviewItem) => `pkg:github/acme/${item.name}@1.2`;
+    const corrected = decided.filter((item) => item.decision?.version);
+    const gone = decided.filter((item) =>
+      ["ours", "coincidence", "declared"].includes(item.decision?.decision ?? ""),
+    );
+    const purl = (item: ReviewItem, version: string | null = "1.2") =>
+      `pkg:github/acme/${item.name}@${version}`;
     return {
       id: "77777777-7777-4777-8777-777777777777",
       ref: "main",
@@ -190,17 +201,34 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
         decision: item.decision?.decision ?? "",
         reason: item.decision?.reason ?? null,
         declared_as: null,
+        version: item.decision?.version ?? null,
+        choice: item.decision?.choice ?? null,
+        unlisted_version: item.decision?.decision === "version",
+        weaker_choice: item.candidates.some(
+          ({ library, weaker }) => weaker && library === item.decision?.choice,
+        ),
+        already_declared: false,
         recheck_reason: null,
       })),
-      removed_count: decided.length,
-      removed: decided.map((item) => ({
+      added_count: 0,
+      added: [],
+      changed_count: corrected.length,
+      changed: corrected.map((item) => ({
+        purl: purl(item, item.decision?.version),
+        name: item.name,
+        version: item.decision?.version ?? null,
+        previous_version: "1.2",
+        licenses: item.licenses,
+      })),
+      removed_count: gone.length,
+      removed: gone.map((item) => ({
         purl: purl(item),
         name: item.name,
         version: "1.2",
         licenses: item.licenses,
       })),
-      allowed_count: decided.length,
-      allowed: decided.map((item) => ({
+      allowed_count: gone.length,
+      allowed: gone.map((item) => ({
         rule: "forbidden_license",
         purl: purl(item),
         value: "GPL-3.0-only",
@@ -349,7 +377,10 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
   // ───── verbs ───────────────────────────────────────────────────────────
 
   private item(name: string) {
-    return this.page.getByTestId("source-match-row").filter({ hasText: name });
+    // By its own name: a contested file also lists the names of its candidates.
+    return this.page.getByTestId("source-match-row").filter({
+      has: this.page.getByTestId("source-match-open-item").getByText(name, { exact: true }),
+    });
   }
 
   async openReview(): Promise<void> {
@@ -370,6 +401,52 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
     await this.item(name).getByTestId("source-match-open-item").click();
     await expect(this.page.getByTestId("source-match-decision-form")).toBeVisible();
     await expect(this.page.getByTestId("source-match-file").first()).toBeVisible();
+  }
+
+  /** A file that two libraries claim, `light` with the lighter license. */
+  addContest(name: string): void {
+    const claim = (library: string, license: string) => ({
+      library,
+      name: library,
+      purls: [`pkg:github/acme/${library}`],
+      versions: ["1.2"],
+      licenses: [license],
+      weaker: library === "light",
+    });
+    this.items.push(
+      found({
+        id: "i-contest",
+        name,
+        item_number: `contest:${name}`,
+        kind: "contest",
+        reasons: ["contest"],
+        candidates: [claim("strict", "GPL-3.0-only"), claim("light", "MIT")],
+      }),
+    );
+  }
+
+  async decideOrigin(purl: string, reason: string): Promise<void> {
+    await this.page.getByTestId("source-match-decide-origin").check();
+    await this.page.getByTestId("source-match-decide-reason").fill(reason);
+    await expect(this.page.getByTestId("source-match-decide-save")).toBeDisabled();
+    await this.page
+      .getByTestId("source-match-decide-libraries")
+      .getByRole("radio", { name: purl })
+      .check();
+  }
+
+  async decideVersion(version: string): Promise<void> {
+    await this.page.getByTestId("source-match-decide-version").check();
+    await this.page.getByTestId("source-match-decide-version-value").fill(version);
+    await this.saveDecision();
+  }
+
+  async expectMarks(marks: string[]): Promise<void> {
+    const shown = this.page.getByTestId("source-match-decision-mark");
+    await expect(shown).toHaveCount(marks.length);
+    for (const mark of marks) {
+      await expect(shown.and(this.page.locator(`[data-mark="${mark}"]`))).toBeVisible();
+    }
   }
 
   async decide(decision: "ours" | "coincidence", reason: string): Promise<void> {
@@ -405,6 +482,10 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
   async openPreview(): Promise<void> {
     await this.page.getByTestId("source-match-preview").click();
     await expect(this.page.getByTestId("source-match-confirm-form")).toBeVisible();
+  }
+
+  async expectChanged(text: string): Promise<void> {
+    await expect(this.page.getByTestId("source-match-changed")).toContainText(text);
   }
 
   async expectRemoved(names: string[]): Promise<void> {

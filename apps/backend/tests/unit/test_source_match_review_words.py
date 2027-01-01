@@ -15,7 +15,6 @@ import pytest
 from models import source_match as model
 from schemas.source_match_review import AcceptedDecision, BundleState, ItemState
 from services import source_match_confirm, source_match_premises
-from services.source_match_decisions import ACCEPTED_DECISIONS
 from services.source_match_effect import COMPONENT_APPROVAL, RULES
 from services.source_match_preview import FAILURE_REASONS, INPUT_TOO_LARGE
 from tasks import source_match_apply
@@ -23,7 +22,7 @@ from tasks import source_match_apply
 BACKEND = Path(__file__).resolve().parents[2]
 SERVICES = ("access", "decisions", "preview", "confirm", "requests", "queue")
 #: The values a 422 names, and the two answers that are told by their status.
-FIELDS = {"reason", "declared_as", "justification"}
+FIELDS = {"reason", "declared_as", "version", "choice", "justification"}
 BY_STATUS = {"failed", "stale", "forbidden"}
 
 
@@ -106,7 +105,7 @@ def test_every_code_has_a_text_and_no_text_is_left_over(language: str, group: st
 def test_every_state_of_a_preview_has_a_text(language: str) -> None:
     assert set(_words(language)["bundles"]["state"]) == set(model.BUNDLE_STATES)
     assert set(get_args(BundleState)) == set(model.BUNDLE_STATES)
-    assert set(get_args(AcceptedDecision)) == set(ACCEPTED_DECISIONS)
+    assert set(get_args(AcceptedDecision)) == set(model.SOURCE_MATCH_DECISIONS)
 
 
 @pytest.mark.parametrize("language", ["en", "ko"])

@@ -16,6 +16,7 @@ No I/O here: the preview works on stored rows, a scan on what it has just read.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
@@ -254,6 +255,39 @@ def chosen_candidate(
     return found[0] if len(found) == 1 else None
 
 
+#: Strictest first, as the engine compares the candidates of a file (its
+#: ``license_class``). Not the classes a policy gives.
+_LICENSE_CLASSES: Final = (
+    (2, re.compile("LGPL|MPL|EPL|CDDL|CLASSPATH|GCC-EXCEPTION|LINKING-EXCEPTION")),
+    (3, re.compile("GPL|SSPL|EUPL|OSL")),
+    (
+        1,
+        re.compile(
+            "MIT|BSD|APACHE|ISC|ZLIB|UNLICENSE|CC0|PYTHON|OPENSSL|BOOST|BSL|X11|WTFPL"
+        ),
+    ),
+)
+
+
+def license_rank(licenses: Iterable[str]) -> int:
+    """How strict the strictest is: 3 strong copyleft, 2 weak, 1 permissive, 0 unknown."""
+    return max(
+        (
+            next((rank for rank, known in _LICENSE_CLASSES if known.search(text.upper())), 0)
+            for text in licenses
+        ),
+        default=0,
+    )
+
+
+def weaker_than_another(
+    candidate: Mapping[str, Any], candidates: Iterable[Mapping[str, Any]]
+) -> bool:
+    """Whether another library that claims the file has stricter licences."""
+    own = license_rank(candidate["licenses"])
+    return any(license_rank(other["licenses"]) > own for other in candidates)
+
+
 def accepted_library(
     decision: str, candidates: Sequence[Mapping[str, Any]], choice: str | None
 ) -> str | None:
@@ -332,5 +366,7 @@ __all__ = [
     "connected",
     "contests_of",
     "declared_packages",
+    "license_rank",
     "to_recheck",
+    "weaker_than_another",
 ]

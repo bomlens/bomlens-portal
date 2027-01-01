@@ -90,7 +90,7 @@ from services.policy_gate import (
 from services.project_detail_service import _license_rank_case
 from services.project_service import ProjectError, ProjectForbidden, ProjectNotFound
 from services.scan_resolution import resolve_snapshot_scan_id
-from services.source_match_view import scan_was_matched
+from services.source_match_view import reviewed_in_scan, scan_was_matched
 
 log = structlog.get_logger("compliance.service")
 
@@ -658,6 +658,7 @@ async def _load_affected_preview(
             ComponentVersion.version.label("version"),
             ComponentVersion.purl_with_version.label("purl"),
             by_match.label("source_match"),
+            reviewed_in_scan(scan_id).label("reviewed"),
             rn,
         )
         .select_from(LicenseFinding)
@@ -682,6 +683,7 @@ async def _load_affected_preview(
             inner.c.version,
             inner.c.purl,
             inner.c.source_match,
+            inner.c.reviewed,
         )
         .where(inner.c.rn <= _AFFECTED_PREVIEW_CAP)
         .order_by(inner.c.license_id.asc(), inner.c.rn.asc())
@@ -696,6 +698,7 @@ async def _load_affected_preview(
                 "version": r.version,
                 "purl": r.purl,
                 "source_match": r.source_match or None,
+                "source_match_reviewed": (r.source_match and r.reviewed) or None,
             }
         )
     return out

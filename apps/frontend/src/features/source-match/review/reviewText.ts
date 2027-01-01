@@ -40,15 +40,19 @@ export function recheckText(reason: string, t: TFunction): string {
 }
 
 export function decisionText(
-  decided: { decision: string; declared_as: string | null },
+  decided: {
+    decision: string;
+    declared_as: string | null;
+    version: string | null;
+    choice: string | null;
+  },
   t: TFunction,
 ): string {
   const said = t(`source_match:review.decision.${decided.decision}`, {
     defaultValue: decided.decision,
   });
-  return decided.declared_as
-    ? `${said}: ${decided.declared_as}`
-    : said;
+  const names = decided.declared_as ?? decided.version ?? decided.choice;
+  return names ? `${said}: ${names}` : said;
 }
 
 /** One entry of what is, or is no longer, held against the project. */

@@ -53,6 +53,7 @@ from models.source_match import (
     ITEM_CONTEST,
     ITEM_GROUP,
     ORIGIN_UNREADABLE,
+    SOURCE_MATCH_DECISIONS,
     SourceMatchDecision,
     SourceMatchDeletedRef,
     SourceMatchItem,
@@ -81,14 +82,6 @@ from services.source_match_premises import (
 from services.source_match_registration import live_registration
 from services.source_match_switch import lock_project, lock_registration, matching_on
 
-#: The others change a version or add a package URL, which has to be matched for
-#: vulnerabilities first.
-ACCEPTED_DECISIONS: Final = (
-    DECISION_OURS,
-    DECISION_COINCIDENCE,
-    DECISION_DECLARED,
-    DECISION_LATER,
-)
 _NEEDS_REASON: Final = (DECISION_OURS, DECISION_COINCIDENCE, DECISION_ADD, DECISION_ORIGIN)
 #: About a library, not about a file that several claim.
 _OF_A_GROUP: Final = (DECISION_DECLARED, DECISION_ADD, DECISION_VERSION)
@@ -354,7 +347,7 @@ def _refuse_blocked(item: SourceMatchItem, contests: Iterable[SourceMatchItem]) 
 
 def _checked(entry: DecisionInput, about: About) -> _Checked:
     kind, _ = _named(about)
-    if entry.decision not in ACCEPTED_DECISIONS:
+    if entry.decision not in SOURCE_MATCH_DECISIONS:
         raise SourceMatchInvalid("decision", "this decision is not available")
     reason = clean_text("reason", entry.reason, MAX_REASON)
     declared_as = clean_text("declared_as", entry.declared_as, MAX_DECLARED_AS)
@@ -739,7 +732,6 @@ def _audit(
 
 
 __all__ = [
-    "ACCEPTED_DECISIONS",
     "MAX_AT_ONCE",
     "MAX_CHOICE",
     "MAX_DECLARED_AS",

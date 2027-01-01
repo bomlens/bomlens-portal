@@ -15,6 +15,7 @@ import type {
   OutboundConflict,
   ReviewFlag,
 } from "@/features/projects/api/licensesApi";
+import { sourceMatchKey } from "@/features/projects/sourceMatchKey";
 import { OsoriReferencePanel } from "@/features/projects/components/OsoriReferencePanel";
 import { useLicenseFinding } from "@/features/projects/api/useLicenseFinding";
 import { LicenseCategoryBadge } from "@/features/projects/components/LicenseCategoryBadge";
@@ -563,7 +564,7 @@ function DrawerAffectedSection({
                   className="mt-1 text-xs text-muted-foreground"
                   data-testid="license-drawer-affected-source-match"
                 >
-                  {t("licenses.drawer.affected.source_match")}
+                  {t(sourceMatchKey(c))}
                 </p>
               ) : null}
               {c.source_path ? (

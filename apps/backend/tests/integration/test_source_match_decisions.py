@@ -444,8 +444,6 @@ async def test_two_places_with_other_libraries(db_factory: Any, world: MatchWorl
 @pytest.mark.parametrize(
     ("entry", "field"),
     [
-        (DecisionInput(OPENSSL, "add", "x"), "decision"),
-        (DecisionInput(OPENSSL, "version", "x"), "decision"),
         (DecisionInput(OPENSSL, "origin", "x"), "decision"),
         (DecisionInput(OPENSSL, "other", "x"), "decision"),
         (DecisionInput(OPENSSL, "ours"), "reason"),

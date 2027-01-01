@@ -74,6 +74,7 @@ the CI output and the pull request comment name those libraries, the reason and 
 |---|---|---|
 | The match could not be confirmed | Add an exception on the gate card: a forbidden license for at most 90 days (`LICENSE_WAIVE_MAX_DAYS`), a malicious package for at most 30 (`MALICIOUS_WAIVE_MAX_DAYS`), unless your installation sets other limits | Scan again once the service answers and matching is not [paused](../admin-guide/source-matching.md#unavailable), which can take up to a day |
 | A declared package has the name of a library that was found before | The same exceptions | Remove the copy and scan again |
+| A decision put the library in, and the scan could not use the decision | The same exceptions | Preview the decisions again and confirm them, or take that decision back, and scan again |
 | Matching is off | The same exceptions, or a group administrator releases the evidence in the project's settings | Not needed |
 
 - An exception covers one version. It has to be added again when the match gives another.
@@ -82,7 +83,7 @@ the CI output and the pull request comment name those libraries, the reason and 
 - Turning matching off and scanning again does not resolve the block. Only the release does.
 - When the library is not what was copied, for example because the files are your own,
   [decide about the match](./components-and-licenses.md#source-match-decide) and scan again once
-  the decision is confirmed. An exception is for a library that is right and allowed.
+  the decision is confirmed. An exception is for a library that is allowed.
 
 ## Policy of each gate {#policies}
 

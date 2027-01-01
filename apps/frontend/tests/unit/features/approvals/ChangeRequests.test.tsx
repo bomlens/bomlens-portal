@@ -371,9 +371,18 @@ describe("Change requests on /approvals", () => {
           decision: "ours",
           reason: '=HYPERLINK("x") <b>bold</b>',
           declared_as: null,
+          version: null,
+          choice: null,
+          unlisted_version: false,
+          weaker_choice: true,
+          already_declared: false,
           recheck_reason: null,
         },
       ],
+      added_count: 0,
+      added: [],
+      changed_count: 0,
+      changed: [],
       removed_count: 1,
       removed: [{ purl: "pkg:github/a/alpha@1", name: "alpha", version: "1", licenses: [] }],
       allowed_count: 1,
@@ -408,6 +417,9 @@ describe("Change requests on /approvals", () => {
       expect(screen.getByTestId("source-match-newer-scan")).toBeVisible();
       expect(screen.getByTestId("source-match-same-commit")).toHaveTextContent("release");
       expect(screen.getByTestId("source-match-removed")).toHaveTextContent("alpha 1");
+      expect(screen.getByTestId("source-match-decision-mark")).toHaveTextContent(
+        "stricter license terms",
+      );
       expect(screen.getByTestId("source-match-allowed")).toHaveTextContent("known-malicious");
       expect(screen.getByTestId("change-request-source-match-after")).toHaveTextContent("drops out");
       const decision = screen.getByTestId("source-match-decision");

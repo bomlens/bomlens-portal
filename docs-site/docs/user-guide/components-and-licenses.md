@@ -533,8 +533,9 @@ branch ([what is sent and how to set it up](../admin-guide/source-matching.md)).
 - The libraries it finds are on the **Components** tab with the others, and their
   licenses count for the build gate.
 - The **Compliance** tab, the license drawer and the NOTICE file mark a license that only
-  the match gives as identified by source matching and not reviewed. It is the service's
-  estimate, so check it before you publish the NOTICE.
+  the match gives as identified by source matching, and say whether somebody
+  [reviewed](#source-match-decide) the library. Until then it is the service's estimate, so
+  check it before you publish the NOTICE.
 - The vulnerabilities of most of them are not checked. The **Vulnerabilities** tab says so.
 - The **Identification** tab says whether the match of a scan is **Verified**: the service
   answered, and its result could be read. If it is not, the scan is judged on what the last
@@ -548,18 +549,28 @@ If an earlier match blocks a build, see
 ### Decide about a match {#source-match-decide}
 
 A match is the service's estimate. A developer of the project's group says under
-**Matches to decide about** which ones are not the library:
+**Matches to decide about** what it really is:
 
 | Decision | Meaning | Needs |
 |---|---|---|
+| **This library** | The match is right | A reason |
+| **This library in another version** | The library is right and its version is not | The version |
+| **Copied from one library** | For a file that several libraries claim: it came from one of them | The library and a reason |
 | **Our own code** | Your project wrote these files | A reason |
 | **Coincidental match** | The files are alike by chance | A reason |
 | **A package we already declare** | They belong to a package the SBOM has under another name | The name of that package |
 | **Take the decision back** | The match waits for a decision again | - |
 
-The first three take the library out of the SBOM. The package it belongs to, for the third,
-stays as it is declared. The reason is part of the SBOMs you export, so write nothing there
-that must stay inside.
+- **The first three say what is in your product.** The library stays in the SBOM, or joins it,
+  counts for the gate like the others and is marked as reviewed. From then on it also counts
+  when it is [past end of life](#end-of-life-flagging), if the gate looks at that. If the project
+  declares a package of the same name, that package stays as it is and the preview says so.
+- **A file of several libraries counts only for the one you choose.** A library that has no
+  other file leaves the SBOM. The form and the preview say when another candidate has stricter
+  license terms.
+- **Our own code, a coincidental match and a declared package** take the library out of the
+  SBOM. A declared package stays as it is declared.
+- The reason is part of the SBOMs you export, so write nothing there that must stay inside.
 
 An entry of the list is either the files that match one library, or one file that several
 libraries claim. Its state says what to do:
@@ -575,7 +586,9 @@ libraries claim. Its state says what to do:
 1. Open a match, choose what it is and **Save the decision**. The names of its files help to
    tell; the portal never shows what is in them.
 2. Choose **Preview**. It works out all decisions of the branch together and lists the
-   libraries that leave the SBOM, the problems that go away and the new ones. Problems are what
+   libraries that leave the SBOM, join it or get another version, the problems that go away and
+   the new ones. A library with a new package URL is looked up in the vulnerability database
+   first, and its exceptions are judged again. Problems are what
    the build gate and the SCA (software composition analysis) check look at, components that
    need approval, and open vulnerabilities. Nothing has changed yet.
 3. **Confirm** the preview within seven days, or **Ask for approval** when the organization
@@ -592,8 +605,8 @@ libraries claim. Its state says what to do:
 - **A decision ends with what it was made about.** When the files, the possible libraries or
   the declared package change, the match moves to **Check again**, and the earlier decision is
   not used until somebody repeats it.
-- **Is the match right?** Then decide nothing. If the library is allowed here, add a
-  [license exception](#license-waiver) instead: an exception applies at once, a decision from
+- **A decision does not allow a license.** If the library is allowed here, add a
+  [license exception](#license-waiver): an exception applies at once, a decision from
   the next scan. When a library of an earlier match blocks the build, see
   [how to resolve it](./merge-gates.md#source-match).
 - Some matches cannot be decided, for example one with a file over 16 MB or one where only
