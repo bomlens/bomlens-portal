@@ -601,6 +601,17 @@ async def test_a_malformed_list_of_refs_is_refused(
     assert await rows(db_factory, project.id) == []
 
 
+async def test_further_refs_need_an_entry_without_a_ref(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    listed = [("refs/heads/a", None)]
+    with pytest.raises(ValueError, match="asked"):
+        await write(
+            db_factory, project.id, ref="refs/heads/a", asked=listed, more_asked=True
+        )
+    assert await rows(db_factory, project.id) == []
+
+
 async def test_the_scan_of_another_project_is_refused_for_any_ref(
     db_factory: async_sessionmaker[Any], project: Project
 ) -> None:

@@ -1460,8 +1460,22 @@ async def test_a_named_scan_does_not_choose_what_a_ref_is_judged_on(
         verdict = await _posted_for(db_factory, world, None, scan_id=named)
         assert (verdict.target_state, asked_of(verdict)) == ("success", [(None, clean)])
     # Without a ref it has to be the newest, and for a ref one of the commit.
+    locked: list[str] = []
+
+    async def nothing() -> None:
+        locked.append("old")
+
     with pytest.raises(VerdictScanNotSelectable):
-        await _posted_for(db_factory, world, None, scan_id=scans[FEATURE])
+        await _posted_for(db_factory, world, None, scan_id=scans[FEATURE], after_lock=nothing)
+    assert locked == []
+
+    async def newer() -> None:
+        locked.append("newest")
+        await _clean_scan(world, 7)
+
+    with pytest.raises(VerdictScanNotSelectable):
+        await _posted_for(db_factory, world, None, scan_id=clean, after_lock=newer)
+    assert locked == ["newest"]
     other = await asyncio.to_thread(world.scan, None, "main", hour=6)
     with sync_session_scope() as session:
         session.execute(sa.update(Scan).where(Scan.id == other).values(scanned_sha="d" * 40))
