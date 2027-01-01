@@ -218,8 +218,9 @@ with a single administrator needs a super admin to approve it.
 - **Few vulnerabilities.** Most libraries found this way are named after a source
   repository, which the vulnerability data does not cover, so their vulnerabilities are not
   checked. An empty list does not mean that they have none. The Vulnerabilities tab says so.
-- **No review yet.** Items the service could not decide are only counted. Whether a file
-  is your own or matches by coincidence cannot be recorded.
+- **No other version.** People can say that a match is
+  [not the library](../user-guide/components-and-licenses.md#source-match-decide). They cannot
+  add a library or correct its version.
 - **A declared package wins.** A library with the name of a declared package is shown on
   the Identification tab and not counted. If it was counted before the declaration, the
   earlier evidence keeps counting, also after the copy's version or license changed.
@@ -227,6 +228,15 @@ with a single administrator needs a super admin to approve it.
   what was carried on the default branch by a merge.
 - "Nothing to compare" and "the service did not answer" are told apart. An answer that
   is only partly empty is not.
+
+### Size of a result {#review-limits}
+
+- A match result is listed for decisions up to 32 MiB, which is about 100,000 matched files. A
+  larger one still counts for the SBOM and the gate, but nobody can decide about it.
+- A preview works on the SBOM, the match result and the decisions of the branch, which may be
+  20 MiB together. So a result can be listed and still be too large for a preview; the
+  screen says so. Take back decisions that are not needed, or use
+  [license exceptions](../user-guide/merge-gates.md#source-match).
 
 ## Status codes {#api}
 
@@ -243,12 +253,25 @@ write sends the `ETag` of the last read as `If-Match`, `"none"` without a regist
 | `GET /v1/projects/{project_id}/source-match/settings` | 200, 401, 403, 404, 422 |
 | `PUT /v1/projects/{project_id}/source-match/settings` | 200, 401, 403, 404, 409, 412, 422, 503 |
 | `POST /v1/projects/{project_id}/source-match/release` | 200, 202, 401, 403, 404, 409, 422, 503 |
+| `GET /v1/projects/{project_id}/source-match/items` | 200, 401, 403, 404, 409, 422, 429 |
+| `GET /v1/projects/{project_id}/source-match/items/{item_id}/files` | 200, 401, 403, 404, 409, 422, 429 |
+| `POST /v1/projects/{project_id}/source-match/decisions` | 201, 401, 403, 404, 409, 412, 422, 429, 503 |
+| `POST /v1/projects/{project_id}/source-match/preview` | 202, 401, 403, 404, 409, 412, 422, 429, 503 |
+| `GET /v1/projects/{project_id}/source-match/bundles/{bundle_id}` | 200, 401, 403, 404, 422, 429 |
+| `POST /v1/projects/{project_id}/source-match/bundles/{bundle_id}/confirm` | 200, 202, 401, 403, 404, 409, 422, 429, 503 |
 
 `409` names what is in the way in `reason`, `422` the value in `field`, and `412` means
 that somebody changed the settings since you read them. The release answers `202` when a
 second person has to agree. `503` means that
 another change or a scan that is finishing holds the settings: try again after
 `Retry-After`. The connection test answers `429` after six tests in a minute.
+
+The routes from `items` on are for [decisions about matches](../user-guide/components-and-licenses.md#source-match-decide)
+and take a developer of the group or above; anybody else in the group gets `403`. Saving a
+decision and asking for a preview send the `ETag` of `items` as `If-Match`. One request takes up
+to 200 decisions. A preview is worked out after the `202`: read its bundle until `state` is
+`ready` or `failed`. The confirmation answers `202` when a second person has to agree, and
+`429` names a limit per user.
 
 ## Verify it worked {#verify}
 
@@ -269,6 +292,12 @@ another change or a scan that is finishing holds the settings: try again after
 
 <!-- docs-uat: id=source-matching-release-422 kind=api method=POST auth=admin url=/v1/projects/${PROJECT_ID}/source-match/release expect=status:422 tier=nightly -->
 - A release without a reason is refused with 422.
+
+<!-- docs-uat: id=source-matching-items-404 kind=api auth=admin url=/v1/projects/${PROJECT_ID}/source-match/items expect=status:404 tier=nightly -->
+- A project that was never matched has nothing to decide about and answers 404.
+
+<!-- docs-uat: id=source-matching-decisions-422 kind=api method=POST auth=admin url=/v1/projects/${PROJECT_ID}/source-match/decisions expect=status:422 tier=nightly -->
+- Decisions without a body are refused with 422.
 
 <!-- docs-uat: id=source-matching-first-scan kind=manual tier=manual -->
 - After the next source scan of a project where it is on, the project has an

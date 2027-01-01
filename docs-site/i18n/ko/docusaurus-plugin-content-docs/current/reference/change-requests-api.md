@@ -50,6 +50,8 @@ POST  /v1/change-requests/{change_request_id}/cancel
 - 차단하는 게이트의 적용 제외 선언과 기준 업로드 키 지정, 교체, 해제
 - 서비스의 노출이나 환경을 낮추는 변경, 프로젝트의 서비스 등급을 낮추는 연결과 해제
 - 이전 [소스 매칭의 근거](../admin-guide/source-matching.md#off) 해제
+- 프로젝트의 문제 항목을 줄이는
+  [소스 매칭에 대한 결정](../user-guide/components-and-licenses.md#source-match-decide)의 사용
 - 조직의 [변경 설정](check-policies-api.md#settings): `policy_change_approval`을 낮추거나
   `gate_policy_floor`를 끄거나 `gate_reflects_exceptions`를 켜는 변경
 
@@ -72,7 +74,7 @@ POST  /v1/change-requests/{change_request_id}/cancel
 
 | 필드 | 뜻 |
 |---|---|
-| `target_kind` | 무엇을 바꾸는 요청인지 나타냅니다. `gate_policy`, `check_policy`, `not_applicable`, `baseline_key`, `org_setting`, `service_attribute`, `service_link` 중 하나입니다. |
+| `target_kind` | 무엇을 바꾸는 요청인지 나타냅니다. `gate_policy`, `check_policy`, `not_applicable`, `baseline_key`, `org_setting`, `service_attribute`, `service_link`, `source_match` 중 하나입니다. |
 | `target_id`, `target_key` | 변경 대상인 그룹, 프로젝트, 서비스 또는 조직입니다. 대상 하나에 여러 부분이 있으면 `target_key`가 그 부분(검사 종류, 설정 이름)을 가리킵니다. |
 | `group_id` | 결정하는 관리자가 속한 그룹입니다. 조직 전체에 걸친 변경이면 비어 있고 슈퍼 관리자가 결정합니다. |
 | `payload` | 요청한 변경 내용입니다. |
@@ -89,6 +91,15 @@ POST  /v1/change-requests/{change_request_id}/cancel
 
 대상 하나에는 대기 중인 요청이 하나만 있을 수 있습니다. 대기 중인 요청이 있을 때
 새 요청을 열면 409(`already_open`)로 응답합니다.
+
+`source_match` 요청은 `payload`에 따라 두 가지입니다. `action`이 없으면 프로젝트의 근거를 해제하는
+요청입니다. `apply_bundle`이면 한 브랜치에서 미리보기 하나의 결정을 사용하겠다는 요청이며
+`bundle_id`, `ref`, `decision_count`, `recheck_count`(쓰지 않는 결정의 수), `allowed`(더 이상 문제로
+보지 않는 항목), `newly_blocking`이 들어 있습니다. 두 목록에는 전체 수와 최대 200건이 담깁니다. 결정
+자체는
+[`GET /v1/projects/{project_id}/source-match/bundles/{bundle_id}`](../admin-guide/source-matching.md#api)로
+읽습니다. 새 미리보기를 `"replace": true`로 확정하면 그 브랜치의 대기 중인 요청을 철회하고, 사유를
+그 요청의 `decision_note`로 남기며, 요청자에게 알립니다.
 
 ## 보는 사람과 결정하는 사람 {#who-decides}
 

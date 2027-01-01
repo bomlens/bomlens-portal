@@ -80,6 +80,9 @@ the CI output and the pull request comment name those libraries, the reason and 
 - A verdict on a Critical CVE works only if the project's vulnerabilities list that CVE.
   EPSS, KEV and vulnerability exceptions are not applied to the CVEs of an earlier match.
 - Turning matching off and scanning again does not resolve the block. Only the release does.
+- When the library is not what was copied, for example because the files are your own,
+  [decide about the match](./components-and-licenses.md#source-match-decide) and scan again once
+  the decision is confirmed. An exception is for a library that is right and allowed.
 
 ## Policy of each gate {#policies}
 
