@@ -238,7 +238,6 @@ def libraries_with(files: MatchFiles, changes: Changes) -> tuple[MatchedLibrary,
         else:
             left_out.append(component)
     kept += added
-    kept += _only_listed(files, listed, changes)
     kept += _in_their_place(left_out, kept, listed)
     answers = files.answers
     if answers is not None:

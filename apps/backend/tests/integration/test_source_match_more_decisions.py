@@ -14,6 +14,7 @@ import json
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -27,6 +28,8 @@ from integrations.trivy import TrivyFailed
 from models import LicensePolicy, Project, ScanComponent, Team
 from models.source_match import SourceMatchDecision
 from services import source_match_decisions
+from services.eol import eol_catalog
+from services.malicious import malicious_catalog
 from services.source_match_access import SourceMatchInvalid
 from services.source_match_decisions import DecisionInput, decision_document, decisions_tag
 from tasks import source_match_trivy
@@ -256,6 +259,51 @@ async def test_a_version_without_cves_is_something_to_allow(
     assert strict.source_match is not None
 
 
+async def test_a_new_version_is_looked_up_in_the_catalogs(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    trivy: Trivy,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No scan has stored whether it is malicious or past its end of life."""
+    monkeypatch.setenv("GATE_EOL_ENABLED", "true")
+    first = await _scan(world, "matched")
+
+    def knows(state: str) -> Any:
+        def verdict_for(purl: str, version: str | None) -> Any:
+            bad = (purl, version) == (NEWER, "3.0.9")
+            return SimpleNamespace(state=state if bad else "clear")
+
+        return lambda: SimpleNamespace(verdict_for=verdict_for)
+
+    monkeypatch.setattr(malicious_catalog, "build_evaluator", knows("flagged"))
+    monkeypatch.setattr(eol_catalog, "build_evaluator", knows("eol"))
+    bundle_id = await _confirmed(db_factory, world, first, ("openssl", "version", "3.0.9"))
+    assert _said(_bundle(bundle_id).newly_blocking) == {
+        ("malicious", NEWER, None),
+        ("end_of_life", NEWER, None),
+    }
+
+
+async def test_a_library_that_was_there_is_not_put_in(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    trivy: Trivy,
+) -> None:
+    """The engine's SBOM has one library of a package URL, and the scan both."""
+    first = await _scan(world, "same-purl")
+    await _confirmed(db_factory, world, first, ("othername", "add", None))
+    second = await _scan(world, "same-purl", hour=1)
+    result = world.result(second)
+    assert result is not None and result.review_outcome == "applied"
+    assert _purls(second) == _purls(first)
+    assert [x for x in world.evidence()["main"].components if "put_in" in x] == []
+
+
 async def test_an_exception_is_for_the_version_it_names(
     db_factory: Any,
     world: MatchWorld,
@@ -442,6 +490,12 @@ async def test_a_scan_that_does_not_get_the_decision_is_still_judged_on_the_libr
     fifth = await _scan(world, "matched", hour=5)
     assert SINGLE not in {x["purl"] for x in world.evidence()["main"].components}
     assert SINGLE not in _purls(fifth)
+
+    # Taken back, it does not come again where there are no decisions at all.
+    _set(bundle_id, state="superseded")
+    sixth = await _scan(world, "matched", hour=6)
+    assert "carried" not in _evidence(world, sixth)
+    assert (await _gate(db_factory, world, sixth)).source_match is None
 
 
 async def _outage(world: MatchWorld) -> uuid.UUID:
