@@ -95,7 +95,7 @@ _ASKED_REFS_DESCRIPTION = (
     "a request without a full name. The next verdict takes over the refs that have a "
     "succeeded scan of the commit and were not deleted since (`ref_results[].kept`), at "
     "most 64. Asked for as more, null is in the list and the SCA gate does not pass "
-    "(`too_many_refs`)."
+    "(`too_many_refs`). In a full list null also stands for refs without a scan."
 )
 _REF_RESULTS_DESCRIPTION = "The result of the commit for each of `asked_refs`, in that order."
 
@@ -118,7 +118,8 @@ class GateVerdictRefOut(BaseModel):
     kept: bool = Field(
         description=(
             "Whether the commit's next verdict is judged for it too. False for a ref "
-            "without a succeeded scan of the commit, which counts for this verdict alone."
+            "without a succeeded scan of the commit: the next one leaves it out unless it "
+            "has one by then, or one is queued or running."
         )
     )
 

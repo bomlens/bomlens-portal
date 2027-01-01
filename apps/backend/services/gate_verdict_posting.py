@@ -1052,9 +1052,11 @@ async def submit_verdict(
                 judge = cleared()
             else:
                 records = await ref_records(
-                    session, project_id, sha, {ref, *(one.ref for one in before)}
+                    session, project_id, sha, [*before, AskedEntry(ref)]
                 )
-                judge = refs_to_judge(before, had_more, ref, records)
+                # The time the database says, as that of a deletion.
+                now = await session.scalar(select(func.now()))
+                judge = refs_to_judge(before, had_more, ref, records, now)
             # The one that asks comes first: its result is told among equals.
             asked = sorted(judge.entries, key=lambda one: one.ref != judge.ref)
             first = [one.ref for one in asked]
@@ -1595,9 +1597,10 @@ async def _reevaluate_head(
 
         try:
             async with _snapshot(session):
-                left, deleted = refs_left(
+                left, more, deleted = refs_left(
                     head.asked,
-                    await ref_records(session, project_id, sha, (one.ref for one in head.asked)),
+                    head.more_asked,
+                    await ref_records(session, project_id, sha, head.asked),
                 )
                 # The head's own comes first: it stays among equals.
                 first = sorted(left, key=lambda one: one.ref != head.ref)
@@ -1620,7 +1623,7 @@ async def _reevaluate_head(
         if not evaluations:
             await _stamp(session, head.id, "scan_appeared")
             return Reevaluation("skipped", "scan_appeared", head.id)
-        evaluations = _with_more(evaluations, refs, head.more_asked)
+        evaluations = _with_more(evaluations, refs, more)
         # The host the new post would go to decides the length it is cut to.
         target = await (resolver or vcs_connection_service.resolve_status_target)(
             session, project_id
@@ -1674,8 +1677,6 @@ async def _reevaluate_head(
             await _stamp(session, head.id)
             return Reevaluation("unchanged", None, head.id)
 
-        if deleted:
-            extras["deleted_refs"] = list(deleted)
         # The host already shows this state and text: nothing to post.
         shown = quiet or (result[0], result[2]) == (head.result[0], head.result[2])
         plan = same if shown else plan_status(checks, head.carried, limit, host_text_language())
@@ -1689,7 +1690,7 @@ async def _reevaluate_head(
                     commit_sha=sha,
                     ref=ref,
                     asked=asked,
-                    more_asked=head.more_asked,
+                    more_asked=more,
                     status_name=status_name,
                     checks=list(checks),
                     overall=overall,
@@ -1700,7 +1701,7 @@ async def _reevaluate_head(
                     delivery_pipeline_id=head.pipeline_id,
                     delivery_description=plan.description,
                     exception_ids=exception_ids,
-                    audit_extras=extras,
+                    audit_extras=extras | ({"deleted_refs": list(deleted)} if deleted else {}),
                 )
             except EvidenceMissing:
                 await session.rollback()
@@ -1771,7 +1772,8 @@ async def _evidence_removed(
     seams: tuple[PublisherResolver | None, AdapterFactory | None, httpx.AsyncClient | None],
 ) -> Reevaluation:
     """The head's evidence is gone: write and post a ``failure`` saying so,
-    unless the head already is that failure."""
+    unless the head already is that failure. It is of the head's refs; the next verdict
+    leaves out the deleted ones."""
     resolver, adapter_factory, http_client = seams
     target = await (resolver or vcs_connection_service.resolve_status_target)(session, project_id)
     limit = description_limit(target.host_kind if target else None)

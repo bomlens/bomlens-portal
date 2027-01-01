@@ -94,7 +94,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 - ref 없는 요청(목록에서는 null)
 
 그런 스캔이 없는 ref는 그 요청에서만 셉니다. 다음 요청까지 이 커밋을 스캔한 기록이
-생기지 않으면 목록에서 빠집니다. 응답의 `ref_results`에는 ref마다 상태, 판정에 쓴 스캔,
+생기지 않고 대기하거나 실행 중인 스캔도 없으면 목록에서 빠집니다. 응답의 `ref_results`에는 ref마다 상태, 판정에 쓴 스캔,
 다음 판정이 이어받는지(`kept`)가 있습니다. [재평가](#reevaluation)는 저장된 판정의 ref로
 판정합니다.
 
@@ -102,11 +102,13 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 행(`deleted_refs`)에 남깁니다. 포털은 프로젝트의 [웹훅](../ci-integration/webhooks.md)으로
 삭제를 알게 되므로(GitLab에서 태그 삭제는 태그 푸시 이벤트로 알게 됩니다), 웹훅이 없으면
 삭제한 ref도 목록에 남습니다. 판정의 ref가 모두
-삭제되었으면 재평가는 그 ref들을 그대로 둡니다. 같은 이름으로 다시 만든 ref는 첫
-스캔부터 셉니다.
+삭제되었으면 재평가는 그 ref들을 그대로 둡니다. ref의 마지막 요청이나 마지막 스캔보다
+먼저 있었던 삭제는 세지 않습니다. 같은 이름으로 ref를 다시 만든 것이기 때문입니다.
 
 목록에는 ref를 64개까지 둡니다. 더 많은 ref로 스캔한 커밋은 통과하지 않습니다. SCA
-게이트가 `too_many_refs`로 실패하고, 목록에서는 null이 나머지 ref를 나타냅니다.
+게이트가 `too_many_refs`로 실패하고, 목록에서는 null이 나머지 ref를 나타냅니다. 그 뒤에
+ref를 삭제해도 [목록을 비울](#clear-refs) 때까지 이 상태가 유지됩니다. 목록이 가득 찬
+동안에는 스캔이 없는 ref도 null로 나타내며, 그 때문에 커밋이 실패하지는 않습니다.
 
 ### 목록 비우기 {#clear-refs}
 

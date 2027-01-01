@@ -43,7 +43,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator, Iterable, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -739,6 +739,11 @@ class AskedEntry:
     #: Whether the next verdict of the commit takes it over
     #: (``services.gate_verdict_refs``).
     kept: bool = True
+    #: On the entry without a ref: the refs without a scan of the commit that it is
+    #: judged for as well, because there was no room for them.
+    waiting: tuple[AskedEntry, ...] = ()
+    #: When the commit was last asked for as this ref.
+    asked_at: datetime | None = field(default=None, compare=False)
 
 
 def asked_entries(verdict: GateVerdict) -> list[AskedEntry]:
@@ -748,13 +753,26 @@ def asked_entries(verdict: GateVerdict) -> list[AskedEntry]:
     if verdict.asked_refs is None:
         scans, _runs = _evidence_in(verdict.checks or [])
         scan_id = scans[0] if scans else None
-        return [AskedEntry(verdict.ref, scan_id, verdict.target_state)]
+        return [
+            AskedEntry(verdict.ref, scan_id, verdict.target_state, asked_at=verdict.created_at)
+        ]
+
+    def asked_at(one: dict[str, Any]) -> datetime | None:
+        at = one.get("asked_at")
+        # Before it was stored: the verdict is the latest it can have been.
+        return verdict.created_at if at is None else datetime.fromisoformat(at)
+
     return [
         AskedEntry(
             one["ref"],
             None if one["scan_id"] is None else uuid.UUID(one["scan_id"]),
             one.get("state"),
             kept=not one.get("once"),
+            waiting=tuple(
+                AskedEntry(name["ref"], kept=False, asked_at=asked_at(name))
+                for name in one.get("waiting") or ()
+            ),
+            asked_at=asked_at(one),
         )
         for one in verdict.asked_refs
     ]
@@ -784,6 +802,12 @@ def _asked_records(
         raise ValueError(f"asked holds at most {MAX_ASKED} refs, each once")
     if ref not in refs or any(one != full_ref(one) for one in refs):
         raise ValueError("asked must hold full names of refs, the verdict's own among them")
+    if any(
+        (one.waiting and one.ref is not None)
+        or any(name.ref is None or name.ref != full_ref(name.ref) for name in one.waiting)
+        for one in asked
+    ):
+        raise ValueError("asked[].waiting must hold full names of refs, for the one without a ref")
     return [
         {
             "ref": one.ref,
@@ -797,9 +821,19 @@ def _asked_records(
             ),
             **({} if one.kept else {"once": True}),
             **({"more": True} if more and one.ref is None else {}),
+            **_asked_at(one),
+            **(
+                {"waiting": [{"ref": name.ref, **_asked_at(name)} for name in one.waiting]}
+                if one.waiting
+                else {}
+            ),
         }
         for one in asked
     ]
+
+
+def _asked_at(one: AskedEntry) -> dict[str, str]:
+    return {} if one.asked_at is None else {"asked_at": one.asked_at.isoformat()}
 
 
 async def record_verdict(

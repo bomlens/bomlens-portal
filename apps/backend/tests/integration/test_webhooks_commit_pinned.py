@@ -528,11 +528,16 @@ async def test_a_deleted_ref_has_the_verdicts_of_its_commits_judged_again(
 
     async with factory() as session:
         project_id = await session.scalar(select(Project.id).where(Project.git_url == url))
+        full = verdict("d", True, "heads/one")
+        waiting = [{"ref": "refs/heads/waiting"}]
+        nameless = {"ref": None, "scan_id": None, "waiting": waiting}
+        full.asked_refs = [*(full.asked_refs or ()), nameless]
         session.add_all(
             [
                 verdict("a", True, "heads/both", "tags/both"),
                 verdict("b", True, "heads/alone"),
                 verdict("c", False, "heads/before", "heads/both"),
+                full,
             ]
         )
         await session.commit()
@@ -552,6 +557,7 @@ async def test_a_deleted_ref_has_the_verdicts_of_its_commits_judged_again(
     for ref, expected in (
         ("refs/heads/both", True),
         ("refs/tags/both", True),
+        ("refs/heads/waiting", True),
         ("refs/heads/alone", False),
         ("refs/heads/before", False),
         ("refs/heads/other", False),

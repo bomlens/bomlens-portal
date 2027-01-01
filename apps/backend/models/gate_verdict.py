@@ -29,7 +29,8 @@ and posts them; unit 4-13 re-evaluates and reposts. Writes go through
   whose result, the worst of them, the rest of the row holds. ``once`` marks one that
   the next verdict does not take over (``services.gate_verdict_refs``). ``more`` on the
   entry without a ref says that there were more than are kept; the SCA gate does not
-  pass then.
+  pass then. ``waiting`` on it names refs without a scan that had no room, and
+  ``asked_at`` is when the ref last asked.
 * ``target_state``: what the host is told: ``success``, ``failure``,
   ``pending`` or ``error``. A verdict whose evidence is gone keeps its state
   (closed: it never becomes success).
@@ -256,7 +257,7 @@ class GateVerdict(Base):
     #: commit was asked for, the one with the worst result. NULL: that is a request
     #: that named none, or only a bare name.
     ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    #: ``{"ref", "scan_id"}`` of each ref the commit was asked for, in the order they
+    #: ``{"ref", "scan_id", …}`` of each ref the commit was asked for, in the order they
     #: first asked. NULL on a verdict judged for ``ref`` alone (before migration 0163).
     asked_refs: Mapped[list[dict[str, Any]] | None] = mapped_column(
         JSONB(none_as_null=True),  # type: ignore[no-untyped-call]

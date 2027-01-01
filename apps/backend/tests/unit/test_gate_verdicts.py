@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import re
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 
@@ -470,4 +471,13 @@ def test_what_a_verdict_says_of_each_ref() -> None:
     ]
     assert asked_entries(GateVerdict(ref="r", checks=[], target_state="pending")) == [
         AskedEntry("r", None, "pending")
+    ]
+    # When it was not stored when a ref asked, it was not after the verdict.
+    at, before = datetime(2027, 1, 2, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC)
+    waiting = [{"ref": "w", "asked_at": before.isoformat()}]
+    listed = [old, {**new, "asked_at": before.isoformat(), "waiting": waiting}]
+    [one, other] = asked_entries(GateVerdict(asked_refs=listed, created_at=at))
+    assert (one.asked_at, other.asked_at) == (at, before)
+    assert [(name.ref, name.kept, name.asked_at) for name in other.waiting] == [
+        ("w", False, before)
     ]

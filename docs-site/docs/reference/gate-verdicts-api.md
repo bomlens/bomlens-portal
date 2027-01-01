@@ -104,18 +104,21 @@ It takes over:
 - a request without a ref, listed as null.
 
 A ref without such a scan counts for its own request alone. The next request leaves
-it out, unless the ref has a scan of the commit by then. `ref_results` of the response
+it out, unless the ref has a scan of the commit by then or one is queued or running. `ref_results` of the response
 gives the status, the scan and whether the ref is kept (`kept`) for each one. A
 [re-evaluation](#reevaluation) judges the refs of the stored verdict.
 
 When a branch or tag is deleted, the next verdict or re-evaluation leaves it out, and the
 audit log row of that verdict lists it (`deleted_refs`). The portal learns of a deletion
 from the [webhook](../ci-integration/webhooks.md) of the project (on GitLab, that of a tag
-from its tag push events), so without one a deleted ref stays. If every ref of a verdict was deleted, a re-evaluation keeps them.
-A ref made again under the same name counts from its first scan on.
+from its tag push events), so without one a deleted ref stays. If every ref of a verdict
+was deleted, a re-evaluation keeps them. A deletion from before the ref last asked or was
+last scanned does not count: the ref was made again under the same name.
 
 At most 64 refs are kept. A commit that was scanned for more does not pass: the SCA gate
-fails with `too_many_refs`, and null stands for the others in the list.
+fails with `too_many_refs`, and null stands for the others in the list. That stays so after
+refs are deleted, until the list is [cleared](#clear-refs). While the list is full, null also
+stands for a ref without a scan, which does not fail the commit by itself.
 
 ### Clearing the list {#clear-refs}
 

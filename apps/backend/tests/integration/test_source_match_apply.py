@@ -1678,7 +1678,7 @@ async def test_a_commit_asked_for_as_two_refs_at_once(
         assert head.target_state == state
 
 
-async def _clean_scan(world: MatchWorld, hour: int, ref: str = "clean") -> uuid.UUID:
+async def _clean_scan(world: MatchWorld, hour: float, ref: str = "clean") -> uuid.UUID:
     """One of the commit that nothing is held against, whoever asks."""
     return await asyncio.to_thread(world.scan, None, ref, hour=hour)
 
@@ -1869,7 +1869,7 @@ async def test_a_deleted_ref_is_left_out_of_the_next_verdict(
     assert (head.ref, head.target_state) == (FEATURE, "failure")
     assert "deleted_refs" not in _audited(head.id)
 
-    await _deleted(db_factory, world, FEATURE, 8)
+    await _deleted(db_factory, world, FEATURE, 10)
     head = await judged()
     assert (head.ref, head.target_state) == (MAIN, "success")
     assert asked_entries(head) == [AskedEntry(MAIN, scans[MAIN], "success")]
@@ -1883,9 +1883,62 @@ async def test_a_deleted_ref_is_left_out_of_the_next_verdict(
     assert [one.kept for one in asked_entries(verdict)] == [True, False]
     assert "deleted_refs" not in _audited(verdict.id)
     # Made again and scanned, it is one of the commit's refs.
-    await _scan(world, "contest-copies", "feature", hour=9)
+    await _scan(world, "contest-copies", "feature", hour=11)
     verdict = await _posted_for(db_factory, world, FEATURE)
     assert [one.kept for one in asked_entries(verdict)] == [True, True]
+
+
+@pytest.mark.parametrize("asked_at_stored", [True, False])
+@pytest.mark.parametrize("scanned", [True, False])
+async def test_a_deletion_from_before_the_ref_asked(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    scanned: bool,
+    asked_at_stored: bool,
+) -> None:
+    """Somebody made the ref again since. Without a scan of its own, or when that was
+    removed later, it still counts."""
+    scans = await _approved_on(db_factory, world, MAIN)
+    await _deleted(db_factory, world, FEATURE, 1.5)
+    with sync_session_scope() as session:
+        # What is left of it is of another commit.
+        session.execute(
+            sa.update(Scan).where(Scan.id == scans[FEATURE]).values(scanned_sha="d" * 40)
+        )
+        session.commit()
+    await _posted_for(db_factory, world, MAIN)
+    if scanned:
+        # Nobody matched it, so the commit is judged on that of the other ref.
+        own = await _clean_scan(world, 1.7, FEATURE)
+    verdict = await _posted_for(db_factory, world, FEATURE)
+    if scanned:
+        with sync_session_scope() as session:
+            session.execute(sa.delete(Scan).where(Scan.id == own))
+            session.commit()
+    if not asked_at_stored:
+        listed = [{k: v for k, v in one.items() if k != "asked_at"} for one in verdict.asked_refs]
+        with sync_session_scope() as session:
+            session.execute(
+                sa.update(GateVerdict)
+                .where(GateVerdict.id == verdict.id)
+                .values(asked_refs=listed)
+            )
+            session.commit()
+    assert [(one.ref, one.kept) for one in asked_entries(verdict)] == [
+        (MAIN, True),
+        (FEATURE, scanned),
+    ]
+    again = await _judged_again(db_factory, verdict)
+    assert (again.outcome, again.verdict_id) == ("unchanged", verdict.id)
+    assert (verdict.ref, verdict.target_state) == (FEATURE, "failure")
+    # One from after it is another matter.
+    await _deleted(db_factory, world, FEATURE, 10)
+    await _judged_again(db_factory, verdict)
+    head = _head(world)
+    assert (head.ref, head.target_state) == (MAIN, "success")
+    assert _audited(head.id)["deleted_refs"] == [FEATURE]
 
 
 @pytest.mark.parametrize("with_states", [True, False])
@@ -1905,14 +1958,14 @@ async def test_a_deleted_ref_that_changed_no_result_is_left_out_as_well(
                 .values(asked_refs=listed)
             )
             session.commit()
-    await _deleted(db_factory, world, MAIN, 1)
+    await _deleted(db_factory, world, MAIN, 10)
     again = await _judged_again(db_factory, verdict)
     assert (again.outcome, again.reason) == ("changed", "details_only")
     head = _head(world)
     assert [one.ref for one in asked_entries(head)] == [FEATURE]
     assert _audited(head.id)["deleted_refs"] == [MAIN]
     # The last one stays: there is nothing else to judge.
-    await _deleted(db_factory, world, FEATURE, 1)
+    await _deleted(db_factory, world, FEATURE, 10)
     again = await _judged_again(db_factory, head)
     assert (again.outcome, again.verdict_id) == ("unchanged", head.id)
 

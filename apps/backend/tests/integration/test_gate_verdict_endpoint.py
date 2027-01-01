@@ -933,6 +933,47 @@ async def test_a_group_admin_clears_the_refs_of_a_commit(
     assert (again.status_code, again.json()["type"]) == (409, PROBLEM + "verdict-superseded")
 
 
+async def test_clearing_waits_for_a_request_of_the_commit(
+    world: World, client: AsyncClient, host: Host, db_factory: async_sessionmaker[Any]
+) -> None:
+    """The verdict of that request stays, with its refs."""
+    scan_of(world, SHA, scan_metadata={"ref": "refs/heads/main"})
+    before = (await post(client, world)).json()
+    admin = _administered(world)
+    locked, go = asyncio.Event(), asyncio.Event()
+
+    async def hold() -> None:
+        locked.set()
+        await asyncio.wait_for(go.wait(), 10)
+
+    asking = asyncio.create_task(
+        posting.submit_verdict(
+            engine_of(db_factory),
+            project_id=world.project.id,
+            commit_sha=SHA,
+            ref="refs/heads/main",
+            resolver=no_publisher,
+            after_lock=hold,
+        )
+    )
+    await asyncio.wait_for(locked.wait(), 10)
+    clearing = asyncio.create_task(clear(client, world, before["id"], admin))
+    key = f"{world.project.id}:{SHA}:{before['status_name']}"
+    for _ in range(100):
+        if await _waiting_on_head_lock(db_factory, key):
+            break
+        await asyncio.sleep(0.05)
+    else:
+        raise AssertionError("the clearing never waited for the request")
+    go.set()
+    first = (await asking).verdict
+    refused = await clearing
+    assert (refused.status_code, refused.json()["type"]) == (409, PROBLEM + "verdict-superseded")
+    [head] = [row for row in await heads(db_factory, world.project.id) if row.is_head]
+    assert head.id == first.id
+    assert [one["ref"] for one in head.asked_refs or ()] == [None, "refs/heads/main"]
+
+
 async def test_who_may_clear_the_refs_of_a_commit(
     world: World,
     client: AsyncClient,
