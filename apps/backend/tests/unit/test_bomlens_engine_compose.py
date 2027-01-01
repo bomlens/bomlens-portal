@@ -105,6 +105,16 @@ def test_the_engine_workers_temporary_folder_is_in_memory() -> None:
     assert int(size[1]) * 4 <= int(limit[1]) * 1024
 
 
+def test_the_engine_worker_reads_the_vulnerability_database() -> None:
+    """It looks libraries up that a review of a match changes, and never fetches a
+    database: a second one would answer otherwise than the scans' own."""
+    services = _compose()["services"]
+    worker = services["worker-engine"]
+    assert "trivy-cache:/var/lib/trivy:ro" in worker["volumes"]
+    assert "trivy-cache:/var/lib/trivy" in services["worker-scan"]["volumes"]
+    assert worker["environment"]["TRIVY_DB_BOOTSTRAP_ON_START"] == "false"
+
+
 def test_the_egress_network_is_external_and_named_as_the_default() -> None:
     document = _compose()
     network = document["networks"]["scan-egress"]
