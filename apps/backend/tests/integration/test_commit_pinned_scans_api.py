@@ -56,6 +56,7 @@ _SCAN_PUBLIC_KEYS = {
     "error_message",
     "requested_by_user_id",
     "celery_task_id",
+    "commit_sha",
     "metadata",
     "release",
     "project_name",
@@ -177,6 +178,7 @@ async def test_a_call_without_a_commit_is_answered_as_before(client: AsyncClient
     assert response.status_code == 202, response.text
     body = response.json()
     assert set(body) == _SCAN_PUBLIC_KEYS
+    assert body["commit_sha"] is None
     assert body["fetched_branch"] is None
     assert body["metadata"] == {"ref": "refs/heads/main"}
     row = await _scan_row(client, body["id"])
@@ -212,6 +214,7 @@ async def test_a_full_commit_is_stored_lowercased(client: AsyncClient) -> None:
     )
     assert response.status_code == 202, response.text
     assert set(response.json()) == _SCAN_PUBLIC_KEYS
+    assert response.json()["commit_sha"] == SHA
     assert response.json()["fetched_branch"] is None
     row = await _scan_row(client, response.json()["id"])
     assert row.requested_sha == SHA
