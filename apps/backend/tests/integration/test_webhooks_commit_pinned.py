@@ -214,7 +214,10 @@ def _follow_up(project_id: uuid.UUID, ref: str) -> dict[str, Any]:
     from tasks.scan_followup import process_followup
 
     with sync_session_scope() as session:
-        return process_followup(session, project_id=project_id, ref=ref, attempt=0)
+        done: dict[str, Any] = process_followup(
+            session, project_id=project_id, ref=ref, attempt=0
+        )
+        return done
 
 
 _PUSHED = "c0ffee" + "0" * 33 + "1"
@@ -276,7 +279,8 @@ async def test_a_pull_request_event_that_comes_after_the_next_push(
 
         async def push(commit: str, before: str) -> dict[str, Any]:
             body = {**_github_push(url, commit), "ref": f"refs/heads/{branch}", "before": before}
-            return await _github(client, "push", body, secret)
+            result: dict[str, Any] = await _github(client, "push", body, secret)
+            return result
 
         scan = await _scan(client, await push(first, "0" * 40))
         assert "previous_commit_sha" not in scan.scan_metadata
@@ -288,7 +292,8 @@ async def test_a_pull_request_event_that_comes_after_the_next_push(
 
         async def push(commit: str, before: str) -> dict[str, Any]:
             body = {**_gitlab_push(url, commit), "ref": f"refs/heads/{branch}", "before": before}
-            return await _gitlab(client, "Push Hook", body, secret)
+            result: dict[str, Any] = await _gitlab(client, "Push Hook", body, secret)
+            return result
 
         scan = await _scan(client, await push(first, "0" * 40))
         assert "previous_commit_sha" not in scan.scan_metadata

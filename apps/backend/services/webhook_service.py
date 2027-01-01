@@ -1058,7 +1058,9 @@ def _gitlab_previous_sha(payload: dict[str, Any], event_header: str) -> object:
     return payload.get("before")
 
 
-def _add_commit_sha(scan_metadata: dict[str, Any], candidate: object, previous: object) -> None:
+def _add_commit_sha(
+    scan_metadata: dict[str, Any], candidate: object, previous: object = None
+) -> None:
     """Put the delivery's commit in the scan metadata when it pins the scan.
 
     Nothing is added while ``COMMIT_PINNED_SCANS_ENABLED`` is off, or when the
