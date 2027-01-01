@@ -11746,7 +11746,8 @@
                 "enum": [
                   "name_declared",
                   "declared_otherwise",
-                  "excluded_by_decision"
+                  "excluded_by_decision",
+                  "decision_not_applied"
                 ],
                 "type": "string"
               },
@@ -11754,7 +11755,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when a later match found the library and did not count it: `name_declared`, a package of its name is declared; `declared_otherwise`, its package is declared with other licenses; `excluded_by_decision`, a review of the match took it out.",
+            "description": "Set when a later match found the library and did not count it: `name_declared`, a package of its name is declared; `declared_otherwise`, its package is declared with other licenses; `excluded_by_decision`, a review of the match took it out; `decision_not_applied`, a review put it in and the scan did not get that decision.",
             "title": "Hidden By"
           },
           "licenses": {
@@ -12913,11 +12914,12 @@
             "title": "Reason"
           },
           "state": {
-            "description": "`unconfirmed`: the match could not be confirmed on this scan, which is judged on the last confirmed one. `hidden_by_declaration`: the match is confirmed and found a library again that it does not count, as a package is declared with its name or address; `hidden_by` says which. `excluded_by_decision`: a review took a library out of the match, and it blocks for something that was not part of that review. `release_pending`: source matching is off now, and what an earlier match found counts until a group administrator releases it.",
+            "description": "`unconfirmed`: the match could not be confirmed on this scan, which is judged on the last confirmed one. `hidden_by_declaration`: the match is confirmed and found a library again that it does not count, as a package is declared with its name or address; `hidden_by` says which. `excluded_by_decision`: a review took a library out of the match, and it blocks for something that was not part of that review. `decision_not_applied`: a decision that put a library in was not used in this scan, and the library still counts. `release_pending`: source matching is off now, and what an earlier match found counts until a group administrator releases it.",
             "enum": [
               "unconfirmed",
               "hidden_by_declaration",
               "excluded_by_decision",
+              "decision_not_applied",
               "release_pending"
             ],
             "title": "State",
@@ -29397,7 +29399,8 @@
                 "enum": [
                   "name_declared",
                   "declared_otherwise",
-                  "excluded_by_decision"
+                  "excluded_by_decision",
+                  "decision_not_applied"
                 ],
                 "type": "string"
               },
@@ -29405,7 +29408,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when a later match found the library and did not count it: `name_declared`, a package of its name is declared; `declared_otherwise`, its package is declared with other licenses; `excluded_by_decision`, a review of the match took it out.",
+            "description": "Set when a later match found the library and did not count it: `name_declared`, a package of its name is declared; `declared_otherwise`, its package is declared with other licenses; `excluded_by_decision`, a review of the match took it out; `decision_not_applied`, a review put it in and the scan did not get that decision.",
             "title": "Hidden By"
           },
           "licenses": {
