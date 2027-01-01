@@ -28,6 +28,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 
 from models import GateVerdict, GateVerdictStatusName
+from models.gate_verdict import MAX_ASKED
 from tests._db_required import migrate_to_head
 
 pytestmark = pytest.mark.integration
@@ -50,6 +51,10 @@ ADDED_BY_0136_COLUMNS = {"authorship_checked_at"}
 ADDED_BY_0137_COLUMNS = {"reevaluation_note", "window_started_at"}
 #: What migration 0162 added.
 ADDED_BY_0162_COLUMNS = {"ref"}
+#: What migration 0163 added.
+ADDED_BY_0163_COLUMNS = {"asked_refs"}
+ADDED_BY_0163_CHECKS = {"ck_gate_verdicts_asked_refs"}
+ADDED_BY_0163_INDEXES = {"ix_gate_verdicts_asked_refs"}
 ADDED_BY_0137_CHECKS = {"ck_gate_verdicts_reevaluation_note"}
 ADDED_BY_0134_CHECKS = {
     "ck_gate_verdicts_delivery_state",
@@ -210,15 +215,17 @@ def test_the_schema_matches_the_model(
         - ADDED_BY_0136_COLUMNS
         - ADDED_BY_0137_COLUMNS
         - ADDED_BY_0162_COLUMNS
+        - ADDED_BY_0163_COLUMNS
     )
     assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == columns
     declared_checks = (
         {c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)}
         - ADDED_BY_0134_CHECKS
         - ADDED_BY_0137_CHECKS
+        - ADDED_BY_0163_CHECKS
     )
     assert {c["name"] for c in inspector.get_check_constraints("gate_verdicts")} == declared_checks
-    declared_indexes = {i.name for i in table.indexes}
+    declared_indexes = {str(i.name) for i in table.indexes} - ADDED_BY_0163_INDEXES
     assert {i["name"] for i in inspector.get_indexes("gate_verdicts")} == declared_indexes
     with engine.connect() as conn:
         actions: dict[str, str] = dict(
@@ -308,10 +315,13 @@ def test_0134_adds_the_delivery_state_and_existing_rows_read_none(
         - ADDED_BY_0136_COLUMNS
         - ADDED_BY_0137_COLUMNS
         - ADDED_BY_0162_COLUMNS
+        - ADDED_BY_0163_COLUMNS
     )
-    declared = {
-        c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)
-    } - ADDED_BY_0137_CHECKS
+    declared = (
+        {c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)}
+        - ADDED_BY_0137_CHECKS
+        - ADDED_BY_0163_CHECKS
+    )
     assert {c["name"] for c in inspector.get_check_constraints("gate_verdicts")} == declared
     with engine.connect() as conn:
         row = conn.execute(
@@ -347,6 +357,7 @@ def test_0135_adds_evaluated_at_and_existing_rows_read_null(
         - ADDED_BY_0136_COLUMNS
         - ADDED_BY_0137_COLUMNS
         - ADDED_BY_0162_COLUMNS
+        - ADDED_BY_0163_COLUMNS
     )
     with engine.connect() as conn:
         row = conn.execute(
@@ -370,7 +381,10 @@ def test_0136_adds_authorship_checked_at_and_existing_rows_read_null(
     assert isinstance(table, sa.Table)
     inspector = sa.inspect(engine)
     assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == (
-        set(table.columns.keys()) - ADDED_BY_0137_COLUMNS - ADDED_BY_0162_COLUMNS
+        set(table.columns.keys())
+        - ADDED_BY_0137_COLUMNS
+        - ADDED_BY_0162_COLUMNS
+        - ADDED_BY_0163_COLUMNS
     )
     with engine.connect() as conn:
         row = conn.execute(
@@ -412,9 +426,11 @@ def test_0137_adds_the_reevaluation_note_and_existing_rows_read_null(
     assert isinstance(table, sa.Table)
     inspector = sa.inspect(engine)
     assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == (
-        set(table.columns.keys()) - ADDED_BY_0162_COLUMNS
+        set(table.columns.keys()) - ADDED_BY_0162_COLUMNS - ADDED_BY_0163_COLUMNS
     )
-    declared = {c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)}
+    declared = {
+        c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)
+    } - ADDED_BY_0163_CHECKS
     assert {c["name"] for c in inspector.get_check_constraints("gate_verdicts")} == declared
     with engine.connect() as conn:
         row = conn.execute(
@@ -480,6 +496,40 @@ def test_0162_adds_the_ref_and_existing_rows_read_null(
     with engine.connect() as conn:
         rows = conn.execute(sa.text("SELECT ref, is_head FROM gate_verdicts")).all()
     assert [tuple(row) for row in rows] == [(None, True)]
+
+
+def test_0163_adds_the_refs_asked_for_and_existing_rows_list_none(
+    before: tuple[sa.Engine, Callable[[str], subprocess.CompletedProcess[str]]],
+    upgraded: tuple[sa.Engine, dict[str, list[tuple[object, ...]]]],
+) -> None:
+    engine, upgrade = before
+    result = upgrade("0163")
+    assert result.returncode == 0, result.stderr[-2000:]
+    table = GateVerdict.__table__
+    assert isinstance(table, sa.Table)
+    inspector = sa.inspect(engine)
+    [column] = [c for c in inspector.get_columns("gate_verdicts") if c["name"] == "asked_refs"]
+    assert (str(column["type"]), column["nullable"]) == ("JSONB", True)
+    checks = {c["name"]: c for c in inspector.get_check_constraints("gate_verdicts")}
+    table = GateVerdict.__table__
+    assert isinstance(table, sa.Table)
+    assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == set(table.columns.keys())
+    assert set(checks) == {
+        c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)
+    }
+    assert {i["name"] for i in inspector.get_indexes("gate_verdicts")} == {
+        i.name for i in table.indexes
+    }
+    assert str(MAX_ASKED) in checks["ck_gate_verdicts_asked_refs"]["sqltext"]
+    with engine.connect() as conn:
+        rows = conn.execute(sa.text("SELECT asked_refs, is_head FROM gate_verdicts")).all()
+        index = conn.execute(
+            sa.text(
+                "SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_gate_verdicts_asked_refs'"
+            )
+        ).scalar_one()
+    assert [tuple(row) for row in rows] == [(None, True)]
+    assert "USING gin (asked_refs jsonb_path_ops)" in index and "is_head" in index
 
 
 def test_nothing_is_pinned_on_the_upgraded_database(

@@ -275,6 +275,25 @@ export function GateVerdictPage() {
               t("verdicts.no_ref")
             )}
           </dd>
+          {(verdict.asked_refs?.length ?? 0) > 1 ? (
+            <>
+              <dt className="text-muted-foreground">{t("verdicts.field.asked_refs")}</dt>
+              <dd data-testid="verdict-asked-refs">
+                <ul>
+                  {verdict.asked_refs?.map((ref) => (
+                    <li key={ref ?? ""} className="break-all">
+                      {ref ? (
+                        <span className="font-mono">{ref}</span>
+                      ) : (
+                        t("verdicts.asked_without_ref")
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-muted-foreground">{t("verdicts.asked_refs_note")}</p>
+              </dd>
+            </>
+          ) : null}
           <dt className="text-muted-foreground">{t("verdicts.field.status_name")}</dt>
           <dd className="break-all font-mono">{verdict.status_name}</dd>
           <dt className="text-muted-foreground">{t("verdicts.field.posted")}</dt>

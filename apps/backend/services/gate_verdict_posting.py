@@ -10,8 +10,9 @@ for the pool:
 
 1. the request checks: a named scan is a succeeded scan of the project
    (:class:`VerdictScanNotFound`), it checked out the commit
-   (:class:`VerdictCommitMismatch`, D4-1) and it is the newest scan of that
-   commit (:class:`VerdictScanNotSelectable`); the repository the caller
+   (:class:`VerdictCommitMismatch`, D4-1) and, in a request without a ref, it is
+   the newest scan of that commit (:class:`VerdictScanNotSelectable`); the
+   repository the caller
    names is the one the status would be posted to
    (:class:`VerdictRepositoryMismatch`); then an archived project (409) and
    a project with all its write slots taken (:class:`VerdictTooManyWrites`,
@@ -140,19 +141,25 @@ from services.gate_checks import (
     REASON_PRIORITY_UNAVAILABLE,
     REASON_RUNS_FAILED,
     REASON_SCOPE_EXCLUDED,
+    AskedRef,
     CheckResult,
+    ChecksEvaluation,
     ChecksScanNotFound,
     Overall,
     Violation,
-    evaluate_checks_in_snapshot,
+    evaluate_refs_in_snapshot,
     newest_scan_of_commit,
     normalize_commit_sha,
+    not_every_ref,
     top_violations,
 )
 from services.gate_verdict_service import (
+    Asked,
     EvidenceMissing,
     StatusNameTaken,
     StatusNameUnavailable,
+    asked_more,
+    asked_of,
     carry_delivery,
     carry_window,
     check_record,
@@ -165,6 +172,7 @@ from services.gate_verdict_service import (
     record_delivery,
     record_verdict,
     ref_key,
+    refs_with,
     release_session_locks,
     repository_key,
     status_name_for,
@@ -246,7 +254,7 @@ class VerdictCommitMismatch(VerdictRequestError):
 
 
 class VerdictScanNotSelectable(VerdictRequestError):
-    """The named scan is not the newest scan of the commit (422)."""
+    """A request without a ref names a scan that is not the newest of the commit (422)."""
 
     code = "scan_not_selectable"
 
@@ -487,6 +495,49 @@ def enforced_overall(checks: Sequence[CheckResult]) -> Overall:
     return "pass"
 
 
+#: From worst to best.
+_WORST_STATE = ("failure", "error", "pending", "success")
+
+
+def _worst(
+    refs: Sequence[str | None], evaluations: Sequence[ChecksEvaluation], states: Sequence[str]
+) -> tuple[str | None, tuple[CheckResult, ...]]:
+    """The ref with the worst result, and that result: by the status posted, which the
+    build's answer goes with, then by the gates that fail or wait without deciding it.
+    The first of ``refs`` among equals."""
+
+    def rank(at: int) -> tuple[int, ...]:
+        checks = evaluations[at].checks
+        verdicts = [check.verdict for check in checks]
+        return (
+            _WORST_STATE.index(states[at]),
+            -verdicts.count("fail"),
+            -verdicts.count("pending"),
+        )
+
+    at = min(range(len(refs)), key=rank)
+    return refs[at], evaluations[at].checks
+
+
+def _asked_keys(asked: Iterable[Asked]) -> list[AskedRef]:
+    return [AskedRef(*ref_key(ref), scan_id) for ref, scan_id in asked]
+
+
+def _with_more(
+    evaluations: Sequence[ChecksEvaluation], refs: Sequence[str | None], more: bool
+) -> list[ChecksEvaluation]:
+    """``evaluations`` of ``refs``, where the one without a ref stands for the refs
+    that are not kept, when there are ``more``."""
+    return [
+        not_every_ref(found) if more and ref is None else found
+        for ref, found in zip(refs, evaluations, strict=True)
+    ]
+
+
+def _scan_judged(evaluation: ChecksEvaluation) -> uuid.UUID | None:
+    return evaluation.check("sca").scan_id
+
+
 def verdict_sha_source(checks: Sequence[CheckResult]) -> str | None:
     """One ``sha_source`` for the verdict: ``caller`` when an upload run the
     CI reported is part of it (the weakest source), else the SCA scan's."""
@@ -718,7 +769,11 @@ def loggable_repository(value: str) -> str:
 
 
 async def _check_scan(
-    session: AsyncSession, project_id: uuid.UUID, scan_id: uuid.UUID, commit_sha: str
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    scan_id: uuid.UUID,
+    commit_sha: str,
+    ref: str | None,
 ) -> None:
     row = (
         await session.execute(
@@ -733,7 +788,7 @@ async def _check_scan(
         raise VerdictScanNotFound()
     if row.scanned_sha != commit_sha:
         raise VerdictCommitMismatch()
-    if await newest_scan_of_commit(session, project_id, commit_sha) != scan_id:
+    if ref is None and await newest_scan_of_commit(session, project_id, commit_sha) != scan_id:
         raise VerdictScanNotSelectable()
 
 
@@ -899,10 +954,16 @@ async def submit_verdict(
     ``engine``. The caller must not hold a connection of the same pool
     while it waits. On a :class:`VerdictRequestError` nothing is written.
 
-    ``ref`` is stored with the verdict when it is a full name (:func:`full_ref`),
-    and the commit is judged for it. A commit has one status, so once it was asked
-    for as something else (no ref included), its verdicts are for no ref: what was
-    approved for one ref then does not count. The ref asked for is in the audit log.
+    A commit has one status, and what was approved for one ref does not count for
+    another. So the commit is judged for every ref it was asked for so far, ``ref``
+    included (a request without a full name, :func:`full_ref`, counts as one for
+    which nothing approved counts), and the worst result is the verdict's. The verdict
+    says whose result it is, and the audit log which ref asked when that is another.
+    Asked for as more refs than are kept, the commit does not pass.
+
+    Each ref is judged on the commit's scan for it now, which the portal chooses.
+    ``scan_id`` has to be a scan of the commit, and without a ref the newest; it does
+    not choose.
 
     ``resolver``, ``adapter_factory`` and ``http_client`` are the code host
     seams; ``after_lock`` runs once the head lock is held, for tests that
@@ -916,7 +977,7 @@ async def submit_verdict(
         if project is None:  # pragma: no cover - the route authorised it
             raise VerdictScanNotFound()
         if scan_id is not None:
-            await _check_scan(session, project_id, scan_id, sha)
+            await _check_scan(session, project_id, scan_id, sha, ref)
 
         # The target only (database reads): its credential is made inside
         # the post's deadline, after the slot and the lock.
@@ -950,9 +1011,11 @@ async def submit_verdict(
         if after_lock is not None:
             await after_lock()
         previous = await head_verdict(session, project_id, sha, status_name)
-        if previous is not None and previous.ref != ref:
-            ref = None
-        judged_ref, origin = ref_key(ref)
+        before = [] if previous is None else [one for one, _scan in asked_of(previous)]
+        refs, ref, more = refs_with(before, ref)
+        more = more or (previous is not None and asked_more(previous))
+        # The one that asks comes first: its result is told among equals.
+        first = sorted(refs, key=lambda one: one != ref)
         await session.commit()
 
         # The snapshot begins only now, after the lock: a later writer of
@@ -960,20 +1023,27 @@ async def submit_verdict(
         async with _snapshot(session):
             if (
                 scan_id is not None
+                and requested_ref is None
                 and await newest_scan_of_commit(session, project_id, sha) != scan_id
             ):
                 raise VerdictScanNotSelectable()
-            evaluation = await evaluate_checks_in_snapshot(
-                session, project_id, commit_sha=sha, scan_id=scan_id, ref=judged_ref, origin=origin
+            evaluations = await evaluate_refs_in_snapshot(
+                session,
+                project_id,
+                commit_sha=sha,
+                asked=_asked_keys((one, None) for one in first),
             )
+            evaluations = _with_more(evaluations, first, more)
             rejection_codes = await recent_rejection_codes(session, project_id)
+            limit = description_limit(target.host_kind if target else None)
+            language = host_text_language()
+            plans = [plan_status(e.checks, rejection_codes, limit, language) for e in evaluations]
+            ref, checks = _worst(first, evaluations, [plan.target_state for plan in plans])
+            plan = plans[first.index(ref)]
             violations, remaining = await top_violations(
-                session, project_id, evaluation.checks, limit=TOP_VIOLATIONS
+                session, project_id, checks, limit=TOP_VIOLATIONS
             )
-        checks = evaluation.checks
-        limit = description_limit(target.host_kind if target else None)
-        language = host_text_language()
-        plan = plan_status(checks, rejection_codes, limit, language)
+        judged = {one: _scan_judged(e) for one, e in zip(first, evaluations, strict=True)}
 
         async with _busy_on_lock_timeout():
             try:
@@ -982,6 +1052,8 @@ async def submit_verdict(
                     project_id=project_id,
                     commit_sha=sha,
                     ref=ref,
+                    asked=[(one, judged[one]) for one in refs],
+                    more_asked=more,
                     status_name=status_name,
                     checks=list(checks),
                     overall=enforced_overall(checks),
@@ -993,7 +1065,7 @@ async def submit_verdict(
                     delivery_app_credential_id=target.app_credential_id if target else None,
                     delivery_pipeline_id=pipeline_id,
                     delivery_description=plan.description,
-                    exception_ids=verdict_exception_ids(checks),
+                    exception_ids=_exceptions_of(evaluations),
                     audit_extras=(
                         {"requested_ref": requested_ref} if requested_ref != ref else None
                     ),
@@ -1235,6 +1307,11 @@ def verdict_exception_ids(checks: Sequence[CheckResult]) -> list[uuid.UUID]:
     return sorted(ids, key=str)[:MAX_EXCEPTION_IDS]
 
 
+def _exceptions_of(evaluations: Iterable[ChecksEvaluation]) -> list[uuid.UUID]:
+    """Those of every ref: a pass stands on the exceptions of each."""
+    return verdict_exception_ids([check for one in evaluations for check in one.checks])
+
+
 def _result_of(
     target_state: str, overall: str, description: str | None, exception_ids: Iterable[uuid.UUID]
 ) -> tuple[str, str, str, tuple[uuid.UUID, ...]]:
@@ -1309,8 +1386,11 @@ class _Head:
     description: str | None
     result: tuple[str, str, str, tuple[uuid.UUID, ...]]
     pipeline_id: int | None
-    #: The full name of the ref the head was asked for.
+    #: The full name of the ref the result is of, and every ref asked for with the
+    #: scan it was judged on.
     ref: str | None
+    asked: list[Asked]
+    more_asked: bool
     pinned: uuid.UUID | None
     carried: list[int]
     checks: list[dict[str, Any]]
@@ -1336,7 +1416,8 @@ async def reevaluate_head(
     the same session-level head lock, so a re-evaluation and a CI write of
     the commit take turns and background work never crowds CI writes out.
     The snapshot begins after the lock as in :func:`submit_verdict`. The
-    evaluation is pinned to the SCA scan the head was evaluated on; the
+    evaluation is pinned to the SCA scan the head was evaluated on, for each ref
+    the commit was asked for, and the worst result is the head's; the
     upload gates read the commit's runs as a new write would.
 
     Skipped, with nothing written: no head, an archived or missing project,
@@ -1354,7 +1435,7 @@ async def reevaluate_head(
     can no longer be checked does not outlive a revoked exception or a
     stricter policy.
 
-    When the pinned scan, or the evidence of a passing result, is gone, the
+    When a pinned scan, or the evidence of a passing result, is gone, the
     head can no longer be checked: a ``failure`` with
     :data:`EVIDENCE_REMOVED_DESCRIPTION` is written and posted (once;
     ``evidence_gone``).
@@ -1459,8 +1540,12 @@ async def _reevaluate_head(
             checks=[dict(c) for c in row.checks],
             sha_source=row.sha_source,
             ref=row.ref,
+            asked=asked_of(row),
+            more_asked=asked_more(row),
         )
-        judged_ref, origin = ref_key(head.ref)
+        # The head's own comes first: it stays among equals.
+        first = sorted(head.asked, key=lambda one: one[0] != head.ref)
+        refs = [one for one, _scan in first]
         await session.commit()
         extras = {"reevaluation_cause": cause[:200], "previous_verdict_id": str(head.id)}
         seams = (resolver, adapter_factory, http_client)
@@ -1471,26 +1556,29 @@ async def _reevaluate_head(
                     head.pinned is None
                     and await newest_scan_of_commit(session, project_id, sha) is not None
                 )
-                evaluation = (
-                    None
+                evaluations = (
+                    []
                     if appeared
-                    else await evaluate_checks_in_snapshot(
-                        session,
-                        project_id,
-                        commit_sha=sha,
-                        scan_id=head.pinned,
-                        ref=judged_ref,
-                        origin=origin,
+                    else await evaluate_refs_in_snapshot(
+                        session, project_id, commit_sha=sha, asked=_asked_keys(first)
                     )
                 )
         except ChecksScanNotFound:
             return await _evidence_removed(
                 session, project_id, sha, status_name, head, extras, seams
             )
-        if evaluation is None:
+        if not evaluations:
             await _stamp(session, head.id, "scan_appeared")
             return Reevaluation("skipped", "scan_appeared", head.id)
-        checks = evaluation.checks
+        evaluations = _with_more(evaluations, refs, head.more_asked)
+        # The host the new post would go to decides the length it is cut to.
+        target = await (resolver or vcs_connection_service.resolve_status_target)(
+            session, project_id
+        )
+        limit = description_limit(target.host_kind if target else None)
+        described = described_language(head.description)
+        plans = [plan_status(e.checks, head.carried, limit, described) for e in evaluations]
+        ref, checks = _worst(refs, evaluations, [plan.target_state for plan in plans])
         if (
             head.pinned is not None
             and head.target_state != "success"
@@ -1509,14 +1597,9 @@ async def _reevaluate_head(
                 verdict_id=str(head.id),
             )
             return Reevaluation("skipped", "scan_commit_changed", head.id)
-        # The host the new post would go to decides the length it is cut to.
-        target = await (resolver or vcs_connection_service.resolve_status_target)(
-            session, project_id
-        )
-        limit = description_limit(target.host_kind if target else None)
         overall = enforced_overall(checks)
-        exception_ids = verdict_exception_ids(checks)
-        same = plan_status(checks, head.carried, limit, described_language(head.description))
+        exception_ids = _exceptions_of(evaluations)
+        same = plans[refs.index(ref)]
         result = _result_of(same.target_state, overall, same.description, exception_ids)
         records = [check_record(check) for check in checks]
         # Priorities moved nothing the host has to hear of: the status,
@@ -1528,7 +1611,11 @@ async def _reevaluate_head(
             and moved_by_priority_only(head.checks, records)
             and same_reason_kinds(head.checks, records)
         )
-        if (result == head.result or quiet) and _details_of(records) == _details_of(head.checks):
+        if (
+            ref == head.ref
+            and (result == head.result or quiet)
+            and _details_of(records) == _details_of(head.checks)
+        ):
             await _stamp(session, head.id)
             return Reevaluation("unchanged", None, head.id)
 
@@ -1543,7 +1630,9 @@ async def _reevaluate_head(
                     session,
                     project_id=project_id,
                     commit_sha=sha,
-                    ref=head.ref,
+                    ref=ref,
+                    asked=head.asked,
+                    more_asked=head.more_asked,
                     status_name=status_name,
                     checks=list(checks),
                     overall=overall,
@@ -1639,6 +1728,8 @@ async def _evidence_removed(
             project_id=project_id,
             commit_sha=sha,
             ref=head.ref,
+            asked=head.asked,
+            more_asked=head.more_asked,
             status_name=status_name,
             # As stored: the scan and runs it names are dropped from the
             # evidence where they are gone.

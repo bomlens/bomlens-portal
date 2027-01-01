@@ -110,6 +110,35 @@ function mount(
 }
 
 describe("GateVerdictPage", () => {
+  it("lists every ref the commit was asked for", async () => {
+    detail = () => ({
+      data: {
+        ...verdict,
+        ref: "refs/heads/main",
+        asked_refs: ["refs/heads/feature", null, "refs/heads/main"],
+      },
+    });
+    mount(<GateVerdictPage />);
+    const page = await screen.findByTestId("verdict-page");
+    expect(within(page).getByTestId("verdict-ref").textContent).toBe("refs/heads/main");
+    const asked = within(page).getByTestId("verdict-asked-refs");
+    expect(within(asked).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "refs/heads/feature",
+      "A request without a full ref name",
+      "refs/heads/main",
+    ]);
+    expect(asked.textContent).toContain("worst result");
+  });
+
+  it("does not list a single ref twice", async () => {
+    detail = () => ({
+      data: { ...verdict, ref: "refs/heads/main", asked_refs: ["refs/heads/main"] },
+    });
+    mount(<GateVerdictPage />);
+    const page = await screen.findByTestId("verdict-page");
+    expect(within(page).queryByTestId("verdict-asked-refs")).toBeNull();
+  });
+
   it("draws the gates, the excepted mark, the delivery and the history", async () => {
     mount(<GateVerdictPage />);
     const page = await screen.findByTestId("verdict-page");
@@ -117,7 +146,8 @@ describe("GateVerdictPage", () => {
     expect(within(page).getByTestId("verdict-delivery").textContent).toContain(
       "the host refused the status",
     );
-    expect(within(page).getByTestId("verdict-ref").textContent).toContain("no single ref");
+    expect(within(page).getByTestId("verdict-ref").textContent).toContain("No ref was given");
+    expect(within(page).queryByTestId("verdict-asked-refs")).toBeNull();
     const row = within(page).getByTestId("verdict-gate");
     expect(row.getAttribute("data-failed")).toBe("true");
     expect(within(row).getByTestId("verdict-excepted").getAttribute("data-count")).toBe("1");

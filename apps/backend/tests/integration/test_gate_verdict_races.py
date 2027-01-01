@@ -46,6 +46,7 @@ from tests.unit.integrations.sarif import _fixtures as fx
 pytestmark = pytest.mark.integration
 
 SHA = hashlib.sha1(b"4-10 races").hexdigest()
+OTHER_REF = "refs/heads/other"
 NAME_PREFIX = "bomlens-portal/"
 DOCUMENT = (fx.FIXTURES / fx.SEMGREP).read_bytes()
 WAIT_SECONDS = 10
@@ -87,7 +88,9 @@ async def write(
     target_state: str,
     scan_id: uuid.UUID | None = None,
     run_ids: tuple[uuid.UUID, ...] = (),
+    other_scan_id: uuid.UUID | None = None,
 ) -> GateVerdict:
+    """``other_scan_id`` is the scan of another ref the commit was asked for."""
     checks = [
         {
             "check_type": "sca" if scan_id else "sast",
@@ -104,6 +107,7 @@ async def write(
         checks=checks,
         overall="pass" if target_state == "success" else "fail",
         target_state=target_state,
+        asked=() if other_scan_id is None else [(None, scan_id), (OTHER_REF, other_scan_id)],
     )
 
 
@@ -188,15 +192,20 @@ async def test_verdict_first_the_scan_sweep_skips_the_evidence(
     db_factory: async_sessionmaker[Any], project: Project, make: Any, sweep: Any
 ) -> None:
     pinned = await make(db_factory, project)
+    other = await make(db_factory, project)
     plain = await make(db_factory, project)
     async with db_factory() as writer:
-        await write(writer, project, target_state="success", scan_id=pinned)
+        await write(
+            writer, project, target_state="success", scan_id=pinned, other_scan_id=other
+        )
         # Uncommitted: the sweep cannot see the verdict, only its lock.
         await asyncio.wait_for(asyncio.to_thread(sweep), WAIT_SECONDS)
+        # Not that of the other ref either.
+        assert scan_exists(pinned) and scan_exists(other)
+        assert not scan_exists(plain)
         await writer.commit()
-
-    assert scan_exists(pinned)
-    assert not scan_exists(plain)
+    await asyncio.to_thread(sweep)
+    assert scan_exists(pinned) and scan_exists(other)
     async with db_factory() as session:
         stored = await session.scalar(
             select(GateVerdict.evidence_scan_id).where(GateVerdict.project_id == project.id)
@@ -204,14 +213,19 @@ async def test_verdict_first_the_scan_sweep_skips_the_evidence(
     assert stored == pinned
 
 
+@pytest.mark.parametrize("of_another_ref", [False, True])
 @pytest.mark.parametrize("target_state", ["success", "failure"])
 async def test_sweep_first_the_verdict_finds_the_scan_gone(
     db_factory: async_sessionmaker[Any],
     project: Project,
     monkeypatch: pytest.MonkeyPatch,
     target_state: str,
+    of_another_ref: bool,
 ) -> None:
     scan_id = await superseded_scan(db_factory, project)
+    async with db_factory() as session:
+        kept = (await make_scan(session, project=project, status="succeeded")).id
+    named = {"scan_id": kept, "other_scan_id": scan_id} if of_another_ref else {"scan_id": scan_id}
     pause = Pause(gate_verdict_retention.lock_removable_scans, lambda ids: scan_id in ids)
     monkeypatch.setattr(scan_retention, "lock_removable_scans", pause)
 
@@ -219,7 +233,7 @@ async def test_sweep_first_the_verdict_finds_the_scan_gone(
     assert await asyncio.to_thread(pause.locked.wait, WAIT_SECONDS)
     async with db_factory() as writer:
         writing = asyncio.create_task(
-            write(writer, project, target_state=target_state, scan_id=scan_id)
+            write(writer, project, target_state=target_state, **named)
         )
         await wait_for_row_lock_waiter(db_factory)
         assert not writing.done()
@@ -233,8 +247,8 @@ async def test_sweep_first_the_verdict_finds_the_scan_gone(
         else:
             verdict = await asyncio.wait_for(writing, WAIT_SECONDS)
             await writer.commit()
-            assert verdict.evidence_scan_id is None
-            assert verdict.checks[0]["scan_id"] == str(scan_id)
+            assert verdict.evidence_scan_id == (kept if of_another_ref else None)
+            assert verdict.checks[0]["scan_id"] == str(named["scan_id"])
 
     assert not scan_exists(scan_id)
 

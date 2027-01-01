@@ -211,6 +211,9 @@ REASON_EVIDENCE_TRUNCATED = "evidence_truncated"
 #: excluded`` were left out (``CheckResult.excluded_component_count``). Said
 #: beside the state, not instead of it.
 REASON_SCOPE_EXCLUDED = "scope_excluded"
+#: SCA: the commit was asked for as more refs than a verdict keeps, so not every one
+#: of them has been judged (``CheckResult.blocked_by``).
+REASON_TOO_MANY_REFS = "too_many_refs"
 #: Unit 4-23, a gate with a priority threshold: a finding that could count by
 #: its priority has none stored yet, and the recompute task will store one.
 REASON_PRIORITY_PENDING = "priority_pending"
@@ -445,6 +448,16 @@ class CheckResult:
 
 
 @dataclass(frozen=True)
+class AskedRef:
+    """One ref a commit is judged for, as :func:`evaluate_checks` takes it, and the
+    scan to judge it on when the caller names one."""
+
+    ref: str | None = None
+    origin: str | None = None
+    scan_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True)
 class ChecksEvaluation:
     project_id: uuid.UUID
     #: The commit asked for, normalised; None when none was given.
@@ -591,7 +604,7 @@ async def newest_scan_of_commit(
     session: AsyncSession, project_id: uuid.UUID, commit_sha: str
 ) -> uuid.UUID | None:
     """The newest succeeded scan whose worker-verified ``scanned_sha`` is
-    ``commit_sha``: the only scan of that commit a caller may pin (unit 4-09), and
+    ``commit_sha``: the only scan of that commit a caller without a ref may pin (unit 4-09), and
     but for :func:`_scan_of_commit` the one the SCA gate judges it on (D4-1)."""
     return (
         await session.execute(
@@ -1869,7 +1882,73 @@ async def evaluate_checks_in_snapshot(
     )
 
 
+async def evaluate_refs_in_snapshot(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    commit_sha: str,
+    asked: Sequence[AskedRef],
+) -> list[ChecksEvaluation]:
+    """:func:`evaluate_checks_in_snapshot` of one commit for each of ``asked``, in
+    that order. Only the SCA gate depends on the ref, and it is judged once for all
+    refs that come to the same scan with the same approvals: for every commit
+    without an approval, once."""
+    assert session.in_transaction(), "call inside checks_snapshot"
+    evaluated_at = datetime.now(tz=UTC)
+    policies = await resolve_check_policies(session, project_id)
+    judged: dict[_ScaScan, CheckResult] = {}
+    results: list[CheckResult] = []
+    for one in asked:
+        resolved = await _resolve_sca_scan(
+            session, project_id, commit_sha, one.scan_id, one.ref, one.origin
+        )
+        if resolved not in judged:
+            judged[resolved] = await _sca_check(session, project_id, policies[SCA], resolved)
+        results.append(judged[resolved])
+    uploads = await _upload_checks(session, project_id, policies, commit_sha)
+    evaluations = []
+    for one, sca in zip(asked, results, strict=True):
+        by_type = {c.check_type: c for c in [sca, *uploads]}
+        evaluations.append(
+            ChecksEvaluation(
+                project_id=project_id,
+                commit_sha=commit_sha,
+                scan_id=one.scan_id,
+                evaluated_at=evaluated_at,
+                checks=tuple(by_type[t] for t in CHECK_TYPE_VALUES),
+            )
+        )
+    log.info(
+        "gate_checks.evaluated_for_refs",
+        project_id=str(project_id),
+        commit_sha=commit_sha,
+        refs=len(asked),
+        states=[result.state for result in results],
+    )
+    return evaluations
+
+
+def not_every_ref(evaluation: ChecksEvaluation) -> ChecksEvaluation:
+    """``evaluation`` for a commit that was asked for as more refs than are kept. The
+    SCA gate does not pass: what it finds on the others is not known."""
+    return replace(
+        evaluation,
+        checks=tuple(
+            replace(
+                check,
+                state="violation",
+                verdict="fail",
+                blocked_by=(*check.blocked_by, REASON_TOO_MANY_REFS),
+            )
+            if check.check_type == SCA and check.state == "pass"
+            else check
+            for check in evaluation.checks
+        ),
+    )
+
+
 __all__ = [
+    "AskedRef",
     "CHECK_STATES",
     "PACKAGE_HUMAN_CLOSED_VERDICTS",
     "UPLOAD_CHECK_TYPES",
@@ -1887,6 +1966,7 @@ __all__ = [
     "counts_against",
     "evaluate_checks",
     "evaluate_checks_in_snapshot",
+    "evaluate_refs_in_snapshot",
     "excepted_and_held",
     "newest_scan_of_commit",
     "normalize_commit_sha",

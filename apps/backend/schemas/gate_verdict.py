@@ -46,8 +46,9 @@ class GateVerdictCreate(BaseModel):
         default=None,
         description=(
             "Optional: the scan the job started. It must be a succeeded scan of "
-            "the project whose checked-out commit is `commit_sha`, and the newest "
-            "such scan. Without it the SCA gate uses the newest scan of the commit."
+            "the project whose checked-out commit is `commit_sha`, and without a full "
+            "`ref` the newest such scan. It does not choose what is judged: that is the "
+            "newest scan of the commit, or the ref's own where something is approved."
         ),
     )
     pipeline_id: int | None = Field(
@@ -76,17 +77,24 @@ class GateVerdictCreate(BaseModel):
             "Optional: the full name of the ref the pipeline runs for "
             "(`refs/heads/main`, `refs/tags/v1.2.0`). Decisions on the source match "
             "that were approved for this ref then count, here and when the verdict is "
-            "judged again. The refs of pull and merge requests are taken too; the "
-            "decisions do not count for a pull request or a merged result. Any other "
+            "judged again. A commit asked for as several refs is judged for each, and "
+            "the worst result is its status. The refs of pull and merge requests are taken "
+            "too; the decisions do not count for a pull request or a merged result. Any other "
             "value, a bare branch name included, is not an error and counts as none."
         ),
     )
 
 
 _REF_DESCRIPTION = (
-    "The ref the commit was judged for. Null when no full name was given, or when the "
-    "commit was asked for as something else before: a commit has one status, which is "
-    "then judged for no single ref, without the decisions approved for one."
+    "The ref this result is of. A commit has one status and is judged for every ref in "
+    "`asked_refs`: this is the one with the worst result. Null when that is a request "
+    "that gave no full name, for which no decision approved for a ref counts."
+)
+_ASKED_REFS_DESCRIPTION = (
+    "Every ref the commit was asked for under this status name so far, in the order they "
+    "first asked; null stands for a request without a full name. At most 64 refs are "
+    "kept. Asked for as more, null is in the list and the SCA gate does not pass "
+    "(`too_many_refs`)."
 )
 
 
@@ -99,6 +107,9 @@ class GateVerdictOut(BaseModel):
     ref: str | None = Field(
         default=None,
         description=_REF_DESCRIPTION,
+    )
+    asked_refs: list[str | None] = Field(
+        default_factory=list, description=_ASKED_REFS_DESCRIPTION
     )
     status_name: str = Field(
         description=(
@@ -259,6 +270,9 @@ class GateVerdictDetailOut(GateVerdictSummaryOut):
     """One stored verdict with its gates and evidence."""
 
     ref: str | None = Field(default=None, description=_REF_DESCRIPTION)
+    asked_refs: list[str | None] = Field(
+        default_factory=list, description=_ASKED_REFS_DESCRIPTION
+    )
     description: str | None = Field(description="The status description as posted.")
     sha_source: str | None
     evidence_scan_id: uuid.UUID | None

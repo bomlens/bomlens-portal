@@ -905,7 +905,9 @@
     },
     "superseded": "superseded",
     "superseded_note": "A newer verdict for this commit replaced this one.",
-    "no_ref": "Judged for no single ref: none was given in full, or the commit was asked for as more than one",
+    "no_ref": "No ref was given in full. Decisions approved for a ref do not count",
+    "asked_without_ref": "A request without a full ref name",
+    "asked_refs_note": "The commit was judged for each. The worst result is shown and posted.",
     "delivery": {
       "none": "Not sent",
       "unknown": "Not confirmed",
@@ -930,7 +932,8 @@
       "description": "Status text",
       "judged": "Judged",
       "scan": "Scan",
-      "ref": "Ref"
+      "ref": "Ref",
+      "asked_refs": "Asked for"
     },
     "open_scan": "Open the scan",
     "gates": "Results by gate",
@@ -952,6 +955,7 @@
       "incomplete_scan": "Incomplete scan",
       "malicious": "Malicious package",
       "source_match_unverified": "Library of an earlier source match",
+      "too_many_refs": "Asked for as more refs than can be judged",
       "commit_unknown": "The commit is not known",
       "runs_failed": "The runs failed",
       "evidence_truncated": "Results were cut short",
