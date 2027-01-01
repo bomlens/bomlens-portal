@@ -1650,6 +1650,14 @@ async def test_a_commit_asked_for_as_more_refs_than_are_kept(
     assert (await _judged_again(db_factory, verdict)).outcome == "changed"
     assert (_head(world).target_state, asked_more(_head(world))) == ("failure", True)
 
+    # And so does the one that says its scan is gone.
+    with sync_session_scope() as session:
+        session.execute(sa.delete(Scan).where(Scan.id == clean))
+        session.commit()
+    assert (await _judged_again(db_factory, verdict)).outcome == "changed"
+    assert _head(world).delivery_description == EVIDENCE_REMOVED_DESCRIPTION
+    assert asked_more(_head(world))
+
 
 async def test_a_verdict_stored_before_the_refs_were(
     db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
