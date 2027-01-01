@@ -6,7 +6,7 @@
  * links to what a failing gate counted.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +19,7 @@ import type { VerdictCheck, VerdictDetail } from "@/features/verdicts/verdictsAp
 import { VerdictsView } from "@/features/verdicts/VerdictsView";
 import { api } from "@/lib/api";
 import { ProblemError } from "@/lib/problem";
+import { useAuthStore } from "@/stores/authStore";
 
 const zero = { critical: 0, high: 0, medium: 0, low: 0, info: 0, unknown: 0 };
 
@@ -128,6 +129,63 @@ describe("GateVerdictPage", () => {
       "refs/heads/main",
     ]);
     expect(asked.textContent).toContain("worst result");
+  });
+
+  describe("with the result of each ref", () => {
+    const refs = {
+      ...verdict,
+      is_head: true,
+      asked_refs: ["refs/heads/feature", "refs/heads/main"],
+      ref_results: [
+        { ref: "refs/heads/feature", state: "failure" as const, scan_id: null, kept: false },
+        { ref: "refs/heads/main", state: "success" as const, scan_id: "s1", kept: true },
+      ],
+    };
+
+    it("names them, and the ref the next verdict leaves out", async () => {
+      detail = () => ({ data: refs });
+      mount(<GateVerdictPage />);
+      const [feature, main] = within(await screen.findByTestId("verdict-asked-refs")).getAllByRole(
+        "listitem",
+      );
+      expect(within(feature).getByTestId("verdict-ref-state")).toHaveTextContent("Failed");
+      expect(within(feature).getByTestId("verdict-ref-dropped")).toBeTruthy();
+      expect(within(main).getByTestId("verdict-ref-state")).toHaveTextContent("Passed");
+      expect(within(main).queryByTestId("verdict-ref-dropped")).toBeNull();
+    });
+
+    it.each([
+      [false, true, false],
+      [true, false, false],
+      [true, true, true],
+    ])("lets a super admin (%s) start the list of the one in force (%s) anew", async (admin, head, offered) => {
+      useAuthStore.getState().setUser({ id: "u1", isSuperuser: admin, teams: [] } as never);
+      detail = () => ({ data: { ...refs, is_head: head } });
+      mount(<GateVerdictPage />);
+      await screen.findByTestId("verdict-asked-refs");
+      expect(screen.queryByTestId("verdict-clear-refs") !== null).toBe(offered);
+    });
+
+    it("opens the new verdict, or stays with the reason", async () => {
+      useAuthStore.getState().setUser({ id: "u1", isSuperuser: true, teams: [] } as never);
+      detail = () => ({ data: refs });
+      const post = vi.spyOn(api, "post").mockRejectedValueOnce(problem(409));
+      mount(<GateVerdictPage />);
+      await userEvent.click(await screen.findByTestId("verdict-clear-refs"));
+      await userEvent.click(screen.getByTestId("verdict-clear-confirm"));
+      expect(await screen.findByTestId("verdict-clear-error")).toBeTruthy();
+      post.mockResolvedValueOnce({ data: { id: "v3" } });
+      await userEvent.click(screen.getByTestId("verdict-clear-confirm"));
+      await waitFor(() =>
+        expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toContain(
+          "/v1/projects/p1/gate-verdicts/v3",
+        ),
+      );
+      expect(post.mock.calls.map(([url]) => url)).toEqual([
+        "/v1/projects/p1/gate-verdicts/v2/clear-refs",
+        "/v1/projects/p1/gate-verdicts/v2/clear-refs",
+      ]);
+    });
   });
 
   it("does not list a single ref twice", async () => {

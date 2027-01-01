@@ -77,11 +77,22 @@ export interface VerdictSummary {
   created_at: string;
 }
 
+export interface VerdictRefResult {
+  ref: string | null;
+  /** Null in a verdict from before this was recorded. */
+  state: VerdictTargetState | null;
+  scan_id: string | null;
+  /** False: the next verdict leaves the ref out unless it has a scan by then. */
+  kept: boolean;
+}
+
 export interface VerdictDetail extends VerdictSummary {
   /** The ref the result is of. Null: a request without a full name. */
   ref?: string | null;
   /** Every ref the commit was asked for; null as in `ref`. */
   asked_refs?: (string | null)[];
+  /** What the commit came to for each of `asked_refs`, in that order. */
+  ref_results?: VerdictRefResult[];
   description: string | null;
   sha_source: string | null;
   evidence_scan_id: string | null;
@@ -124,6 +135,17 @@ export async function getGateVerdict(
 ): Promise<VerdictDetail> {
   const { data } = await api.get<VerdictDetail>(
     `/v1/projects/${projectId}/gate-verdicts/${verdictId}`,
+  );
+  return data;
+}
+
+/** Forgets the refs the commit was asked for and judges it again. */
+export async function clearVerdictRefs(
+  projectId: string,
+  verdictId: string,
+): Promise<{ id: string }> {
+  const { data } = await api.post<{ id: string }>(
+    `/v1/projects/${projectId}/gate-verdicts/${verdictId}/clear-refs`,
   );
   return data;
 }

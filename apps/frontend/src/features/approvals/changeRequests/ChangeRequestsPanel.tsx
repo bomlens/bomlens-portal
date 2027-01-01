@@ -24,6 +24,7 @@ import { problemMessage } from "@/lib/problemMessage";
 import type { ChangeRequest } from "@/lib/changeRequestsApi";
 import { useAuthStore } from "@/stores/authStore";
 
+import { kindKey } from "./changeRows";
 import {
   shortId,
   useBaseRevisionState,
@@ -186,7 +187,7 @@ export function ChangeRequestsPanel({
                       onOpen(item.id);
                     }}
                   >
-                    {t(`changes.kind.${item.target_kind}`, {
+                    {t(`changes.kind.${kindKey(item)}`, {
                       defaultValue: item.target_kind,
                     })}
                   </button>

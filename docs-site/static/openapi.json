@@ -29022,7 +29022,7 @@
           "bundles": {
             "description": "The previews of this branch that are open, the one in force and the newest, the newest first.",
             "items": {
-              "$ref": "#/components/schemas/SourceMatchPreviewOut"
+              "$ref": "#/components/schemas/SourceMatchPreviewEntry"
             },
             "title": "Bundles",
             "type": "array"
@@ -29472,6 +29472,43 @@
           "scan_created_at"
         ],
         "title": "SourceMatchLibrary",
+        "type": "object"
+      },
+      "SourceMatchPreviewEntry": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "computing",
+              "ready",
+              "pending_approval",
+              "effective",
+              "superseded",
+              "rejected",
+              "cancelled",
+              "expired",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "requested_at"
+        ],
+        "title": "SourceMatchPreviewEntry",
         "type": "object"
       },
       "SourceMatchPreviewIn": {

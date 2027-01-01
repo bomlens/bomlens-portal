@@ -23,6 +23,7 @@ import { LoadError } from "@/features/devsecops/LoadError";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 
+import { AskedRefs } from "./AskedRefs";
 import { ExceptedMark } from "./ExceptedMark";
 import { findingLinks } from "./findingLinks";
 import { shortSha } from "./shortSha";
@@ -279,18 +280,7 @@ export function GateVerdictPage() {
             <>
               <dt className="text-muted-foreground">{t("verdicts.field.asked_refs")}</dt>
               <dd data-testid="verdict-asked-refs">
-                <ul>
-                  {verdict.asked_refs?.map((ref) => (
-                    <li key={ref ?? ""} className="break-all">
-                      {ref ? (
-                        <span className="font-mono">{ref}</span>
-                      ) : (
-                        t("verdicts.asked_without_ref")
-                      )}
-                    </li>
-                  ))}
-                </ul>
-                <p className="text-muted-foreground">{t("verdicts.asked_refs_note")}</p>
+                <AskedRefs verdict={verdict} />
               </dd>
             </>
           ) : null}

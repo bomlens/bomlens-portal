@@ -5,6 +5,7 @@ what they answer, and to whom before anything about the state."""
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -24,7 +25,7 @@ from core.db import sync_session_scope
 from core.ratelimit import limiter
 from core.security import create_access_token
 from main import app
-from models import Project, Scan
+from models import AuditLog, Project, Scan
 from models.change_request import ChangeRequest
 from models.source_match import (
     SourceMatchDeletedRef,
@@ -717,6 +718,8 @@ async def test_a_reader_who_comes_back_finds_the_previews(api: Api) -> None:
 
     async def shown(query: str = "") -> list[tuple[str, str]]:
         page = (await api("developer", "GET", f"/items{query}")).json()
+        # Within the minute, in the time of the database.
+        assert all(datetime.fromisoformat(x["requested_at"]).tzinfo for x in page["bundles"])
         return [(x["id"], x["state"]) for x in page["bundles"]]
 
     assert await shown() == []
@@ -791,6 +794,56 @@ async def test_a_suggestion_says_what_was_decided(api: Api) -> None:
         "alpha": {"decision": "ours", "reason": "we wrote it", "declared_as": None},
         "src/shared/x.c": None,
     }
+
+
+async def test_the_gate_says_the_same_until_the_next_scan(api: Api) -> None:
+    """Deciding, a preview and its confirmation leave a finished scan as it is."""
+    await api.case.scan()
+
+    async def judged() -> dict[str, Any]:
+        found = await api(
+            "developer", "GET", f"/v1/projects/{api.case.world.project_id}/gate-result"
+        )
+        assert found.status_code == 200, found.text
+        body: dict[str, Any] = found.json()
+        body.pop("evaluated_at")
+        return body
+
+    before = await judged()
+    bundle_id = await api.case.preview(*GROUP)
+    assert await judged() == before
+    await api.case.confirm(bundle_id)
+    assert await judged() == before
+
+
+@pytest.mark.parametrize("reason", ["<script>alert(1)</script>", '=HYPERLINK("http://x.test")'])
+async def test_a_reason_is_text(api: Api, reason: str) -> None:
+    await api.case.scan()
+    page = (await api("developer", "GET", "/items")).json()
+    number = next(x["item_number"] for x in page["items"] if x["name"] == "alpha")
+    saved = await api(
+        "developer",
+        "POST",
+        "/decisions",
+        {
+            "review_id": page["review_id"],
+            "decisions": [{"item_number": number, "decision": "ours", "reason": reason}],
+        },
+        page["etag"],
+    )
+    assert saved.status_code == 201, saved.text
+    listed = await api("developer", "GET", "/items?state=decided")
+    assert listed.headers["content-type"] == "application/json"
+    assert [x["decision"]["reason"] for x in listed.json()["items"]] == [reason]
+    # The audit log, which is exported to spreadsheets, says who decided what, not why.
+    with sync_session_scope() as session:
+        kept = session.scalar(
+            select(AuditLog.diff).where(
+                AuditLog.action == "source_match.decided",
+                AuditLog.target_id == str(api.case.world.project_id),
+            )
+        )
+    assert kept is not None and reason not in json.dumps(kept, ensure_ascii=False)
 
 
 async def test_an_installation_without_a_service_has_nothing(api: Api) -> None:

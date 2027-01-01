@@ -671,6 +671,11 @@ function GateSourceMatchNote({
           <p className="text-muted-foreground" data-testid="gate-source-match-resolve">
             {t(`overview.gate_card.source_match.resolve_${match.state}`)}
           </p>
+          {match.state !== "release_pending" ? (
+            <p className="text-muted-foreground" data-testid="gate-source-match-decide">
+              {t("overview.gate_card.source_match.decide")}
+            </p>
+          ) : null}
           {children}
         </>
       ) : null}

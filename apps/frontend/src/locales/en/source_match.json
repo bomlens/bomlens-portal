@@ -150,5 +150,237 @@
       "description": "What the last confirmed match of each branch found, as it is now."
     }
   },
-  "vulnerabilities_note": "Most libraries found by source matching are not checked for vulnerabilities. Such libraries in this scan: {{count}}. An empty list does not mean that they have none."
+  "vulnerabilities_note": "Most libraries found by source matching are not checked for vulnerabilities. Such libraries in this scan: {{count}}. An empty list does not mean that they have none.",
+  "review": {
+    "title": "Matches to decide about",
+    "description": "Say which of these are not the library they match. A decision changes nothing until you confirm a preview and scan again.",
+    "of_scan": "Branch {{branch}}, scan {{scan}}",
+    "of_ref": "Ref {{branch}}, scan {{scan}}",
+    "of_upload": "Uploaded source, scan {{scan}}",
+    "upload": "Decisions about uploaded source take effect when you upload the same files again.",
+    "not_latest": "This is not the latest scan of its branch, so nothing can be decided here.",
+    "load_failed": "Could not load the matches.",
+    "files_gone": "The matches of this scan have been deleted. Scan again to decide about them.",
+    "empty": "No match in this list.",
+    "more": "Show more",
+    "filter": "Filter by state",
+    "all": "All",
+    "state": {
+      "decide": "To decide",
+      "recheck": "Check again",
+      "decided": "Decided",
+      "auto": "Added",
+      "reference": "For reference"
+    },
+    "problem": {
+      "too_large": "The match result is too large to be listed, so nothing can be decided about it.",
+      "unreadable": "The match result could not be read, so nothing can be decided about it. Scan again.",
+      "ambiguous": "Two matches cannot be told apart, so nothing can be decided about this scan."
+    },
+    "outcome": {
+      "applied": "The confirmed decisions were used in this scan.",
+      "held": "The confirmed decisions were not used in this scan.",
+      "failed": "The confirmed decisions could not be worked out for this scan, so it has none of them."
+    },
+    "column": {
+      "match": "Match",
+      "state": "State",
+      "files": "Files",
+      "licenses": "Licenses",
+      "decision": "Decision"
+    },
+    "kind": {
+      "group": "Files of one library",
+      "contest": "A file that several libraries claim"
+    },
+    "why": {
+      "copyleft": "Copyleft license",
+      "contest": "Several libraries claim it"
+    },
+    "blocked": {
+      "no_key": "A file of it cannot be identified, so nobody can decide about it.",
+      "file_too_large": "A file of it is too large to be compared, so nobody can decide about it.",
+      "partial": "Only part of a file matches, so nobody can decide about it.",
+      "candidates_differ": "The same file has different candidates in different places, so nobody can decide about it."
+    },
+    "recheck": {
+      "title": "An earlier decision is not used on this scan.",
+      "gone": "The match is not there any more.",
+      "scope": "The repository, the match service or the engine changed.",
+      "blocked": "A file of it cannot be told from another.",
+      "files": "Its files changed.",
+      "candidates": "The libraries it may be of changed.",
+      "contests": "The files it shares with other libraries changed.",
+      "declared": "The declared package changed.",
+      "depends": "A decision it depends on is not used.",
+      "other": "The engine did not accept it."
+    },
+    "decision": {
+      "ours": "Our own code",
+      "coincidence": "Coincidental match",
+      "declared": "A package we already declare",
+      "later": "Take the decision back"
+    },
+    "declared_as": "as {{name}}",
+    "proposed": "Suggested",
+    "proposal": {
+      "title": "Suggested by a decision on the default branch. This branch needs its own approval.",
+      "gone": "That decision is not in force there any more.",
+      "use": "Fill in the suggestion"
+    },
+    "earlier": {
+      "said": "Earlier decision",
+      "use": "Fill in the earlier decision"
+    },
+    "drawer": {
+      "kind": "Kind",
+      "versions": "Versions",
+      "version": "{{version}} ({{count}})",
+      "candidates": "May be of",
+      "why": "Why it is listed",
+      "files": "Files ({{count}})",
+      "files_help": "Only names are shown, never what is in a file.",
+      "files_failed": "Could not load the files."
+    },
+    "form": {
+      "legend": "What is it?",
+      "ours_help": "The library is taken out of the SBOM.",
+      "coincidence_help": "The files are alike by chance. The library is taken out of the SBOM.",
+      "declared_help": "It is part of a package the SBOM already has under another name.",
+      "later_help": "The match waits for a decision again.",
+      "reason": "Reason",
+      "reason_help": "It is part of the SBOMs you export.",
+      "name": "Name of the declared package",
+      "name_help": "As it is in the SBOM.",
+      "save": "Save the decision",
+      "saved": "Saved. Preview the decisions to see what they change.",
+      "exception": "Is the match right, and the library allowed here? Add a license exception instead. An exception applies at once, a decision from the next scan."
+    },
+    "bar": {
+      "decided": "{{count}} decision on this scan",
+      "decided_other": "{{count}} decisions on this scan",
+      "preview": "Preview",
+      "help": "A preview changes nothing."
+    },
+    "bundles": {
+      "title": "Previews and confirmed decisions",
+      "open": "Open",
+      "state": {
+        "queued": "Waiting",
+        "computing": "Being computed",
+        "ready": "Ready to confirm",
+        "pending_approval": "Waits for approval",
+        "effective": "Confirmed",
+        "superseded": "Replaced",
+        "rejected": "Rejected",
+        "cancelled": "Withdrawn",
+        "expired": "Expired",
+        "failed": "Failed"
+      }
+    },
+    "bundle": {
+      "title": "Preview of the decisions",
+      "running": "The preview is being computed. You can close this and come back.",
+      "load_failed": "Could not load the preview.",
+      "effective": "Confirmed. These decisions apply from the next scan of the branch on.",
+      "pending": "This waits for a second person. Nothing has changed yet.",
+      "pending_link": "See the request",
+      "deleted": "It ended long ago, and its details have been deleted.",
+      "newer_scan": "The branch was scanned again after this preview. A decision whose files or libraries changed since drops out.",
+      "newer_decisions": "Decisions were made after this preview. They are not part of it.",
+      "same_commit": "These refs were scanned at the same commit: {{refs}}. Decisions confirmed here are not approved for them.",
+      "decisions": "Decisions ({{count}})",
+      "not_used": "Not used",
+      "removed": "Leaves the SBOM ({{count}})",
+      "removed_none": "No library leaves the SBOM.",
+      "allowed": "No longer held against the project ({{count}})",
+      "allowed_none": "Nothing that is held against the project goes away.",
+      "newly_blocking": "Newly held against the project ({{count}})",
+      "shown": "The first {{shown}} of {{total}} are listed."
+    },
+    "failure": {
+      "not_started": "The preview could not be started. Ask for it again.",
+      "stopped": "The preview was stopped before it finished. Ask for it again.",
+      "rescan_needed": "The files of the scan are not there any more. Scan again.",
+      "result_differs": "The match could not be worked out again as it was in the scan. Scan again.",
+      "input_too_large": "The match result and its decisions are together over 20 MiB, which is too large for a preview. Take back decisions you do not need. If the match result alone is that large, use license exceptions instead.",
+      "engine_failed": "The engine could not compute the preview. Ask for it again.",
+      "engine_differs": "The engine left out something else than expected, so the preview was dropped.",
+      "internal_error": "The preview failed. Ask for it again, and tell an administrator if it fails again.",
+      "no_time_left": "The scan had no time left for it.",
+      "evidence_too_large": "There are more libraries than can be kept.",
+      "changed_meanwhile": "The decisions changed while the scan ran. Scan again.",
+      "not_allowed": "More would go away than was confirmed. Preview the decisions again.",
+      "needs_approval": "They now need the approval of a second person. Preview and confirm them again.",
+      "new_address": "The result would have a package address that no scan had."
+    },
+    "rule": {
+      "forbidden_license": "forbidden license {{value}}",
+      "malicious": "known-malicious package",
+      "critical_cve": "{{value}}, critical",
+      "epss": "{{value}}, over the EPSS limit",
+      "kev": "{{value}}, known to be exploited",
+      "check_cve": "{{value}}, over the limit of the SCA check",
+      "epss_no_data": "EPSS data is missing",
+      "kev_no_data": "data on known exploitation is missing",
+      "component_approval": "approval for {{value}}",
+      "component_approval_decided": "approval for {{value}}, decided before",
+      "open_vulnerability": "{{value}}, still open",
+      "not_matched": "not checked for vulnerabilities"
+    },
+    "whole_scan": "Whole scan",
+    "confirm": {
+      "reason": "Why (optional)",
+      "reason_for_approval": "Why, for the person who approves",
+      "needs_approval": "A second person has to agree to this.",
+      "alone": "No approval is needed.",
+      "submit": "Confirm",
+      "ask": "Ask for approval",
+      "replace": "The branch already has an open request. Withdraw it and ask with this preview instead",
+      "replace_who": "Whoever made that request, or a group administrator, can do this.",
+      "confirmed": "Confirmed. Scan the branch again to use the decisions.",
+      "asked": "A second person has to agree. The request is in Approvals."
+    },
+    "request": {
+      "about": "Branch {{branch}}: {{count}} decision about its source match.",
+      "about_other": "Branch {{branch}}: {{count}} decisions about its source match.",
+      "unused": "{{count}} of them is not used.",
+      "unused_other": "{{count}} of them are not used.",
+      "after": "Once approved, they apply from the next scan of this branch on. A decision whose files, libraries or declared package change later drops out by itself.",
+      "unread": "The libraries, the decisions and what happened since could not be read. Only what the request itself names is shown."
+    },
+    "errors": {
+      "failed": "The request failed.",
+      "stale": "Somebody decided about this scan since you loaded it. The list has been read again; check it and repeat the change.",
+      "forbidden": "Your role in this group does not allow that.",
+      "review_replaced": "The branch was scanned again. Decide about its latest scan.",
+      "ref_unreadable": "The branch of this scan is not known, so it cannot have decisions.",
+      "ref_deleted": "The branch was deleted after this scan. If it exists again, scan it first.",
+      "rescan_needed": "The repository, the match service or the files of the scan changed. Scan again.",
+      "matching_off": "Source matching is off for this project.",
+      "project_archived": "The project is archived. Restore it first.",
+      "too_many_decisions": "The branch has more decisions than can be used. Take some back.",
+      "review_too_large": "The match result is too large to decide about.",
+      "review_unreadable": "The match result could not be read. Scan again.",
+      "review_ambiguous": "Two matches cannot be told apart, so nothing can be decided.",
+      "item_no_key": "A file of this match cannot be identified.",
+      "item_file_too_large": "A file of this match is too large to be compared.",
+      "item_partial": "Only part of a file of this match is alike.",
+      "item_candidates_differ": "The same file has different candidates in different places.",
+      "no_decisions": "There is no decision to preview.",
+      "already_computing": "A preview of this project is being computed. Try again when it is done.",
+      "preview_running": "The preview is still being computed.",
+      "preview_failed": "The preview failed. Ask for a new one.",
+      "preview_superseded": "There is a newer preview of this branch. Use that one.",
+      "preview_expired": "The preview was not confirmed in time. Ask for a new one.",
+      "preview_closed": "Somebody confirmed this preview before. What became of it is shown now.",
+      "preview_changed": "What the decisions change is not what the preview says any more. Ask for a new one.",
+      "request_open": "The branch already has an open request.",
+      "change_requests_disabled": "This needs the approval of a second person, but change requests are switched off in this installation.",
+      "reason": "Say why, in 2,000 characters or fewer and without control characters.",
+      "declared_as": "The SBOM has no declared package of this name.",
+      "justification": "Use 2,000 characters or fewer, without control characters.",
+      "input_too_large": "The match result and its decisions are together over 20 MiB, which is too large for a preview. Take back decisions you do not need. If the match result alone is that large, use license exceptions instead."
+    }
+  }
 }

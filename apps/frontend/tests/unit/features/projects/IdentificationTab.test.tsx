@@ -13,6 +13,7 @@ import type {
 } from "@/features/projects/api/useSourceMatch";
 import { IdentificationTab } from "@/features/projects/components/IdentificationTab";
 import { api } from "@/lib/api";
+import { ProblemError } from "@/lib/problem";
 import en from "@/locales/en/source_match.json";
 import ko from "@/locales/ko/source_match.json";
 
@@ -77,7 +78,12 @@ function show(values: Partial<ProjectSourceMatch>, scanId?: string) {
 
 describe("IdentificationTab", () => {
   beforeEach(() => {
-    get = vi.spyOn(api, "get");
+    // What a test does not answer is the review, of which there is none.
+    get = vi
+      .spyOn(api, "get")
+      .mockRejectedValue(
+        new ProblemError("x", { status: 404, title: "x", detail: "x", problem: null }),
+      );
   });
 
   it("says what a confirmed match added and what waits for a review", async () => {
@@ -94,7 +100,7 @@ describe("IdentificationTab", () => {
   it("asks for the pinned scan as an older snapshot", async () => {
     show({ result: result() }, SCAN);
     await screen.findByTestId("identification-status");
-    expect(get).toHaveBeenLastCalledWith(expect.any(String), {
+    expect(get).toHaveBeenCalledWith(expect.any(String), {
       params: { scan_id: SCAN, view: "snapshot" },
     });
   });

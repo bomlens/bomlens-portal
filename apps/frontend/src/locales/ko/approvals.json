@@ -188,7 +188,8 @@
       "org_setting": "조직 정책 설정",
       "service_attribute": "서비스 노출 또는 환경",
       "service_link": "서비스의 프로젝트 연결",
-      "source_match": "소스 매칭 근거"
+      "source_match": "소스 매칭 근거",
+      "source_match_decisions": "소스 매칭에 대한 결정"
     },
     "organization": "조직",
     "you": "나",

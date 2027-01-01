@@ -343,6 +343,104 @@ describe("Change requests on /approvals", () => {
     expect(screen.getByTestId("change-requests-count")).toHaveTextContent("1");
   });
 
+  describe("with decisions about a source match", () => {
+    const bundle = {
+      id: "b1",
+      ref: "main",
+      origin: "branch",
+      state: "pending_approval",
+      failure_reason: null,
+      scan_id: "s1",
+      newer_scan: true,
+      newer_decisions: true,
+      same_commit_refs: ["release"],
+      needs_approval: true,
+      change_request_id: "cr1",
+      approved: false,
+      requested_at: "2026-12-19T00:00:00Z",
+      confirmed_at: null,
+      expires_at: null,
+      details_deleted: false,
+      decisions_count: 1,
+      decisions: [
+        {
+          sequence: 1,
+          item_number: "n",
+          kind: "group",
+          name: "alpha",
+          decision: "ours",
+          reason: '=HYPERLINK("x") <b>bold</b>',
+          declared_as: null,
+          recheck_reason: null,
+        },
+      ],
+      removed_count: 1,
+      removed: [{ purl: "pkg:github/a/alpha@1", name: "alpha", version: "1", licenses: [] }],
+      allowed_count: 1,
+      allowed: [{ rule: "malicious", purl: "pkg:github/a/alpha@1", value: null }],
+      newly_blocking_count: 0,
+      newly_blocking: [],
+    };
+    const payload = {
+      action: "apply_bundle",
+      bundle_id: "b1",
+      ref: "main",
+      decision_count: 3,
+      recheck_count: 1,
+      allowed_count: 7,
+      allowed: [{ rule: "critical_cve", purl: "pkg:github/a/alpha@1", value: "CVE-2026-1" }],
+      newly_blocking_count: 1,
+      newly_blocking: [{ rule: "malicious", purl: "pkg:github/a/beta@1", value: null }],
+    };
+
+    function serve(answer: () => unknown, extra: Partial<ChangeRequest> = {}) {
+      pending = [request("source_match", payload, { target_id: "p1", target_key: "bundle:x", ...extra })];
+      const rest = vi.mocked(api.get).getMockImplementation() as (url: string) => unknown;
+      vi.mocked(api.get).mockImplementation((async (url: string) =>
+        url === "/v1/projects/p1/source-match/bundles/b1" ? answer() : rest(url)) as never);
+      signIn("u2");
+      renderAt("/approvals?tab=changes&change=cr1");
+    }
+
+    it("says what goes, what happened since and what may still drop out", async () => {
+      serve(() => ({ data: bundle }));
+      expect(await screen.findByTestId("source-match-newer-decisions")).toBeVisible();
+      expect(screen.getByTestId("source-match-newer-scan")).toBeVisible();
+      expect(screen.getByTestId("source-match-same-commit")).toHaveTextContent("release");
+      expect(screen.getByTestId("source-match-removed")).toHaveTextContent("alpha 1");
+      expect(screen.getByTestId("source-match-allowed")).toHaveTextContent("known-malicious");
+      expect(screen.getByTestId("change-request-source-match-after")).toHaveTextContent("drops out");
+      const decision = screen.getByTestId("source-match-decision");
+      expect(decision).toHaveTextContent('=HYPERLINK("x") <b>bold</b>');
+      expect(decision.querySelector("b")).toBeNull();
+      expect(screen.queryByTestId("change-request-diff")).toBeNull();
+      expect(screen.getByTestId("change-request-row")).toHaveTextContent(
+        "Decisions about a source match",
+      );
+      expect(screen.getByTestId("change-request-approve")).toBeEnabled();
+    });
+
+    it("shows what the request names to who may not read the preview", async () => {
+      serve(() => {
+        throw new ProblemError("x", { status: 403, title: "x", detail: "x", problem: null });
+      });
+      expect(await screen.findByTestId("change-request-source-match-unread")).toBeVisible();
+      const about = screen.getByTestId("change-request-source-match-branch");
+      expect(about).toHaveTextContent("Branch main: 3 decisions about its source match.");
+      expect(about).toHaveTextContent("1 of them is not used.");
+      expect(screen.getByTestId("source-match-allowed")).toHaveAttribute("data-total", "7");
+      expect(screen.getByTestId("source-match-allowed-cut")).toHaveTextContent("first 1 of 7");
+      expect(screen.getByTestId("source-match-newly-blocking")).toHaveTextContent("beta");
+    });
+
+    it("says nothing of what came after a request that has ended", async () => {
+      serve(() => ({ data: { ...bundle, state: "effective" } }), { state: "applied" });
+      expect(await screen.findByTestId("source-match-removed")).toBeVisible();
+      expect(screen.queryByTestId("source-match-newer-decisions")).toBeNull();
+      expect(screen.queryByTestId("change-request-source-match-after")).toBeNull();
+    });
+  });
+
   it("reads no name of its own for a row", async () => {
     signIn("u2");
     renderAt("/approvals?tab=changes");

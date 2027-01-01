@@ -1009,6 +1009,21 @@
       "scan_commit_changed": "The last re-evaluation could not judge this verdict again: the scan it was judged on no longer records this commit. It does not pass, so the result above was kept. Run the pipeline again for a new verdict.",
       "scan_appeared": "The last re-evaluation left this verdict: a scan of the commit appeared after it was judged without one. The next pipeline's verdict decides.",
       "status_name_moved": "The last re-evaluation left this verdict: the project now posts under another status name."
+    },
+    "ref_state": {
+      "success": "Passed",
+      "failure": "Failed",
+      "pending": "Pending",
+      "error": "Could not be judged"
+    },
+    "ref_not_kept": "Has no finished scan of this commit. The next verdict leaves it out unless it has one by then.",
+    "clear": {
+      "open": "Start the list anew",
+      "title": "Forget the refs of this commit?",
+      "body": "The commit is judged again right away, for no ref: decisions approved for a ref do not count, so it can fail. The next pipeline that asks starts a new list.",
+      "submit": "Forget them and judge again",
+      "cancel": "Cancel",
+      "failed": "The list was not changed."
     }
   }
 }

@@ -162,6 +162,16 @@ export function changeRows(request: ChangeRequest, t: TFunction): DiffRow[] {
   ];
 }
 
+/** Decisions about a source match; else such a request releases its evidence. */
+export function isBundleRequest(request: ChangeRequest): boolean {
+  return request.target_kind === "source_match" && request.payload.action === "apply_bundle";
+}
+
+/** The kind as a reader knows it (`approvals:changes.kind`). */
+export function kindKey(request: ChangeRequest): string {
+  return isBundleRequest(request) ? "source_match_decisions" : request.target_kind;
+}
+
 function knownRows(request: ChangeRequest, t: TFunction): DiffRow[] {
   const payload = request.payload;
   switch (request.target_kind) {
@@ -229,6 +239,8 @@ function knownRows(request: ChangeRequest, t: TFunction): DiffRow[] {
         },
       ];
     case "source_match": {
+      // `SourceMatchRequest` shows these, which change no single value.
+      if (isBundleRequest(request)) return [];
       const named = Array.isArray(payload.components) ? payload.components.map(record) : [];
       const why = (item: Json) => blockingReasons(item, t);
       const list = (items: Json[], total: unknown, word: (item: Json) => string) => {

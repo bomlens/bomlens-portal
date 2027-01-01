@@ -329,7 +329,7 @@ async def _bundles_to_show(
     of = bundles_of_place(*place)
     newest = select(row.id).where(*of).order_by(row.queued_at.desc(), row.id).limit(1)
     rows = await session.execute(
-        select(row.id, row.state)
+        select(row.id, row.state, row.queued_at)
         .where(
             *of,
             or_(
@@ -339,7 +339,7 @@ async def _bundles_to_show(
         )
         .order_by(row.queued_at.desc(), row.id)
     )
-    return [{"id": found, "state": state} for found, state in rows]
+    return [{"id": found, "state": state, "requested_at": at} for found, state, at in rows]
 
 
 async def files_page(

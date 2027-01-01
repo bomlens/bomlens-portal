@@ -188,7 +188,8 @@
       "org_setting": "Organization policy setting",
       "service_attribute": "Service exposure or environment",
       "service_link": "Service project link",
-      "source_match": "Source match evidence"
+      "source_match": "Source match evidence",
+      "source_match_decisions": "Decisions about a source match"
     },
     "organization": "Organization",
     "you": "You",

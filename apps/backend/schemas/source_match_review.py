@@ -101,6 +101,10 @@ class SourceMatchPreviewOut(BaseModel):
     state: BundleState
 
 
+class SourceMatchPreviewEntry(SourceMatchPreviewOut):
+    requested_at: datetime
+
+
 class SourceMatchItemList(BaseModel):
     review_id: uuid.UUID
     scan_id: uuid.UUID | None
@@ -113,7 +117,7 @@ class SourceMatchItemList(BaseModel):
         description="What became of the confirmed decisions in this scan."
     )
     outcome_reason: str | None
-    bundles: list[SourceMatchPreviewOut] = Field(
+    bundles: list[SourceMatchPreviewEntry] = Field(
         description="The previews of this branch that are open, the one in force and the "
         "newest, the newest first."
     )
