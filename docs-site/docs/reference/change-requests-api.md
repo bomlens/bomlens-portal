@@ -59,6 +59,8 @@ they weaken enforcement:
 - lowering a service's exposure or environment, and linking or unlinking a
   project in a way that lowers its service tier;
 - releasing the [evidence of an earlier source match](../admin-guide/source-matching.md#off);
+- using [decisions about a source match](../user-guide/components-and-licenses.md#source-match-decide)
+  that take something away that is held against the project;
 - the organization's [change settings](check-policies-api.md#settings):
   lowering `policy_change_approval`, turning `gate_policy_floor` off or turning
   `gate_reflects_exceptions` on.
@@ -85,7 +87,7 @@ These apply at once, whatever the setting says:
 
 | Field | Meaning |
 |---|---|
-| `target_kind` | What the change is about: `gate_policy`, `check_policy`, `not_applicable`, `baseline_key`, `org_setting`, `service_attribute` or `service_link`. |
+| `target_kind` | What the change is about: `gate_policy`, `check_policy`, `not_applicable`, `baseline_key`, `org_setting`, `service_attribute`, `service_link` or `source_match`. |
 | `target_id`, `target_key` | The group, project, service or organization the change is on, and the part of it (a check type, a setting) when one target has several. |
 | `group_id` | The group whose administrators decide. Null for an organization-wide change, which super admins decide. |
 | `payload` | The requested change. |
@@ -102,6 +104,15 @@ These apply at once, whatever the setting says:
 
 Only one request per target can be pending. Opening another while one waits
 answers 409 (`already_open`).
+
+A `source_match` request has one of two actions in its `payload`. Without an `action` it
+releases the evidence of the project. With `apply_bundle` it uses the decisions of one preview
+on one branch: `bundle_id`, `ref`, `decision_count`, `recheck_count` (decisions that are not
+used), `allowed` (what is no longer held against the project) and `newly_blocking`, each with a
+count and at most 200 entries. The decisions themselves are at
+[`GET /v1/projects/{project_id}/source-match/bundles/{bundle_id}`](../admin-guide/source-matching.md#api).
+Confirming a newer preview with `"replace": true` cancels the pending request of that branch,
+keeps the justification as its `decision_note` and notifies its requester.
 
 ## Who sees and who decides {#who-decides}
 

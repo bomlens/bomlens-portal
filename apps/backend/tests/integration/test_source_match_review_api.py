@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
 """The routes to decide about a source match, preview the decisions and confirm them:
-what they answer, and to whom before anything about the state.
-
-They are mounted on an application of their own: ``main`` does not have them yet."""
+what they answer, and to whom before anything about the state."""
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -16,23 +15,29 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
-from slowapi.errors import RateLimitExceeded
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from api.v1.change_requests import router as change_requests_router
-from api.v1.source_match_review import router
 from core.db import sync_session_scope
-from core.errors import install_exception_handlers
-from core.ratelimit import limiter, rate_limit_exceeded_handler
+from core.ratelimit import limiter
 from core.security import create_access_token
-from models import Project
+from main import app
+from models import AuditLog, Project, Scan
 from models.change_request import ChangeRequest
-from models.source_match import SourceMatchDeletedRef, SourceMatchItem, SourceMatchReview
+from models.source_match import (
+    SourceMatchDeletedRef,
+    SourceMatchItem,
+    SourceMatchResult,
+    SourceMatchReview,
+)
+from models.source_match_registration import (
+    PROJECT_EXCLUDED,
+    SourceMatchProject,
+    SourceMatchRegistration,
+)
 from services import source_match_decisions
 from services.api_key_service import issue_api_key
 from tests._db_required import migrate_to_head
@@ -132,12 +137,6 @@ class Api:
 
 @pytest.fixture
 async def api(db_factory: Any, world: MatchWorld) -> AsyncIterator[Api]:
-    app = FastAPI()
-    app.state.limiter = limiter
-    install_exception_handlers(app)
-    app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)  # type: ignore[arg-type]
-    app.include_router(router)
-    app.include_router(change_requests_router)
     async with db_factory() as session:
         await _register(session)
     _organization(world, policy_change_approval="off")
@@ -357,6 +356,100 @@ async def test_reading_says_who_before_what(api: Api) -> None:
             assert (await api("developer", "GET", path)).status_code == code, path
 
 
+def _switch(api: Api, off: str | None) -> None:
+    """Off as ``off`` says, or on again. Nothing that was matched is touched."""
+    project_id = api.case.world.project_id
+    with sync_session_scope() as session:
+        session.execute(
+            sa.update(SourceMatchRegistration).values(
+                enabled=off in (None, "the project"),
+                deleted_at=datetime.now(UTC) if off == "unregistered" else None,
+                api_key_encrypted=None,
+            )
+        )
+        session.execute(
+            sa.delete(SourceMatchProject).where(SourceMatchProject.project_id == project_id)
+        )
+        if off == "the project":
+            generation = session.scalars(select(SourceMatchRegistration.generation)).one()
+            session.add(
+                SourceMatchProject(
+                    project_id=project_id, generation=generation, state=PROJECT_EXCLUDED
+                )
+            )
+        session.commit()
+
+
+@pytest.mark.parametrize("off", ["unregistered", "disabled", "the project"])
+async def test_what_was_matched_is_not_read_while_matching_is_off(api: Api, off: str) -> None:
+    """It is kept, and the refusal is only for who could read it."""
+    await api.case.scan()
+    bundle_id = await api.case.preview(*GROUP)
+    item = next(iter(_items(api.case.review_id).values())).id
+    paths = (
+        "/items",
+        f"/items?scan={_scan_id_of(api.case.review_id)}",
+        f"/items?item={item}",
+        f"/items/{item}/files",
+        f"/bundles/{bundle_id}",
+    )
+    _switch(api, off)
+    for path in paths:
+        for who, code in (("", 401), ("key", 401), ("stranger", 404), ("viewer", 403)):
+            assert _said(await api(who, "GET", path)) == (code, None), (who, path)
+        for who in ("developer", "super_admin"):
+            assert _said(await api(who, "GET", path)) == (409, "matching_off"), (who, path)
+    other = uuid.uuid4()
+    for path in (f"/items?scan={other}", f"/items/{other}/files", f"/bundles/{other}"):
+        assert (await api("developer", "GET", path)).status_code == 404, path
+    _switch(api, None)
+    for path in paths:
+        assert (await api("developer", "GET", path)).status_code == 200, path
+
+
+async def test_one_item_is_read_with_the_tag_it_is_of(api: Api) -> None:
+    """After a refused change, wherever in the list the item is now."""
+    await api.case.scan()
+    found = _items(api.case.review_id)
+    alpha = found["alpha"].id
+    await api.case.preview(*GROUP)
+    # A later review of another branch: the item names its own.
+    await api.case.scan(ref="feature", hour=1)
+    whole = await api("developer", "GET", f"/items?scan={_scan_id_of(found['alpha'].review_id)}")
+    response = await api("developer", "GET", f"/items?item={alpha}")
+    page = response.json()
+    assert [x["id"] for x in page["items"]] == [str(alpha)]
+    assert page["items"][0] in whole.json()["items"]
+    assert page["items"][0]["decision"]["decision"] == "ours"
+    assert (page["etag"], page["counts"], page["next_cursor"]) == (
+        whole.json()["etag"],
+        whole.json()["counts"],
+        None,
+    )
+    assert response.headers["etag"] == f'"{page["etag"]}"'
+    missing = await api("developer", "GET", f"/items?item={uuid.uuid4()}")
+    assert missing.status_code == 404
+
+
+async def test_a_preview_whose_time_is_over_reads_as_expired(api: Api) -> None:
+    """Before the sweep has written it, as the confirmation judges it."""
+    await api.case.scan()
+    bundle_id = await api.case.preview(*GROUP)
+
+    async def read() -> tuple[str, list[str]]:
+        seen = (await api("developer", "GET", f"/bundles/{bundle_id}")).json()
+        page = (await api("developer", "GET", "/items")).json()
+        return seen["state"], [x["state"] for x in page["bundles"]]
+
+    assert await read() == ("ready", ["ready"])
+    _expired(api, bundle_id)
+    assert _bundle(bundle_id).state == "ready"
+    assert await read() == ("expired", ["expired"])
+    # A newer one takes its place.
+    assert await api.case.preview() != bundle_id
+    assert await read() == ("superseded", ["ready"])
+
+
 async def test_what_is_not_there_reads_as_what_is_not_yours(api: Api) -> None:
     await api.case.scan()
     bundle_id = await api.case.preview(*GROUP)
@@ -396,6 +489,7 @@ async def test_the_rows_of_another_project_are_not_reached(
     base = f"/v1/projects/{other.project_id}/source-match"
     for method, path in (
         ("GET", f"/items?scan={scan_id}"),
+        ("GET", f"/items?item={item}"),
         ("GET", f"/items/{item}/files"),
         ("GET", f"/bundles/{bundle_id}"),
         ("POST", f"/bundles/{bundle_id}/confirm"),
@@ -716,6 +810,191 @@ async def test_a_preview_that_ended_long_ago(api: Api) -> None:
     )
     seen = (await api("developer", "GET", f"/bundles/{bundle_id}")).json()
     assert (seen["state"], seen["details_deleted"], seen["decisions_count"]) == ("expired", True, 0)
+
+
+async def test_a_reader_who_comes_back_finds_the_previews(api: Api) -> None:
+    await api.case.scan()
+
+    async def shown(query: str = "") -> list[tuple[str, str]]:
+        page = (await api("developer", "GET", f"/items{query}")).json()
+        # Within the minute, in the time of the database.
+        assert all(datetime.fromisoformat(x["requested_at"]).tzinfo for x in page["bundles"])
+        return [(x["id"], x["state"]) for x in page["bundles"]]
+
+    assert await shown() == []
+    first = str(await api.case.preview(*GROUP))
+    assert await shown() == [(first, "ready")]
+    await api.case.confirm(uuid.UUID(first))
+    _organization(api.case.world, policy_change_approval="all")
+    second = str(await api.case.preview(("src/shared/x.c", "later", None)))
+    await api.case.confirm(uuid.UUID(second))
+    third = str(await api.case.preview())
+    assert await shown() == [
+        (third, "ready"),
+        (second, "pending_approval"),
+        (first, "effective"),
+    ]
+    # One that ended is shown while there is none after it.
+    _set(uuid.UUID(third), state="failed", failure_reason="engine_failed")
+    assert (await shown())[0] == (third, "failed")
+    _set(uuid.UUID(second), state="superseded")
+    assert await shown() == [(third, "failed"), (first, "effective")]
+    # Another branch has its own.
+    other = await api.case.scan(ref="feature", hour=1)
+    assert await shown(f"?scan={other}") == []
+
+
+async def test_a_preview_names_the_other_refs_of_its_commit(api: Api) -> None:
+    """A build that asks about the commit may be judged on a scan of any of them."""
+    for hour, ref in enumerate(("same", "another", "failed", "image", "unnamed")):
+        scan_id = await api.case.scan(ref=ref, hour=hour)
+        with sync_session_scope() as session:
+            scan = session.get(Scan, scan_id)
+            assert scan is not None
+            if ref == "another":
+                scan.scanned_sha = "d" * 40
+            if ref == "failed":
+                scan.status = "failed"
+            if ref == "image":
+                scan.kind = "container"
+            if ref == "unnamed":
+                scan.ref = None
+            if ref == "same":
+                project = session.get(Project, scan.project_id)
+                assert project is not None
+                elsewhere = Project(team_id=project.team_id, name="other", slug=uuid.uuid4().hex)
+                session.add(elsewhere)
+                session.flush()
+                session.add(
+                    Scan(
+                        project_id=elsewhere.id,
+                        kind="source",
+                        status="succeeded",
+                        ref="elsewhere",
+                        scanned_sha=scan.scanned_sha,
+                    )
+                )
+            session.commit()
+    await api.case.scan(hour=5)
+    bundle_id = await api.case.preview(*GROUP)
+    await api.case.scan(hour=6)
+    seen = (await api("developer", "GET", f"/bundles/{bundle_id}")).json()
+    assert seen["same_commit_refs"] == ["same"]
+
+
+async def test_a_suggestion_says_what_was_decided(api: Api) -> None:
+    await api.case.scan()
+    await api.case.preview(*GROUP)
+    numbers = {name: item.item_number for name, item in _items(api.case.review_id).items()}
+    await _decide(
+        api.case.db,
+        api.case.world,
+        api.case.review_id,
+        ("src/shared/x.c", "later", None),
+        tag=api.case.tag,
+    )
+    other = await api.case.scan(ref="feature", hour=1)
+    with sync_session_scope() as session:
+        result = session.get(SourceMatchResult, other)
+        assert result is not None
+        result.review_detail = {"proposals": [numbers["alpha"], numbers["src/shared/x.c"]]}
+        session.commit()
+
+    async def suggested() -> dict[str, Any]:
+        page = (await api("developer", "GET", f"/items?scan={other}")).json()
+        return {x["name"]: x["proposal"] for x in page["items"] if x["proposed"]}
+
+    found = await suggested()
+    # The second was taken back there since this scan.
+    assert found == {
+        "alpha": {"decision": "ours", "reason": "we wrote it", "declared_as": None},
+        "src/shared/x.c": None,
+    }
+
+
+async def test_the_gate_says_the_same_until_the_next_scan(api: Api) -> None:
+    """Deciding, a preview and its confirmation leave a finished scan as it is."""
+    await api.case.scan()
+
+    async def judged() -> dict[str, Any]:
+        found = await api(
+            "developer", "GET", f"/v1/projects/{api.case.world.project_id}/gate-result"
+        )
+        assert found.status_code == 200, found.text
+        body: dict[str, Any] = found.json()
+        body.pop("evaluated_at")
+        return body
+
+    before = await judged()
+    bundle_id = await api.case.preview(*GROUP)
+    assert await judged() == before
+    await api.case.confirm(bundle_id)
+    assert await judged() == before
+
+
+@pytest.mark.parametrize("reason", ["<script>alert(1)</script>", '=HYPERLINK("http://x.test")'])
+async def test_a_reason_is_text(api: Api, reason: str) -> None:
+    await api.case.scan()
+    page = (await api("developer", "GET", "/items")).json()
+    number = next(x["item_number"] for x in page["items"] if x["name"] == "alpha")
+    saved = await api(
+        "developer",
+        "POST",
+        "/decisions",
+        {
+            "review_id": page["review_id"],
+            "decisions": [{"item_number": number, "decision": "ours", "reason": reason}],
+        },
+        page["etag"],
+    )
+    assert saved.status_code == 201, saved.text
+    listed = await api("developer", "GET", "/items?state=decided")
+    assert listed.headers["content-type"] == "application/json"
+    assert [x["decision"]["reason"] for x in listed.json()["items"]] == [reason]
+    # The audit log, which is exported to spreadsheets, says who decided what, not why.
+    with sync_session_scope() as session:
+        kept = session.scalar(
+            select(AuditLog.diff).where(
+                AuditLog.action == "source_match.decided",
+                AuditLog.target_id == str(api.case.world.project_id),
+            )
+        )
+    assert kept is not None and reason not in json.dumps(kept, ensure_ascii=False)
+
+
+async def test_an_installation_without_a_service_has_nothing(api: Api) -> None:
+    """Nothing was matched, so there is nothing to read either."""
+    with sync_session_scope() as session:
+        session.execute(sa.delete(SourceMatchRegistration))
+        session.execute(
+            sa.delete(SourceMatchReview).where(
+                SourceMatchReview.project_id == api.case.world.project_id
+            )
+        )
+        session.commit()
+    assert (await api("developer", "GET", "/items")).status_code == 404
+    asked = await api("developer", "POST", "/preview", {"review_id": str(uuid.uuid4())})
+    assert asked.status_code == 404
+
+
+async def test_nothing_is_decided_once_the_service_is_gone(api: Api) -> None:
+    await api.case.scan()
+    bundle_id = await api.case.preview(*GROUP)
+    with sync_session_scope() as session:
+        session.execute(sa.update(SourceMatchRegistration).values(enabled=False))
+        session.commit()
+    review = {"review_id": str(api.case.review_id)}
+    number = _items(api.case.review_id)["alpha"].item_number
+    decisions = {**review, "decisions": [{"item_number": number, "decision": "later"}]}
+    for path, body in (
+        ("/decisions", decisions),
+        ("/preview", review),
+        (f"/bundles/{bundle_id}/confirm", {}),
+    ):
+        assert _said(await api("developer", "POST", path, body, api.case.tag)) == (
+            409,
+            "matching_off",
+        ), path
 
 
 async def test_an_open_request_can_be_replaced(api: Api) -> None:

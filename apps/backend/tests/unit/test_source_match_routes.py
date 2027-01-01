@@ -25,6 +25,12 @@ def test_the_routes_are_these() -> None:
         PROJECT: {"get"},
         f"{PROJECT}/settings": {"get", "put"},
         f"{PROJECT}/release": {"post"},
+        f"{PROJECT}/items": {"get"},
+        f"{PROJECT}/items/{{item_id}}/files": {"get"},
+        f"{PROJECT}/decisions": {"post"},
+        f"{PROJECT}/preview": {"post"},
+        f"{PROJECT}/bundles/{{bundle_id}}": {"get"},
+        f"{PROJECT}/bundles/{{bundle_id}}/confirm": {"post"},
         ADMIN: {"get", "put", "delete"},
         f"{ADMIN}/test": {"post"},
     }

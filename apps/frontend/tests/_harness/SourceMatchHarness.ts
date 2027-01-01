@@ -296,6 +296,10 @@ export class SourceMatchHarness extends PortalPage {
       this.evidence = false;
       return reply(200, { released: 1, change_request_id: null });
     }
+    // Nothing to decide about; `SourceMatchReviewHarness` answers in its place.
+    if (path.endsWith("/items")) {
+      return reply(404, { title: "Not Found", status: 404 });
+    }
     return reply(200, this.result());
   }
 

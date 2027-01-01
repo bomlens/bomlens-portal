@@ -28350,6 +28350,527 @@
         "title": "SourceMatchBranchEvidence",
         "type": "object"
       },
+      "SourceMatchBundleDecision": {
+        "properties": {
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "declared_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared As"
+          },
+          "item_number": {
+            "title": "Item Number",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "recheck_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it is not applied.",
+            "title": "Recheck Reason"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sequence",
+          "item_number",
+          "kind",
+          "name",
+          "decision",
+          "reason",
+          "declared_as",
+          "recheck_reason"
+        ],
+        "title": "SourceMatchBundleDecision",
+        "type": "object"
+      },
+      "SourceMatchBundleLibrary": {
+        "properties": {
+          "licenses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Licenses",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "purl": {
+            "title": "Purl",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "purl",
+          "name",
+          "version",
+          "licenses"
+        ],
+        "title": "SourceMatchBundleLibrary",
+        "type": "object"
+      },
+      "SourceMatchBundleOut": {
+        "properties": {
+          "allowed": {
+            "description": "What is no longer held against the project.",
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchEffectEntry"
+            },
+            "title": "Allowed",
+            "type": "array"
+          },
+          "allowed_count": {
+            "title": "Allowed Count",
+            "type": "integer"
+          },
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "change_request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Request Id"
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "decisions": {
+            "description": "This and the other lists are empty before the preview is computed.",
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchBundleDecision"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "decisions_count": {
+            "title": "Decisions Count",
+            "type": "integer"
+          },
+          "details_deleted": {
+            "description": "It ended long ago and lists nothing any more.",
+            "title": "Details Deleted",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "needs_approval": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether confirming it asks a second person. `null` before it is computed.",
+            "title": "Needs Approval"
+          },
+          "newer_decisions": {
+            "description": "Decisions were made that are not in it.",
+            "title": "Newer Decisions",
+            "type": "boolean"
+          },
+          "newer_scan": {
+            "description": "The branch was scanned again after this scan.",
+            "title": "Newer Scan",
+            "type": "boolean"
+          },
+          "newly_blocking": {
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchEffectEntry"
+            },
+            "title": "Newly Blocking",
+            "type": "array"
+          },
+          "newly_blocking_count": {
+            "title": "Newly Blocking Count",
+            "type": "integer"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "removed": {
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchBundleLibrary"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
+          "removed_count": {
+            "title": "Removed Count",
+            "type": "integer"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "same_commit_refs": {
+            "description": "Other refs of the project whose finished source scans were of the same commit.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Same Commit Refs",
+            "type": "array"
+          },
+          "scan_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Id"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "computing",
+              "ready",
+              "pending_approval",
+              "effective",
+              "superseded",
+              "rejected",
+              "cancelled",
+              "expired",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ref",
+          "origin",
+          "state",
+          "failure_reason",
+          "scan_id",
+          "newer_scan",
+          "newer_decisions",
+          "same_commit_refs",
+          "needs_approval",
+          "change_request_id",
+          "approved",
+          "requested_at",
+          "confirmed_at",
+          "expires_at",
+          "details_deleted",
+          "decisions_count",
+          "decisions",
+          "removed_count",
+          "removed",
+          "allowed_count",
+          "allowed",
+          "newly_blocking_count",
+          "newly_blocking"
+        ],
+        "title": "SourceMatchBundleOut",
+        "type": "object"
+      },
+      "SourceMatchCandidate": {
+        "description": "A library the files may be of.",
+        "properties": {
+          "licenses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Licenses",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "purls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Purls",
+            "type": "array"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "purls",
+          "versions",
+          "licenses"
+        ],
+        "title": "SourceMatchCandidate",
+        "type": "object"
+      },
+      "SourceMatchConfirmIn": {
+        "additionalProperties": false,
+        "properties": {
+          "justification": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Justification"
+          },
+          "replace": {
+            "default": false,
+            "description": "Withdraw the open request of the branch first. For who made that request and for group administrators.",
+            "title": "Replace",
+            "type": "boolean"
+          }
+        },
+        "title": "SourceMatchConfirmIn",
+        "type": "object"
+      },
+      "SourceMatchConfirmOut": {
+        "properties": {
+          "change_request_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Request Id"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "computing",
+              "ready",
+              "pending_approval",
+              "effective",
+              "superseded",
+              "rejected",
+              "cancelled",
+              "expired",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "change_request_id"
+        ],
+        "title": "SourceMatchConfirmOut",
+        "type": "object"
+      },
+      "SourceMatchDecisionIn": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "ours",
+              "coincidence",
+              "declared",
+              "later"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "declared_as": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared As"
+          },
+          "item_number": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Item Number",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "item_number",
+          "decision"
+        ],
+        "title": "SourceMatchDecisionIn",
+        "type": "object"
+      },
+      "SourceMatchDecisionsIn": {
+        "additionalProperties": false,
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchDecisionIn"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Decisions",
+            "type": "array"
+          },
+          "review_id": {
+            "description": "The review the caller has looked at.",
+            "format": "uuid",
+            "title": "Review Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "review_id",
+          "decisions"
+        ],
+        "title": "SourceMatchDecisionsIn",
+        "type": "object"
+      },
+      "SourceMatchDecisionsOut": {
+        "properties": {
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "saved": {
+            "title": "Saved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "saved",
+          "etag"
+        ],
+        "title": "SourceMatchDecisionsOut",
+        "type": "object"
+      },
       "SourceMatchDeleted": {
         "properties": {
           "projects_with_evidence": {
@@ -28397,6 +28918,452 @@
           "licenses"
         ],
         "title": "SourceMatchDiffers",
+        "type": "object"
+      },
+      "SourceMatchEffectEntry": {
+        "properties": {
+          "decided": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided"
+          },
+          "purl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purl"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "rule",
+          "purl",
+          "value"
+        ],
+        "title": "SourceMatchEffectEntry",
+        "type": "object"
+      },
+      "SourceMatchFile": {
+        "properties": {
+          "library": {
+            "description": "The library that claims the file.",
+            "title": "Library",
+            "type": "string"
+          },
+          "lines": {
+            "title": "Lines",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "path",
+          "lines",
+          "url",
+          "library"
+        ],
+        "title": "SourceMatchFile",
+        "type": "object"
+      },
+      "SourceMatchFileList": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "files"
+        ],
+        "title": "SourceMatchFileList",
+        "type": "object"
+      },
+      "SourceMatchItemList": {
+        "properties": {
+          "bundles": {
+            "description": "The previews of this branch that are open, the one in force and the newest, the newest first.",
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchPreviewEntry"
+            },
+            "title": "Bundles",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "decide",
+                "recheck",
+                "decided",
+                "auto",
+                "reference"
+              ]
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          },
+          "is_latest": {
+            "description": "Only about the latest scan of a branch can be decided.",
+            "title": "Is Latest",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "applied",
+                  "held",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What became of the confirmed decisions in this scan.",
+            "title": "Outcome"
+          },
+          "outcome_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Reason"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why there are no items to decide about.",
+            "title": "Problem"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "review_id": {
+            "format": "uuid",
+            "title": "Review Id",
+            "type": "string"
+          },
+          "scan_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Id"
+          }
+        },
+        "required": [
+          "review_id",
+          "scan_id",
+          "ref",
+          "origin",
+          "is_latest",
+          "problem",
+          "etag",
+          "outcome",
+          "outcome_reason",
+          "bundles",
+          "counts",
+          "items",
+          "next_cursor"
+        ],
+        "title": "SourceMatchItemList",
+        "type": "object"
+      },
+      "SourceMatchItemOut": {
+        "properties": {
+          "blocked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why nobody can decide about it.",
+            "title": "Blocked"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceMatchLastDecision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "item_number": {
+            "description": "Names the item in a decision.",
+            "title": "Item Number",
+            "type": "string"
+          },
+          "kind": {
+            "description": "The files of one library, or a file that several libraries claim.",
+            "enum": [
+              "group",
+              "contest"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "licenses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Licenses",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceMatchProposal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "That decision, while it is in force there."
+          },
+          "proposed": {
+            "description": "Decided on the default branch. It takes a confirmation of its own here.",
+            "title": "Proposed",
+            "type": "boolean"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "recheck_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the earlier decision is not used on this scan.",
+            "title": "Recheck Reason"
+          },
+          "state": {
+            "enum": [
+              "decide",
+              "recheck",
+              "decided",
+              "auto",
+              "reference"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "decide",
+              "auto",
+              "reference"
+            ],
+            "title": "Tier",
+            "type": "string"
+          },
+          "versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Versions with the number of files of each.",
+            "title": "Versions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "item_number",
+          "kind",
+          "name",
+          "tier",
+          "state",
+          "reasons",
+          "licenses",
+          "versions",
+          "candidates",
+          "file_count",
+          "blocked",
+          "recheck_reason",
+          "proposed",
+          "proposal",
+          "decision"
+        ],
+        "title": "SourceMatchItemOut",
+        "type": "object"
+      },
+      "SourceMatchLastDecision": {
+        "properties": {
+          "decided_at": {
+            "format": "date-time",
+            "title": "Decided At",
+            "type": "string"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "declared_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared As"
+          },
+          "on_this_scan": {
+            "description": "Made on this scan, not on an earlier one.",
+            "title": "On This Scan",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sequence",
+          "decision",
+          "reason",
+          "declared_as",
+          "decided_at",
+          "on_this_scan"
+        ],
+        "title": "SourceMatchLastDecision",
         "type": "object"
       },
       "SourceMatchLeftOut": {
@@ -28507,6 +29474,89 @@
         "title": "SourceMatchLibrary",
         "type": "object"
       },
+      "SourceMatchPreviewEntry": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "computing",
+              "ready",
+              "pending_approval",
+              "effective",
+              "superseded",
+              "rejected",
+              "cancelled",
+              "expired",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "requested_at"
+        ],
+        "title": "SourceMatchPreviewEntry",
+        "type": "object"
+      },
+      "SourceMatchPreviewIn": {
+        "additionalProperties": false,
+        "properties": {
+          "review_id": {
+            "format": "uuid",
+            "title": "Review Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "review_id"
+        ],
+        "title": "SourceMatchPreviewIn",
+        "type": "object"
+      },
+      "SourceMatchPreviewOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "computing",
+              "ready",
+              "pending_approval",
+              "effective",
+              "superseded",
+              "rejected",
+              "cancelled",
+              "expired",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "title": "SourceMatchPreviewOut",
+        "type": "object"
+      },
       "SourceMatchProbeOut": {
         "properties": {
           "http_status": {
@@ -28542,6 +29592,44 @@
           "http_status"
         ],
         "title": "SourceMatchProbeOut",
+        "type": "object"
+      },
+      "SourceMatchProposal": {
+        "description": "What was decided about the item on the default branch.",
+        "properties": {
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "declared_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared As"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "decision",
+          "reason",
+          "declared_as"
+        ],
+        "title": "SourceMatchProposal",
         "type": "object"
       },
       "SourceMatchRegistrationIn": {
@@ -59437,6 +60525,870 @@
           }
         ],
         "summary": "Source match of a project's scan (role >= viewer)",
+        "tags": [
+          "source-match"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/source-match/bundles/{bundle_id}": {
+      "get": {
+        "operationId": "get_source_match_bundle_v1_projects__project_id__source_match_bundles__bundle_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bundle_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Bundle Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMatchBundleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not signed in. An API key does not count."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller's role in the project's group is below developer."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No such project, review or preview, or not yours to see."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`reason` is `matching_off`: the project is not matched now."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many requests by this user. Try again after `Retry-After`."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "A preview and what became of it (role >= developer)",
+        "tags": [
+          "source-match"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/source-match/bundles/{bundle_id}/confirm": {
+      "post": {
+        "operationId": "confirm_source_match_bundle_v1_projects__project_id__source_match_bundles__bundle_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bundle_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Bundle Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceMatchConfirmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMatchConfirmOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMatchConfirmOut"
+                }
+              }
+            },
+            "description": "A second person has to agree. Nothing changed yet; a change request waits."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not signed in. An API key does not count."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller's role in the project's group is below developer."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No such project, review or preview, or not yours to see."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`reason`: `preview_running`, `preview_failed`, `preview_superseded`, `preview_expired` or `preview_closed`; `preview_changed`, a new preview is needed; `rescan_needed`; `ref_deleted`; `matching_off`; `project_archived`; `request_open`, the branch has an open request; `change_requests_disabled`."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many requests by this user. Try again after `Retry-After`."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Another change is under way. Try again after `Retry-After`."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Use the decisions of a preview from the next scan on (role >= developer)",
+        "tags": [
+          "source-match"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/source-match/decisions": {
+      "post": {
+        "description": "All of them are saved, or none. They change nothing until they are confirmed.",
+        "operationId": "decide_source_match_items_v1_projects__project_id__source_match_decisions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceMatchDecisionsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMatchDecisionsOut"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Send it back as `If-Match`, so a change made in between is not lost.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not signed in. An API key does not count."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller's role in the project's group is below developer."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No such project, review or preview, or not yours to see."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`reason`: `review_replaced`, only the latest review of a branch can be decided; `ref_unreadable`; `ref_deleted`, the branch was deleted after this scan; `rescan_needed`; `matching_off`; `project_archived`; `too_many_decisions`; `review_too_large`, `review_unreadable` or `review_ambiguous`. Without a reason: the files of the review have been deleted. Of an item: `item_no_key`, `item_file_too_large`, `item_partial` or `item_candidates_differ`."
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`If-Match` is missing or somebody changed the settings since they were read. `current` is the tag they have now."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many requests by this user. Try again after `Retry-After`."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Another change is under way. Try again after `Retry-After`."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Decide about items of a source match (role >= developer)",
+        "tags": [
+          "source-match"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/source-match/items": {
+      "get": {
+        "operationId": "list_source_match_items_v1_projects__project_id__source_match_items_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A scan. Without it, the latest of the default branch.",
+            "in": "query",
+            "name": "scan",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A scan. Without it, the latest of the default branch.",
+              "title": "Scan"
+            }
+          },
+          {
+            "description": "Only this item, of the scan it is in. `scan` is ignored.",
+            "in": "query",
+            "name": "item",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this item, of the scan it is in. `scan` is ignored.",
+              "title": "Item"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "decide",
+                    "recheck",
+                    "decided",
+                    "auto",
+                    "reference"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 8000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMatchItemList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not signed in. An API key does not count."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller's role in the project's group is below developer."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No such project, review or preview, or not yours to see."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`reason` is `matching_off`: the project is not matched now. Without a reason: the items have been deleted. Scan again."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many requests by this user. Try again after `Retry-After`."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "What there is to decide about a scan's source match (role >= developer)",
+        "tags": [
+          "source-match"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/source-match/items/{item_id}/files": {
+      "get": {
+        "operationId": "list_source_match_item_files_v1_projects__project_id__source_match_items__item_id__files_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMatchFileList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not signed in. An API key does not count."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller's role in the project's group is below developer."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No such project, review or preview, or not yours to see."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`reason` is `matching_off`: the project is not matched now. Without a reason: the items have been deleted. Scan again."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many requests by this user. Try again after `Retry-After`."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The files of an item (role >= developer)",
+        "tags": [
+          "source-match"
+        ]
+      }
+    },
+    "/v1/projects/{project_id}/source-match/preview": {
+      "post": {
+        "description": "Nothing but the preview is written. Read it until it is `ready` or `failed`.\n\nAsked for again with the same review and decisions, the answer is the preview there\nis, as long as it is under way or can be confirmed.",
+        "operationId": "preview_source_match_decisions_v1_projects__project_id__source_match_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceMatchPreviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceMatchPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not signed in. An API key does not count."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller's role in the project's group is below developer."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No such project, review or preview, or not yours to see."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`reason`: `no_decisions`; `already_computing`; `review_replaced`, only the latest review of a branch can be decided; `ref_unreadable`; `ref_deleted`, the branch was deleted after this scan; `rescan_needed`; `matching_off`; `project_archived`; `too_many_decisions`; `review_too_large`, `review_unreadable` or `review_ambiguous`. Without a reason: the files of the review have been deleted. `input_too_large`, the match and its decisions are too large to preview."
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`If-Match` is missing or somebody changed the settings since they were read. `current` is the tag they have now."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many requests by this user. Try again after `Retry-After`."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Another change is under way. Try again after `Retry-After`."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Work out what the decisions of a branch change (role >= developer)",
         "tags": [
           "source-match"
         ]

@@ -45,7 +45,8 @@ SBOM 업로드, 공개 데모는 매칭하지 않습니다. 예전부터 있던
 ### Docker Compose에서 {#docker-compose}
 
 1. 서비스에 키가 있으면 먼저
-   [`GITHUB_APP_ENCRYPTION_KEY`](../installation/docker-compose.md)를 설정합니다. 서비스의 키를
+   `.env`에 [`GITHUB_APP_ENCRYPTION_KEY`](../installation/docker-compose.md#after-the-wizard)를
+   설정하고 [컨테이너를 다시 만들어](../installation/docker-compose.md#apply-env-changes) 읽게 합니다. 서비스의 키를
    이 값으로 암호화해 저장하므로, 설정하지 않으면 저장을 409로 거절합니다. 키가 없는
    서비스에는 필요 없습니다.
 2. `SCAN_BOMLENS_NETWORK`에
@@ -206,8 +207,9 @@ Docker에서는 호스트의 컨테이너 정보를 볼 수 있는 사람이 실
 - **취약점은 대부분 확인하지 못합니다.** 이렇게 찾은 라이브러리는 대부분 소스 저장소의 이름으로
   식별하는데, 취약점 데이터는 이런 이름을 다루지 않습니다. 목록에 없어도 취약점이 없다는 뜻이
   아니며, 취약점 탭에도 이 사실을 표시합니다.
-- **검토 기능은 아직 없습니다.** 서비스가 판단하지 못한 항목은 개수만 보여 줍니다. 직접 작성한
-  파일이라거나 우연히 일치했다는 결정은 기록할 수 없습니다.
+- **버전을 고칠 수 없습니다.** 매칭이
+  [그 라이브러리가 아니라는 결정](../user-guide/components-and-licenses.md#source-match-decide)은 할 수
+  있지만, 라이브러리를 추가하거나 버전을 고칠 수는 없습니다.
 - **선언한 패키지를 우선합니다.** 선언한 패키지와 이름이 같은 라이브러리는 식별 검토 탭에 보여 주고
   판정에는 넣지 않습니다. 선언하기 전부터 판정에 들어 있었다면 이전 근거로 계속 판정하며,
   사본의 버전이나 라이선스가 바뀌어도 마찬가지입니다.
@@ -215,6 +217,14 @@ Docker에서는 호스트의 컨테이너 정보를 볼 수 있는 사람이 실
   브랜치에서 이어 온 항목이 넘어오지 않습니다.
 - "비교할 파일이 없음"과 "서비스가 응답하지 않음"은 구분합니다. 응답의 일부만 비어 있는
   경우는 구분하지 못합니다.
+
+### 결과의 크기 {#review-limits}
+
+- 매칭 결과는 32 MiB까지 결정 목록으로 보여 줍니다. 매칭된 파일 약 10만 개에 해당합니다. 더 큰 결과도
+  SBOM과 게이트에는 반영하지만, 결정은 할 수 없습니다.
+- 미리보기는 SBOM, 매칭 결과, 브랜치의 결정을 함께 계산하며 합쳐서 20 MiB까지 가능합니다. 따라서
+  목록은 보이는데 미리보기에는 너무 큰 결과도 있고, 화면에서 알려 줍니다. 필요 없는 결정을
+  취소하거나 [라이선스 예외](../user-guide/merge-gates.md#source-match)를 쓰세요.
 
 ## 상태 코드 {#api}
 
@@ -232,11 +242,30 @@ Docker에서는 호스트의 컨테이너 정보를 볼 수 있는 사람이 실
 | `GET /v1/projects/{project_id}/source-match/settings` | 200, 401, 403, 404, 422 |
 | `PUT /v1/projects/{project_id}/source-match/settings` | 200, 401, 403, 404, 409, 412, 422, 503 |
 | `POST /v1/projects/{project_id}/source-match/release` | 200, 202, 401, 403, 404, 409, 422, 503 |
+| `GET /v1/projects/{project_id}/source-match/items` | 200, 401, 403, 404, 409, 422, 429 |
+| `GET /v1/projects/{project_id}/source-match/items/{item_id}/files` | 200, 401, 403, 404, 409, 422, 429 |
+| `POST /v1/projects/{project_id}/source-match/decisions` | 201, 401, 403, 404, 409, 412, 422, 429, 503 |
+| `POST /v1/projects/{project_id}/source-match/preview` | 202, 401, 403, 404, 409, 412, 422, 429, 503 |
+| `GET /v1/projects/{project_id}/source-match/bundles/{bundle_id}` | 200, 401, 403, 404, 409, 422, 429 |
+| `POST /v1/projects/{project_id}/source-match/bundles/{bundle_id}/confirm` | 200, 202, 401, 403, 404, 409, 422, 429, 503 |
 
 `409`는 `reason`에 막는 이유를, `422`는 `field`에 잘못된 값을 담습니다. `412`는 읽은 뒤에 다른
 사람이 설정을 바꿨다는 뜻입니다. 해제는 두 번째 사람의 승인이 필요하면 `202`로 응답합니다.
 `503`은 다른 변경이나 끝나는 중인 스캔이 설정을 쓰고 있다는 뜻이므로 `Retry-After` 뒤에 다시
 시도합니다. 연결 시험은 1분에 여섯 번을 넘으면 `429`로 응답합니다.
+
+`items`부터의 경로는 [매칭에 대한 결정](../user-guide/components-and-licenses.md#source-match-decide)에
+쓰며 그룹의 개발자 이상이 쓸 수 있습니다. 그룹의 다른 사람에게는 `403`으로 응답합니다. 결정을 저장하거나
+미리보기를 요청할 때는 `items` 응답의 `ETag` 헤더 값을 `If-Match` 헤더로 보냅니다. 요청 하나에 결정을
+200건까지 담을 수 있습니다. 미리보기는 번들로 저장합니다. 번들에는 미리보기에 사용한 결정, 달라지는 내용,
+상태가 들어 있습니다. 계산은 `202` 응답 뒤에 하므로 `state`가 `ready`나 `failed`가 될 때까지
+`bundles/{bundle_id}`를 다시 읽으세요. 확정은 두 번째 사람의 승인이 필요하면 `202`로 응답하며, `429`는 사용자별 호출 한도를
+넘었다는 뜻입니다.
+
+이 경로는 모두 소스 매칭을 켜고 끄는 설정을 따릅니다. 등록한 서비스가 없거나 사용을 중지했거나
+프로젝트에서 껐다면, 이전 매칭 결과는 보관하지만 읽거나 결정할 수 없고 `matching_off` 이유와 함께
+`409`로 응답합니다. `items?item=<id>`는 매칭 하나를 그 시점의 `ETag`와 함께 읽습니다. 변경이 `412`로
+거절되었을 때 사용하세요.
 
 ## 정상 동작 확인 {#verify}
 
@@ -257,6 +286,12 @@ Docker에서는 호스트의 컨테이너 정보를 볼 수 있는 사람이 실
 
 <!-- docs-uat: id=source-matching-release-422 kind=api method=POST auth=admin url=/v1/projects/${PROJECT_ID}/source-match/release expect=status:422 tier=nightly -->
 - 사유 없이 해제를 요청하면 422로 거절합니다.
+
+<!-- docs-uat: id=source-matching-items-404 kind=api auth=admin url=/v1/projects/${PROJECT_ID}/source-match/items expect=status:404 tier=nightly -->
+- 매칭한 적이 없는 프로젝트는 결정할 항목이 없어 404로 응답합니다.
+
+<!-- docs-uat: id=source-matching-decisions-422 kind=api method=POST auth=admin url=/v1/projects/${PROJECT_ID}/source-match/decisions expect=status:422 tier=nightly -->
+- 본문 없이 결정을 보내면 422로 거절합니다.
 
 <!-- docs-uat: id=source-matching-first-scan kind=manual tier=manual -->
 - 매칭을 켠 프로젝트를 다시 소스 스캔하면 **식별 검토** 탭이 생기고 "확인됨"이 표시됩니다.

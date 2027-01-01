@@ -96,6 +96,18 @@ With no stored verdicts these rules change nothing: the scan and security check 
 
 [Deployment records](../reference/deployment-records-api.md) follow the same row rule. A daily task (`trustedoss.deployment_record_retention`, 04:25 UTC) removes records that a newer record of the same service, project and environment replaced and that are older than `AUDIT_LOG_RETENTION_DAYS`, with an audit row for each. The current record is kept however old it is. `0` keeps every record. A deployment record pins no scan: scan retention may remove a reported scan, and the record then names nothing until a newer one is reported.
 
+## Decisions about source matches {#source-match-decisions}
+
+What people decided about [source matches](./source-matching.md) is cleaned with the
+[source files of scans](./scan-retention.md), every six hours. There is no setting for it.
+
+| What | Kept |
+|---|---|
+| The files and the list of a match | Those of the latest match of each branch. The earlier ones go 30 days after a newer match replaced them, and sooner when all of them together are over 5 GiB |
+| A decision, with its reason and who made it | As long as the project |
+| A preview that was never in force | 30 days after it ended, its decisions and lists go. What it was about and how it ended stay |
+| Confirmed decisions that newer ones replaced | As long as the project, with everything they held, because finished scans were judged on them |
+
 ## Verify it worked
 
 <!-- docs-uat: id=data-retention-verify-expired-token kind=manual tier=manual -->

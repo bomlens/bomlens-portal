@@ -15,6 +15,8 @@ from api.v1.admin.source_match import PROBE_RATE_LIMIT
 from integrations.bomlens.source_match import KEY_ENV, URL_ENV
 from services.license_policy_service import _max_malicious_waive_days, _max_waive_days
 from services.operator_alert_rules import PROBLEM_HOLD
+from services.source_match_decisions import MAX_AT_ONCE
+from services.source_match_items import MAX_HASHED_BYTES
 from services.source_match_pause import (
     OTHER_REFS_A_DAY,
     OTHER_REFS_PAUSE_SECONDS,
@@ -23,7 +25,10 @@ from services.source_match_pause import (
     PROJECTS_BEFORE_PAUSE,
     SCANS_BEFORE_PLACE_PAUSE,
 )
+from services.source_match_preview import MAX_INPUT_BYTES, READY_FOR
 from services.source_match_registration import MIN_KEY_LENGTH
+from services.source_match_retention import KEEP_ENDED_PREVIEWS, MAX_TOTAL_BYTES
+from tasks.source_match_result import MAX_QUEUE_BYTES
 
 REPO = Path(__file__).resolve().parents[4]
 PAGE = "admin-guide/source-matching.md"
@@ -49,7 +54,7 @@ def test_the_table_has_the_codes_of_every_route(guide: Path) -> None:
         if "source-match" in path
         for method, operation in operations.items()
     }
-    assert len(answered) == 8
+    assert len(answered) == 14
     # The framework lists it for the header, which takes any text.
     answered["DELETE", "/v1/admin/source-match"].remove(422)
     assert told == answered
@@ -144,3 +149,41 @@ def test_a_library_named_after_its_repository_is_not_checked_for_vulnerabilities
     }
     assert "pkg:github/openssl/openssl" in purls
     assert checked and not any(purl.startswith("pkg:github/") for purl in checked)
+
+
+@pytest.mark.parametrize("guide", GUIDES, ids=["en", "ko"])
+def test_the_guides_name_the_limits_and_times_of_decisions(guide: Path) -> None:
+    text = _flat(guide)
+    assert f"{MAX_QUEUE_BYTES // 1024**2} MiB" in text
+    assert f"{MAX_INPUT_BYTES // 1024**2} MiB" in text
+    assert re.search(rf"{MAX_AT_ONCE}(?: decisions|건)", text)
+    user = _flat(guide.parents[1] / "user-guide" / "components-and-licenses.md")
+    assert f"{MAX_HASHED_BYTES // 1_000_000} MB" in user
+    # Written as a word in English.
+    assert READY_FOR == timedelta(days=7) and re.search(r"within seven days|7일 안에", user)
+    kept = _flat(guide.parents[1] / "admin-guide" / "data-retention.md")
+    assert f"{MAX_TOTAL_BYTES // 1024**3} GiB" in kept
+    days = KEEP_ENDED_PREVIEWS.days
+    assert f"{days} days after it ended" in kept or f"{days}일 뒤에 결정과 목록" in kept
+
+
+@pytest.mark.parametrize("language", ["en", "ko"])
+def test_the_user_guide_names_the_decisions_as_the_screen_does(language: str) -> None:
+    words = json.loads(
+        (REPO / f"apps/frontend/src/locales/{language}/source_match.json").read_text(
+            encoding="utf-8"
+        )
+    )["review"]
+    guide = GUIDES[["en", "ko"].index(language)]
+    text = _flat(guide.parents[1] / "user-guide" / "components-and-licenses.md")
+    for name in (
+        words["title"],
+        *words["decision"].values(),
+        words["form"]["save"],
+        words["bar"]["preview"],
+        words["confirm"]["submit"],
+        words["confirm"]["ask"],
+        words["proposed"],
+        words["state"]["recheck"],
+    ):
+        assert f"**{name}**" in text, name

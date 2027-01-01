@@ -63,6 +63,8 @@ function useRefresh() {
     void client.invalidateQueries({ queryKey: ["check-policies"] });
     void client.invalidateQueries({ queryKey: ["gate-policies"] });
     void client.invalidateQueries({ queryKey: ["services"] });
+    // The preview of a source match, in the drawer and in the project.
+    void client.invalidateQueries({ queryKey: ["projects"] });
     void client.invalidateQueries({ queryKey: ["security-checks"] });
   };
 }

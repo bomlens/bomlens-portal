@@ -137,6 +137,9 @@ SELECT count(*)
 | `source_match.connection_tested` | 슈퍼 관리자의 매칭 서비스 [연결 시험](./source-matching.md#register). 등록의 세대와 시험 결과가 `diff`에 남음 | `source_match_registrations` |
 | `source_match.evidence_released` | 이전 [소스 매칭](./source-matching.md#off)의 근거 해제. 해제한 내용과 영향을 받은 끝난 스캔의 수가 `diff`에 남음 | `source_match_evidence` |
 | `source_match.ref_deleted` | 스캔한 적이 있는 브랜치나 태그가 삭제되었다고 코드 호스트가 알림. 이름, 시각, 함께 끝난 항목이 `diff`에 남음 | `source_match_bundles` |
+| `source_match.decided` | 스캔의 [매칭에 대한 결정](../user-guide/components-and-licenses.md#source-match-decide). 검토, 브랜치, 매칭별 결정이 `diff`에 남고 사유는 남지 않음 | `source_match_decisions` |
+| `source_match.confirmed` | 결정의 미리보기가 효력을 가짐. 한 사람이 확정했거나 두 번째 사람이 승인한 경우. 브랜치, 건수, 변경 요청(있을 때)이 `diff`에 남음 | `source_match_bundles` |
+| `source_match.request_replaced` | 새 미리보기로 바꾸려고 대기 중인 결정 사용 요청을 철회. 브랜치, 두 미리보기, 이전 요청자가 `diff`에 남음 | `change_requests` |
 | `user.mfa_cleared` | 관리자가 2단계 인증 해제 | `users` |
 | `user.sessions_revoked` | 관리자가 사용자의 모든 세션을 로그아웃. `diff`에 세션 수를 기록 | `users` |
 | `user.sign_in_unlocked` | 잠긴 로그인 해제 | `users` |

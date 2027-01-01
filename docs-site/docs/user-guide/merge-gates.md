@@ -80,6 +80,9 @@ the CI output and the pull request comment name those libraries, the reason and 
 - A verdict on a Critical CVE works only if the project's vulnerabilities list that CVE.
   EPSS, KEV and vulnerability exceptions are not applied to the CVEs of an earlier match.
 - Turning matching off and scanning again does not resolve the block. Only the release does.
+- When the library is not what was copied, for example because the files are your own,
+  [decide about the match](./components-and-licenses.md#source-match-decide) and scan again once
+  the decision is confirmed. An exception is for a library that is right and allowed.
 
 ## Policy of each gate {#policies}
 
@@ -153,6 +156,13 @@ then the details of warn gates; the blocking gate's reasons go last.
 The API and GitHub name the failed state `failure`. With
 `HOST_TEXT_LANGUAGE=ko` the description words `Warning:` and `Blocked:` read
 `경고:` and `차단:`.
+
+When a commit was scanned for more than one branch or tag, the page lists them with the result
+for each, and the worst one is the result of the commit. **Clear the list** is there for a group
+administrator. It judges the commit again at once without a branch or tag. Decisions about source
+matches are approved for one branch or tag, so none of them counts then, and a commit that passed
+can fail. Run the pipelines whose branches and tags should count again. See
+[Clearing the list](../reference/gate-verdicts-api.md#clear-refs).
 
 The newest verdict of a commit is the one in force. The portal judges it again
 when something it rests on changes (an exception approved, revoked or expired, a

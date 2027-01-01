@@ -22,7 +22,8 @@ import { problemMessage } from "@/lib/problemMessage";
 import { useAuthStore } from "@/stores/authStore";
 
 import { changeRefusal } from "./changeRefusal";
-import { changeRows, exemptProjects, type ExemptProject } from "./changeRows";
+import { changeRows, exemptProjects, isBundleRequest, kindKey, type ExemptProject } from "./changeRows";
+import { SourceMatchRequest } from "./SourceMatchRequest";
 import { RequesterName, RevisionPill, TargetName } from "./ChangeRequestsPanel";
 import {
   useBaseRevisionState,
@@ -132,7 +133,7 @@ function Detail({ request }: { request: ChangeRequest }) {
     <div className="space-y-4" data-testid="change-request-detail" data-state={request.state}>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className={fact}>{t("changes.column.kind")}</dt>
-        <dd>{t(`changes.kind.${request.target_kind}`, { defaultValue: request.target_kind })}</dd>
+        <dd>{t(`changes.kind.${kindKey(request)}`, { defaultValue: request.target_kind })}</dd>
         <dt className={fact}>{t("changes.column.target")}</dt>
         <dd>
           <TargetName request={request} />
@@ -169,6 +170,9 @@ function Detail({ request }: { request: ChangeRequest }) {
         ) : null}
       </dl>
 
+      {isBundleRequest(request) ? (
+        <SourceMatchRequest request={request} />
+      ) : (
       <table className="w-full text-sm" data-testid="change-request-diff">
         <thead>
           <tr className="border-b text-left text-xs font-semibold text-muted-foreground">
@@ -203,6 +207,7 @@ function Detail({ request }: { request: ChangeRequest }) {
           ))}
         </tbody>
       </table>
+      )}
       {loosenedProjects > 0 ? (
         <p className="text-xs text-muted-foreground" data-testid="change-request-reach">
           {t("changes.drawer.loosened_projects", { count: loosenedProjects })}

@@ -2,7 +2,10 @@
 # Copyright 2026 BomLens Portal contributors
 """Decide about a project's source match, preview the decisions and confirm them.
 
-Not included in ``main`` yet: it opens together with its screens.
+All of it follows the switch of source matching. A project that was never matched has
+nothing here and answers 404. What an earlier match left is kept and answers 409
+``matching_off`` while the project is not matched: no service is registered, it is
+disabled, or the project is off.
 
 The route gate is a floor: the project is looked up first, and the role that counts
 is the caller's in its group. All of it is for people: an API key is no sign-in here
@@ -51,8 +54,13 @@ _FLOOR = "viewer"
 _FORBIDDEN = {"description": "The caller's role in the project's group is below developer."}
 _NOT_A_PERSON = {"description": "Not signed in. An API key does not count."}
 _HIDDEN = {"description": "No such project, review or preview, or not yours to see."}
+_OFF = {"description": "`reason` is `matching_off`: the project is not matched now."}
 _BUSY = {"description": "Another change is under way. Try again after `Retry-After`."}
 _LIMITED = {"description": "Too many requests by this user. Try again after `Retry-After`."}
+_OFF_OR_DELETED = {
+    "description": "`reason` is `matching_off`: the project is not matched now. Without a "
+    "reason: the items have been deleted. Scan again."
+}
 _CANNOT_DECIDE = (
     "`review_replaced`, only the latest review of a branch can be decided; `ref_unreadable`; "
     "`ref_deleted`, the branch was deleted after this scan; "
@@ -77,7 +85,7 @@ def _responses(**more: Any) -> dict[int | str, dict[str, Any]]:
     summary="What there is to decide about a scan's source match (role >= developer)",
     response_model=SourceMatchItemList,
     responses=_responses(
-        on_409={"description": "The items have been deleted. Scan again."},
+        on_409=_OFF_OR_DELETED,
         on_422={"description": "`field` is `cursor`: it is of no earlier page."},
     ),
 )
@@ -88,6 +96,9 @@ async def list_source_match_items(
     scan: uuid.UUID | None = Query(
         default=None, description="A scan. Without it, the latest of the default branch."
     ),
+    item: uuid.UUID | None = Query(
+        default=None, description="Only this item, of the scan it is in. `scan` is ignored."
+    ),
     state: ItemState | None = Query(default=None),
     cursor: str | None = Query(default=None, max_length=8_000),
     limit: int = Query(default=50, ge=1, le=200),
@@ -96,7 +107,14 @@ async def list_source_match_items(
 ) -> Response:
     try:
         found = await items_page(
-            session, actor, project_id, scan_id=scan, state=state, cursor=cursor, limit=limit
+            session,
+            actor,
+            project_id,
+            scan_id=scan,
+            item_id=item,
+            state=state,
+            cursor=cursor,
+            limit=limit,
         )
     except SourceMatchError as exc:
         return problem(request, exc)
@@ -107,7 +125,7 @@ async def list_source_match_items(
     "/items/{item_id}/files",
     summary="The files of an item (role >= developer)",
     response_model=SourceMatchFileList,
-    responses=_responses(on_409={"description": "The items have been deleted. Scan again."}),
+    responses=_responses(on_409=_OFF_OR_DELETED),
 )
 @limiter.limit(api_read_rate_limit, key_func=_authenticated_user_key)
 async def list_source_match_item_files(
@@ -217,7 +235,7 @@ async def preview_source_match_decisions(
         return problem(request, exc)
     return answer(
         SourceMatchPreviewOut.model_validate({"id": bundle.id, "state": bundle.state}),
-        status.HTTP_202_ACCEPTED
+        status.HTTP_202_ACCEPTED,
     )
 
 
@@ -225,7 +243,7 @@ async def preview_source_match_decisions(
     "/bundles/{bundle_id}",
     summary="A preview and what became of it (role >= developer)",
     response_model=SourceMatchBundleOut,
-    responses=_responses(),
+    responses=_responses(on_409=_OFF),
 )
 @limiter.limit(api_read_rate_limit, key_func=_authenticated_user_key)
 async def get_source_match_bundle(

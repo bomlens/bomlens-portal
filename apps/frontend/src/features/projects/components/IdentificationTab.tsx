@@ -20,14 +20,16 @@ import {
   useSourceMatch,
   type SourceMatchScanResult,
 } from "@/features/projects/api/useSourceMatch";
+import { ReviewSection } from "@/features/source-match/review/ReviewSection";
 import "@/features/source-match/sourceMatchLocale";
 import { problemMessage } from "@/lib/problemMessage";
 
 /**
  * What the source match said about the scan on screen, and the evidence of
  * earlier matches the project is still judged on. Shown only for a project that
- * has either (`ProjectPublic.has_source_match`). It reads and changes nothing:
- * the build gate card says what blocks and offers what resolves it.
+ * has either (`ProjectPublic.has_source_match`). The build gate card says what
+ * blocks and offers what resolves it; the decisions about the matches are made
+ * in `ReviewSection`.
  */
 export interface IdentificationTabProps {
   projectId: string;
@@ -82,6 +84,11 @@ export function IdentificationTab({ projectId, scanId }: IdentificationTabProps)
           {t("identification.no_result")}
         </p>
       )}
+      <ReviewSection
+        projectId={projectId}
+        scanId={query.data.scan_id}
+        pinned={scanId !== undefined}
+      />
       {evidence.length > 0 ? (
         <Section
           id="evidence"

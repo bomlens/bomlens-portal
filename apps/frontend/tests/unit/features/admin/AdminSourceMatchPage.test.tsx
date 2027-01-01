@@ -108,7 +108,7 @@ describe("AdminSourceMatchPage", () => {
     await user.click(screen.getByTestId("source-match-agree"));
     await user.click(screen.getByTestId("source-match-submit"));
     expect(await screen.findByTestId("source-match-form-error")).toHaveTextContent(
-      "The key was refused.",
+      "The key could not be saved.",
     );
     expect(put).toHaveBeenCalledWith(
       PATH,
@@ -346,7 +346,7 @@ describe("AdminSourceMatchPage", () => {
       projects_without_branch: { count: 5, projects: [{ id: "p-2", name: "Beta" }] },
     });
     expect(await screen.findByTestId("source-match-last")).toHaveTextContent(
-      /Alpha.*Not confirmed\. The match service did not answer\./,
+      /Alpha.*Not verified\. The match service did not answer\./,
     );
     expect(screen.getByTestId("source-match-paused")).toHaveTextContent("Matching is paused");
     const leftOut = within(screen.getByTestId("source-match-left-out"));

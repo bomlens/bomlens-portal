@@ -30,6 +30,7 @@ from models import Project
 from models.source_match import SourceMatchReview
 from services import approval_core
 from services.security_check_access import effective_project_role
+from services.source_match_switch import matching_on
 
 log = structlog.get_logger("source_match.access")
 
@@ -169,6 +170,13 @@ def require_role(role: str, least: str) -> None:
         raise SourceMatchForbidden(f"this requires role >= {least} in the project's group")
 
 
+async def refuse_off(session: AsyncSession, project_id: uuid.UUID) -> None:
+    """Nothing is decided, nor read to decide, while the project is not matched. What
+    there is stays. Call it once the caller may know that there is something."""
+    if not await session.scalar(select(matching_on(project_id))):
+        raise SourceMatchConflict("matching_off", "source matching is off for this project")
+
+
 @asynccontextmanager
 async def writing(session: AsyncSession) -> AsyncIterator[None]:
     """One change: bounded lock waits, and a rollback of everything on a refusal."""
@@ -233,6 +241,7 @@ __all__ = [
     "SourceMatchStale",
     "load_review",
     "reachable_project",
+    "refuse_off",
     "require_files",
     "require_role",
     "writing",

@@ -13,6 +13,7 @@ import type {
 } from "@/features/projects/api/useSourceMatch";
 import { IdentificationTab } from "@/features/projects/components/IdentificationTab";
 import { api } from "@/lib/api";
+import { ProblemError } from "@/lib/problem";
 import en from "@/locales/en/source_match.json";
 import ko from "@/locales/ko/source_match.json";
 
@@ -77,14 +78,19 @@ function show(values: Partial<ProjectSourceMatch>, scanId?: string) {
 
 describe("IdentificationTab", () => {
   beforeEach(() => {
-    get = vi.spyOn(api, "get");
+    // What a test does not answer is the review, of which there is none.
+    get = vi
+      .spyOn(api, "get")
+      .mockRejectedValue(
+        new ProblemError("x", { status: 404, title: "x", detail: "x", problem: null }),
+      );
   });
 
-  it("says what a confirmed match added and what waits for a review", async () => {
+  it("says what a verified match added and what waits for a review", async () => {
     show({ result: result() });
-    expect(await screen.findByTestId("identification-status")).toHaveTextContent("Confirmed");
+    expect(await screen.findByTestId("identification-status")).toHaveTextContent("Verified");
     expect(screen.getByTestId("identification-facts")).toHaveTextContent(
-      "3 libraries added to the SBOM, 1 match to review",
+      "3 libraries added to the SBOM, 1 match to decide about",
     );
     expect(screen.queryByTestId("identification-judged-on")).toBeNull();
     expect(screen.queryByTestId("identification-libraries")).toBeNull();
@@ -94,12 +100,12 @@ describe("IdentificationTab", () => {
   it("asks for the pinned scan as an older snapshot", async () => {
     show({ result: result() }, SCAN);
     await screen.findByTestId("identification-status");
-    expect(get).toHaveBeenLastCalledWith(expect.any(String), {
+    expect(get).toHaveBeenCalledWith(expect.any(String), {
       params: { scan_id: SCAN, view: "snapshot" },
     });
   });
 
-  it("says why a match is not confirmed and what the gate judges instead", async () => {
+  it("says why a match is not verified and what the gate judges instead", async () => {
     show({
       result: result({
         status: "unverified",
@@ -115,7 +121,7 @@ describe("IdentificationTab", () => {
       "did not answer",
     );
     expect(screen.getByTestId("identification-judged-on")).toHaveTextContent(
-      "the last confirmed match found on default branch",
+      "the last verified match found on default branch",
     );
     expect(screen.queryByTestId("identification-facts")).toBeNull();
     const table = screen.getByTestId("identification-libraries");
@@ -126,7 +132,7 @@ describe("IdentificationTab", () => {
     const row = within(table).getByTestId("identification-row");
     expect(row).toHaveTextContent("lib 1.0");
     expect(row).toHaveTextContent("GPL-3.0-only, MIT");
-    expect(row).toHaveTextContent("not confirmed");
+    expect(row).toHaveTextContent("not verified");
     expect(within(row).getByRole("link")).toHaveAttribute("href", `/scans/${EARLIER}`);
   });
 

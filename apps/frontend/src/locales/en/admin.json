@@ -1678,8 +1678,8 @@
       },
       "last": {
         "none": "No scan has been matched under this registration.",
-        "verified": "Confirmed",
-        "unverified": "Not confirmed",
+        "verified": "Verified",
+        "unverified": "Not verified",
         "withdrawn": "Matching was off"
       },
       "unnamed": {

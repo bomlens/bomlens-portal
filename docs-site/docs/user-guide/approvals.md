@@ -224,6 +224,16 @@ a row to read the reason given and every value before and after. A request to re
 [source match evidence](./merge-gates.md#source-match) says first how many libraries
 block a build now and why.
 
+A request to use [decisions about a source match](./components-and-licenses.md#source-match-decide)
+shows what leaves the SBOM, the problems that go away, the new ones, and each
+decision with its reason. It also says when the branch was scanned again or more was decided
+since the preview, and which other branches and tags were scanned at the same commit, for which
+the approval does not count. A decision whose files or libraries change after the approval is not
+used. Somebody in the group without the developer role sees only what the request itself names.
+
+Whoever made such a request, or a group administrator, can replace it with a newer preview. The
+requester is told when somebody else did, and the reason given stays with the request.
+
 An administrator of the group the change reaches, other than the requester, can
 **Approve** or **Reject** it, with an optional note. A change for the whole
 organization is decided by a super admin. The requester can **Withdraw** it.

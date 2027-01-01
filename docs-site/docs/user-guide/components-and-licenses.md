@@ -536,12 +536,72 @@ branch ([what is sent and how to set it up](../admin-guide/source-matching.md)).
   the match gives as identified by source matching and not reviewed. It is the service's
   estimate, so check it before you publish the NOTICE.
 - The vulnerabilities of most of them are not checked. The **Vulnerabilities** tab says so.
-- The **Identification** tab says whether the match of a scan was confirmed. If it was
-  not, the scan is judged on what the last confirmed match found, and the tab lists it.
-  Items the service could not decide are only counted there.
+- The **Identification** tab says whether the match of a scan is **Verified**: the service
+  answered, and its result could be read. If it is not, the scan is judged on what the last
+  verified match found, and the tab lists it.
+- The same tab lists the matches somebody can decide about, for developers of the project's
+  group and group administrators. With a lower role the list is not there.
 
 If an earlier match blocks a build, see
 [how to resolve it](./merge-gates.md#source-match).
+
+### Decide about a match {#source-match-decide}
+
+A match is the service's estimate. A developer of the project's group says under
+**Matches to decide about** which ones are not the library:
+
+| Decision | Meaning | Needs |
+|---|---|---|
+| **Our own code** | Your project wrote these files | A reason |
+| **Coincidental match** | The files are alike by chance | A reason |
+| **A package we already declare** | They belong to a package the SBOM has under another name | The name of that package |
+| **Take the decision back** | The match waits for a decision again | - |
+
+The first three take the library out of the SBOM. The package it belongs to, for the third,
+stays as it is declared. The reason is part of the SBOMs you export, so write nothing there
+that must stay inside.
+
+An entry of the list is either the files that match one library, or one file that several
+libraries claim. Its state says what to do:
+
+| State | Meaning |
+|---|---|
+| **To decide** | A person should look at it: its license is copyleft or not known, several libraries claim the file, no single version has all of its files, or a larger part of a file matches |
+| **Check again** | An earlier decision is not used any more, because what it was made about changed |
+| **Decided** | A decision is saved. It counts once it is confirmed and the branch is scanned again |
+| **Added** | Whole files match and nothing above applies. It is in the SBOM without a decision, and you can still decide about it |
+| **For reference** | Some files match only in small parts, and nothing above applies. No decision is needed |
+
+1. Open a match, choose what it is and **Save the decision**. The names of its files help to
+   tell; the portal never shows what is in them.
+2. Choose **Preview**. It works out all decisions of the branch together and lists the
+   libraries that leave the SBOM, the problems that go away and the new ones. Problems are what
+   the build gate and the SCA (software composition analysis) check look at, components that
+   need approval, and open vulnerabilities. Nothing has changed yet.
+3. **Confirm** the preview within seven days, or **Ask for approval** when the organization
+   wants a [second person](./approvals.md#change-requests). The preview shows the day. After
+   it, ask for a new one: the saved decisions are kept.
+4. Scan the branch again. The **Scan** button in **Projects** scans the default branch. Scan
+   another one [from your pipeline or the API](./scans.md#start-from-the-api). Decisions are used
+   from the next scan on; a finished scan and its build gate stay as they are. For an uploaded
+   project, upload the same files again.
+
+- **Each branch on its own.** A decision of the default branch shows as **Suggested** on
+  another one and fills in the form there, but counts for nothing until it is confirmed on
+  that branch.
+- **A decision ends with what it was made about.** When the files, the possible libraries or
+  the declared package change, the match moves to **Check again**, and the earlier decision is
+  not used until somebody repeats it.
+- **Is the match right?** Then decide nothing. If the library is allowed here, add a
+  [license exception](#license-waiver) instead: an exception applies at once, a decision from
+  the next scan. When a library of an earlier match blocks the build, see
+  [how to resolve it](./merge-gates.md#source-match).
+- Some matches cannot be decided, for example one with a file over 16 MB or one where only
+  part of a file is alike. The tab says why. If such a library blocks the build, add a license
+  exception, or take the files out of the repository and scan again.
+- While source matching is off for the project, the matches and the decisions are kept but
+  not shown, and nothing can be decided.
+- A very large result has [limits](../admin-guide/source-matching.md#review-limits).
 
 ## Obligations
 

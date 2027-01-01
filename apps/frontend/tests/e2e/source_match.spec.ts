@@ -13,6 +13,8 @@ import { AuthHarness } from "../_harness/auth";
 import { seedE2eUser } from "../_harness/seed";
 import { waitForSettledScreen } from "../_harness/settle";
 import { LIBRARY, SourceMatchHarness } from "../_harness/SourceMatchHarness";
+import { SourceMatchReviewHarness } from "../_harness/SourceMatchReviewHarness";
+import { expectThemeApplied, pinTheme } from "../_harness/theme";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 const KEY = "e2e-placeholder-match-key";
@@ -112,6 +114,102 @@ test.describe("@critical source matching", () => {
     await match.openFromSidebar();
     await match.deleteRegistration();
   });
+
+  for (const [language, theme] of [
+    ["en", "light"],
+    ["ko", "dark"],
+  ] as const) {
+    test(`decide, preview and confirm, alone and with a second person (${language}, ${theme})`, async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      const seed = seedE2eUser({
+        projectNames: ["source-match-review"],
+        superAdmin: true,
+        withScan: true,
+      });
+      const [project] = seed.project_ids;
+      await pinTheme(page, theme);
+      await page.addInitScript((value) => {
+        window.localStorage.setItem("trustedoss.lang", value);
+      }, language);
+      const match = new SourceMatchReviewHarness(page);
+      await match.stubSourceMatch();
+      await match.stubReview(project);
+      match.scanEnds("verified");
+      const auth = new AuthHarness(page);
+      await auth.gotoLogin();
+      await auth.login(seed.email, seed.password);
+      await expectThemeApplied(page, theme);
+
+      await match.gotoProjectDetail(project);
+      await match.openReview();
+      await match.expectStates({ all: 3, decide: 2, recheck: 1, decided: 0 });
+      await expectNoAxeViolations(page);
+
+      // A decision of one's own, and one suggested by the default branch.
+      await match.openItem("copied");
+      await expectNoAxeViolations(page);
+      await match.decide("ours", "we wrote this");
+      expect(match.writes.at(-1)).toMatchObject({
+        ifMatch: '"1.1"',
+        body: {
+          decisions: [
+            { item_number: "group:copied", decision: "ours", reason: "we wrote this" },
+          ],
+        },
+      });
+      await match.openItem("suggested");
+      await match.useSuggestion();
+      await expectNoAxeViolations(page);
+      await match.saveDecision();
+      await match.expectStates({ decide: 0, decided: 2 });
+
+      // Without a second person.
+      await match.openPreview();
+      await match.expectRemoved(["copied", "suggested"]);
+      await expectNoAxeViolations(page);
+      await match.confirm("");
+      await match.expectBundle("effective");
+      await expectNoAxeViolations(page);
+
+      // With one, who sees what was decided in the meantime.
+      match.needsApproval = true;
+      await match.gotoProjectDetail(project);
+      await match.openReview();
+      await match.openPreview();
+      await expectNoAxeViolations(page);
+      await match.confirm("checked with the authors");
+      await match.expectBundle("pending_approval");
+      match.somebodyDecides();
+      await match.openRequest();
+      await match.expectSinceThePreview();
+      await match.expectRemoved(["copied", "suggested"]);
+      await expectNoAxeViolations(page);
+      await match.approve();
+      await match.gotoProjectDetail(project);
+      await match.openReview();
+      await page.getByTestId("source-match-open-bundle").click();
+      await match.expectBundle("effective");
+
+      // Somebody decides about the match that is open, so it leaves the list.
+      await match.gotoProjectDetail(project);
+      await match.openReview();
+      await match.filterBy("recheck");
+      await match.openItem("changed");
+      await page.getByTestId("source-match-decide-ours").check();
+      await page.getByTestId("source-match-decide-reason").fill("ours");
+      match.somebodyDecides("changed");
+      await match.expectSomebodyWasFaster("it is a template");
+      await expectNoAxeViolations(page);
+      const sent = match.writes.length;
+      await match.saveDecision();
+      expect(match.writes.slice(sent - 1).map((write) => write.ifMatch)).toEqual([
+        '"1.4"',
+        '"1.5"',
+      ]);
+    });
+  }
 });
 
 function inDays(days: number): string {

@@ -781,6 +781,24 @@
     "release",
     "scan_id"
   ],
+  "GET /v1/projects/{project_id}/source-match/bundles/{bundle_id}": [
+    "bundle_id",
+    "project_id"
+  ],
+  "GET /v1/projects/{project_id}/source-match/items": [
+    "cursor",
+    "item",
+    "limit",
+    "project_id",
+    "scan",
+    "state"
+  ],
+  "GET /v1/projects/{project_id}/source-match/items/{item_id}/files": [
+    "item_id",
+    "limit",
+    "offset",
+    "project_id"
+  ],
   "GET /v1/projects/{project_id}/source-match/settings": [
     "project_id"
   ],
@@ -1114,6 +1132,18 @@
     "project_id"
   ],
   "POST /v1/projects/{project_id}/source-archive": [
+    "project_id"
+  ],
+  "POST /v1/projects/{project_id}/source-match/bundles/{bundle_id}/confirm": [
+    "bundle_id",
+    "project_id"
+  ],
+  "POST /v1/projects/{project_id}/source-match/decisions": [
+    "if-match",
+    "project_id"
+  ],
+  "POST /v1/projects/{project_id}/source-match/preview": [
+    "if-match",
     "project_id"
   ],
   "POST /v1/projects/{project_id}/source-match/release": [
