@@ -167,6 +167,8 @@ BUNDLE_READY: Final = "ready"
 BUNDLE_PENDING_APPROVAL: Final = "pending_approval"
 BUNDLE_EFFECTIVE: Final = "effective"
 BUNDLE_SUPERSEDED: Final = "superseded"
+BUNDLE_REJECTED: Final = "rejected"
+BUNDLE_CANCELLED: Final = "cancelled"
 BUNDLE_EXPIRED: Final = "expired"
 BUNDLE_FAILED: Final = "failed"
 #: Somebody can still confirm or approve it, for which the review's files are kept.
@@ -180,8 +182,8 @@ BUNDLE_STATES: tuple[str, ...] = (
     *OPEN_BUNDLE_STATES,
     BUNDLE_EFFECTIVE,
     BUNDLE_SUPERSEDED,
-    "rejected",
-    "cancelled",
+    BUNDLE_REJECTED,
+    BUNDLE_CANCELLED,
     BUNDLE_EXPIRED,
     BUNDLE_FAILED,
 )
@@ -627,6 +629,7 @@ __all__ = [
     "BLOCKED_FILE_TOO_LARGE",
     "BLOCKED_NO_KEY",
     "BLOCKED_PARTIAL",
+    "BUNDLE_CANCELLED",
     "BUNDLE_COMPUTING",
     "BUNDLE_EFFECTIVE",
     "BUNDLE_EXPIRED",
@@ -634,6 +637,7 @@ __all__ = [
     "BUNDLE_PENDING_APPROVAL",
     "BUNDLE_QUEUED",
     "BUNDLE_READY",
+    "BUNDLE_REJECTED",
     "BUNDLE_STATES",
     "BUNDLE_SUPERSEDED",
     "DECISION_COINCIDENCE",

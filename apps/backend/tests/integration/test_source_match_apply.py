@@ -15,6 +15,7 @@ import shutil
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -57,10 +58,11 @@ from services.source_match_decisions import decisions_tag
 from services.source_match_files import repository_digest
 from services.source_match_gate import origin_named
 from services.source_match_items import digests_of
+from services.source_match_preview import end_bundles_of_deleted_ref
 from services.stated_gate import stated_verdict
 from services.vulnerability_matching import persist_trivy_findings
 from tasks import source_match_apply, source_match_compute
-from tasks._scan_pipeline import mark_succeeded
+from tasks._scan_pipeline import mark_succeeded, run_save_step
 from tasks.bomlens_result import AppliedBomLensResult, apply_bomlens_result
 from tasks.scan_source import _reset_scan_for_rerun
 from tests._db_required import migrate_to_head
@@ -611,6 +613,40 @@ async def test_a_commit_whose_answer_is_lost(
     assert b"alpha" not in _files(second)["sbom_cyclonedx"]
 
 
+async def test_what_was_saved_is_not_called_a_failure(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The answer to the commit is lost, and the database cannot be asked at once."""
+    first = await _scan(world, "contest")
+    bundle_id = await _confirmed(db_factory, world, first, *GROUP)
+    real = run_save_step
+
+    def save(*given: Any) -> Any:
+        real(*given)
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(source_match_apply, "run_save_step", save)
+    ask, asked = source_match_apply._saved, []
+
+    def saved(*given: Any) -> Any:
+        asked.append(1)
+        if len(asked) == 1:
+            raise RuntimeError("no")
+        return ask(*given)
+
+    monkeypatch.setattr(source_match_apply, "_saved", saved)
+    second = await _scan(world, "contest", hour=1)
+    result = world.result(second)
+    assert result is not None and result.bundle_id == bundle_id
+    assert (result.review_outcome, result.review_detail) == ("applied", None)
+    assert ALPHA not in _purls(second)
+    assert b"alpha" not in _files(second)["sbom_cyclonedx"]
+
+
 @pytest.mark.parametrize("change", ["registration", "paused", "project", "approval"])
 async def test_a_setting_that_changes_while_it_is_worked_out(
     db_factory: Any,
@@ -1121,6 +1157,47 @@ async def test_a_branch_does_not_get_what_was_approved(
     assert _stored(branch) == _stored(first)
     assert set(_states(world, branch).values()) <= {"decide", "confirm", None}
     assert (await _gate(db_factory, world, branch)).forbidden_license_count == 3
+
+
+@pytest.mark.parametrize("before", [True, False])
+async def test_a_deleted_branch_takes_with_it_what_it_was_allowed(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    before: bool,
+) -> None:
+    """Not that of a scan made after the deletion."""
+    first = await _scan(world, "contest", "feature")
+    bundle_id = await _confirmed(
+        db_factory, world, first, *GROUP, queued_at=world.start + timedelta(minutes=40)
+    )
+    await _scan(world, "contest", "feature", hour=1)
+
+    def excluded() -> list[dict[str, Any]]:
+        [row] = world.evidence().values()
+        return row.excluded
+
+    was = excluded()
+    assert was and was[0]["allowed"]
+    async with db_factory() as session:
+        project = await session.get(Project, world.project_id)
+        await end_bundles_of_deleted_ref(
+            session,
+            project,
+            "refs/heads/feature",
+            at=world.start + timedelta(hours=2 if before else 0, minutes=30),
+        )
+        await session.commit()
+    after = excluded()
+    if not before:
+        assert after == was
+        return
+    assert _bundle(bundle_id).state == "superseded"
+    assert after == [{**item, "allowed": None} for item in was]
+    third = await _scan(world, "contest", "feature", hour=3)
+    assert ALPHA in _purls(third)
+    assert (await _gate(db_factory, world, third)).gate == "fail"
 
 
 async def test_a_branch_gets_the_decisions_that_let_nothing_go(

@@ -572,6 +572,14 @@ def _note(
     session.flush()
 
 
+class _Unanswered(Exception):
+    """Whether it was saved could not be asked."""
+
+    def __init__(self, worked: _Worked) -> None:
+        super().__init__()
+        self.worked = worked
+
+
 def _saved(scan_uuid: uuid.UUID, worked: _Worked) -> bool | None:
     """Whether :func:`_save` put the decisions in place. ``None``: it saved nothing.
     Each run starts with a row that names no bundle."""
@@ -582,16 +590,20 @@ def _saved(scan_uuid: uuid.UUID, worked: _Worked) -> bool | None:
         return result.review_outcome == OUTCOME_APPLIED and bool(worked.chosen.applied.gone)
 
 
-def _failed(scan_uuid: uuid.UUID, reason: str) -> None:
+def _failed(scan_uuid: uuid.UUID, reason: str) -> bool:
+    """Say why nothing was applied. ``False``: something was."""
     log.warning("source_match_decisions_not_applied", scan_id=str(scan_uuid), reason=reason)
     with sync_session_scope() as session:
-        session.execute(
+        noted = session.scalar(
             update(SourceMatchResult)
-            .where(SourceMatchResult.scan_id == scan_uuid)
+            # One that names a bundle has been saved, whatever went wrong after that.
+            .where(SourceMatchResult.scan_id == scan_uuid, SourceMatchResult.bundle_id.is_(None))
             .values(review_outcome=OUTCOME_FAILED, review_detail={"reason": reason})
+            .returning(SourceMatchResult.scan_id)
             .execution_options(synchronize_session=False)
         )
         session.commit()
+    return noted is not None
 
 
 def _try(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
@@ -607,7 +619,12 @@ def _try(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
         raise
     except Exception as exc:  # noqa: BLE001 - raised again unless it was saved
         # The answer to a commit can be lost, and the scan is as it says then.
-        saved = _saved(scan_uuid, worked)
+        try:
+            saved = _saved(scan_uuid, worked)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as again:  # noqa: BLE001 - asked once more when it is noted
+            raise _Unanswered(worked) from again
         if saved is None:
             raise
         log.warning("source_match_apply_answer_lost", error=type(exc).__name__)
@@ -617,6 +634,7 @@ def _try(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
 
 def apply_decisions(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
     """Apply what was decided to the scan. ``None``: it is as it was stored."""
+    unanswered: _Worked | None = None
     try:
         try:
             return _try(scan_uuid, swap)
@@ -633,11 +651,15 @@ def apply_decisions(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
     except (BomLensEngineError, BomLensContractError) as exc:
         log.warning("source_match_apply_engine_failed", error=type(exc).__name__)
         reason = ENGINE_FAILED
+    except _Unanswered as exc:
+        log.error("source_match_apply_unanswered", error=type(exc.__cause__).__name__)
+        reason, unanswered = INTERNAL_ERROR, exc.worked
     except Exception as exc:  # noqa: BLE001 - the scan succeeds without the decisions
         # The message can quote file names and licences of the source.
         log.error("source_match_apply_failed", error=type(exc).__name__)
         reason = INTERNAL_ERROR
-    _failed(scan_uuid, reason)
+    if not _failed(scan_uuid, reason) and unanswered is not None:
+        return unanswered.chosen if _saved(scan_uuid, unanswered) else None
     return None
 
 

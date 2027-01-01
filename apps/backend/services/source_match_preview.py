@@ -21,7 +21,7 @@ import asyncio
 import hashlib
 import json
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final
@@ -31,14 +31,17 @@ from sqlalchemy import (
     ColumnElement,
     Integer,
     Select,
+    Text,
     Update,
     cast,
     extract,
     func,
+    literal,
     or_,
     select,
     update,
 )
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import get_audit_context
@@ -55,6 +58,7 @@ from models.source_match import (
     OPEN_BUNDLE_STATES,
     SourceMatchBundle,
     SourceMatchDecision,
+    SourceMatchEvidence,
     SourceMatchReview,
 )
 from services import change_request_service as crs
@@ -122,6 +126,13 @@ FAILURE_REASONS: Final = (
     INTERNAL_ERROR,
 )
 
+#: What one run works on: the kept files, and the decisions as JSON. The Compose
+#: file gives the engine's worker 1 GiB and two runs at a time. The worker itself and
+#: each of its processes take about 110 MiB, which leaves some 340 MiB a run. A MiB of
+#: files needs about 10 there and a MiB of decisions 12.5 (measured), so this needs up
+#: to 250 and leaves the rest to what the scan has open.
+MAX_INPUT_BYTES: Final = 20 * 1024 * 1024
+
 _INPUT_ROLES: Final = frozenset((*REVIEW_INPUT_ROLES, MANIFEST_ROLE, PORTAL_BEFORE_ROLE))
 _RUNNING: Final = (BUNDLE_QUEUED, BUNDLE_COMPUTING)
 
@@ -132,6 +143,17 @@ def pinned_digest(document: Sequence[Any], premises: dict[str, Any]) -> str:
         {"document": document, "premises": premises}, sort_keys=True, separators=(",", ":")
     )
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def decisions_size(bundle_ids: Collection[uuid.UUID | None]) -> Select[tuple[int | None]]:
+    """The bytes of the decisions those bundles pin."""
+    row = SourceMatchBundle
+    return select(
+        func.sum(
+            func.octet_length(cast(row.document, Text))
+            + func.octet_length(cast(row.premises, Text))
+        )
+    ).where(row.id.in_([x for x in bundle_ids if x is not None]))
 
 
 def fail_stale(project_id: uuid.UUID | None = None) -> tuple[Update, Update]:
@@ -191,8 +213,38 @@ async def end_bundles_of_deleted_ref(
     name, origin = evidence_key(scan)
     if ref is None or name is None:
         return 0
-    row = SourceMatchBundle
+    row, evidence = SourceMatchBundle, SourceMatchEvidence
     await session.execute(lock_project(project.id, exclusive=True))
+    # What its scans were allowed is not for a branch of the same name either.
+    item = func.jsonb_array_elements(evidence.excluded).table_valued(
+        "value", with_ordinality="n"
+    )
+    item = item.render_derived()
+    judged = await session.scalars(
+        update(evidence)
+        .where(
+            evidence.project_id == project.id,
+            evidence.ref == name,
+            evidence.origin == origin,
+            evidence.scan_created_at <= at,
+            func.jsonb_array_length(evidence.excluded) > 0,
+        )
+        .values(
+            excluded=select(
+                func.jsonb_agg(
+                    aggregate_order_by(  # type: ignore[no-untyped-call]
+                        cast(item.c.value, JSONB).op("||")(literal({"allowed": None}, JSONB)),
+                        item.c.n,
+                    )
+                )
+            )
+            .select_from(item)
+            .scalar_subquery()
+        )
+        .returning(evidence.id)
+        .execution_options(synchronize_session=False)
+    )
+    not_allowed = len(judged.all())
     found = await session.scalars(
         update(row)
         .where(
@@ -207,7 +259,7 @@ async def end_bundles_of_deleted_ref(
         .execution_options(synchronize_session=False)
     )
     ended = sorted(str(bundle_id) for bundle_id in found)
-    if ended:
+    if ended or not_allowed:
         # The listener has no rows of bundles: they hold thousands of file keys.
         context = get_audit_context()
         session.add(
@@ -220,7 +272,12 @@ async def end_bundles_of_deleted_ref(
                 request_id=context.get("request_id"),
                 ip=context.get("ip"),
                 user_agent=context.get("user_agent"),
-                diff={"ref": name, "origin": origin, "bundles": ended},
+                diff={
+                    "ref": name,
+                    "origin": origin,
+                    "bundles": ended,
+                    "approvals_dropped": bool(not_allowed),
+                },
             )
         )
     return len(ended)
@@ -335,6 +392,12 @@ async def request_preview(
             requested_by_user_id=fresh.id,
         )
         session.add(bundle)
+        await session.flush()
+        size = await session.scalar(decisions_size((bundle.id, base_id)))
+        if review.total_bytes + int(size or 0) > MAX_INPUT_BYTES:
+            raise SourceMatchConflict(
+                INPUT_TOO_LARGE, "the match and its decisions are too large to preview"
+            )
         await session.commit()
     try:
         (enqueue or _enqueue)(bundle.id)
@@ -371,6 +434,7 @@ __all__ = [
     "INTERNAL_ERROR",
     "LEASE",
     "MAX_ATTEMPTS",
+    "MAX_INPUT_BYTES",
     "MAX_WAIT",
     "NOT_STARTED",
     "READY_FOR",
@@ -378,6 +442,7 @@ __all__ = [
     "RESULT_DIFFERS",
     "STOPPED",
     "SWEEP_EVERY",
+    "decisions_size",
     "effective_bundle",
     "end_bundles_of_deleted_ref",
     "fail_stale",

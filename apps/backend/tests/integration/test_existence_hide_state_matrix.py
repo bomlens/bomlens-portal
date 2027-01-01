@@ -45,6 +45,14 @@ reach a state-derived 409:
                                           (viewer, developer), not the 409, 412 or
                                           422 a group admin gets; pinned over HTTP in
                                           test_source_match_settings_api.py
+  - source match decisions, preview, confirmation and approval × computing,
+    superseded, expired, ended, another registration, archived project, more
+    decisions than can be read
+                                       → 404 (stranger, unknown id) / 403 (viewer,
+                                          API key; the requester of an approval),
+                                          not the 409, 412 or 422 a developer gets;
+                                          pinned over HTTP in
+                                          test_source_match_review_api.py
   - org verdict list   × outsider       → VerdictNotFound (not a readable list)
   - effective verdict  × outsider       → VerdictNotFound (not the project's answer)
   - key issuance × unowned service account → ServiceAccountNotFound (not

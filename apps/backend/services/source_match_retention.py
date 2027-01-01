@@ -16,6 +16,9 @@ work, and running it again finishes what a run that was cut short left.
   branch stays as long as the project. The bundles of such a ref are superseded:
   a branch of that name made later is another one. Its decisions stay.
 * A preview nobody confirmed in time expires, and lets go of its review.
+* 30 days after its end a preview that was never in force keeps what it was about
+  and how it ended, and no longer the decisions and libraries it was made of. The
+  decisions themselves have rows of their own.
 * A folder no row accounts for goes after a day.
 """
 
@@ -38,6 +41,7 @@ from sqlalchemy import (
     exists,
     func,
     literal,
+    null,
     or_,
     select,
     update,
@@ -46,6 +50,7 @@ from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from models import Project, Scan
+from models.change_request import ChangeRequest
 from models.source_match import (
     BUNDLE_EFFECTIVE,
     BUNDLE_EXPIRED,
@@ -66,6 +71,7 @@ log = structlog.get_logger("source_match.retention")
 MAX_TOTAL_BYTES: Final = 5 * 1024**3
 #: Files are in place before their row is committed.
 UNRECORDED_MIN_AGE: Final = timedelta(hours=24)
+KEEP_ENDED_PREVIEWS: Final = timedelta(days=30)
 
 _ACTIVE = ("queued", "running")
 
@@ -83,6 +89,7 @@ def sweep(now: datetime) -> dict[str, int]:
     counts: dict[str, int] = {}
     for name, step in (
         ("previews", _expire_previews),
+        ("ended_previews", _empty_ended_previews),
         ("bundles", _supersede_bundles_of_gone_refs),
         ("expired", _delete_expired_files),
         ("over_limit", _delete_over_limit),
@@ -148,6 +155,45 @@ def _expire_previews(now: datetime) -> int:
         ).all()
         session.commit()
     return len(expired)
+
+
+def _empty_ended_previews(now: datetime) -> int:
+    row = SourceMatchBundle
+    closed_at = (
+        select(ChangeRequest.closed_at)
+        .where(ChangeRequest.id == row.change_request_id)
+        .scalar_subquery()
+    )
+    # No column says when it ended. This is that time or, for one that was replaced
+    # before it expired, up to a week later.
+    ended_at = func.greatest(row.queued_at, row.started_at, row.expires_at, closed_at)
+    with sync_session_scope() as session:
+        emptied = session.scalars(
+            update(row)
+            .where(
+                row.state.not_in((*OPEN_BUNDLE_STATES, BUNDLE_EFFECTIVE)),
+                # Those that were in force say what was applied to scans.
+                row.confirmed_at.is_(None),
+                # Not emptied yet: a preview has files.
+                row.input_sha256 != {},
+                ended_at <= now - KEEP_ENDED_PREVIEWS,
+            )
+            .values(
+                document=[],
+                premises={"decisions": []},
+                input_sha256={},
+                before_libraries=null(),
+                base_libraries=null(),
+                after_libraries=null(),
+                allowed=null(),
+                newly_blocking=null(),
+                recheck=null(),
+            )
+            .returning(row.id)
+            .execution_options(synchronize_session=False)
+        ).all()
+        session.commit()
+    return len(emptied)
 
 
 def _delete_expired_files(now: datetime) -> int:
@@ -352,4 +398,10 @@ def _is_older(path: Path, before: float) -> bool:
         return False  # renamed or gone since the listing
 
 
-__all__ = ["MAX_TOTAL_BYTES", "UNRECORDED_MIN_AGE", "held_for_approval", "sweep"]
+__all__ = [
+    "KEEP_ENDED_PREVIEWS",
+    "MAX_TOTAL_BYTES",
+    "UNRECORDED_MIN_AGE",
+    "held_for_approval",
+    "sweep",
+]

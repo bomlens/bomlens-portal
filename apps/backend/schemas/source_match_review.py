@@ -1,0 +1,235 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""Decisions about a project's source match: what there is to decide, the decisions
+sent, and what a preview of them found."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Annotated, Any, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+MAX_DECISIONS = 200
+MAX_ITEM_NUMBER = 1_000
+#: Of each list of a preview. The counts are of all.
+MAX_BUNDLE_ENTRIES = 1_000
+
+ItemState = Literal["decide", "recheck", "decided", "auto", "reference"]
+#: More have names in the database: those that change a version are not taken yet.
+AcceptedDecision = Literal["ours", "coincidence", "declared", "later"]
+BundleState = Literal[
+    "queued",
+    "computing",
+    "ready",
+    "pending_approval",
+    "effective",
+    "superseded",
+    "rejected",
+    "cancelled",
+    "expired",
+    "failed",
+]
+
+
+def _storable(value: str) -> str:
+    """The database takes neither, and a log or a query should not see them first."""
+    if "\0" in value or any("\ud800" <= ch <= "\udfff" for ch in value):
+        raise ValueError("the text has characters that cannot be stored")
+    return value
+
+
+Text = Annotated[str, AfterValidator(_storable)]
+
+
+class SourceMatchCandidate(BaseModel):
+    """A library the files may be of."""
+
+    name: str
+    purls: list[str]
+    versions: list[str]
+    licenses: list[str]
+
+
+class SourceMatchLastDecision(BaseModel):
+    sequence: int
+    decision: str
+    reason: str | None
+    declared_as: str | None
+    decided_at: datetime
+    on_this_scan: bool = Field(description="Made on this scan, not on an earlier one.")
+
+
+class SourceMatchItemOut(BaseModel):
+    id: uuid.UUID
+    item_number: str = Field(description="Names the item in a decision.")
+    kind: Literal["group", "contest"] = Field(
+        description="The files of one library, or a file that several libraries claim."
+    )
+    name: str
+    tier: Literal["decide", "auto", "reference"]
+    state: ItemState
+    reasons: list[str]
+    licenses: list[str]
+    versions: dict[str, int] = Field(description="Versions with the number of files of each.")
+    candidates: list[SourceMatchCandidate]
+    file_count: int
+    blocked: str | None = Field(description="Why nobody can decide about it.")
+    recheck_reason: str | None = Field(
+        description="Why the earlier decision is not used on this scan."
+    )
+    proposed: bool = Field(
+        description="Decided on the default branch. It takes a confirmation of its own here."
+    )
+    decision: SourceMatchLastDecision | None
+
+
+class SourceMatchItemList(BaseModel):
+    review_id: uuid.UUID
+    scan_id: uuid.UUID | None
+    ref: str | None
+    origin: str
+    is_latest: bool = Field(description="Only about the latest scan of a branch can be decided.")
+    problem: str | None = Field(description="Why there are no items to decide about.")
+    etag: str
+    outcome: Literal["none", "applied", "held", "failed"] | None = Field(
+        description="What became of the confirmed decisions in this scan."
+    )
+    outcome_reason: str | None
+    counts: dict[ItemState, int]
+    items: list[SourceMatchItemOut]
+    next_cursor: str | None
+
+
+class SourceMatchFile(BaseModel):
+    path: str
+    lines: str
+    url: str | None
+    library: str = Field(description="The library that claims the file.")
+
+
+class SourceMatchFileList(BaseModel):
+    total: int
+    files: list[SourceMatchFile]
+
+
+class SourceMatchDecisionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item_number: Text = Field(min_length=1, max_length=MAX_ITEM_NUMBER)
+    decision: AcceptedDecision
+    # The service counts them once cleaned, so there is some room here.
+    reason: Text | None = Field(default=None, max_length=4_000)
+    declared_as: Text | None = Field(default=None, max_length=1_000)
+
+
+class SourceMatchDecisionsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    review_id: uuid.UUID = Field(description="The review the caller has looked at.")
+    decisions: list[SourceMatchDecisionIn] = Field(min_length=1, max_length=MAX_DECISIONS)
+
+
+class SourceMatchDecisionsOut(BaseModel):
+    saved: int
+    etag: str
+
+
+class SourceMatchPreviewIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    review_id: uuid.UUID
+
+
+class SourceMatchPreviewOut(BaseModel):
+    id: uuid.UUID
+    state: BundleState
+
+
+class SourceMatchBundleDecision(BaseModel):
+    sequence: int
+    item_number: str
+    kind: str
+    name: str
+    decision: str
+    reason: str | None
+    declared_as: str | None
+    recheck_reason: str | None = Field(description="Why it is not applied.")
+
+
+class SourceMatchBundleLibrary(BaseModel):
+    purl: str
+    name: str
+    version: str | None
+    licenses: list[str]
+
+
+class SourceMatchEffectEntry(BaseModel):
+    rule: str
+    purl: str | None
+    value: Any
+    decided: bool | None = None
+
+
+class SourceMatchBundleOut(BaseModel):
+    id: uuid.UUID
+    ref: str | None
+    origin: str
+    state: BundleState
+    failure_reason: str | None
+    scan_id: uuid.UUID | None
+    newer_scan: bool = Field(description="The branch was scanned again after this scan.")
+    newer_decisions: bool = Field(description="Decisions were made that are not in it.")
+    needs_approval: bool | None = Field(
+        description="Whether confirming it asks a second person. `null` before it is computed."
+    )
+    change_request_id: uuid.UUID | None
+    approved: bool
+    requested_at: datetime
+    confirmed_at: datetime | None
+    expires_at: datetime | None
+    details_deleted: bool = Field(description="It ended long ago and lists nothing any more.")
+    decisions_count: int
+    decisions: list[SourceMatchBundleDecision]
+    removed_count: int
+    removed: list[SourceMatchBundleLibrary]
+    allowed_count: int
+    allowed: list[SourceMatchEffectEntry] = Field(
+        description="What is no longer held against the project."
+    )
+    newly_blocking_count: int
+    newly_blocking: list[SourceMatchEffectEntry]
+
+
+class SourceMatchConfirmIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    replace: bool = Field(
+        default=False,
+        description="Withdraw the open request of the branch first. For who made that request "
+        "and for group administrators.",
+    )
+    justification: Text | None = Field(default=None, max_length=4_000)
+
+
+class SourceMatchConfirmOut(BaseModel):
+    state: BundleState
+    change_request_id: uuid.UUID | None
+
+
+__all__ = [
+    "MAX_BUNDLE_ENTRIES",
+    "MAX_DECISIONS",
+    "MAX_ITEM_NUMBER",
+    "AcceptedDecision",
+    "SourceMatchBundleOut",
+    "SourceMatchConfirmIn",
+    "SourceMatchConfirmOut",
+    "SourceMatchDecisionsIn",
+    "SourceMatchDecisionsOut",
+    "SourceMatchFileList",
+    "SourceMatchItemList",
+    "SourceMatchPreviewIn",
+    "SourceMatchPreviewOut",
+]
