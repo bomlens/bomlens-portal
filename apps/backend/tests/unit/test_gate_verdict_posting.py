@@ -12,6 +12,7 @@ import re
 import time
 import uuid
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast, get_args
@@ -35,6 +36,7 @@ from integrations.vcs import (
     VcsUnauthorized,
 )
 from integrations.vcs.base import GITHUB_DESCRIPTION_MAX
+from models.gate_verdict import GATE_VERDICT_TARGET_STATES
 from schemas.action_queue import GateBlocker
 from schemas.policy_gate import GateCheck
 from services import gate_checks
@@ -108,6 +110,72 @@ def gate(
         # As the evaluation: an SCA result read a scan unless there was none.
         scan_id=scan_id if check_type == "sca" and state not in ("no_run", "processing") else None,
     )
+
+
+# ---------------------------------------------------------------------------
+# The worst of several refs
+# ---------------------------------------------------------------------------
+
+
+def worst(*results: list[CheckResult]) -> int:
+    """Which of the results is the verdict's."""
+    refs = [f"refs/heads/{at}" for at in range(len(results))]
+    evaluations = [
+        gate_checks.ChecksEvaluation(uuid.uuid4(), SHA, None, datetime.now(tz=UTC), tuple(one))
+        for one in results
+    ]
+    states = [plan_status(one).target_state for one in results]
+    ref, checks = posting._worst(refs, evaluations, states)
+    assert checks == evaluations[refs.index(ref)].checks
+    return refs.index(ref)
+
+
+@pytest.mark.parametrize(
+    "ranked",
+    [
+        [gate(state="violation")],
+        [gate(state="processing", missing="pending")],
+        [gate(state="violation", mode="warn")],
+        [gate(state="processing", mode="warn"), gate("sast", mode="block")],
+        [gate()],
+    ],
+)
+def test_nothing_is_worse_than_itself(ranked: list[CheckResult]) -> None:
+    assert worst(ranked, ranked) == 0
+
+
+def test_the_worst_result_is_the_verdicts() -> None:
+    from_worst = [
+        [gate(state="violation"), gate("sast", run_ids=RUN)],
+        [gate(state="processing", missing="pending"), gate("sast", run_ids=RUN)],
+        [gate(state="violation", mode="warn"), gate("sast", run_ids=RUN)],
+        [gate(state="processing", mode="warn"), gate("sast", run_ids=RUN)],
+        [gate(), gate("sast", run_ids=RUN)],
+    ]
+    for at, bad in enumerate(from_worst):
+        for good in from_worst[at + 1 :]:
+            assert worst(bad, good) == 0
+            assert worst(good, bad) == 1
+            assert worst(good, good, bad, good) == 2
+
+
+def test_a_result_of_several_refs_names_the_exceptions_of_each() -> None:
+    ids = [uuid.uuid4() for _ in range(3)]
+    evaluations = [
+        gate_checks.ChecksEvaluation(
+            uuid.uuid4(),
+            SHA,
+            None,
+            datetime.now(tz=UTC),
+            (replace(gate(), exception_ids=(own, ids[2])), gate("sast", run_ids=RUN)),
+        )
+        for own in ids[:2]
+    ]
+    assert posting._exceptions_of(evaluations) == sorted(ids, key=str)
+
+
+def test_the_states_ranked_are_all_there_are() -> None:
+    assert set(posting._WORST_STATE) == set(GATE_VERDICT_TARGET_STATES)
 
 
 # ---------------------------------------------------------------------------

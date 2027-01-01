@@ -840,6 +840,22 @@ async def test_the_ref_is_answered_and_a_malformed_one_is_none(
     assert response.json()["ref"] == answered
     stored = await read(client, world, f"/{response.json()['id']}", member(world))
     assert stored.json()["ref"] == answered
+    assert response.json()["asked_refs"] == stored.json()["asked_refs"] == [answered]
+
+
+async def test_every_ref_a_commit_was_asked_for_is_answered(
+    world: World, client: AsyncClient, host: Host
+) -> None:
+    sent = ("refs/heads/main", "refs/tags/v1", None, "refs/heads/main", "v1")
+    for ref in sent:
+        response = await post(client, world, **({} if ref is None else {"ref": ref}))
+        assert response.status_code == 201, response.text
+    body = response.json()
+    # Nothing is approved, so the result is the same for all: that of the one that asked.
+    assert body["ref"] is None
+    assert body["asked_refs"] == ["refs/heads/main", "refs/tags/v1", None]
+    stored = await read(client, world, f"/{body['id']}", member(world))
+    assert stored.json()["asked_refs"] == body["asked_refs"]
 
 
 async def test_an_oversized_body_is_422(world: World, client: AsyncClient, host: Host) -> None:
@@ -1750,7 +1766,7 @@ async def test_no_session_lock_outlives_a_write_or_a_refusal(
     async def boom(*_: Any, **__: Any) -> Any:
         raise RuntimeError("unexpected")
 
-    monkeypatch.setattr(posting, "evaluate_checks_in_snapshot", boom)
+    monkeypatch.setattr(posting, "evaluate_refs_in_snapshot", boom)
     assert (await post(client, world)).status_code == 500
     assert await _session_locks(db_factory) == 0
 
@@ -1805,7 +1821,7 @@ async def test_the_gates_and_the_description_come_from_one_snapshot(
     in the next one."""
     from models import SecurityCheckUploadRejection
 
-    real = getattr(posting, "evaluate_checks_in_snapshot")  # noqa: B009 (imported name)
+    real = getattr(posting, "evaluate_refs_in_snapshot")  # noqa: B009 (imported name)
     refused = False
 
     async def evaluate_then_refuse(*args: Any, **kwargs: Any) -> Any:
@@ -1828,7 +1844,7 @@ async def test_the_gates_and_the_description_come_from_one_snapshot(
                 await other.commit()
         return result
 
-    monkeypatch.setattr(posting, "evaluate_checks_in_snapshot", evaluate_then_refuse)
+    monkeypatch.setattr(posting, "evaluate_refs_in_snapshot", evaluate_then_refuse)
     host = Host()
     first = await _write(db_factory, world, host)
     second = await _write(db_factory, world, host)

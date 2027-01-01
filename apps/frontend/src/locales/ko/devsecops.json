@@ -905,7 +905,9 @@
     },
     "superseded": "대체됨",
     "superseded_note": "이 커밋의 더 새로운 판정이 이 판정을 대체했습니다.",
-    "no_ref": "어느 한 ref의 판정이 아닙니다. 전체 이름의 ref가 없었거나, 이 커밋을 여러 ref로 물었습니다",
+    "no_ref": "전체 이름의 ref가 없습니다. 특정 ref에 승인된 결정은 세지 않습니다",
+    "asked_without_ref": "전체 ref 이름이 없는 요청",
+    "asked_refs_note": "ref마다 커밋을 판정하고 가장 나쁜 결과를 표시하고 게시합니다.",
     "delivery": {
       "none": "보내지 않음",
       "unknown": "확인되지 않음",
@@ -930,7 +932,8 @@
       "description": "상태 문구",
       "judged": "판정 시각",
       "scan": "스캔",
-      "ref": "Ref"
+      "ref": "Ref",
+      "asked_refs": "요청한 ref"
     },
     "open_scan": "스캔 열기",
     "gates": "게이트별 결과",
@@ -952,6 +955,7 @@
       "incomplete_scan": "불완전한 스캔",
       "malicious": "악성 패키지",
       "source_match_unverified": "이전 소스 매칭에서 찾은 라이브러리",
+      "too_many_refs": "판정할 수 있는 것보다 많은 ref로 요청했습니다",
       "commit_unknown": "커밋을 알 수 없습니다",
       "runs_failed": "실행이 실패했습니다",
       "evidence_truncated": "결과가 일부만 저장됐습니다",

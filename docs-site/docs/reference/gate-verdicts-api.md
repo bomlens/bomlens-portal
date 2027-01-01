@@ -46,21 +46,28 @@ The body is JSON:
   attaches a status to a pipeline, so the portal posts on GitLab only when
   this is given. GitHub ignores it.
 - `scan_id`: the scan the job started. It must be a succeeded scan of the
-  project that checked out `commit_sha`, and the newest such scan. Without
-  it the SCA gate uses the newest scan of the commit.
+  project that checked out `commit_sha`, and in a request without a full `ref`
+  the newest such scan. It does not choose what the SCA gate judges: that is the
+  newest scan of the commit, or, for a ref, its own newest scan where a decision on
+  the source match is approved.
 - `repository`: the repository the job runs in (GitLab `CI_PROJECT_PATH`,
   GitHub `github.repository`). When given, it must be the repository the
   status is posted to, compared without regard to case, so a pipeline that
   sends another project's id is refused before anything is written.
 - `ref`: the full name of the ref the pipeline runs for (`refs/heads/main`,
-  `refs/tags/v1.2.0`; GitHub `github.ref`). It is stored with the verdict, and a
-  [re-evaluation](#reevaluation) judges the commit for the same ref. A bare name
-  or a malformed one is not refused: the verdict is then for no ref, and the
-  `ref` of the response is null. A commit has one status, so once it is asked
-  for as two different refs, or once without a ref, it is judged for no single
-  ref: `ref` is null and decisions approved for one ref do not count. The ref of
-  each earlier verdict stays with it, and the audit log has the ref of a request
-  that was judged this way (`requested_ref`). On a pull request or a merged
+  `refs/tags/v1.2.0`; GitHub `github.ref`). Decisions on the
+  source match that were approved for this ref then count. A bare name or a
+  malformed one is not refused: it counts as a request without a ref, for which
+  no approved decision counts. A commit has one status, so a commit asked for as
+  several refs is judged for each of them, and the worst result is posted: the
+  status is `success` only when every ref passes. `asked_refs` of the response
+  lists them (null for a request without a ref), and `ref` is the one whose result
+  the verdict holds. A ref stays in the list for that commit, and a
+  [re-evaluation](#reevaluation) judges the commit for the same refs. At most 64
+  refs are kept. A commit asked for as more does not pass: the SCA gate fails with
+  `too_many_refs`, and null stands for the others in the list. The audit log
+  has the ref of a request when the verdict holds the result of another
+  (`requested_ref`). On a pull request or a merged
   results pipeline, approved decisions do not count.
 
 The repository a status goes to is fixed by the project: its code host
@@ -210,6 +217,7 @@ A stored verdict answers `201 Created`:
   "project_id": "5d1a…",
   "commit_sha": "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64",
   "ref": "refs/heads/main",
+  "asked_refs": ["refs/heads/main"],
   "status_name": "bomlens-portal/payments-api",
   "overall": "fail",
   "target_state": "failure",
@@ -460,7 +468,7 @@ Errors are `application/problem+json`, judged in this order:
 | `commit_sha` of 40 to 64 characters that is not a full hex commit id | `422` | `…/gate-verdict-invalid-commit-sha` |
 | `scan_id` that is not a succeeded scan of the project | `404` | `…/gate-verdict-scan-not-found` |
 | `scan_id` that checked out another commit | `422` | `…/gate-verdict-commit-mismatch` |
-| `scan_id` that is not the newest scan of the commit | `422` | `…/gate-verdict-scan-not-selectable` |
+| `scan_id` that is not the newest scan of the commit, without a full `ref` | `422` | `…/gate-verdict-scan-not-selectable` |
 | `repository` that is not where the status goes | `422` | `…/gate-verdict-repository-mismatch` |
 | Archived project | `409` | `…/gate-verdict-project-archived` |
 | Every write slot of the project taken | `429` | `…/gate-verdict-too-many-writes` |

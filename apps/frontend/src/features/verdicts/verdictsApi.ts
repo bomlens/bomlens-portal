@@ -78,8 +78,10 @@ export interface VerdictSummary {
 }
 
 export interface VerdictDetail extends VerdictSummary {
-  /** Null: judged for no single ref. */
+  /** The ref the result is of. Null: a request without a full name. */
   ref?: string | null;
+  /** Every ref the commit was asked for; null as in `ref`. */
+  asked_refs?: (string | null)[];
   description: string | null;
   sha_source: string | null;
   evidence_scan_id: string | null;

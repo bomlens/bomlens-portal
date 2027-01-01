@@ -229,8 +229,9 @@ class GateCheck(_SwitchedPriorityFields):
             "`runs_failed`, `evidence_truncated`, and for SCA the legacy "
             "blockers other than the severity count (`forbidden_license`, "
             "`epss`, `kev`, `eol`, `incomplete_scan`, `malicious`, "
-            "`source_match_unverified`), and "
-            "`scope_excluded` (see `excluded_component_count`)."
+            "`source_match_unverified`), "
+            "`scope_excluded` (see `excluded_component_count`) and, in a stored verdict "
+            "alone, `too_many_refs` (the commit was asked for as more refs than are kept)."
         )
         + REASON_CODES_PRIORITY
     )
