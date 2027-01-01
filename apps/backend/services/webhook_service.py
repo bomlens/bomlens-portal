@@ -59,7 +59,6 @@ from sqlalchemy import ColumnElement, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.config import gate_verdicts_enabled
 from core.crypto import SecretDecryptionError, decrypt_secret
 from core.pii_mask import mask_git_url
 from integrations.vcs import confirmed_change_request
@@ -654,7 +653,7 @@ async def _end_deleted_ref(
     worked on again."""
     project_id = str(project.id)
     ended = await end_bundles_of_deleted_ref(session, project, ref, at=delivery.received_at)
-    if gate_verdicts_enabled() and await listed_with_others(session, project.id, ref):
+    if await listed_with_others(session, project.id, ref):
         # The commit is no longer judged for it.
         request_reevaluation_after_commit(session, [project.id], cause="ref_deleted")
     delivery.outcome = "ignored"

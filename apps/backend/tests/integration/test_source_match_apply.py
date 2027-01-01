@@ -1824,6 +1824,8 @@ async def _deleted(db_factory: Any, world: MatchWorld, ref: str, hour: float) ->
 
 
 def _audited(verdict_id: uuid.UUID | None) -> dict[str, Any]:
+    """What the audit log has of a verdict. One with nothing more to tell than its
+    columns has a row only where the application's listeners are."""
     with sync_session_scope() as session:
         return dict(
             session.scalars(
@@ -1832,7 +1834,7 @@ def _audited(verdict_id: uuid.UUID | None) -> dict[str, Any]:
                     AuditLog.target_id == str(verdict_id),
                     AuditLog.action == "create",
                 )
-            ).one()
+            ).one_or_none()
             or {}
         )
 
@@ -1886,12 +1888,23 @@ async def test_a_deleted_ref_is_left_out_of_the_next_verdict(
     assert [one.kept for one in asked_entries(verdict)] == [True, True]
 
 
+@pytest.mark.parametrize("with_states", [True, False])
 async def test_a_deleted_ref_that_changed_no_result_is_left_out_as_well(
-    db_factory: Any, world: MatchWorld
+    db_factory: Any, world: MatchWorld, with_states: bool
 ) -> None:
+    """Also of a verdict stored before it had the result of each ref."""
     for ref in (MAIN, FEATURE):
         await _clean_scan(world, 0, ref)
         verdict = await _posted_for(db_factory, world, ref)
+    if not with_states:
+        listed = [{key: one[key] for key in ("ref", "scan_id")} for one in verdict.asked_refs]
+        with sync_session_scope() as session:
+            session.execute(
+                sa.update(GateVerdict)
+                .where(GateVerdict.id == verdict.id)
+                .values(asked_refs=listed)
+            )
+            session.commit()
     await _deleted(db_factory, world, MAIN, 1)
     again = await _judged_again(db_factory, verdict)
     assert (again.outcome, again.reason) == ("changed", "details_only")

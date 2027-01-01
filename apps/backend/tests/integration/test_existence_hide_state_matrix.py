@@ -4659,6 +4659,12 @@ async def test_clearing_the_refs_of_a_verdict_hides_its_state(
     ):
         people[who] = await make_user(db_session)
         await make_membership(db_session, user=people[who], team=group, role=role)
+    # An admin, but not here.
+    people["admin elsewhere"] = await make_user(db_session)
+    for group, role in ((elsewhere, "group_admin"), (team, "developer")):
+        await make_membership(
+            db_session, user=people["admin elsewhere"], team=group, role=role
+        )
     factory = async_sessionmaker(db_session.bind, expire_on_commit=False, class_=AsyncSession)
     _, key = await issue_key(factory, issuer=people["developer"], project_id=project.id)
     verdict = GateVerdict(
@@ -4680,6 +4686,7 @@ async def test_clearing_the_refs_of_a_verdict_hides_its_state(
     app = build_app()
     app.include_router(router)
     expected = {"outsider": 404, "viewer": 403, "developer": 403, "key": 401, "admin": 409}
+    expected["admin elsewhere"] = 403
     bearers = {who: jwt_for(user) for who, user in people.items()} | {"key": key}
     path = f"/v1/projects/{project.id}/gate-verdicts/{verdict.id}/clear-refs"
     async with AsyncClient(
@@ -4692,7 +4699,7 @@ async def test_clearing_the_refs_of_a_verdict_hides_its_state(
     if getattr(app.state, "engine", None) is not None:
         await app.state.engine.dispose()
     assert {who: answer.status_code for who, answer in answers.items()} == expected
-    for who in ("outsider", "viewer", "developer", "key"):
+    for who in expected.keys() - {"admin"}:
         said = answers[who].json()
         assert "superseded" not in str(said) and "archived" not in str(said), who
     slug = {"superseded": "verdict-superseded", "archived": "project-archived"}[state]
