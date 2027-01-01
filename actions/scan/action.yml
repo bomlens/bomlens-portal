@@ -245,6 +245,7 @@ runs:
         TOS_COMMIT_SHA: ${{ inputs.commit-sha || github.event.pull_request.head.sha || github.sha }}
         TOS_VERDICT_TIMEOUT: ${{ inputs.verdict-timeout-seconds }}
         TOS_POLL_INTERVAL: ${{ inputs.poll-interval-seconds }}
+        TOS_POLL_TIMEOUT: ${{ inputs.poll-timeout-seconds }}
       run: |
         set -euo pipefail
         # Strip trailing slash so we never construct a URL with `//v1/...`.
@@ -288,6 +289,11 @@ runs:
         fi
         if [ "${gate_mode}" = "status" ] && ! [[ "${TOS_POLL_INTERVAL:-}" =~ ^[0-9]{1,4}$ ]]; then
           echo "::error::poll-interval-seconds must be a number of seconds (at most 4 digits)."
+          exit 1
+        fi
+        # The time to wait for a scan of another commit reaches it in both modes.
+        if ! [[ "${TOS_POLL_TIMEOUT:-}" =~ ^[0-9]{1,7}$ ]]; then
+          echo "::error::poll-timeout-seconds must be a number of seconds (at most 7 digits)."
           exit 1
         fi
         # What the scan, the gate and the verdict are asked for. A pull request
@@ -356,7 +362,17 @@ runs:
         # The portal allows one active scan per (project, ref), and rate-limits
         # triggers per key. Neither is a reason to fail a build outright, so
         # this loop handles both: 429 waits out Retry-After, and 409 attaches
-        # to the scan already covering this ref instead of starting a second.
+        # to the active scan when it reads the commit this run is about. When
+        # it reads another, or does not say which, the run waits for its turn.
+        # Names the commit of a scan, or nothing.
+        commit_of() {
+          printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" |
+            curl -q -K - -fsS -H "Accept: application/json" "${api}/v1/scans/$1" |
+            jq -r '.commit_sha | strings' 2>/dev/null || true
+        }
+        own_commit=$(printf '%s' "${TOS_COMMIT_SHA:-}" | tr 'A-F' 'a-f')
+        deadline=$(( $(date +%s) + 10#${TOS_POLL_TIMEOUT} ))
+        said_waiting=""
         headers="$(mktemp)"
         trap 'rm -f "${headers}"' EXIT
         scan_id=""
@@ -392,16 +408,40 @@ runs:
               echo "TrustedOSS scan enqueued: ${scan_id}"
               ;;
             409)
-              # Someone is already scanning this ref. The usual cause is this
-              # workflow's own previous run: cancel-in-progress kills the
-              # runner, but the scan it started keeps going server-side.
+              # Someone is already scanning this ref: a push and its pull
+              # request are two runs, and a run that was cancelled leaves its
+              # scan going server-side.
               scan_id=$(echo "$json_body" | jq -r '.active_scan_id // empty' 2>/dev/null) || scan_id=""
               case "${scan_id}" in
                 '' | *[!A-Za-z0-9_-]*)
-                  echo "::error::A scan is already active for this ref but the portal did not name it: $(problem_text "${json_body}")"
-                  exit 1
+                  # Not named when this scan is pinned and that one is of
+                  # another commit, or when that one has just finished.
+                  if [ "$(echo "$json_body" | jq -r '.scan_already_in_progress == true' 2>/dev/null)" != "true" ]; then
+                    echo "::error::A scan is already active for this ref but the portal did not name it: $(problem_text "${json_body}")"
+                    exit 1
+                  fi
+                  scan_id=""
+                  ;;
+                *)
+                  # Only a source scan reads a commit.
+                  if [ "${TOS_SCAN_KIND}" = "source" ] && { [ -z "${own_commit}" ] || [ "$(commit_of "${scan_id}")" != "${own_commit}" ]; }; then
+                    scan_id=""
+                  fi
                   ;;
               esac
+              if [ -z "${scan_id}" ]; then
+                if [ "$(date +%s)" -ge "${deadline}" ]; then
+                  echo "::error::Another scan of this ref did not finish within ${TOS_POLL_TIMEOUT}s, so this commit was not scanned. Run the job again once it finishes."
+                  exit 1
+                fi
+                if [ -z "${said_waiting}" ]; then
+                  echo "::notice::This ref is being scanned at another commit, or one the portal does not name yet. Waiting to scan this one."
+                  said_waiting=yes
+                fi
+                attempt=0
+                sleep "${TOS_POLL_INTERVAL}"
+                continue
+              fi
               echo "::notice::Attaching to the scan already running for this ref: ${scan_id}"
               if [ -n "${TOS_RELEASE:-}" ]; then
                 echo "::warning::The release label is not added to a scan that was already running."
@@ -455,6 +495,7 @@ runs:
         TOS_API_URL: ${{ inputs.api-url }}
         TOS_API_KEY: ${{ inputs.api-key }}
         TOS_SCAN_ID: ${{ steps.trigger.outputs.scan_id }}
+        TOS_PR_NUMBER: ${{ github.event.pull_request.number }}
         POLL_TIMEOUT: ${{ inputs.poll-timeout-seconds }}
         POLL_INTERVAL: ${{ inputs.poll-interval-seconds }}
       run: |
@@ -517,6 +558,12 @@ runs:
 
           case "$scan_status" in
             succeeded)
+              # The pull request's ref was gone when the scan started, and the
+              # default branch was scanned in its place.
+              if [ -n "${TOS_PR_NUMBER:-}" ] && [ "$(echo "$json_body" | jq -r '(.metadata | objects | .ref_fallback) != null' 2>/dev/null)" = "true" ]; then
+                echo "::error::Scan ${TOS_SCAN_ID} read the default branch, because the pull request's ref could not be fetched. It says nothing about this pull request."
+                exit 1
+              fi
               echo "scan_status=succeeded" >> "$GITHUB_OUTPUT"
               break
               ;;

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from services.webhook_service import _github_ref, _gitlab_ref
+from services.webhook_service import _github_ref, _gitlab_previous_sha, _gitlab_ref
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "webhooks"
 
@@ -70,3 +70,11 @@ def test_a_push(ref: object) -> None:
     named = ref if isinstance(ref, str) else None
     assert _github_ref({"ref": ref}, "push") == named
     assert _gitlab_ref({"ref": ref}, "Push Hook") == named
+
+
+def test_a_merge_request_names_the_commit_before() -> None:
+    """A push has it as ``before``, a merge request as ``oldrev`` beside the rest."""
+    event = {"before": "a", "object_attributes": {"oldrev": "b"}}
+    assert _gitlab_previous_sha(event, "Push Hook") == "a"
+    assert _gitlab_previous_sha(event, "Merge Request Hook") == "b"
+    assert _gitlab_previous_sha({"before": "a"}, "Merge Request Hook") is None

@@ -65,7 +65,7 @@ def process_followup(
     session: Session, *, project_id: uuid.UUID, ref: str | None, attempt: int
 ) -> dict[str, Any]:
     """One attempt; see the module docstring for the steps."""
-    from services.scan_followup_service import active_commit_stmt
+    from services.scan_followup_service import OLDER_COMMITS_KEY, active_commit_stmt
     from services.scan_service import capacity_guard_reason_sync, enqueue_system_triggered_scan_sync
 
     row = session.execute(
@@ -79,6 +79,7 @@ def process_followup(
         return {"outcome": "nothing_pending"}
     row_id, commit, waited_since = row.id, row.commit_sha, row.updated_at
     metadata = {**row.scan_metadata, "followup": True}
+    metadata.pop(OLDER_COMMITS_KEY, None)
 
     project = session.get(Project, project_id)
     if project is not None and project.archived_at is not None:

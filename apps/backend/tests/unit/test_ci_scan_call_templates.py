@@ -356,18 +356,23 @@ def test_jenkins_names_the_ref_in_full(path: str, variable: str) -> None:
     """Read, not run: which variable of Jenkins becomes which ref."""
     text = (repo_root() / path).read_text(encoding="utf-8")
     chosen = re.findall(rf"if \(env\.(\w+)\) \{{\s+env\.{variable} = \"([^\"]+)\"", text)
-    # A pull request is its branch, or its head where the portal cannot use that.
-    [(own, branch, otherwise)] = re.findall(
-        rf"if \(env\.CHANGE_ID\) \{{(?:\s+//.*)*\s+def own = (.+)\s+env\.{variable} = own \?"
-        r'\s+"([^"]+)" : "([^"]+)"',
-        text,
-    )
-    assert own == "!env.CHANGE_FORK && env.CHANGE_BRANCH ==~ '[A-Za-z0-9._/+-]{1,244}'"
-    assert (branch, otherwise) == (
-        "refs/heads/${env.CHANGE_BRANCH}",
-        "refs/pull/${env.CHANGE_ID}/head",
-    )
+    head = ("CHANGE_ID", "refs/pull/${env.CHANGE_ID}/head")
+    if variable == "TRUSTEDOSS_REF":
+        # A pull request is its head, and its branch only where that was turned on.
+        [(own, branch, otherwise)] = re.findall(
+            r"if \(env\.CHANGE_ID\) \{(?:\s+//.*)*\s+def own = ([^\n]+\n[^\n]+)\n\s+echo .+"
+            r'\s+env\.TRUSTEDOSS_REF = own \?\s+"([^"]+)" : "([^"]+)"',
+            text,
+        )
+        assert " ".join(own.split()) == (
+            "env.TRUSTEDOSS_PR_AS_BRANCH == 'true' && !env.CHANGE_FORK && "
+            "env.CHANGE_BRANCH ==~ '[A-Za-z0-9._/+-]{1,244}'"
+        )
+        assert re.findall(r"TRUSTEDOSS_PR_AS_BRANCH += (.+)", text) == ["'false'"]
+        assert (branch, otherwise) == ("refs/heads/${env.CHANGE_BRANCH}", head[1])
+        chosen.insert(0, head)
     assert chosen == [
+        head,
         ("TAG_NAME", "refs/tags/${env.TAG_NAME}"),
         ("BRANCH_NAME", "refs/heads/${env.BRANCH_NAME}"),
     ]

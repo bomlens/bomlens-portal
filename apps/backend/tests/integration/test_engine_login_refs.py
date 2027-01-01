@@ -369,6 +369,19 @@ _STARTS: dict[str, Any] = {
 }
 
 
+#: What git fetched. A pull request of the repository itself is its branch.
+_FETCHED = {
+    "github:branch": "refs/heads/main",
+    "github:tag": "refs/tags/v1.0",
+    "github:same_repository": "refs/heads/feature/rate-limit",
+    "github:fork": "refs/pull/12/head",
+    "github:fork_deleted": "refs/pull/12/head",
+    "gitlab:branch": "refs/heads/main",
+    "gitlab:same_repository": "refs/heads/chore/pin-oidc",
+    "gitlab:fork": "refs/merge-requests/7/head",
+}
+
+
 @pytest.mark.parametrize("start", sorted(_STARTS))
 @pytest.mark.parametrize(
     ("case", "expected"),
@@ -400,6 +413,7 @@ async def test_a_webhook_scan(
     reason, metadata = _after_checkout(scan_id, tmp_path)
     assert reason == expected
     assert (CHANGE_REQUEST_KEY in metadata) is case.endswith("same_repository")
+    assert metadata[FETCHED_REF_KEY] == _FETCHED[case]
 
 
 @pytest.mark.parametrize("ref", ["topic", "refs/heads/topic"])

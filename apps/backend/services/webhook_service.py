@@ -920,7 +920,9 @@ async def process_github_webhook(
         "ref": _github_ref(payload, event_type),
         **change_request_record("github", payload),
     }
-    _add_commit_sha(scan_metadata, _github_commit_sha(payload, event_type))
+    _add_commit_sha(
+        scan_metadata, _github_commit_sha(payload, event_type), payload.get("before")
+    )
     sender = _github_sender(payload)
     if sender is not None:
         scan_metadata["vcs_sender"] = sender
@@ -1049,18 +1051,30 @@ def _gitlab_commit_sha(payload: dict[str, Any], event_header: str) -> object:
     return payload.get("checkout_sha")
 
 
-def _add_commit_sha(scan_metadata: dict[str, Any], candidate: object) -> None:
+def _gitlab_previous_sha(payload: dict[str, Any], event_header: str) -> object:
+    """The commit the ref was at before, unchecked. GitHub has it as ``before``."""
+    if event_header == "Merge Request Hook":
+        return (payload.get("object_attributes") or {}).get("oldrev")
+    return payload.get("before")
+
+
+def _add_commit_sha(scan_metadata: dict[str, Any], candidate: object, previous: object) -> None:
     """Put the delivery's commit in the scan metadata when it pins the scan.
 
     Nothing is added while ``COMMIT_PINNED_SCANS_ENABLED`` is off, or when the
     value is not a full commit id, so the metadata stays byte for byte what
     it was before unit 4-06. Kept in the metadata (not only passed along) so
     the capacity retry, which replays the metadata minutes later, pins the
-    same commit.
+    same commit. The commit before it tells a waiting follow-up which of two
+    deliveries is newer (``services.scan_followup_service``).
     """
     sha = system_requested_sha(candidate)
     if sha is not None:
         scan_metadata["commit_sha"] = sha
+        before = system_requested_sha(previous)
+        # All zeros for a branch that is new.
+        if before is not None and before.strip("0"):
+            scan_metadata["previous_commit_sha"] = before
 
 
 #: Longest VCS account name kept (GitLab allows 255, GitHub 39).
@@ -1296,7 +1310,11 @@ async def process_gitlab_webhook(
         "ref": _gitlab_ref(payload, event_header),
         **change_request_record("gitlab", payload),
     }
-    _add_commit_sha(scan_metadata, _gitlab_commit_sha(payload, event_header))
+    _add_commit_sha(
+        scan_metadata,
+        _gitlab_commit_sha(payload, event_header),
+        _gitlab_previous_sha(payload, event_header),
+    )
     sender = _gitlab_sender(payload)
     if sender is not None:
         scan_metadata["vcs_sender"] = sender

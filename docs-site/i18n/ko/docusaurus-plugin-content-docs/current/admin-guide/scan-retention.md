@@ -38,7 +38,7 @@ scan #3 on main  ──► live, scan #2 대체됨 ──► 유예 기간 뒤 �
 | 수신 ref | 정규화 | 비고 |
 |---|---|---|
 | `refs/heads/main` | `main` | 브랜치 ref는 `refs/heads/` prefix를 제거합니다. |
-| `refs/pull/12/head` | `pr-12` | GitHub PR ref는 `pr-<number>`가 됩니다. 액션, Jenkins 예제, 웹훅은 포크에서 온 풀 리퀘스트를 이 ref로 보냅니다. |
+| `refs/pull/12/head` | `pr-12` | GitHub PR ref는 `pr-<number>`가 됩니다. 액션과 웹훅은 포크에서 온 풀 리퀘스트를, Jenkins 예제는 [따로 설정하지 않으면](../ci-integration/jenkins.md#pr-as-branch) 모든 풀 리퀘스트를 이 ref로 보냅니다. |
 | `refs/merge-requests/7/head` | `mr-7` | GitLab MR ref는 `mr-<iid>`가 됩니다. |
 | `main`, `release/2.0` | `main`, `release/2.0` | bare 브랜치명은 그대로 유지합니다. |
 

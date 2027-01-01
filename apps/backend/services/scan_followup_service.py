@@ -11,9 +11,9 @@ which reads ``COMMIT_PINNED_SCANS_ENABLED``) now leaves one row in
 scan once the ref is free, retrying with backoff like
 ``tasks.webhook_capacity_retry`` does for a capacity skip.
 
-  - At most one pending follow-up per ref: the row is upserted on
-    ``(project_id, ref)``, and a later delivery replaces its commit (the
-    newest delivery wins).
+  - At most one pending follow-up per ref, unique on ``(project_id, ref)``. A
+    later delivery replaces its commit, unless that names a commit known to be
+    before the waiting one.
   - None when the active scan already pins the same commit: that scan covers
     it.
   - None for a delivery without an accepted commit, which is every delivery
@@ -29,11 +29,11 @@ import uuid
 from typing import Any
 
 import structlog
-from sqlalchemy import Select, func, select
-from sqlalchemy.dialects.postgresql import Insert
+from sqlalchemy import Select, Update, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.dml import ReturningInsert
 
 from models import Scan, ScanFollowup
 from services.scan_service import accepted_commit_sha, normalize_ref
@@ -62,19 +62,55 @@ def active_commit_stmt(project_id: uuid.UUID, ref: str | None) -> Select[tuple[s
     )
 
 
-def _upsert(
+#: In the waiting row's metadata: commits of the ref known to be before its commit.
+#: Not part of the scan that follows.
+OLDER_COMMITS_KEY = "older_commits"
+_MAX_OLDER_COMMITS = 50
+
+
+def _insert(
     project_id: uuid.UUID, ref: str | None, commit: str, metadata: dict[str, Any]
-) -> Insert:
-    stmt = pg_insert(ScanFollowup).values(
-        project_id=project_id, ref=ref, commit_sha=commit, scan_metadata=metadata
+) -> ReturningInsert[tuple[uuid.UUID]]:
+    previous = metadata.get("previous_commit_sha")
+    return (
+        pg_insert(ScanFollowup)
+        .values(
+            project_id=project_id,
+            ref=ref,
+            commit_sha=commit,
+            scan_metadata={**metadata, OLDER_COMMITS_KEY: [previous] if previous else []},
+        )
+        .on_conflict_do_nothing(constraint="uq_scan_followups_project_ref")
+        .returning(ScanFollowup.id)
     )
-    return stmt.on_conflict_do_update(
-        constraint="uq_scan_followups_project_ref",
-        set_={
-            "commit_sha": stmt.excluded.commit_sha,
-            "scan_metadata": stmt.excluded.scan_metadata,
-            "updated_at": func.now(),
-        },
+
+
+def _waiting(project_id: uuid.UUID, ref: str | None) -> Select[Any]:
+    return (
+        select(ScanFollowup.id, ScanFollowup.commit_sha, ScanFollowup.scan_metadata)
+        .where(ScanFollowup.project_id == project_id, ScanFollowup.ref.is_not_distinct_from(ref))
+        .with_for_update()
+    )
+
+
+def _replace(row: Any, commit: str, metadata: dict[str, Any]) -> Update | None:
+    """The delivery in place of the waiting one, or None when it names a commit that
+    the ref has left behind. A push and its pull request are two deliveries, and
+    they do not arrive in the order of the commits."""
+    older = list(row.scan_metadata.get(OLDER_COMMITS_KEY) or ())
+    previous = metadata.get("previous_commit_sha")
+    # From the waiting commit back to an earlier one: a forced push.
+    if commit in older and previous != row.commit_sha:
+        return None
+    known = dict.fromkeys(x for x in (*older, previous, row.commit_sha) if x and x != commit)
+    return (
+        update(ScanFollowup)
+        .where(ScanFollowup.id == row.id)
+        .values(
+            commit_sha=commit,
+            scan_metadata={**metadata, OLDER_COMMITS_KEY: list(known)[-_MAX_OLDER_COMMITS:]},
+            updated_at=func.now(),
+        )
     )
 
 
@@ -92,7 +128,14 @@ async def queue_followup_scan_async(
     active = (await session.execute(active_commit_stmt(project_id, ref))).first()
     if active is not None and active.requested_sha == commit:
         return False
-    await session.execute(_upsert(project_id, ref, commit, metadata))
+    while await session.scalar(_insert(project_id, ref, commit, metadata)) is None:
+        row = (await session.execute(_waiting(project_id, ref))).first()
+        if row is None:
+            continue  # Taken in between.
+        replacement = _replace(row, commit, metadata)
+        if replacement is not None:
+            await session.execute(replacement)
+        break
     await session.commit()
     dispatch_followup(project_id=project_id, ref=ref)
     return True
@@ -109,7 +152,14 @@ def queue_followup_scan_sync(
     active = session.execute(active_commit_stmt(project_id, ref)).first()
     if active is not None and active.requested_sha == commit:
         return False
-    session.execute(_upsert(project_id, ref, commit, metadata))
+    while session.scalar(_insert(project_id, ref, commit, metadata)) is None:
+        row = session.execute(_waiting(project_id, ref)).first()
+        if row is None:
+            continue  # Taken in between.
+        replacement = _replace(row, commit, metadata)
+        if replacement is not None:
+            session.execute(replacement)
+        break
     session.commit()
     dispatch_followup(project_id=project_id, ref=ref)
     return True
@@ -141,6 +191,7 @@ def dispatch_followup(*, project_id: uuid.UUID, ref: str | None) -> None:
 
 
 __all__ = [
+    "OLDER_COMMITS_KEY",
     "active_commit_stmt",
     "dispatch_followup",
     "followup_target",

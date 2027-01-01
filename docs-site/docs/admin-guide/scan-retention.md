@@ -38,7 +38,7 @@ The retention target uses a **normalized** form of the ref so that the same logi
 | Incoming ref | Normalized | Notes |
 |---|---|---|
 | `refs/heads/main` | `main` | Branch refs drop the `refs/heads/` prefix. |
-| `refs/pull/12/head` | `pr-12` | GitHub PR refs become `pr-<number>`. The action, the Jenkins example and the webhook send them for pull requests from forks. |
+| `refs/pull/12/head` | `pr-12` | GitHub PR refs become `pr-<number>`. The action and the webhook send them for pull requests from forks, the Jenkins example for every pull request unless [set otherwise](../ci-integration/jenkins.md#pr-as-branch). |
 | `refs/merge-requests/7/head` | `mr-7` | GitLab MR refs become `mr-<iid>`. |
 | `main`, `release/2.0` | `main`, `release/2.0` | A bare branch name is kept as-is. |
 

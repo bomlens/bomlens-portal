@@ -156,6 +156,42 @@ async def test_newer_commits_share_one_row_and_the_newest_wins(
     assert all(c["countdown"] == 60 for c in dispatched)
 
 
+async def test_a_delivery_that_arrives_late_does_not_take_the_place(
+    db_session: AsyncSession, dispatched: list[dict[str, Any]]
+) -> None:
+    """A push and its pull request are two deliveries of one commit."""
+
+    def named(commit: str, previous: str) -> dict[str, Any]:
+        return {**_metadata(commit), "previous_commit_sha": previous}
+
+    project_id, active_id = await _project_with_active_scan(db_session, active_sha=SHA_A)
+    # B was never waiting: only the delivery of C says that it came before.
+    assert _queue(project_id, named(SHA_C, SHA_B)) is True
+    assert _queue(project_id, named(SHA_B, SHA_A)) is True
+    assert await _rows(db_session, project_id) == [("main", SHA_C)]
+    assert _queue(project_id, _metadata(SHA_B)) is True
+    assert await _rows(db_session, project_id) == [("main", SHA_C)]
+
+    # B waited and was replaced.
+    newest = "d" * 40
+    _queue(project_id, _metadata(newest))
+    for late in (SHA_C, SHA_B):
+        _queue(project_id, _metadata(late))
+        assert await _rows(db_session, project_id) == [("main", newest)]
+    # The branch was set back to C.
+    back = named(SHA_C, newest)
+    _queue(project_id, back)
+    _queue(project_id, _metadata(newest))
+    assert await _rows(db_session, project_id) == [("main", SHA_C)]
+
+    await _finish(db_session, active_id)
+    assert _process(project_id)["outcome"] == "enqueued"
+    # What was known of the order is not the scan's.
+    followup = (await _scans(db_session, project_id))[-1]
+    assert followup.requested_sha == SHA_C
+    assert followup.scan_metadata == {**back, "followup": True}
+
+
 async def test_the_active_scans_own_commit_needs_no_follow_up(
     db_session: AsyncSession, dispatched: list[dict[str, Any]]
 ) -> None:
