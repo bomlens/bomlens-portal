@@ -747,7 +747,7 @@ async def test_a_reader_who_comes_back_finds_the_previews(api: Api) -> None:
 
 async def test_a_preview_names_the_other_refs_of_its_commit(api: Api) -> None:
     """A build that asks about the commit may be judged on a scan of any of them."""
-    for hour, ref in enumerate(("same", "another", "failed", "image")):
+    for hour, ref in enumerate(("same", "another", "failed", "image", "unnamed")):
         scan_id = await api.case.scan(ref=ref, hour=hour)
         with sync_session_scope() as session:
             scan = session.get(Scan, scan_id)
@@ -758,6 +758,23 @@ async def test_a_preview_names_the_other_refs_of_its_commit(api: Api) -> None:
                 scan.status = "failed"
             if ref == "image":
                 scan.kind = "container"
+            if ref == "unnamed":
+                scan.ref = None
+            if ref == "same":
+                project = session.get(Project, scan.project_id)
+                assert project is not None
+                elsewhere = Project(team_id=project.team_id, name="other", slug=uuid.uuid4().hex)
+                session.add(elsewhere)
+                session.flush()
+                session.add(
+                    Scan(
+                        project_id=elsewhere.id,
+                        kind="source",
+                        status="succeeded",
+                        ref="elsewhere",
+                        scanned_sha=scan.scanned_sha,
+                    )
+                )
             session.commit()
     await api.case.scan(hour=5)
     bundle_id = await api.case.preview(*GROUP)
