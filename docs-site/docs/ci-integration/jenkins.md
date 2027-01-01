@@ -280,7 +280,7 @@ Re-running a Jenkins build re-issues a new scan, and the portal keeps both in th
 
 The ref matters for a second reason. The portal allows one *active* scan per `(project, ref)`, so a build whose previous scan is still queued or running gets a 409 rather than a second scan on the same target. The bundled `Jenkinsfile.example` derives the ref from `CHANGE_ID` (multibranch PR builds), `TAG_NAME`, `BRANCH_NAME`, or `GIT_BRANCH` in that order. A job that sends no ref puts every build in one ad-hoc cohort, where two branches building concurrently collide — `disableConcurrentBuilds()` does not help, because it is scoped per branch job.
 
-On a 409, `Jenkinsfile.example` attaches to the running scan when that scan reads the commit the build checked out (`GIT_COMMIT`). Otherwise it waits up to `TRUSTEDOSS_POLL_TIMEOUT` seconds for the ref to be free and starts its own scan. The build fails when the time is over. A pull request build fails, too, when its ref could not be fetched and the scan read the default branch instead.
+On a 409, `Jenkinsfile.example` attaches to the running scan when that scan reads the commit the build checked out (`GIT_COMMIT`). Otherwise it waits up to `TRUSTEDOSS_POLL_TIMEOUT` seconds for the ref to be free and starts its own scan. The build fails when the time is over. A build that merges the pull request into its target branch has another commit than the scan, so it does not share a running scan: it waits and starts its own. A pull request build fails, too, when its ref could not be fetched and the scan read the default branch instead.
 
 ## Troubleshooting
 

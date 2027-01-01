@@ -102,7 +102,9 @@ def _replace(row: Any, commit: str, metadata: dict[str, Any]) -> Update | None:
     # From the waiting commit back to an earlier one: a forced push.
     if commit in older and previous != row.commit_sha:
         return None
-    known = dict.fromkeys(x for x in (*older, previous, row.commit_sha) if x)
+    # Only what a delivery names as its previous commit is known to be older. The
+    # waiting one may have arrived late itself.
+    known = dict.fromkeys(x for x in (*older, previous) if x and x != commit)
     return (
         update(ScanFollowup)
         .where(ScanFollowup.id == row.id)
