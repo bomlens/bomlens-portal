@@ -236,24 +236,26 @@ The last column counts the endpoints with each shape in the published
 
 | Shape | Query params | Response fields | Endpoints |
 |---|---|---|---|
-| Offset | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 8 |
+| Offset | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 9 |
 | Numbered (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 21 |
 | Numbered (`size`) | `page`, `size` | `items`, `total`, `page`, `size` | 6 |
-| Cursor | `limit`, `cursor` | `items`, `next_cursor` | 8 |
+| Cursor | `limit`, `cursor` | `items`, `next_cursor` | 9 |
 | Limit only | `limit` | `items` | 3 |
 
 The cursor shape is used by the security results, exceptions, security check runs,
-held-finding, background task run, notification delivery and download history lists. Send the `next_cursor` of one response as `cursor` of the
-next request, and stop when it is `null`.
+held-finding, source match, background task run, notification delivery and download
+history lists. Send the `next_cursor` of one response as `cursor` of the
+next request, and stop when it is `null`. The files of a source match take `limit` and
+`offset` but answer with `files` and `total`.
 
 Defaults and maxima vary within each shape as well, so do not hard-code them:
 
 | Shape | Page size default | Maximum |
 |---|---|---|
-| Offset | `50` | `200` on the inventory endpoints, `500` on the per-project ones |
+| Offset | `50`, except `100` on the files of a source match | `200` on the inventory endpoints, `500` on the per-project ones |
 | Numbered (`page_size`) | `50`, except `20` on `/v1/notifications` | `200` |
 | Numbered (`size`) | `20`, except `25` on search and `100` on the source tree | `100`, except `500` on the source tree |
-| Cursor | `50` | `100` |
+| Cursor | `50` | `100`, except `200` on the held findings and the source match |
 
 `page` is 1-based and capped. `offset` is a 0-based row count with no upper bound. A
 `page` request past the cap is rejected rather than silently clamped.

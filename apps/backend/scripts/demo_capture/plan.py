@@ -715,6 +715,15 @@ EXCLUDED: Mapping[str, str] = {
     "/v1/projects/{project_id}/source-match": (
         "Asked only for a project with a source match; the capture has none."
     ),
+    "/v1/projects/{project_id}/source-match/items": (
+        "Asked only for a project with a source match; the capture has none."
+    ),
+    "/v1/projects/{project_id}/source-match/items/{item_id}/files": (
+        "Asked only for a project with a source match; the capture has none."
+    ),
+    "/v1/projects/{project_id}/source-match/bundles/{bundle_id}": (
+        "Asked only after a decision about a source match; the capture has none."
+    ),
     "/v1/projects/{project_id}/source-match/settings": (
         "Asked only where source scans can be matched; the demo's engine cannot."
     ),
