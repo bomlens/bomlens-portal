@@ -947,12 +947,13 @@ async def test_a_project_computes_one_at_a_time(
     db_factory: Any, world: MatchWorld, asked: tuple[uuid.UUID, uuid.UUID]
 ) -> None:
     review_id, first = asked
+    tag = await _decide(db_factory, world, review_id, ("openssl", "ours", None), tag="1.1")
     with pytest.raises(SourceMatchConflict) as refused:
-        await _request(db_factory, world, review_id, "1.1")
+        await _request(db_factory, world, review_id, tag)
     assert refused.value.reason == "already_computing"
     # One whose worker is gone does not stand in the way.
     _set(first, state="computing", lease_expires_at=sa.text("now() - interval '1 s'"))
-    second = await _request(db_factory, world, review_id, "1.1")
+    second = await _request(db_factory, world, review_id, tag)
     assert (_bundle(first).state, _bundle(first).failure_reason) == ("failed", "stopped")
     assert _bundle(second).state == "queued"
 
@@ -962,13 +963,59 @@ async def test_a_new_preview_replaces_one_nobody_confirmed(
 ) -> None:
     review_id, first = asked
     assert await _run(first) == "ready"
-    second = await _request(db_factory, world, review_id, "1.1")
+    tag = await _decide(db_factory, world, review_id, ("openssl", "ours", None), tag="1.1")
+    second = await _request(db_factory, world, review_id, tag)
     assert _bundle(first).state == "superseded"
     assert await _run(second) == "ready"
     # One that waits for approval stays.
     _set(second, state="pending_approval")
-    third = await _request(db_factory, world, review_id, "1.1")
+    third = await _request(db_factory, world, review_id, tag)
     assert (_bundle(second).state, _bundle(third).state) == ("pending_approval", "queued")
+
+
+async def test_the_same_request_again_is_the_same_preview(
+    db_factory: Any, world: MatchWorld, asked: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    """Its answer may have been lost."""
+    review_id, first = asked
+    sent: list[uuid.UUID] = []
+
+    async def again(tag: str = "1.1") -> uuid.UUID:
+        return await _request(db_factory, world, review_id, tag, enqueue=sent.append)
+
+    assert await again() == first
+    _set(first, state="computing", lease_expires_at=sa.text("now() + interval '1 h'"))
+    assert await again() == first
+    _set(first, state="queued", lease_expires_at=None)
+    assert await _run(first) == "ready"
+    assert await again() == first
+    assert sent == [] and _bundle(first).state == "ready"
+    # An older tag is as outdated as ever.
+    with pytest.raises(SourceMatchStale):
+        await again("1.0")
+
+    # One that could not be confirmed any more is made again.
+    _set(first, expires_at=sa.text("now() - interval '1 s'"))
+    second = await again()
+    assert second != first and sent == [second]
+    assert await _run(second) == "ready"
+    _set(second, allowed=[{"rule": "x", "purl": None, "value": "y"}])
+    third = await again()
+    assert third != second and _bundle(second).state == "superseded"
+
+
+async def test_the_same_request_about_another_base_or_scan(
+    db_factory: Any, world: MatchWorld, asked: tuple[uuid.UUID, uuid.UUID]
+) -> None:
+    review_id, first = asked
+    _set(first, base_bundle_id=first)
+    with pytest.raises(SourceMatchConflict) as refused:
+        await _request(db_factory, world, review_id, "1.1")
+    assert refused.value.reason == "already_computing"
+    _set(first, base_bundle_id=None, review_id=None)
+    with pytest.raises(SourceMatchConflict) as refused:
+        await _request(db_factory, world, review_id, "1.1")
+    assert refused.value.reason == "already_computing"
 
 
 async def test_one_that_cannot_be_queued_fails_at_once(

@@ -77,12 +77,7 @@ from services.policy_gate import (
     forbidden_pairs,
     stored_license_categories,
 )
-from services.project_check_changes import (
-    locked_project,
-    project_authority,
-    project_group,
-    unappliable,
-)
+from services.project_check_changes import locked_project, unappliable
 from services.project_service import main_line_changed
 from services.source_match import copied, digest_of, evidence_held, excluded_of, last_fetched_branch
 from services.source_match_access import (
@@ -732,7 +727,8 @@ async def apply_release_request(
     payload = request.payload if isinstance(request.payload, dict) else {}
     asked, asked_copies = payload.get("evidence"), payload.get("copies")
     if (
-        payload.get("project_id") != str(request.target_id)
+        request.target_key != ""
+        or payload.get("project_id") != str(request.target_id)
         or not isinstance(asked, list)
         or not isinstance(asked_copies, list)
     ):
@@ -761,17 +757,6 @@ async def apply_release_request(
         justification=request.justification,
         change_request_id=request.id,
     )
-
-
-crs.register_target_handler(
-    SOURCE_MATCH,
-    crs.TargetHandler(
-        apply=apply_release_request,
-        current_group=project_group,
-        authority=project_authority,
-        changes_policy=False,
-    ),
-)
 
 
 __all__ = [

@@ -16,6 +16,9 @@ work, and running it again finishes what a run that was cut short left.
   branch stays as long as the project. The bundles of such a ref are superseded:
   a branch of that name made later is another one. Its decisions stay.
 * A preview nobody confirmed in time expires, and lets go of its review.
+* 30 days after its end a preview that was never in force keeps what it was about
+  and how it ended, and no longer the decisions and libraries it was made of. The
+  decisions themselves have rows of their own.
 * A folder no row accounts for goes after a day.
 """
 
@@ -32,12 +35,11 @@ from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import (
     ColumnElement,
     String,
-    and_,
     cast,
     delete,
     exists,
     func,
-    literal,
+    null,
     or_,
     select,
     update,
@@ -46,6 +48,7 @@ from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from models import Project, Scan
+from models.change_request import ChangeRequest
 from models.source_match import (
     BUNDLE_EFFECTIVE,
     BUNDLE_EXPIRED,
@@ -53,12 +56,17 @@ from models.source_match import (
     BUNDLE_SUPERSEDED,
     OPEN_BUNDLE_STATES,
     SourceMatchBundle,
+    SourceMatchDeletedRef,
     SourceMatchEvidence,
     SourceMatchItem,
     SourceMatchReview,
 )
-from services.baseline_scan import REF_WHITESPACE, TAGS
-from services.source_match import default_branch_name, last_fetched_branch, on_default_branch
+from services.source_match import (
+    default_branch_name,
+    last_fetched_branch,
+    on_default_branch,
+    scan_of_ref,
+)
 from services.source_match_files import TEMP_PREFIX, remove_folder, review_dir, reviews_root
 
 log = structlog.get_logger("source_match.retention")
@@ -66,6 +74,7 @@ log = structlog.get_logger("source_match.retention")
 MAX_TOTAL_BYTES: Final = 5 * 1024**3
 #: Files are in place before their row is committed.
 UNRECORDED_MIN_AGE: Final = timedelta(hours=24)
+KEEP_ENDED_PREVIEWS: Final = timedelta(days=30)
 
 _ACTIVE = ("queued", "running")
 
@@ -83,10 +92,12 @@ def sweep(now: datetime) -> dict[str, int]:
     counts: dict[str, int] = {}
     for name, step in (
         ("previews", _expire_previews),
+        ("ended_previews", _empty_ended_previews),
         ("bundles", _supersede_bundles_of_gone_refs),
         ("expired", _delete_expired_files),
         ("over_limit", _delete_over_limit),
         ("evidence", _delete_evidence_of_gone_refs),
+        ("deleted_refs", _forget_deleted_refs),
         ("unrecorded", _delete_unrecorded_folders),
     ):
         try:
@@ -148,6 +159,45 @@ def _expire_previews(now: datetime) -> int:
         ).all()
         session.commit()
     return len(expired)
+
+
+def _empty_ended_previews(now: datetime) -> int:
+    row = SourceMatchBundle
+    closed_at = (
+        select(ChangeRequest.closed_at)
+        .where(ChangeRequest.id == row.change_request_id)
+        .scalar_subquery()
+    )
+    # No column says when it ended. This is that time or, for one that was replaced
+    # before it expired, up to a week later.
+    ended_at = func.greatest(row.queued_at, row.started_at, row.expires_at, closed_at)
+    with sync_session_scope() as session:
+        emptied = session.scalars(
+            update(row)
+            .where(
+                row.state.not_in((*OPEN_BUNDLE_STATES, BUNDLE_EFFECTIVE)),
+                # Those that were in force say what was applied to scans.
+                row.confirmed_at.is_(None),
+                # Not emptied yet: a preview has files.
+                row.input_sha256 != {},
+                ended_at <= now - KEEP_ENDED_PREVIEWS,
+            )
+            .values(
+                document=[],
+                premises={"decisions": []},
+                input_sha256={},
+                before_libraries=null(),
+                base_libraries=null(),
+                after_libraries=null(),
+                allowed=null(),
+                newly_blocking=null(),
+                recheck=null(),
+            )
+            .returning(row.id)
+            .execution_options(synchronize_session=False)
+        ).all()
+        session.commit()
+    return len(emptied)
 
 
 def _delete_expired_files(now: datetime) -> int:
@@ -213,22 +263,10 @@ def _delete_over_limit(_now: datetime) -> int:
     return deleted
 
 
-def _no_scan_left(row: type[SourceMatchEvidence] | type[SourceMatchBundle]) -> Any:
-    # The three ways a scan has the key's ref (services.source_match.evidence_key),
-    # of any origin.
-    asked = func.btrim(Scan.scan_metadata["ref"].astext, REF_WHITESPACE)
-    return ~exists().where(
-        Scan.project_id == row.project_id,
-        or_(
-            Scan.ref.is_not_distinct_from(row.ref),
-            literal(TAGS) + Scan.ref == row.ref,
-            Scan.fetched_branch == row.ref,
-            and_(
-                Scan.ref.is_(None),
-                or_(asked == row.ref, asked == literal("refs/heads/") + row.ref),
-            ),
-        ),
-    )
+def _no_scan_left(
+    row: type[SourceMatchEvidence] | type[SourceMatchBundle] | type[SourceMatchDeletedRef],
+) -> Any:
+    return ~scan_of_ref(row.project_id, row.ref)
 
 
 def _of_gone_refs(
@@ -281,6 +319,19 @@ def _delete_evidence_of_gone_refs(_now: datetime) -> int:
         ).all()
         session.commit()
     return len(deleted)
+
+
+def _forget_deleted_refs(_now: datetime) -> int:
+    """With the last scan of the name, what was reviewed in one cannot be used."""
+    with sync_session_scope() as session:
+        forgotten = session.execute(
+            delete(SourceMatchDeletedRef)
+            .where(_no_scan_left(SourceMatchDeletedRef))
+            .returning(SourceMatchDeletedRef.ref)
+            .execution_options(synchronize_session=False)
+        ).all()
+        session.commit()
+    return len(forgotten)
 
 
 def _uuid(name: str) -> uuid.UUID | None:
@@ -352,4 +403,10 @@ def _is_older(path: Path, before: float) -> bool:
         return False  # renamed or gone since the listing
 
 
-__all__ = ["MAX_TOTAL_BYTES", "UNRECORDED_MIN_AGE", "held_for_approval", "sweep"]
+__all__ = [
+    "KEEP_ENDED_PREVIEWS",
+    "MAX_TOTAL_BYTES",
+    "UNRECORDED_MIN_AGE",
+    "held_for_approval",
+    "sweep",
+]

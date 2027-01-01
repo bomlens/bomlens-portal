@@ -167,6 +167,8 @@ BUNDLE_READY: Final = "ready"
 BUNDLE_PENDING_APPROVAL: Final = "pending_approval"
 BUNDLE_EFFECTIVE: Final = "effective"
 BUNDLE_SUPERSEDED: Final = "superseded"
+BUNDLE_REJECTED: Final = "rejected"
+BUNDLE_CANCELLED: Final = "cancelled"
 BUNDLE_EXPIRED: Final = "expired"
 BUNDLE_FAILED: Final = "failed"
 #: Somebody can still confirm or approve it, for which the review's files are kept.
@@ -180,8 +182,8 @@ BUNDLE_STATES: tuple[str, ...] = (
     *OPEN_BUNDLE_STATES,
     BUNDLE_EFFECTIVE,
     BUNDLE_SUPERSEDED,
-    "rejected",
-    "cancelled",
+    BUNDLE_REJECTED,
+    BUNDLE_CANCELLED,
     BUNDLE_EXPIRED,
     BUNDLE_FAILED,
 )
@@ -339,6 +341,26 @@ class SourceMatchEvidence(Base):
             postgresql_nulls_not_distinct=True,
         ),
         Index("ix_source_match_evidence_scan_id", "scan_id"),
+    )
+
+
+class SourceMatchDeletedRef(Base):
+    """When the code host last said that a ref was deleted. What was reviewed in the
+    scans up to then is not for a ref made again under the name."""
+
+    __tablename__ = "source_match_deleted_refs"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID_PK, ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    ref: Mapped[str] = mapped_column(String(255), primary_key=True)
+    origin: Mapped[str] = mapped_column(String(16), primary_key=True)
+    deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            f"origin IN {sql_in_list(SCAN_ORIGINS)}", name="ck_source_match_deleted_refs_origin"
+        ),
     )
 
 
@@ -627,6 +649,7 @@ __all__ = [
     "BLOCKED_FILE_TOO_LARGE",
     "BLOCKED_NO_KEY",
     "BLOCKED_PARTIAL",
+    "BUNDLE_CANCELLED",
     "BUNDLE_COMPUTING",
     "BUNDLE_EFFECTIVE",
     "BUNDLE_EXPIRED",
@@ -634,6 +657,7 @@ __all__ = [
     "BUNDLE_PENDING_APPROVAL",
     "BUNDLE_QUEUED",
     "BUNDLE_READY",
+    "BUNDLE_REJECTED",
     "BUNDLE_STATES",
     "BUNDLE_SUPERSEDED",
     "DECISION_COINCIDENCE",
@@ -679,6 +703,7 @@ __all__ = [
     "WITHDRAWN_REASONS",
     "SourceMatchBundle",
     "SourceMatchDecision",
+    "SourceMatchDeletedRef",
     "SourceMatchEvidence",
     "SourceMatchItem",
     "SourceMatchResult",

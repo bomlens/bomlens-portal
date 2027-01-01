@@ -199,6 +199,7 @@ from .sign_in_failure import (  # noqa: E402,F401  (imported for metadata side e
 from .source_match import (  # noqa: E402,F401  (imported for metadata side effects)
     SourceMatchBundle,
     SourceMatchDecision,
+    SourceMatchDeletedRef,
     SourceMatchEvidence,
     SourceMatchItem,
     SourceMatchResult,

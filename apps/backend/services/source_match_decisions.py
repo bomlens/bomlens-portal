@@ -36,11 +36,10 @@ from typing import Any, Final
 
 from sqlalchemy import ColumnElement, Text, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import defer
 
 from core.audit import get_audit_context
 from core.security import CurrentUser
-from models import Project
+from models import Project, Scan
 from models.auth import AuditLog
 from models.source_match import (
     BLOCKED_CANDIDATES_DIFFER,
@@ -52,6 +51,7 @@ from models.source_match import (
     ITEM_GROUP,
     ORIGIN_UNREADABLE,
     SourceMatchDecision,
+    SourceMatchDeletedRef,
     SourceMatchItem,
     SourceMatchResult,
     SourceMatchReview,
@@ -105,6 +105,20 @@ class DecisionInput:
 
 
 @dataclass(frozen=True)
+class DecidedBefore:
+    """What taking a decision back needs of it. The premises of one can be
+    megabytes."""
+
+    item_number: str
+    item_kind: str
+    item_name: str
+    component: str
+
+
+About = SourceMatchItem | DecidedBefore
+
+
+@dataclass(frozen=True)
 class SavedDecisions:
     #: To send with the next change (:func:`decisions_tag`).
     etag: str
@@ -115,7 +129,7 @@ def decisions_tag(generation: int, sequence: int) -> str:
     return f"{generation}.{sequence}"
 
 
-def _text(field: str, value: str | None, limit: int) -> str | None:
+def clean_text(field: str, value: str | None, limit: int) -> str | None:
     if value is None:
         return None
     text = value.replace("\r\n", "\n")
@@ -136,7 +150,7 @@ async def reach(
     project_id: uuid.UUID,
     review_id: uuid.UUID,
     entries: Iterable[DecisionInput],
-) -> tuple[Project, SourceMatchReview, dict[str, SourceMatchItem | SourceMatchDecision]]:
+) -> tuple[Project, SourceMatchReview, dict[str, About]]:
     """What each entry is about: an item of the review, or for a ``later`` the
     decision it takes back when the review has no such item any more."""
     project, _ = await reachable_project(
@@ -158,7 +172,7 @@ async def reach(
         raise SourceMatchReviewNotFound()
     entries = list(entries)
     wanted = {entry.item_number for entry in entries}
-    items: dict[str, SourceMatchItem | SourceMatchDecision] = {
+    items: dict[str, About] = {
         item.item_number: item
         for item in await session.scalars(
             select(SourceMatchItem)
@@ -175,7 +189,7 @@ async def reach(
         entry.item_number not in items
         or (
             entry.decision != DECISION_LATER
-            and isinstance(items[entry.item_number], SourceMatchDecision)
+            and isinstance(items[entry.item_number], DecidedBefore)
         )
         for entry in entries
     ):
@@ -188,19 +202,20 @@ async def reach(
 
 async def _decided_before(
     session: AsyncSession, review: SourceMatchReview, numbers: set[str]
-) -> dict[str, SourceMatchDecision]:
+) -> dict[str, DecidedBefore]:
     generation = await _matched_generation(session, review)
     if generation is None:
         return {}
     last = in_force(review.project_id, review.ref, review.origin, generation)
-    # What it pinned is not needed, and there can be more of that than may be read:
-    # then taking some back is the way out.
-    rows = await session.scalars(
-        select(SourceMatchDecision)
-        .where(*last, SourceMatchDecision.item_number.in_(numbers))
-        .options(defer(SourceMatchDecision.files, raiseload=True))
+    row = SourceMatchDecision
+    # There can be more of what they pinned than may be read: then taking some back
+    # is the way out.
+    rows = await session.execute(
+        select(
+            row.item_number, row.item_kind, row.item_name, row.premises["component"].astext
+        ).where(*last, row.item_number.in_(numbers))
     )
-    return {row.item_number: row for row in rows}
+    return {found[0]: DecidedBefore(*found) for found in rows}
 
 
 async def _matched_generation(session: AsyncSession, review: SourceMatchReview) -> int | None:
@@ -218,15 +233,36 @@ def _has_before(review: SourceMatchReview) -> bool:
     return any(entry.get("role") == PORTAL_BEFORE_ROLE for entry in review.files.values())
 
 
+async def refuse_deleted_ref(session: AsyncSession, review: SourceMatchReview) -> None:
+    """409 when the ref was deleted since its scan. One made again under the name has
+    to be scanned first."""
+    gone = SourceMatchDeletedRef
+    deleted = (
+        select(gone.ref)
+        .join(Scan, Scan.project_id == gone.project_id)
+        .where(
+            Scan.id == review.scan_id,
+            gone.ref == review.ref,
+            gone.origin == review.origin,
+            gone.deleted_at >= Scan.created_at,
+        )
+    )
+    if await session.scalar(deleted) is not None:
+        raise SourceMatchConflict("ref_deleted", "the branch was deleted after this scan")
+
+
 async def deciding_generation(
     session: AsyncSession, project: Project, review: SourceMatchReview
 ) -> int:
     """The generation to decide in, or the state that does not allow it."""
+    if project.archived_at is not None:
+        raise SourceMatchConflict("project_archived", "the project is archived")
     require_files(review)
     if review.origin == ORIGIN_UNREADABLE and review.ref is None:
         raise SourceMatchConflict("ref_unreadable", "the branch of this scan is not known")
     if review.expires_at is not None:
         raise SourceMatchConflict("review_replaced", "this is not the latest review of its branch")
+    await refuse_deleted_ref(session, review)
     # Before what another scan would help with. Such a review has no items, and one
     # that was too large has no ``portal-before.json`` either.
     if review.problem is not None:
@@ -295,8 +331,8 @@ def _checked(entry: DecisionInput, kind: str) -> tuple[str | None, str | None]:
     """The reason and the declared name, cleaned."""
     if entry.decision not in ACCEPTED_DECISIONS:
         raise SourceMatchInvalid("decision", "this decision is not available")
-    reason = _text("reason", entry.reason, MAX_REASON)
-    declared_as = _text("declared_as", entry.declared_as, MAX_DECLARED_AS)
+    reason = clean_text("reason", entry.reason, MAX_REASON)
+    declared_as = clean_text("declared_as", entry.declared_as, MAX_DECLARED_AS)
     if entry.decision in _NEEDS_REASON and reason is None:
         raise SourceMatchInvalid("reason", "this decision needs a reason")
     if entry.decision == DECISION_DECLARED:
@@ -326,17 +362,14 @@ async def _declared(
     return found
 
 
-def _named(about: SourceMatchItem | SourceMatchDecision) -> tuple[str, str]:
-    if isinstance(about, SourceMatchDecision):
+def _named(about: About) -> tuple[str, str]:
+    if isinstance(about, DecidedBefore):
         return about.item_kind, about.item_name
     return about.kind, about.name
 
 
-def _component(about: SourceMatchItem | SourceMatchDecision) -> str:
-    if isinstance(about, SourceMatchItem):
-        return about.key
-    component: str = about.premises["component"]
-    return component
+def _component(about: About) -> str:
+    return about.key if isinstance(about, SourceMatchItem) else about.component
 
 
 def scope_of(review: SourceMatchReview, generation: int) -> dict[str, Any]:
@@ -645,15 +678,16 @@ __all__ = [
     "MAX_PINNED_BYTES",
     "MAX_REASON",
     "MAX_TOTAL_BYTES",
-    "pinned_parts",
     "DecisionInput",
     "SavedDecisions",
+    "clean_text",
     "current_decisions",
     "decision_document",
     "deciding_generation",
     "decisions_tag",
     "last_sequence",
     "of_place",
+    "pinned_parts",
     "reach",
     "save_decisions",
     "scope_of",
