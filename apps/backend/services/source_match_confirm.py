@@ -453,7 +453,7 @@ def _ended_by(
         session,
         project,
         action="source_match.request_replaced",
-        target=(ChangeRequest.__tablename__, request.id),
+        about=request,
         diff={
             "project_id": str(project.id),
             "ref": bundle.ref,
@@ -474,7 +474,7 @@ def _emit_audit(
     project: Project,
     *,
     action: str,
-    target: tuple[str, uuid.UUID],
+    about: ChangeRequest | SourceMatchBundle,
     diff: dict[str, Any],
 ) -> None:
     context = get_audit_context()
@@ -484,8 +484,12 @@ def _emit_audit(
             actor_user_id=uuid.UUID(str(actor_id)) if actor_id else None,
             group_id=project.team_id,
             action=action,
-            target_table=target[0],
-            target_id=str(target[1]),
+            target_table=(
+                ChangeRequest.__tablename__
+                if isinstance(about, ChangeRequest)
+                else SourceMatchBundle.__tablename__
+            ),
+            target_id=str(about.id),
             request_id=context.get("request_id"),
             ip=context.get("ip"),
             user_agent=context.get("user_agent"),
@@ -609,7 +613,7 @@ async def _put_in_force(
         session,
         project,
         action="source_match.confirmed",
-        target=(SourceMatchBundle.__tablename__, bundle.id),
+        about=bundle,
         diff={
             "project_id": str(project.id),
             "ref": bundle.ref,
