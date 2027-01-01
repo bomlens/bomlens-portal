@@ -429,6 +429,12 @@
       "SELECT",
       "UPDATE"
     ],
+    "source_match_deleted_refs": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "source_match_items": [
       "DELETE",
       "INSERT",

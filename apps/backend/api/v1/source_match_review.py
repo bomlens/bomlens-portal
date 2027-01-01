@@ -48,9 +48,7 @@ router = APIRouter(prefix="/v1/projects/{project_id}/source-match", tags=["sourc
 
 #: Everybody who may do anything here reaches the lookup, which answers 404 first.
 _FLOOR = "viewer"
-_FORBIDDEN = {
-    "description": "The caller's role in the project's group is below developer."
-}
+_FORBIDDEN = {"description": "The caller's role in the project's group is below developer."}
 _NOT_A_PERSON = {"description": "Not signed in. An API key does not count."}
 _HIDDEN = {"description": "No such project, review or preview, or not yours to see."}
 _BUSY = {"description": "Another change is under way. Try again after `Retry-After`."}

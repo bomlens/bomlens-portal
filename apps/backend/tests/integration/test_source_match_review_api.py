@@ -664,7 +664,7 @@ async def test_the_limits_are_on(api: Api, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("API_READ_RATE_LIMIT", "2/minute")
     monkeypatch.setenv("SECURITY_FINDING_MUTATION_RATE_LIMIT", "2/minute")
     nobody = uuid.uuid4()
-    body = {"review_id": str(nobody)}
+    body: dict[str, Any] = {"review_id": str(nobody)}
     for method, paths in (
         ("GET", ("/items", f"/items/{nobody}/files", f"/bundles/{nobody}")),
         ("POST", ("/preview", "/decisions", f"/bundles/{nobody}/confirm")),

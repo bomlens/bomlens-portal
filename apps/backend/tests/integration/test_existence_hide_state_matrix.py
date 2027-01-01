@@ -48,8 +48,9 @@ reach a state-derived 409:
   - source match decisions, preview, confirmation and approval × computing,
     superseded, expired, ended, another registration, archived project, more
     decisions than can be read
-                                       → 404 (stranger, unknown id) / 403 (viewer,
-                                          API key; the requester of an approval),
+                                       → 401 (API key) / 404 (stranger, unknown id) /
+                                          403 (viewer; who asked for an approval or
+                                          made its preview),
                                           not the 409, 412 or 422 a developer gets;
                                           pinned over HTTP in
                                           test_source_match_review_api.py

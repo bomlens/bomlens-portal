@@ -37,6 +37,7 @@ from models.source_match import (
     WITHDRAWN_REASONS,
     SourceMatchBundle,
     SourceMatchDecision,
+    SourceMatchDeletedRef,
     SourceMatchEvidence,
     SourceMatchItem,
     SourceMatchResult,
@@ -75,12 +76,12 @@ def _revisions(file: str) -> tuple[str, str]:
 
 @pytest.fixture(params=["empty", "previous"])
 def upgraded(request: pytest.FixtureRequest) -> Iterator[sa.Engine]:
-    # 0157 replaced one of the constraints, 0159 to 0161 added columns.
+    # 0157 replaced one of the constraints, 0159 to 0161 added columns, 0164 a table.
     with database_after(
         "_source_match_storage.py",
         request.param,
         _SEED,
-        through="_source_match_applied.py",
+        through="_source_match_deleted_refs.py",
     ) as engine:
         yield engine
 
@@ -166,6 +167,11 @@ def test_the_tables_can_be_used_and_go_with_what_they_belong_to(upgraded: sa.Eng
         )
         for ref, origin in ((None, "branch"), (None, "upload"), ("main", "branch")):
             conn.execute(sa.insert(SourceMatchEvidence).values(ref=ref, origin=origin, **evidence))
+        conn.execute(
+            sa.insert(SourceMatchDeletedRef).values(
+                project_id=PROJECT, ref="main", origin="branch", deleted_at=now
+            )
+        )
     # Scans of one origin without a ref share one row.
     with (
         upgraded.connect() as conn,
@@ -181,6 +187,7 @@ def test_the_tables_can_be_used_and_go_with_what_they_belong_to(upgraded: sa.Eng
         conn.execute(sa.text("DELETE FROM projects"))
         assert conn.scalar(sa.select(sa.func.count()).select_from(SourceMatchReview)) == 0
         assert conn.scalar(sa.select(sa.func.count()).select_from(SourceMatchEvidence)) == 0
+        assert conn.scalar(sa.select(sa.func.count()).select_from(SourceMatchDeletedRef)) == 0
 
 
 def test_the_constraints_take_exactly_the_names_the_code_uses(upgraded: sa.Engine) -> None:
@@ -218,6 +225,7 @@ def test_the_constraints_take_exactly_the_names_the_code_uses(upgraded: sa.Engin
         ("ck_source_match_decisions_origin", SCAN_ORIGINS),
         ("ck_source_match_decisions_decision", SOURCE_MATCH_DECISIONS),
         ("ck_source_match_bundles_origin", SCAN_ORIGINS),
+        ("ck_source_match_deleted_refs_origin", SCAN_ORIGINS),
         ("ck_source_match_bundles_state", BUNDLE_STATES),
     ):
         with upgraded.connect() as conn:
