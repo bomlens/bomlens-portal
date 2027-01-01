@@ -57,6 +57,7 @@ from services.source_match_retention import held_for_approval, sweep
 from services.source_match_switch import lock_project
 from tasks.change_request_expiry import change_request_expiry_task
 from tests._db_required import migrate_to_head
+from tests._helpers import make_team
 from tests._source_match_settings import one_registration  # noqa: F401
 from tests._source_match_world import MatchWorld, remove_worlds
 from tests.integration.test_source_match_decisions import ALPHA, OPENSSL, _person, _register
@@ -446,6 +447,17 @@ def _told(case: Case, who: str) -> list[tuple[str | None, str | None, Any]]:
         return [(key, link, params) for key, link, params in rows]
 
 
+def _recipients(request_id: uuid.UUID) -> list[tuple[uuid.UUID, str | None]]:
+    """Everybody who was told something about the request."""
+    with sync_session_scope() as session:
+        rows = session.execute(
+            select(Notification.user_id, Notification.message_key)
+            .where(Notification.target_id == request_id)
+            .order_by(Notification.created_at)
+        )
+        return [(user_id, key) for user_id, key in rows]
+
+
 def _audited(action: str, target_id: uuid.UUID) -> list[Any]:
     with sync_session_scope() as session:
         return list(
@@ -463,6 +475,8 @@ async def test_who_asked_is_told_that_it_was_replaced(case: Case, who: str, mode
     """Somebody else did it, and the request says why. Also where the newer one needs no
     approval."""
     _, request_id = await _asked(case)
+    for name in ("developer other", "group_admin other", "viewer", "super_admin"):
+        await case.person(name)
     _organization(case.world, policy_change_approval=mode)
     second = await case.preview()
     await case.confirm(second, who, replace=True, justification="  alpha is a fork  ")
@@ -485,6 +499,9 @@ async def test_who_asked_is_told_that_it_was_replaced(case: Case, who: str, mode
         ]
     )
     assert _told(case, "developer") == told
+    assert _recipients(request_id) == [
+        (case.people["developer"].id, "change_request_replaced") for _ in told
+    ]
     [diff] = _audited("source_match.request_replaced", request_id)
     assert diff["replaced_by_bundle_id"] == str(second)
     assert diff["requested_by_user_id"] == str(case.people["developer"].id)
@@ -496,18 +513,125 @@ async def test_a_withdrawal_is_not_a_replacement(case: Case) -> None:
     await _cancel(case, request_id)
     assert _requests(case.world)[0].decision_note is None
     assert _audited("source_match.request_replaced", request_id) == []
-    assert _told(case, "developer") == []
+    assert _recipients(request_id) == []
 
 
-async def test_a_replacement_that_is_refused_says_nothing(case: Case) -> None:
-    _, request_id = await _asked(case)
+@pytest.mark.parametrize("fails", ["the reason", "after the audit record"])
+async def test_a_replacement_that_is_refused_says_nothing(
+    case: Case, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    first, request_id = await _asked(case)
     second = await case.preview()
-    with pytest.raises(SourceMatchInvalid):
-        await case.confirm(second, "group_admin", replace=True, justification="x" * 2_001)
+    written: list[uuid.UUID] = []
+
+    async def refuse(session: Any, *args: Any, **more: Any) -> Any:
+        await session.flush()
+        written.extend(
+            await session.scalars(
+                select(AuditLog.id).where(
+                    AuditLog.action == "source_match.request_replaced",
+                    AuditLog.target_id == str(request_id),
+                )
+            )
+        )
+        raise crs.ChangeRequestAlreadyOpen("another one is open")
+
+    if fails == "the reason":
+        with pytest.raises(SourceMatchInvalid):
+            await case.confirm(second, "group_admin", replace=True, justification="x" * 2_001)
+    else:
+        monkeypatch.setattr(crs, "open_request", refuse)
+        confirming = case.confirm(second, "group_admin", replace=True, justification="a fork")
+        assert await _reason(confirming) == "request_open"
+        assert len(written) == 1
     [request] = _requests(case.world)
     assert (request.state, request.decision_note) == ("pending", None)
+    assert (_bundle(first).state, _bundle(second).state) == ("pending_approval", "ready")
     assert _audited("source_match.request_replaced", request_id) == []
-    assert _told(case, "developer") == []
+    assert _recipients(request_id) == []
+
+
+async def _moved(case: Case) -> Team:
+    """The project in another group of the organization."""
+    async with case.db() as session:
+        project = await session.get(Project, case.world.project_id)
+        was = await session.get(Team, project.team_id)
+        organization = await session.get(Organization, was.organization_id)
+        team = await make_team(session, organization=organization)
+        project.team_id = team.id
+        await session.commit()
+        return team
+
+
+@pytest.mark.parametrize("follows", [False, True])
+async def test_the_reason_is_for_the_group_the_project_is_in(case: Case, follows: bool) -> None:
+    """The request moves with the project. Who asked is told when they still can read it."""
+    _, request_id = await _asked(case)
+    old_team = [await case.person(name) for name in ("developer", "group_admin", "viewer")]
+    team = await _moved(case)
+    if follows:
+        async with case.db() as session:
+            session.add(
+                Membership(user_id=old_team[0].id, team_id=team.id, role="viewer")
+            )
+            await session.commit()
+    second = await case.preview()
+    # A person is of the group the project is in when they are made.
+    await case.confirm(second, "group_admin new", replace=True, justification="our secret fork")
+    for actor in old_team[1:] if follows else old_team:
+        async with case.db() as session:
+            with pytest.raises(crs.ChangeRequestNotFound):
+                await crs.get_request(session, actor, request_id)
+            rows, total = await crs.list_requests(session, actor, limit=50)
+            assert (rows, total) == ([], 0)
+    for name in ("developer new", "viewer new"):
+        async with case.db() as session:
+            request = await crs.get_request(session, await case.person(name), request_id)
+            assert (request.state, request.decision_note, request.group_id) == (
+                "cancelled",
+                "our secret fork",
+                team.id,
+            )
+    assert _recipients(request_id) == (
+        [(old_team[0].id, "change_request_replaced")] if follows else []
+    )
+
+
+async def test_who_left_the_group_is_not_told(case: Case) -> None:
+    _, request_id = await _asked(case)
+    second = await case.preview()
+    with sync_session_scope() as session:
+        session.execute(
+            sa.delete(Membership).where(Membership.user_id == case.people["developer"].id)
+        )
+        session.commit()
+    await case.confirm(second, "group_admin", replace=True)
+    assert len(_audited("source_match.request_replaced", request_id)) == 1
+    assert _recipients(request_id) == []
+
+
+@pytest.mark.parametrize("replace", [False, True])
+async def test_a_request_whose_branch_was_deleted_is_not_replaced(
+    case: Case, replace: bool
+) -> None:
+    """Nobody could approve it any more. It only makes room."""
+    first, request_id = await _asked(case)
+    _set(first, queued_at=case.world.start + timedelta(minutes=10))
+    await _deleted(case, "refs/heads/main", case.world.start + timedelta(minutes=30))
+    assert _bundle(first).state == "superseded"
+    tag = case.tag
+    await case.scan(hour=1)
+    case.tag = tag
+    second = await case.preview(*GROUP)
+    confirmed = await case.confirm(
+        second, "developer other", replace=replace, justification="of the new branch"
+    )
+    old, new = _requests(case.world)
+    assert (old.id, old.state, old.decision_note) == (request_id, "cancelled", None)
+    assert (new.id, new.state) == (confirmed.change_request_id, "pending")
+    assert new.justification == "of the new branch"
+    assert _audited("source_match.request_replaced", request_id) == []
+    assert _recipients(request_id) == []
 
 
 @pytest.mark.parametrize("end", ["reject", "expire", "overdue"])

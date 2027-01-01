@@ -397,7 +397,7 @@ async def _visible(
     return row
 
 
-async def _follow_target(
+async def follow_target(
     session: AsyncSession, locked: ChangeRequest
 ) -> tuple[uuid.UUID | None, bool]:
     """The group the locked request's target is in now, and whether it moved.
@@ -824,7 +824,7 @@ async def cancel_request(
         locked = await approval_core.lock_request(
             session, ChangeRequest, request_id, lock_timeout_seconds=LOCK_TIMEOUT_SECONDS
         )
-        fresh_group, moved = await _follow_target(session, locked)
+        fresh_group, moved = await follow_target(session, locked)
         canceller = await _principal_after_target(session, actor, request_id, moved)
         await _recheck_after_lock(
             session,
@@ -886,7 +886,7 @@ async def decide_request(
             session, ChangeRequest, request_id, lock_timeout_seconds=LOCK_TIMEOUT_SECONDS
         )
         # The group the target is in now, bound before anything is written.
-        fresh_group, moved = await _follow_target(session, locked)
+        fresh_group, moved = await follow_target(session, locked)
         decider = await _principal_after_target(session, actor, request_id, moved)
         await _recheck_after_lock(
             session,
