@@ -114,6 +114,11 @@ def _said(entries: list[dict[str, Any]] | None) -> set[tuple[str, str | None, st
     return {(x["rule"], x["purl"], x["value"]) for x in entries or ()}
 
 
+def _critical(purl: str, cve: str) -> set[tuple[str, str | None, str | None]]:
+    """A critical CVE is counted by both rules."""
+    return {("critical_cve", purl, cve), ("check_cve", purl, cve)}
+
+
 def _listed(scan_id: uuid.UUID) -> dict[str, Any]:
     """The match's components of the SBOM the scan keeps, by name."""
     return {
@@ -218,8 +223,8 @@ async def test_a_version_without_cves_is_something_to_allow(
     [asked] = trivy.asked
     assert {x["purl"] for x in asked} == {OPENSSL, NEWER}
     bundle = _bundle(bundle_id)
-    assert _said(bundle.allowed) == {("critical_cve", OPENSSL, gone)}
-    assert _said(bundle.newly_blocking) == {("critical_cve", NEWER, new)}
+    assert _said(bundle.allowed) == _critical(OPENSSL, gone)
+    assert _said(bundle.newly_blocking) == _critical(NEWER, new)
 
     # Nobody has approved it, and an approval is needed now.
     _organization(world, "loosening_only")
@@ -311,7 +316,7 @@ async def test_what_trivy_does_not_say_is_no_result(
 
     review_id = _review(world, second)
     again = await _request(db_factory, world, review_id, decisions_tag(1, _last(world)))
-    assert await _run(again) == "failed"
+    assert await _run(again) == "vulnerabilities_failed"
     assert _bundle(again).failure_reason == "vulnerabilities_failed"
 
 
@@ -346,7 +351,7 @@ async def test_a_library_that_is_put_in_blocks_and_is_taken_back(
     licence = ("forbidden_license", SINGLE, "GPL-3.0-only")
     bundle = _bundle(bundle_id)
     assert bundle.allowed == []
-    assert _said(bundle.newly_blocking) == {licence, ("critical_cve", SINGLE, cve)}
+    assert _said(bundle.newly_blocking) == {licence, *_critical(SINGLE, cve)}
 
     # Nothing goes, so it needs no approval.
     second = await _scan(world, "matched", hour=1)
@@ -371,13 +376,15 @@ async def test_a_library_that_is_put_in_blocks_and_is_taken_back(
     )
     back = await _request(db_factory, world, review_id, tag)
     assert await _run(back) == "ready"
-    assert _said(_bundle(back).allowed) == {licence, ("critical_cve", SINGLE, cve)}
+    assert _said(_bundle(back).allowed) == {licence, *_critical(SINGLE, cve)}
     assert _bundle(back).newly_blocking == []
 
     _set(bundle_id, state="superseded")
     _set(back, state="effective", approved=True, approval_settings={})
     third = await _scan(world, "matched", hour=2)
-    assert _stored(third) == _stored(first) and _files(third) == _files(first)
+    assert _stored(third) == _stored(first)
+    kept = {kind: json.loads(data) for kind, data in _files(first).items()}
+    assert {kind: json.loads(data) for kind, data in _files(third).items()} == kept
     evidence = world.evidence()["main"]
     assert SINGLE not in {x["purl"] for x in evidence.components}
     assert (await _gate(db_factory, world, third)).source_match is None
@@ -417,7 +424,7 @@ async def test_a_scan_that_does_not_get_the_decision_is_still_judged_on_the_libr
     assert SINGLE not in _purls(third)
     assert SINGLE.partition("@")[0].encode() not in _files(third)["sbom_cyclonedx"]
     [carried] = _evidence(world, third)["carried"]
-    assert (carried["purl"], carried["carried"]) == (SINGLE, "decision_not_applied")
+    assert (carried["purl"], carried["carried"]["why"]) == (SINGLE, "decision_not_applied")
     gate = await _gate(db_factory, world, third)
     assert gate.gate == "fail" and gate.source_match is not None
     assert [x.purl for x in gate.source_match.blocking] == [SINGLE]
@@ -431,7 +438,7 @@ async def test_a_scan_that_does_not_get_the_decision_is_still_judged_on_the_libr
     assert SINGLE in _purls(fourth) and "carried" not in _evidence(world, fourth)
     assert SINGLE not in {x["purl"] for x in _evidence(world, fourth).get("excluded") or ()}
     _set(bundle_id, state="superseded")
-    await _empty(world, bundle_id)
+    await _empty(world, bundle_id, ("forbidden_license", SINGLE, "GPL-3.0-only"))
     fifth = await _scan(world, "matched", hour=5)
     assert SINGLE not in {x["purl"] for x in world.evidence()["main"].components}
     assert SINGLE not in _purls(fifth)
@@ -441,11 +448,14 @@ async def _outage(world: MatchWorld) -> uuid.UUID:
     return await asyncio.to_thread(world.scan, unverified(), hour=3)
 
 
-async def _empty(world: MatchWorld, bundle_id: uuid.UUID) -> None:
+async def _empty(
+    world: MatchWorld, bundle_id: uuid.UUID, allowed: tuple[str, str, str]
+) -> None:
     """A bundle in force that has no decision: all were taken back."""
     bundle = _bundle(bundle_id)
     premises = {**bundle.premises, "decisions": []}
-    _set(bundle_id, state="effective", document=b"[]", premises=premises, allowed=[])
+    entry = dict(zip(("rule", "purl", "value"), allowed, strict=True))
+    _set(bundle_id, state="effective", document=[], premises=premises, allowed=[entry])
 
 
 async def test_a_library_whose_files_are_others_is_not_judged_any_more(
@@ -500,7 +510,16 @@ async def test_what_somebody_looked_at_counts_as_past_end_of_life(
     ended(second)
     result = world.result(second)
     assert result is not None and result.review_outcome == "applied"
-    assert _purls(second) == _purls(first) and _files(second) == _files(first)
+    assert _purls(second) == _purls(first)
+    # The engine notes the decision on the library, and changes nothing else of it.
+    before, after = _listed(first), _listed(second)
+    assert before.keys() == after.keys()
+    for name, library in after.items():
+        notes = [p["value"] for p in library["properties"] if p["name"] == "bomlens:review"]
+        # ``pending`` is what waits for somebody.
+        assert notes == ["add: we wrote it"] if name == "openssl" else notes in ([], ["pending"])
+        for key in ("version", "purl", "licenses"):
+            assert library.get(key) == before[name].get(key)
     assert (await _gate(db_factory, world, second)).eol_gate_count == 1
     with sync_session_scope() as session:
         marked = session.scalars(

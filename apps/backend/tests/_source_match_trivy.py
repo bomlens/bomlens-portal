@@ -30,6 +30,7 @@ class Trivy:
                         {
                             "VulnerabilityID": cve,
                             "PkgName": c["name"],
+                            "InstalledVersion": c["version"],
                             "Severity": severity,
                             # Not as it was asked: Trivy writes the address itself.
                             "PkgIdentifier": {"PURL": c["purl"] + "?x=1", "BOMRef": c["bom-ref"]},

@@ -87,6 +87,14 @@ A `requirements.txt` pinning `requests==2.19.1`, `jinja2==2.10` and
 `pyyaml==5.1`. Fourteen vulnerabilities, all with `DataSource` `ghsa`
 ("GitHub Security Advisory pip").
 
+### `matched-libraries-sbom-report.json`
+
+What `tasks.source_match_trivy.ask` gets for five libraries of a source match:
+openssl 1.1.1w and 3.0.9 by `pkg:github` addresses, lodash 4.17.20 and 4.17.21, and
+`@angular/core` 10.0.0. Recorded 2027-01-02 in a worker container without a network.
+Trivy says nothing of the two `pkg:github` ones. Each package has the `BOMRef` it was
+asked about.
+
 ## What these do not contain
 
 No report here carries an affected version range, under any field name. The

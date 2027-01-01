@@ -74,7 +74,8 @@ and `capture/match-review-1.json` are the schemas of the engine's source at
 
 `../bomlens-match-review/<case>-<decisions>/` has what the engine's `carry` and
 `apply` review actions make of the kept files of a case, captured on 2026-12-31
-with the same image, without a network. `decisions.json` is the document the
+with the same image, without a network. Those with `add`, `version` or `origin` in
+their names were captured on 2027-01-02 in the same way. `decisions.json` is the document the
 portal gave them. The names after the case say what was decided, for example
 `contest-files` for both files of the contest. Nothing in the answers is edited.
 In `matched-none` no decision applies, so there is no reviewed SBOM.

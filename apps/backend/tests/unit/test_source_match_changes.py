@@ -6,8 +6,10 @@ Trivy is asked about them. The files are those of the published engine
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -188,6 +190,34 @@ def test_all_lists_are_compared_in_one_run(tmp_path: Path, trivy: Trivy) -> None
         (x["VulnerabilityID"], x["PkgIdentifier"]["PURL"]) for x in block["Vulnerabilities"]
     ] == [("CVE-1", NEW)]
     assert answer.report_of(["pkg:npm/none@1"]) == []
+
+
+def test_a_real_answer_is_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The report is the one of ``trivy sbom`` on these libraries."""
+    report = json.loads(
+        (FIXTURES.parent / "trivy" / "matched-libraries-sbom-report.json").read_text()
+    )
+    monkeypatch.setattr(
+        source_match_trivy, "run_trivy_sbom", lambda *_: SimpleNamespace(report=report)
+    )
+    openssl, lodash = "pkg:github/openssl/openssl@", "pkg:npm/lodash@"
+    angular = "pkg:npm/%40angular/core@10.0.0"
+    before = [_library(openssl + "1.1.1w"), _library(lodash + "4.17.20")]
+    after = [_library(openssl + "3.0.9"), _library(lodash + "4.17.21"), _library(angular)]
+    answer = source_match_trivy.ask(tmp_path, before, [after])
+    counts = {x["purl"]: len(x["cves"]) for x in (*answer.noted(before), *answer.noted(after))}
+    assert counts == {
+        openssl + "1.1.1w": 0,
+        openssl + "3.0.9": 0,
+        lodash + "4.17.20": 4,
+        lodash + "4.17.21": 2,
+        angular: 8,
+    }
+    [block] = answer.report_of([angular])
+    # A scan stores an entry with these, under the address it has.
+    for entry in block["Vulnerabilities"]:
+        assert entry["PkgIdentifier"]["PURL"] == angular
+        assert (entry["PkgName"], entry["InstalledVersion"]) == ("@angular/core", "10.0.0")
 
 
 def test_a_library_without_a_cve_is_known_to_have_none(tmp_path: Path, trivy: Trivy) -> None:
