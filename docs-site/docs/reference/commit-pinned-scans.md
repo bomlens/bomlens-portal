@@ -15,7 +15,7 @@ off, a scan request that names `commit_sha` (even as `null`) is refused with
 document (`/openapi.json`) leaves the field out.
 :::
 
-A source scan normally fetches a ref (a branch, a tag, `refs/pull/N/merge`)
+A source scan normally fetches a ref (a branch, a tag, `refs/pull/N/head`)
 and scans whatever that ref points at when a worker picks the scan up. If the
 ref has gone by then, the scan falls back to the default branch. Either way
 the scan can describe a different commit from the one that triggered it. A
@@ -145,7 +145,8 @@ One scan per project and ref may be queued or running. A second request for
 the same ref gets 409 with `scan_already_in_progress: true`.
 
 - A request without `commit_sha` gets `active_scan_id` as before, whatever
-  the running scan is checking out.
+  the running scan is checking out. `commit_sha` of `GET /v1/scans/{id}` is
+  the commit that scan reads, or `null` until it is known.
 - A request with `commit_sha` gets `active_scan_id` only when the running
   scan asked for the same commit. Otherwise the 409 carries
   `active_scan_commit_differs: true` and no id: the running scan's result
@@ -183,7 +184,8 @@ answered `skipped_active_scan`. With the setting on, the delivery also leaves
 one follow-up for the ref, and B is scanned once the ref is free:
 
 - At most one follow-up waits per ref. A later delivery replaces its commit,
-  so the newest commit wins.
+  unless it names one the ref has already left behind: a push and its pull
+  request are two deliveries, and the older can arrive last.
 - None is left when the running scan already pins the same commit.
 - The follow-up retries with the same backoff as the capacity retry (up to
   about an hour, not counting time in the queue). It is dropped when a scan of the ref started after it

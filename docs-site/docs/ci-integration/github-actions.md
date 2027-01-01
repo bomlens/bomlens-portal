@@ -84,11 +84,11 @@ That's the minimum. The action:
 
 1. Calls `POST /v1/projects/{project-id}/scans` with `kind=source` to enqueue cdxgen + scancode + Trivy.
 2. Polls `GET /v1/scans/{scan-id}` every 30 seconds until terminal (`succeeded` / `failed` / `cancelled`), with a 30-minute timeout.
-3. Calls `GET /v1/projects/{project-id}/gate-result?ref=<github.ref>` and writes the verdict into the workflow's job summary.
+3. Calls `GET /v1/projects/{project-id}/gate-result?ref=<ref>` and writes the verdict into the workflow's job summary.
 4. On `pull_request` events, calls `POST /v1/scans/{scan-id}/post-pr-comment` so the SCA Markdown report shows up as a PR comment.
 5. Exits 1 if the gate verdict is `fail`.
 
-The `ref` in step 3 is what keeps a pull request's verdict its own. Ask for a project's gate result without one and the portal answers with the newest succeeded scan of its **main line**, so a PR build that just waited out its own scan would be judged by `main` — blocked by a critical CVE it never introduced, or passed while carrying one of its own. The action sends the same `github.ref` it sent when triggering, and the portal normalizes both ends the same way (`refs/pull/12/merge` and `pr-12` are one key), so the verdict always describes the code that was scanned.
+The `ref` in step 3 is what keeps a pull request's verdict its own. Ask for a project's gate result without one and the portal answers with the newest succeeded scan of its **main line**, so a PR build that just waited out its own scan would be judged by `main`: blocked by a critical CVE it never introduced, or passed while carrying one of its own. The action sends the same ref it sent when triggering, and the portal normalizes both ends the same way (`refs/heads/main` and `main` are one key), so the verdict always describes the code that was scanned.
 
 A ref with no succeeded scan yields the no-signal `pass` rather than another branch's findings. That is deliberate: naming a branch means that branch or nothing.
 
@@ -164,7 +164,7 @@ Drop `.github/workflows/sca.yml` (above) into the repo. On the next PR, the SCA 
 | `fail-on-gate` | no | `true` | Only `false`, in any letter case, is advisory: the job continues with a failed gate and says so. Any other value exits 1 when the verdict is `fail`. A verdict other than `pass` or `fail` always fails the job. |
 | `post-pr-comment` | no | `true` | If `true` (and the workflow was triggered by `pull_request`), posts the SCA report as a PR comment. |
 | `sarif-file` | no | - | Path to write the scan's open findings to as a SARIF 2.1.0 document, for upload to the repository's Code scanning tab. Empty writes nothing. Written in exit code mode only: status mode skips this step. See [Publish findings to code scanning](#publish-findings-to-code-scanning). |
-| `poll-timeout-seconds` | no | `1800` | Max seconds to wait for the scan to reach a terminal state. |
+| `poll-timeout-seconds` | no | `1800` | Max seconds to wait for the scan to reach a terminal state, and before that for a running scan of another commit to finish. |
 | `poll-interval-seconds` | no | `30` | Seconds between scan-status polls. |
 | `gate-mode` | no | `exit-code` | `exit-code` exits 1 when the gate fails. `status` asks BomLens Portal to post a commit status and exits 1 only when it could not. See [Commit status mode](gate-mode.md). |
 | `commit-sha` | no | - | Commit to scan and judge in status mode, a full commit id. Empty means the pull request's head commit, or the pushed commit. |
@@ -499,13 +499,13 @@ git ls-remote https://github.com/bomlens/bomlens-portal 'refs/tags/<tag>^{}'
 
 ## What the ref does {#how-the-ref-becomes-a-retention-key}
 
-The action automatically forwards the workflow's ref as scan metadata: `github.ref` (`refs/heads/<branch>`) on a push, or the PR number (`refs/pull/<n>/merge`) on a `pull_request` event. That value does two jobs.
+The action automatically forwards the workflow's ref as scan metadata. On a push it is `github.ref` (`refs/heads/<branch>`). On a pull request it is the pull request's own branch, `refs/heads/<head branch>`, in both gate modes. A pull request from a fork has no branch in the repository, so it is sent as `refs/pull/<n>/head`, and so is one whose branch name has characters other than letters, digits and `. _ / + -`. That value does two jobs.
 
-The portal checks it out. The worker fetches the ref you sent and scans that tree, so a pull request's scan sees the pull request's dependencies. If the ref has disappeared by the time a worker picks the scan up — merged or force-pushed while it queued — the scan falls back to the default branch and records `metadata.ref_fallback` saying so.
+The portal checks it out. The worker fetches the ref you sent and scans that tree, so a pull request's scan sees the dependencies of its branch as they are there, not as they would be after the merge. GitHub's merge commit (`refs/pull/<n>/merge`) is not scanned. If the ref has disappeared by the time a worker picks the scan up (merged or force-pushed while it queued), the scan falls back to the default branch and records `metadata.ref_fallback` saying so. A pull request's job then fails, because that scan says nothing about the pull request.
 
-It is also the retention key. The portal normalizes the ref — `refs/heads/main` → `main`, `refs/pull/12/merge` → `pr-12` — and uses `(project, normalized ref)` to group scans: the latest successful scan for a key stays live and supersedes the previous one.
+It is also the retention key. The portal normalizes the ref (`refs/heads/main` → `main`, `refs/pull/12/head` → `pr-12`) and uses `(project, normalized ref)` to group scans: the latest successful scan for a key stays live and supersedes the previous one.
 
-You do not configure anything for this: running the action on `push` and `pull_request` gives correct per-branch and per-PR grouping out of the box. To keep a scan permanently (for a tagged release), set the `release` input; the [Scan retention](../admin-guide/scan-retention.md) page covers the full model and the release exemption.
+You do not configure anything for this: running the action on `push` and `pull_request` keeps one current scan for each branch, which a pull request from that branch shares. When both events start for one push, the second attaches to the scan that is already running. While a scan of another commit runs, the job waits for it and then starts its own. To keep a scan permanently (for a tagged release), set the `release` input; the [Scan retention](../admin-guide/scan-retention.md) page covers the full model and the release exemption.
 
 ## How the PR comment is posted
 
@@ -527,7 +527,7 @@ To enforce SCA on every PR:
 4. Search and check `sca` (the job name from the workflow above).
 5. Save.
 
-Now PRs cannot merge while the SCA check is pending or failing.
+Now PRs cannot merge while the SCA check is pending or failing. For a required check we recommend [`pin-commit: 'true'`](gate-mode.md#pinning), so the verdict is about exactly the commit the check is reported on.
 
 ## Troubleshooting
 
@@ -539,11 +539,13 @@ Timing out stops the *waiting*, not the scan — the portal keeps running it. Re
 
 ### "Attaching to the scan already running for this ref"
 
-Not an error. The portal permits one active scan per `(project, ref)`, so when a run finds its ref already busy it waits on the existing scan instead of failing.
+Not an error. The portal permits one active scan per `(project, ref)`, so when a run finds its ref already being scanned at its own commit, it waits on that scan instead of failing.
 
 The usual cause is the workflow's own previous run. `cancel-in-progress: true` cancels the *runner*, but the scan it triggered keeps going server-side, so the replacement run collides with a scan nobody is watching. Attaching turns that into a normal wait.
 
-If the scan it attached to was triggered from a different commit on the same branch, its verdict describes that commit. Re-run once it finishes to grade the newer one.
+### "This ref is being scanned at another commit"
+
+The running scan reads another commit of the same ref, or the portal does not say yet which one. The job waits until the ref is free and then scans its own commit. It fails when that takes longer than `poll-timeout-seconds`: run it again once the other scan finishes, or raise the limit.
 
 ### Trigger is rate-limited (`429`)
 

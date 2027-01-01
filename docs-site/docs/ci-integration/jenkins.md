@@ -40,7 +40,7 @@ pipeline {
           // wrong code. For GitLab merge requests use
           // "refs/merge-requests/${env.CHANGE_ID}/head".
           if (env.CHANGE_ID) {
-            env.SCAN_REF = "refs/pull/${env.CHANGE_ID}/merge"
+            env.SCAN_REF = "refs/pull/${env.CHANGE_ID}/head"
           } else if (env.TAG_NAME) {
             env.SCAN_REF = "refs/tags/${env.TAG_NAME}"
           } else if (env.BRANCH_NAME) {
@@ -209,6 +209,18 @@ The full [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-po
 
 The quick start above has no such setting. In [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example), set `TRUSTEDOSS_PIN_COMMIT = 'true'` in the `environment` block to scan exactly `GIT_COMMIT` instead of the branch's latest state. The portal needs `COMMIT_PINNED_SCANS_ENABLED`. Build the pull request's own revision when you turn this on: a build that merges the target branch locally has a commit the code host never saw. The Jenkins example keeps gating on the exit code; [commit status mode](gate-mode.md) is in the GitLab template and the GitHub Action.
 
+### Scan a pull request as its branch {#pr-as-branch}
+
+[`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example) scans a pull request as `refs/pull/<number>/head`. With `TRUSTEDOSS_PR_AS_BRANCH = 'true'` in the `environment` block, a pull request of the repository itself is scanned as `refs/heads/<branch>` instead. It then shares the scan, the retention key and the approved decisions of a push to that branch.
+
+The setting relies on `CHANGE_FORK`, which some branch source plugins set for a pull request from a fork. Check yours before you turn it on:
+
+1. Leave the setting `'false'` and open a pull request from a fork.
+2. In its build log, find the line `Pull request <number>: CHANGE_FORK=...`. It must name the fork.
+3. Open one from a branch of the repository. Its line must say `CHANGE_FORK=(not set)`.
+
+If the first line says `(not set)`, keep the setting `'false'`.
+
 ### Label a release
 
 From 0.32.0, [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example) sends `TRUSTEDOSS_RELEASE` as the scan's [release label](../admin-guide/scan-retention.md#release-label-from-ci). In its `environment` block, a tag build of a multibranch pipeline can use the tag:
@@ -267,6 +279,8 @@ The BomLens Portal gate does not change the wiring; it only changes the build's 
 Re-running a Jenkins build re-issues a new scan, and the portal keeps both in the project history. The gate reads only the newest succeeded scan for the ref the build sent, so older scans stay visible without moving the verdict.
 
 The ref matters for a second reason. The portal allows one *active* scan per `(project, ref)`, so a build whose previous scan is still queued or running gets a 409 rather than a second scan on the same target. The bundled `Jenkinsfile.example` derives the ref from `CHANGE_ID` (multibranch PR builds), `TAG_NAME`, `BRANCH_NAME`, or `GIT_BRANCH` in that order. A job that sends no ref puts every build in one ad-hoc cohort, where two branches building concurrently collide — `disableConcurrentBuilds()` does not help, because it is scoped per branch job.
+
+On a 409, `Jenkinsfile.example` attaches to the running scan when that scan reads the commit the build checked out (`GIT_COMMIT`). Otherwise it waits up to `TRUSTEDOSS_POLL_TIMEOUT` seconds for the ref to be free and starts its own scan. The build fails when the time is over. A build that merges the pull request into its target branch has another commit than the scan, so it does not share a running scan: it waits and starts its own. A pull request build fails, too, when its ref could not be fetched and the scan read the default branch instead.
 
 ## Troubleshooting
 

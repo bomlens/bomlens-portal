@@ -306,6 +306,44 @@ def test_gitlab_sends_the_full_name_of_the_ref(
     assert [body.get("ref") for body in portal.bodies("verdict")] == [in_verdict]
 
 
+@pytest.mark.parametrize(
+    ("github", "sent"),
+    [
+        ({}, "refs/heads/feature/x"),
+        ({"event.pull_request.head.repo.full_name": "someone/app"}, "refs/pull/7/head"),
+        # The fork was deleted.
+        ({"event.pull_request.head.repo.full_name": ""}, "refs/pull/7/head"),
+        # Names the portal cannot group scans by, and one that only looks like them.
+        ({"event.pull_request.head.ref": "fix/#12"}, "refs/pull/7/head"),
+        ({"event.pull_request.head.ref": "\ud55c\uae00"}, "refs/pull/7/head"),
+        ({"event.pull_request.head.ref": "f" * 245}, "refs/pull/7/head"),
+        ({"event.pull_request.head.ref": "f" * 244}, "refs/heads/" + "f" * 244),
+        ({"event.pull_request.head.ref": "refs/heads/main"}, "refs/heads/refs/heads/main"),
+        ({"event_name": "pull_request_target", "ref": "refs/heads/main"}, "refs/heads/feature/x"),
+        (
+            {
+                "event_name": "push",
+                "ref": "refs/tags/v1",
+                "event.pull_request.number": "",
+                "event.pull_request.head.ref": "",
+                "event.pull_request.head.repo.full_name": "",
+            },
+            "refs/tags/v1",
+        ),
+    ],
+)
+def test_the_action_sends_the_branch_of_a_pull_request(
+    github: dict[str, str], sent: str, tmp_path: Path, portal: Portal
+) -> None:
+    """To the scan, the gate and the verdict alike."""
+    for mode in ("exit-code", "status"):
+        run, _ = run_action(tmp_path, portal, inputs={"gate-mode": mode}, github=github)
+        assert run.code == 0, run.stdout + run.stderr
+    assert [body["metadata"]["ref"] for body in portal.bodies("trigger")] == [sent, sent]
+    assert _gate_query(portal) == [("ref", sent)]
+    assert [body.get("ref") for body in portal.bodies("verdict")] == [sent]
+
+
 #: What a portal that does not know ``ref`` answers.
 NO_REF: Any = (422, json.dumps({"title": "Invalid Request", "detail": "invalid field(s): ref"}))
 
@@ -539,6 +577,7 @@ def _queries(portal: Portal, step: str) -> list[list[tuple[str, str]]]:
 
 
 PULL_REF = ("ref", "refs/pull/7/merge")
+BRANCH_REF = ("ref", "refs/heads/feature/x")
 
 
 @pytest.mark.parametrize(
@@ -618,7 +657,7 @@ def test_action_status_mode_posts_on_the_pull_request_head(tmp_path: Path, porta
             "commit_sha": PR_HEAD_SHA,
             "scan_id": "scan-1",
             "repository": "acme/app",
-            "ref": "refs/pull/7/merge",
+            "ref": "refs/heads/feature/x",
         }
     ]
     outputs = action_outputs(run)
@@ -685,14 +724,14 @@ def test_action_pin_commit_in_exit_code_mode(tmp_path: Path, portal: Portal) -> 
         # Named, because the pinned scan may not be the ref's current result.
         (
             {"pin-commit": "true"},
-            [PULL_REF, ("scan_id", "scan-1"), ("commit_sha", PR_HEAD_SHA)],
+            [BRANCH_REF, ("scan_id", "scan-1"), ("commit_sha", PR_HEAD_SHA)],
         ),
-        ({}, [PULL_REF]),
-        ({"pin-commit": "false"}, [PULL_REF]),
+        ({}, [BRANCH_REF]),
+        ({"pin-commit": "false"}, [BRANCH_REF]),
         # A container scan has no commit to pin.
         (
             {"pin-commit": "true", "scan-kind": "container", "image-ref": "ghcr.io/acme/a:1"},
-            [PULL_REF],
+            [BRANCH_REF],
         ),
     ],
 )

@@ -24412,6 +24412,18 @@
             ],
             "title": "Celery Task Id"
           },
+          "commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The commit the scan reads: the one it checked out, or until then the one its request named. ``null`` while that is not known, and for scans that check out nothing.",
+            "title": "Commit Sha"
+          },
           "completed_at": {
             "anyOf": [
               {

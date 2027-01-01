@@ -67,8 +67,9 @@ The body is JSON:
   refs are kept. A commit asked for as more does not pass: the SCA gate fails with
   `too_many_refs`, and null stands for the others in the list. The audit log
   has the ref of a request when the verdict holds the result of another
-  (`requested_ref`). On a pull request or a merged
-  results pipeline, approved decisions do not count.
+  (`requested_ref`). Under the ref of a pull request (`refs/pull/<n>/head`, which the
+  action sends for one from a fork) or in a merged results pipeline, approved
+  decisions do not count. A pull request sent as its branch counts as that branch.
 
 The repository a status goes to is fixed by the project: its code host
 connection, or without one its repository address. `repository` is a

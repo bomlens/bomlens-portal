@@ -281,7 +281,7 @@ async def test_non_dependency_pr_actions_do_not_scan(
 async def test_pr_scan_is_keyed_to_the_pull_request(
     client: AsyncClient, captured_dispatches: list[str]
 ) -> None:
-    """The scan's ref must be ``pr-<n>``, matching what the action sends.
+    """The scan's ref must be the pull request's branch, matching what the action sends.
 
     ``payload["ref"]`` does not exist on pull_request events, so reading it
     stored NULL and dropped every webhook-triggered PR scan into the project's
@@ -299,7 +299,7 @@ async def test_pr_scan_is_keyed_to_the_pull_request(
         scan = (
             await session.execute(select(Scan).where(Scan.id == uuid.UUID(str(result["scan_id"]))))
         ).scalar_one()
-        assert scan.ref == "pr-12"
+        assert scan.ref == "feature/rate-limit"
         assert scan.scan_metadata["source"] == "webhook-github"
 
 

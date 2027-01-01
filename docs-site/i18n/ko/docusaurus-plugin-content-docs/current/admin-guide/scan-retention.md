@@ -38,11 +38,11 @@ scan #3 on main  ──► live, scan #2 대체됨 ──► 유예 기간 뒤 �
 | 수신 ref | 정규화 | 비고 |
 |---|---|---|
 | `refs/heads/main` | `main` | 브랜치 ref는 `refs/heads/` prefix를 제거합니다. |
-| `refs/pull/12/merge` | `pr-12` | GitHub PR merge ref는 `pr-<number>`가 됩니다. |
+| `refs/pull/12/head` | `pr-12` | GitHub PR ref는 `pr-<number>`가 됩니다. 액션과 웹훅은 포크에서 온 풀 리퀘스트를, Jenkins 예제는 [따로 설정하지 않으면](../ci-integration/jenkins.md#pr-as-branch) 모든 풀 리퀘스트를 이 ref로 보냅니다. |
 | `refs/merge-requests/7/head` | `mr-7` | GitLab MR ref는 `mr-<iid>`가 됩니다. |
 | `main`, `release/2.0` | `main`, `release/2.0` | bare 브랜치명은 그대로 유지합니다. |
 
-[GitHub Action](../ci-integration/github-actions.md#how-the-ref-becomes-a-retention-key)은 `github.ref`(또는 PR 번호)를, [GitLab CI 템플릿](../ci-integration/gitlab-ci.md#how-the-ref-becomes-a-retention-key)은 브랜치나 태그의 전체 이름과 MR IID를 전달하므로 설정 없이 올바르게 그룹화됩니다. [Jenkinsfile 스니펫](../ci-integration/jenkins.md#quick-start)도 동일하게 `refs/heads/<BRANCH_NAME>`을 전달합니다.
+[GitHub Action](../ci-integration/github-actions.md#how-the-ref-becomes-a-retention-key)은 브랜치나 태그를(풀 리퀘스트는 그 브랜치를), [GitLab CI 템플릿](../ci-integration/gitlab-ci.md#how-the-ref-becomes-a-retention-key)은 브랜치나 태그의 전체 이름과 MR IID를 전달하므로 설정 없이 올바르게 그룹화됩니다. [Jenkinsfile 스니펫](../ci-integration/jenkins.md#quick-start)도 동일하게 `refs/heads/<BRANCH_NAME>`을 전달합니다.
 
 ## 보존 정책 변수 {#retention-policy-variables}
 

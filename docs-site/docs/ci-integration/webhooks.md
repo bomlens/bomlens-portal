@@ -183,9 +183,9 @@ The portal stores `(provider, project, delivery_id)` in `webhook_deliveries` wit
 | Event | Action |
 |---|---|
 | GitHub `push`, any branch or tag | Triggers a `source` scan, keyed to that ref. |
-| GitHub `pull_request` — `opened`, `synchronize`, `reopened` | Triggers a `source` scan keyed to `pr-<number>`. |
+| GitHub `pull_request`: `opened`, `synchronize`, `reopened` | Triggers a `source` scan keyed to the pull request's branch, or to `pr-<number>` for one from a fork. |
 | GitLab `Push Hook`, any branch | Triggers a `source` scan, keyed to that ref. Tag pushes arrive as `Tag Push Hook`, which is not scanned. |
-| GitLab `Merge Request Hook` — `open`, `reopen`, `update` | Triggers a `source` scan keyed to `mr-<iid>`. |
+| GitLab `Merge Request Hook`: `open`, `reopen`, `update` | Triggers a `source` scan keyed to the source branch, or to `mr-<iid>` when that is in another project. |
 
 Other events are accepted (200) but do not trigger scans, and so are pull request actions outside the list above: `closed`, `labeled`, `assigned` and the rest cannot change the dependency set. From 0.31.1, a push that deletes a branch or tag does not scan either. Every accepted delivery is recorded in `webhook_deliveries`, which the audit listener logs as `action=create`, `target_table=webhook_deliveries`.
 
@@ -193,7 +193,7 @@ Two things are worth knowing before enabling this on a busy repository.
 
 There is no branch filter. A push to any branch or tag enqueues a scan, so a batch push of many branches enqueues one per ref. Select the events you want on the Git host side if that is more traffic than you want.
 
-Scans check out the ref that triggered them: the branch that was pushed, or the pull request's merge ref. A pull request that adds a dependency is therefore visible to the scan its own event triggered.
+Scans check out the ref that triggered them: the branch that was pushed, or the pull request's branch. A pull request that adds a dependency is therefore visible to the scan its own event triggered.
 
 If that ref no longer exists when the worker reaches it — a pull request merged or force-pushed while the scan sat in the queue — the scan falls back to the remote's default branch and records `metadata.ref_fallback` with the ref it wanted and why the fetch failed. A verdict from a fallback describes different code than the one requested, so check that field before reading such a scan as a statement about the pull request.
 

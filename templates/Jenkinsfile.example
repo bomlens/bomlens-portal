@@ -37,10 +37,11 @@ pipeline {
     agent any
 
     options {
-        // Scans of large repositories can take up to 60 minutes. 35 minutes covers the
-        // action's default poll-timeout (30 min) plus setup. Bump together
-        // with TRUSTEDOSS_POLL_TIMEOUT below if your projects are larger.
-        timeout(time: 35, unit: 'MINUTES')
+        // Scans of large repositories can take up to 60 minutes. 65 minutes covers
+        // TRUSTEDOSS_POLL_TIMEOUT below (30 min) twice, for a scan of another
+        // commit to finish and for this build's own, plus setup. Bump the two
+        // together if your projects are larger.
+        timeout(time: 65, unit: 'MINUTES')
         // Avoid stacking up scans when a branch gets several rapid pushes.
         disableConcurrentBuilds()
         timestamps()
@@ -64,6 +65,12 @@ pipeline {
         // This example always gates on the exit code; commit statuses come
         // from the GitLab template and the GitHub Action.
         TRUSTEDOSS_PIN_COMMIT     = 'false'
+        // 'true' scans a pull request of the repository itself as its branch,
+        // so it shares the scan and the decisions of a push to it. Turn it on
+        // only when your plugin sets CHANGE_FORK for a pull request from a
+        // fork: the guide says how to check. Otherwise every pull request is
+        // scanned as refs/pull/<number>/head.
+        TRUSTEDOSS_PR_AS_BRANCH   = 'false'
         // Release label of the scan, e.g. "${env.TAG_NAME ?: ''}" for tag
         // builds: letters, digits and . _ / -, at most 100 characters. Scan
         // retention keeps a labelled scan. Empty adds no label.
@@ -121,7 +128,13 @@ pipeline {
                     // normalizer lands on the same key the webhook path
                     // produces for the same target.
                     if (env.CHANGE_ID) {
-                        env.TRUSTEDOSS_REF = "refs/pull/${env.CHANGE_ID}/merge"
+                        // One from a fork has no branch here, and the portal
+                        // does not take every branch name.
+                        def own = env.TRUSTEDOSS_PR_AS_BRANCH == 'true' && !env.CHANGE_FORK &&
+                            env.CHANGE_BRANCH ==~ '[A-Za-z0-9._/+-]{1,244}'
+                        echo "Pull request ${env.CHANGE_ID}: CHANGE_FORK=${env.CHANGE_FORK ?: '(not set)'}"
+                        env.TRUSTEDOSS_REF = own ?
+                            "refs/heads/${env.CHANGE_BRANCH}" : "refs/pull/${env.CHANGE_ID}/head"
                     } else if (env.TAG_NAME) {
                         env.TRUSTEDOSS_REF = "refs/tags/${env.TAG_NAME}"
                     } else if (env.BRANCH_NAME) {
@@ -172,10 +185,11 @@ pipeline {
                             # it as the step's return value, so every message
                             # here goes to stderr.
                             #
-                            # 409 means this ref already has an active scan
-                            # (typically this job's own previous build); attach
-                            # to it rather than failing. 429 is the trigger rate
-                            # limit; wait it out.
+                            # 409 means this ref already has an active scan.
+                            # Attach to it when it reads the commit this build
+                            # checked out. When it reads another, or does not say
+                            # which, wait for the ref to be free. 429 is the
+                            # trigger rate limit; wait it out.
                             # An error body goes to the log as its problem title and detail
                             # only, on one line, cut short, with the API key masked in case
                             # a proxy echoed the request headers back.
@@ -190,6 +204,15 @@ pipeline {
                                 one_line "$(printf '%s' "$1" |
                                     jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null || true)"
                             }
+                            # Names the commit of a scan, or nothing.
+                            commit_of() {
+                                printf 'header = "Authorization: Bearer %s"\\n' "$TRUSTEDOSS_API_KEY" |
+                                    curl -q -K - -fsS -H "Accept: application/json" "${api}/v1/scans/$1" |
+                                    jq -r '.commit_sha | strings' 2>/dev/null || true
+                            }
+                            OWN_COMMIT=$(printf '%s' "${GIT_COMMIT:-}" | tr 'A-F' 'a-f')
+                            DEADLINE=$(( $(date +%s) + TRUSTEDOSS_POLL_TIMEOUT ))
+                            SAID_WAITING=""
                             HEADERS=$(mktemp)
                             trap 'rm -f "$HEADERS"' EXIT
                             SCAN_ID=""
@@ -224,10 +247,34 @@ pipeline {
                                         SCAN_ID=$(printf '%s\\n' "$json_body" | jq -r '.active_scan_id // empty' 2>/dev/null) || SCAN_ID=""
                                         case "$SCAN_ID" in
                                             ''|*[!A-Za-z0-9_-]*)
-                                                echo "FATAL: a scan is already active for this ref but the portal did not name it: $(problem_text "$json_body")" >&2
-                                                exit 1
+                                                # Not named when this scan is pinned and that one is of
+                                                # another commit, or when that one has just finished.
+                                                if [ "$(printf '%s\\n' "$json_body" | jq -r '.scan_already_in_progress == true' 2>/dev/null)" != "true" ]; then
+                                                    echo "FATAL: a scan is already active for this ref but the portal did not name it: $(problem_text "$json_body")" >&2
+                                                    exit 1
+                                                fi
+                                                SCAN_ID=""
+                                                ;;
+                                            *)
+                                                # Only a source scan reads a commit.
+                                                if [ "$TRUSTEDOSS_SCAN_KIND" = "source" ] && { [ -z "$OWN_COMMIT" ] || [ "$(commit_of "$SCAN_ID")" != "$OWN_COMMIT" ]; }; then
+                                                    SCAN_ID=""
+                                                fi
                                                 ;;
                                         esac
+                                        if [ -z "$SCAN_ID" ]; then
+                                            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+                                                echo "FATAL: another scan of this ref did not finish within ${TRUSTEDOSS_POLL_TIMEOUT}s, so this commit was not scanned. Run the build again once it finishes." >&2
+                                                exit 1
+                                            fi
+                                            if [ -z "$SAID_WAITING" ]; then
+                                                echo "This ref is being scanned at another commit, or one the portal does not name yet. Waiting to scan this one." >&2
+                                                SAID_WAITING=yes
+                                            fi
+                                            ATTEMPT=0
+                                            sleep "$TRUSTEDOSS_POLL_INTERVAL"
+                                            continue
+                                        fi
                                         echo "Attaching to the scan already running for this ref: $SCAN_ID" >&2
                                         if [ -n "${TRUSTEDOSS_RELEASE:-}" ]; then
                                             echo "WARN: the release label is not added to a scan that was already running." >&2
@@ -310,7 +357,15 @@ pipeline {
                         step=$(printf '%s\\n' "$json_body" | jq -r '.current_step // "?"')
                         echo "[$(date -u +%H:%M:%S)] status=$(one_line "$scan_status") progress=$(one_line "$progress")% step=$(one_line "$step")"
                         case "$scan_status" in
-                            succeeded) break ;;
+                            succeeded)
+                                # The pull request's ref was gone when the scan
+                                # started, and the default branch was scanned.
+                                if [ -n "${CHANGE_ID:-}" ] && [ "$(printf '%s\\n' "$json_body" | jq -r '(.metadata | objects | .ref_fallback) != null' 2>/dev/null)" = "true" ]; then
+                                    echo "FATAL: the scan read the default branch, because the pull request's ref could not be fetched. It says nothing about this pull request."
+                                    exit 1
+                                fi
+                                break
+                                ;;
                             failed|cancelled)
                                 err=$(printf '%s\\n' "$json_body" | jq -r '.error_message // "(no error message)"')
                                 echo "FATAL: scan ended with status=$scan_status: $(one_line "$err")"

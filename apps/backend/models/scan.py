@@ -559,6 +559,11 @@ class Scan(Base):
         back_populates="scan", cascade="all, delete-orphan", passive_deletes=True
     )
 
+    @property
+    def commit_sha(self) -> str | None:
+        """The commit it checked out, or until then the one it was asked for."""
+        return self.scanned_sha or self.requested_sha
+
     __table_args__ = (
         # Commit-pinned scans (0126). Full lowercase hex only, the same shape
         # as ``security_check_runs.commit_sha``; a pinned scan cannot record a

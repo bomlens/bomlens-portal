@@ -1215,6 +1215,14 @@ class ScanPublic(BaseModel):
         ),
     )
     superseded_at: datetime | None = None
+    commit_sha: str | None = Field(
+        default=None,
+        description=(
+            "The commit the scan reads: the one it checked out, or until then the one "
+            "its request named. ``null`` while that is not known, and for scans that "
+            "check out nothing."
+        ),
+    )
     created_at: datetime
     updated_at: datetime
 

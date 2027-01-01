@@ -156,6 +156,68 @@ async def test_newer_commits_share_one_row_and_the_newest_wins(
     assert all(c["countdown"] == 60 for c in dispatched)
 
 
+def _named(commit: str, previous: str) -> dict[str, Any]:
+    return {**_metadata(commit), "previous_commit_sha": previous}
+
+
+async def test_a_delivery_that_arrives_late_does_not_take_the_place(
+    db_session: AsyncSession, dispatched: list[dict[str, Any]]
+) -> None:
+    """A push and its pull request are two deliveries of one commit."""
+    named = _named
+    project_id, active_id = await _project_with_active_scan(db_session, active_sha=SHA_A)
+    # B was never waiting: only the delivery of C says that it came before.
+    assert _queue(project_id, named(SHA_C, SHA_B)) is True
+    assert _queue(project_id, named(SHA_B, SHA_A)) is True
+    assert await _rows(db_session, project_id) == [("main", SHA_C)]
+    assert _queue(project_id, _metadata(SHA_B)) is True
+    assert await _rows(db_session, project_id) == [("main", SHA_C)]
+
+    # B waited and was replaced.
+    newest = "d" * 40
+    _queue(project_id, named(newest, SHA_C))
+    for late in (named(SHA_C, SHA_B), named(SHA_B, SHA_A)):
+        _queue(project_id, late)
+        assert await _rows(db_session, project_id) == [("main", newest)]
+    # The branch was set back to C.
+    back = named(SHA_C, newest)
+    _queue(project_id, back)
+    _queue(project_id, _metadata(newest))
+    assert await _rows(db_session, project_id) == [("main", SHA_C)]
+
+    await _finish(db_session, active_id)
+    assert _process(project_id)["outcome"] == "enqueued"
+    # What was known of the order is not the scan's.
+    followup = (await _scans(db_session, project_id))[-1]
+    assert followup.requested_sha == SHA_C
+    assert followup.scan_metadata == {**back, "followup": True}
+
+
+async def test_the_newest_commit_returns_after_an_unknown_one_took_its_place(
+    db_session: AsyncSession, dispatched: list[dict[str, Any]]
+) -> None:
+    """Nothing says that a commit from further back is older, so it replaces the newest
+    one. The second delivery of the newest puts that right."""
+    newest, old, older = "d" * 40, "e" * 40, "f" * 40
+    project_id, _ = await _project_with_active_scan(db_session, active_sha=SHA_A)
+    _queue(project_id, _named(SHA_C, SHA_B))
+    _queue(project_id, _named(old, older))
+    assert await _rows(db_session, project_id) == [("main", old)]
+    _queue(project_id, _named(SHA_C, SHA_B))
+    assert await _rows(db_session, project_id) == [("main", SHA_C)]
+    # What was known stays known.
+    for late in (_named(SHA_B, SHA_A), _named(older, SHA_A)):
+        _queue(project_id, late)
+        assert await _rows(db_session, project_id) == [("main", SHA_C)]
+
+    # The same for a commit that was older once, and that the branch was set back to.
+    _queue(project_id, _named(newest, SHA_C))
+    _queue(project_id, _named(SHA_C, newest))
+    _queue(project_id, _named(old, "9" * 40))
+    _queue(project_id, _named(SHA_C, newest))
+    assert await _rows(db_session, project_id) == [("main", SHA_C)]
+
+
 async def test_the_active_scans_own_commit_needs_no_follow_up(
     db_session: AsyncSession, dispatched: list[dict[str, Any]]
 ) -> None:

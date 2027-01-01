@@ -10,6 +10,7 @@ shell or able to change the rest of the body.
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,16 @@ from typing import Any
 import pytest
 
 from schemas.scan import ScanCreate
-from tests._ci_runs import Portal, Run, run_action, run_gitlab, run_jenkins, running_portal
+from tests._ci_runs import (
+    PR_HEAD_SHA,
+    SHA,
+    Portal,
+    Run,
+    run_action,
+    run_gitlab,
+    run_jenkins,
+    running_portal,
+)
 
 pytestmark = pytest.mark.skipif(
     not (shutil.which("jq") and shutil.which("dash")), reason="jq and dash are required"
@@ -87,6 +97,9 @@ def test_a_hostile_label_arrives_as_written_and_runs_nothing(
 def test_attaching_to_a_running_scan_says_the_label_is_not_added(ci: str, tmp_path: Path) -> None:
     with running_portal() as portal:
         portal.answers["trigger"] = [(409, '{"active_scan_id":"scan-0"}')]
+        # It reads the commit the job is about.
+        own = PR_HEAD_SHA if ci == "action" else SHA
+        portal.defaults["status"] = (200, json.dumps({"status": "succeeded", "commit_sha": own}))
         run = _trigger(ci, tmp_path, portal, "v1")
     assert "label is not added" in run.stdout + run.stderr
 

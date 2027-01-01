@@ -40,7 +40,7 @@ pipeline {
           // GitLab 머지 요청은 "refs/merge-requests/${env.CHANGE_ID}/head"를
           // 씁니다.
           if (env.CHANGE_ID) {
-            env.SCAN_REF = "refs/pull/${env.CHANGE_ID}/merge"
+            env.SCAN_REF = "refs/pull/${env.CHANGE_ID}/head"
           } else if (env.TAG_NAME) {
             env.SCAN_REF = "refs/tags/${env.TAG_NAME}"
           } else if (env.BRANCH_NAME) {
@@ -212,6 +212,18 @@ echo "WARNING: BomLens Portal gate=${GATE}"
 
 위 빠른 시작에는 이 설정이 없습니다. [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example)의 `environment` 블록에서 `TRUSTEDOSS_PIN_COMMIT = 'true'`로 두면 브랜치의 최신 상태 대신 `GIT_COMMIT`을 정확히 스캔합니다. 포털에 `COMMIT_PINNED_SCANS_ENABLED`가 켜져 있어야 합니다. 이 설정을 켤 때는 풀 리퀘스트 자체의 리비전을 빌드하세요. 대상 브랜치를 로컬에서 병합하는 빌드는 코드 호스트에 없는 커밋을 만듭니다. Jenkins 예시는 계속 종료 코드로 게이트를 적용하며, [커밋 상태 모드](gate-mode.md)는 GitLab 템플릿과 GitHub Action에 있습니다.
 
+### 풀 리퀘스트를 브랜치로 스캔하기 {#pr-as-branch}
+
+[`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example)은 풀 리퀘스트를 `refs/pull/<번호>/head`로 스캔합니다. `environment` 블록에서 `TRUSTEDOSS_PR_AS_BRANCH = 'true'`로 두면 같은 저장소의 풀 리퀘스트를 `refs/heads/<브랜치>`로 스캔합니다. 그러면 그 브랜치에 push한 경우와 스캔, 보존 키, 승인된 결정을 함께 씁니다.
+
+이 설정은 일부 브랜치 소스 플러그인이 포크의 풀 리퀘스트에 채우는 `CHANGE_FORK`를 기준으로 합니다. 켜기 전에 사용하는 플러그인을 확인하세요.
+
+1. 설정을 `'false'`로 둔 채 포크에서 풀 리퀘스트를 엽니다.
+2. 빌드 로그에서 `Pull request <번호>: CHANGE_FORK=...` 줄을 찾습니다. 포크 이름이 있어야 합니다.
+3. 같은 저장소의 브랜치에서도 풀 리퀘스트를 엽니다. 이때는 `CHANGE_FORK=(not set)`이어야 합니다.
+
+2번의 줄에 `(not set)`이 나오면 설정을 `'false'`로 두세요.
+
 ### 릴리스 라벨 붙이기
 
 0.32.0부터 [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example)은 `TRUSTEDOSS_RELEASE`를 스캔의 [릴리스 라벨](../admin-guide/scan-retention.md#release-label-from-ci)로 보냅니다. `environment` 블록에서 multibranch 파이프라인의 태그 빌드는 태그 이름을 쓸 수 있습니다.
@@ -270,6 +282,8 @@ BomLens Portal 게이트는 와이어링을 바꾸지 않습니다 — 빌드의
 Jenkins 빌드를 재실행하면 새 스캔이 발급되고, 포털은 둘 다 프로젝트 이력에 남깁니다. 게이트는 빌드가 보낸 ref에서 가장 최근에 성공한 스캔만 읽으므로, 이전 스캔은 이력에 보이되 판정을 움직이지 않습니다.
 
 ref는 다른 이유로도 중요합니다. 포털은 `(project, ref)` 하나당 진행 중인 스캔을 하나만 허용합니다. 그래서 이전 스캔이 아직 대기 중이거나 실행 중인 빌드는 같은 대상에 스캔을 하나 더 만드는 대신 409를 받습니다. 함께 제공하는 `Jenkinsfile.example`은 `CHANGE_ID`(멀티브랜치 PR 빌드), `TAG_NAME`, `BRANCH_NAME`, `GIT_BRANCH` 순으로 ref를 정합니다. ref를 보내지 않는 잡은 모든 빌드가 하나의 임시 묶음에 들어가고, 두 브랜치가 동시에 빌드되면 충돌합니다. `disableConcurrentBuilds()`는 브랜치별 잡 단위라 이를 막지 못합니다.
+
+`Jenkinsfile.example`은 409를 받으면 실행 중인 스캔이 빌드가 체크아웃한 커밋(`GIT_COMMIT`)을 읽을 때만 그 스캔의 결과를 씁니다. 그렇지 않으면 ref가 빌 때까지 `TRUSTEDOSS_POLL_TIMEOUT`초까지 기다렸다가 새 스캔을 시작하고, 시간이 지나면 빌드가 실패합니다. 풀 리퀘스트를 대상 브랜치와 합쳐 빌드하면 커밋이 스캔의 커밋과 다르므로, 실행 중인 스캔을 함께 쓰지 않고 기다렸다가 따로 스캔합니다. 풀 리퀘스트 빌드는 ref를 가져오지 못해 기본 브랜치를 스캔한 때에도 실패합니다.
 
 ## 트러블슈팅
 

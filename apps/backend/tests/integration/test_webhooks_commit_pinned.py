@@ -16,6 +16,7 @@ Webhook deliveries pin the commit they name (unit 4-06), on real Postgres.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -27,10 +28,11 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from core.crypto import encrypt_secret
-from models import Project, Scan
+from core.db import sync_session_scope
+from models import Project, Scan, ScanFollowup
 from models.auth import AuditLog
 from models.source_match import SourceMatchBundle
 from services import webhook_service
@@ -201,7 +203,107 @@ async def _deliver(client: AsyncClient, case: str, value: object = None) -> Scan
     return await _scan(client, await _gitlab(client, "Merge Request Hook", _gitlab_mr(url), secret))
 
 
+async def _finish(client: AsyncClient, scan_id: uuid.UUID) -> None:
+    """Without a result, so nothing covers what waits."""
+    async with (await _factory(client))() as session:
+        await session.execute(update(Scan).where(Scan.id == scan_id).values(status="failed"))
+        await session.commit()
+
+
+def _follow_up(project_id: uuid.UUID, ref: str) -> dict[str, Any]:
+    from tasks.scan_followup import process_followup
+
+    with sync_session_scope() as session:
+        done: dict[str, Any] = process_followup(
+            session, project_id=project_id, ref=ref, attempt=0
+        )
+        return done
+
+
 _PUSHED = "c0ffee" + "0" * 33 + "1"
+
+
+@pytest.mark.parametrize("newer", [False, True])
+@pytest.mark.parametrize("provider", ["github", "gitlab"])
+async def test_a_push_and_its_pull_request_share_the_scan(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, provider: str, newer: bool
+) -> None:
+    """Of one commit they need one scan. Of a newer commit the second is scanned after
+    the one that runs."""
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", "true")
+    monkeypatch.setattr("tasks.scan_followup.scan_followup_task.apply_async", lambda **_kw: None)
+    url, secret = await _project(client, provider)
+    if provider == "github":
+        request, head = _github_pr(url), GITHUB_PR_HEAD
+        branch = request["pull_request"]["head"]["ref"]
+        push = {**_github_push(url, _PUSHED if newer else head), "ref": f"refs/heads/{branch}"}
+        scan = await _scan(client, await _github(client, "push", push, secret))
+        second = await _github(client, "pull_request", request, secret)
+    else:
+        request, head = _gitlab_mr(url), GITLAB_MR_HEAD
+        branch = request["object_attributes"]["source_branch"]
+        push = {**_gitlab_push(url, _PUSHED if newer else head), "ref": f"refs/heads/{branch}"}
+        scan = await _scan(client, await _gitlab(client, "Push Hook", push, secret))
+        second = await _gitlab(client, "Merge Request Hook", request, secret)
+    assert scan.ref == branch
+    assert second["status"] == "skipped_active_scan"
+    async with (await _factory(client))() as session:
+        waiting = await session.scalars(
+            select(ScanFollowup).where(ScanFollowup.project_id == scan.project_id)
+        )
+        assert [(x.ref, x.commit_sha) for x in waiting] == ([(branch, head)] if newer else [])
+    await _finish(client, scan.id)
+    done = await asyncio.to_thread(_follow_up, scan.project_id, branch)
+    if not newer:
+        assert done == {"outcome": "nothing_pending"}
+        return
+    assert done["outcome"] == "enqueued", done
+    followed = await _scan(client, {"status": "enqueued", "scan_id": done["scan_id"]})
+    assert (followed.ref, followed.requested_sha) == (branch, head)
+    assert followed.scan_metadata["ref"] == f"refs/heads/{branch}"
+
+
+@pytest.mark.parametrize("provider", ["github", "gitlab"])
+async def test_a_pull_request_event_that_comes_after_the_next_push(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    """The next push says which commit it came after, so that one is not scanned in
+    its place."""
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", "true")
+    monkeypatch.setattr("tasks.scan_followup.scan_followup_task.apply_async", lambda **_kw: None)
+    url, secret = await _project(client, provider)
+    first = "a" * 40
+    if provider == "github":
+        request, head = _github_pr(url), GITHUB_PR_HEAD
+        branch = request["pull_request"]["head"]["ref"]
+
+        async def push(commit: str, before: str) -> dict[str, Any]:
+            body = {**_github_push(url, commit), "ref": f"refs/heads/{branch}", "before": before}
+            result: dict[str, Any] = await _github(client, "push", body, secret)
+            return result
+
+        scan = await _scan(client, await push(first, "0" * 40))
+        assert "previous_commit_sha" not in scan.scan_metadata
+        await push(_PUSHED, head)
+        late = await _github(client, "pull_request", request, secret)
+    else:
+        request, head = _gitlab_mr(url), GITLAB_MR_HEAD
+        branch = request["object_attributes"]["source_branch"]
+
+        async def push(commit: str, before: str) -> dict[str, Any]:
+            body = {**_gitlab_push(url, commit), "ref": f"refs/heads/{branch}", "before": before}
+            result: dict[str, Any] = await _gitlab(client, "Push Hook", body, secret)
+            return result
+
+        scan = await _scan(client, await push(first, "0" * 40))
+        assert "previous_commit_sha" not in scan.scan_metadata
+        await push(_PUSHED, head)
+        late = await _gitlab(client, "Merge Request Hook", request, secret)
+    assert late["status"] == "skipped_active_scan"
+    await _finish(client, scan.id)
+    done = await asyncio.to_thread(_follow_up, scan.project_id, branch)
+    followed = await _scan(client, {"status": "enqueued", "scan_id": done["scan_id"]})
+    assert followed.requested_sha == _PUSHED
 
 
 @pytest.mark.parametrize(
