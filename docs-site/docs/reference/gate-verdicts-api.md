@@ -104,7 +104,8 @@ It takes over:
 - a request without a ref, listed as null.
 
 A ref without such a scan counts for its own request alone. The next request leaves
-it out, unless the ref has a scan of the commit by then or one is queued or running. `ref_results` of the response
+it out, unless the ref has a scan of the commit by then or one is queued or running. A scan
+started without a ref counts for the default branch. `ref_results` of the response
 gives the status, the scan and whether the ref is kept (`kept`) for each one. A
 [re-evaluation](#reevaluation) judges the refs of the stored verdict.
 

@@ -162,6 +162,10 @@
       "title": "변경 요청 만료됨",
       "body": "{{target}} 변경 요청이 기한 안에 결정되지 않아 만료되었습니다. {{unchanged}}"
     },
+    "change_request_replaced": {
+      "title": "변경 요청 대체됨",
+      "body": "다른 사람이 더 새로운 요청을 확정하면서 {{target}} 변경 요청이 철회되었습니다."
+    },
     "commit_status_forged": {
       "title": "커밋 상태 덮어쓰기: {{project_name}}",
       "body": "{{author}} 계정이 커밋 {{commit}}에 {{status_name}} 이름으로 {{state}} 상태를 올렸습니다. 포털이 자기 상태를 다시 게시했습니다."
@@ -295,6 +299,10 @@
     "source_match": {
       "name": "소스 매칭 근거",
       "unchanged": "근거는 해제되지 않았습니다."
+    },
+    "source_match_decisions": {
+      "name": "소스 매칭 결정",
+      "unchanged": "결정은 반영되지 않았습니다."
     }
   }
 }

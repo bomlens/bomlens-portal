@@ -136,6 +136,7 @@ SELECT count(*)
 | `source_archive.uploaded` | 소스 `.zip` 업로드 | `projects` |
 | `source_match.connection_tested` | 슈퍼 관리자의 매칭 서비스 [연결 시험](./source-matching.md#register). 등록의 세대와 시험 결과가 `diff`에 남음 | `source_match_registrations` |
 | `source_match.evidence_released` | 이전 [소스 매칭](./source-matching.md#off)의 근거 해제. 해제한 내용과 영향을 받은 끝난 스캔의 수가 `diff`에 남음 | `source_match_evidence` |
+| `source_match.ref_deleted` | 스캔한 적이 있는 브랜치나 태그가 삭제되었다고 코드 호스트가 알림. 이름, 시각, 함께 끝난 항목이 `diff`에 남음 | `source_match_bundles` |
 | `user.mfa_cleared` | 관리자가 2단계 인증 해제 | `users` |
 | `user.sessions_revoked` | 관리자가 사용자의 모든 세션을 로그아웃. `diff`에 세션 수를 기록 | `users` |
 | `user.sign_in_unlocked` | 잠긴 로그인 해제 | `users` |

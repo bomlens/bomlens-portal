@@ -52,6 +52,10 @@ async def authors(session: AsyncSession, request: ChangeRequest) -> Sequence[uui
     return await previewed_by(session, request) if is_bundle_request(request) else ()
 
 
+def told_as(request: ChangeRequest) -> str:
+    return "source_match_decisions" if is_bundle_request(request) else request.target_kind
+
+
 crs.register_target_handler(
     SOURCE_MATCH,
     crs.TargetHandler(
@@ -61,8 +65,9 @@ crs.register_target_handler(
         changes_policy=False,
         closed=closed,
         authors=authors,
+        told_as=told_as,
     ),
 )
 
 
-__all__ = ["apply", "authority", "authors", "closed"]
+__all__ = ["apply", "authority", "authors", "closed", "told_as"]

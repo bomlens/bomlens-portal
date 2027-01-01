@@ -162,6 +162,10 @@
       "title": "Change request expired",
       "body": "Your {{target}} change request was not decided in time and expired. {{unchanged}}"
     },
+    "change_request_replaced": {
+      "title": "Change request replaced",
+      "body": "Your {{target}} change request was withdrawn because somebody else made a newer one in its place."
+    },
     "commit_status_forged": {
       "title": "Commit status overwritten in {{project_name}}",
       "body": "{{author}} wrote {{state}} under {{status_name}} on commit {{commit}}. The portal posted its own status again."
@@ -295,6 +299,10 @@
     "source_match": {
       "name": "source match evidence",
       "unchanged": "The evidence was not released."
+    },
+    "source_match_decisions": {
+      "name": "source match decisions",
+      "unchanged": "The decisions did not take effect."
     }
   }
 }

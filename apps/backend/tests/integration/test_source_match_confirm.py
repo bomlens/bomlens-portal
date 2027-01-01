@@ -35,6 +35,7 @@ from models import (
 )
 from models.auth import AuditLog, Membership
 from models.change_request import ChangeRequest
+from models.notification import Notification
 from models.source_match import (
     SourceMatchBundle,
     SourceMatchDeletedRef,
@@ -48,6 +49,7 @@ from services.source_match_access import (
     SourceMatchConflict,
     SourceMatchError,
     SourceMatchForbidden,
+    SourceMatchInvalid,
 )
 from services.source_match_confirm import Confirmed, confirm_bundle, request_key
 from services.source_match_preview import end_bundles_of_deleted_ref
@@ -432,6 +434,97 @@ async def test_who_may_replace_an_open_request(
     old, new = _requests(case.world)
     assert (old.state, new.state, new.id) == ("cancelled", "pending", confirmed.change_request_id)
     assert (_bundle(first).state, _bundle(second).state) == ("superseded", "pending_approval")
+
+
+def _told(case: Case, who: str) -> list[tuple[str | None, str | None, Any]]:
+    with sync_session_scope() as session:
+        rows = session.execute(
+            select(Notification.message_key, Notification.link, Notification.params)
+            .where(Notification.user_id == case.people[who].id)
+            .order_by(Notification.created_at)
+        )
+        return [(key, link, params) for key, link, params in rows]
+
+
+def _audited(action: str, target_id: uuid.UUID) -> list[Any]:
+    with sync_session_scope() as session:
+        return list(
+            session.scalars(
+                select(AuditLog.diff)
+                .where(AuditLog.action == action, AuditLog.target_id == str(target_id))
+                .order_by(AuditLog.created_at)
+            )
+        )
+
+
+@pytest.mark.parametrize("mode", ["all", "off"])
+@pytest.mark.parametrize("who", ["developer", "group_admin"])
+async def test_who_asked_is_told_that_it_was_replaced(case: Case, who: str, mode: str) -> None:
+    """Somebody else did it, and the request says why. Also where the newer one needs no
+    approval."""
+    _, request_id = await _asked(case)
+    _organization(case.world, policy_change_approval=mode)
+    second = await case.preview()
+    await case.confirm(second, who, replace=True, justification="  alpha is a fork  ")
+    old = _requests(case.world)[0]
+    assert (old.id, old.state, old.decision_note, old.decided_by_user_id) == (
+        request_id,
+        "cancelled",
+        "alpha is a fork",
+        None,
+    )
+    told = (
+        []
+        if who == "developer"
+        else [
+            (
+                "change_request_replaced",
+                f"/approvals?change={request_id}",
+                {"target_kind": "source_match_decisions"},
+            )
+        ]
+    )
+    assert _told(case, "developer") == told
+    [diff] = _audited("source_match.request_replaced", request_id)
+    assert diff["replaced_by_bundle_id"] == str(second)
+    assert diff["requested_by_user_id"] == str(case.people["developer"].id)
+    assert (diff["ref"], diff["origin"]) == ("main", "branch")
+
+
+async def test_a_withdrawal_is_not_a_replacement(case: Case) -> None:
+    _, request_id = await _asked(case)
+    await _cancel(case, request_id)
+    assert _requests(case.world)[0].decision_note is None
+    assert _audited("source_match.request_replaced", request_id) == []
+    assert _told(case, "developer") == []
+
+
+async def test_a_replacement_that_is_refused_says_nothing(case: Case) -> None:
+    _, request_id = await _asked(case)
+    second = await case.preview()
+    with pytest.raises(SourceMatchInvalid):
+        await case.confirm(second, "group_admin", replace=True, justification="x" * 2_001)
+    [request] = _requests(case.world)
+    assert (request.state, request.decision_note) == ("pending", None)
+    assert _audited("source_match.request_replaced", request_id) == []
+    assert _told(case, "developer") == []
+
+
+@pytest.mark.parametrize("end", ["reject", "expire", "overdue"])
+async def test_the_notification_is_about_the_decisions(case: Case, end: str) -> None:
+    _, request_id = await _asked(case)
+    if end == "reject":
+        await _reject(case, request_id)
+    elif end == "expire":
+        await _expire(case, request_id)
+    else:
+        second = await case.preview()
+        _overdue(request_id)
+        await case.confirm(second, "developer other")
+        assert _audited("source_match.request_replaced", request_id) == []
+    key = "change_request_rejected" if end == "reject" else "change_request_expired"
+    [told] = _told(case, "developer")
+    assert told == (key, "/approvals", {"target_kind": "source_match_decisions"})
 
 
 async def test_without_an_approval_the_open_request_counts_too(case: Case) -> None:
@@ -970,6 +1063,30 @@ def _deletions(world: MatchWorld) -> dict[tuple[str, str], datetime]:
             select(row.ref, row.origin, row.deleted_at).where(row.project_id == world.project_id)
         )
         return {(ref, origin): at for ref, origin, at in found}
+
+
+async def test_a_deletion_that_only_left_a_record_is_audited(case: Case) -> None:
+    """Once, and again when the ref is deleted again. Not of a ref never scanned."""
+    await case.scan(ref="feature")
+    first, last = (case.world.start + timedelta(minutes=x) for x in (30, 90))
+    for ref, at in (
+        ("refs/heads/feature", first),
+        ("refs/heads/feature", first),
+        ("refs/heads/other", first),
+        ("refs/heads/feature", last),
+        ("refs/heads/feature", first),
+    ):
+        await _deleted(case, ref, at)
+    assert _audited("source_match.ref_deleted", case.world.project_id) == [
+        {
+            "ref": "feature",
+            "origin": "branch",
+            "deleted_at": at.isoformat(),
+            "bundles": [],
+            "approvals_dropped": False,
+        }
+        for at in (first, last)
+    ]
 
 
 @pytest.mark.parametrize("previewed", ["before", "after"])

@@ -75,7 +75,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -134,6 +134,8 @@ MESSAGE_KEYS: Mapping[str, str] = {
     "rejected": "change_request_rejected",
     "expired": "change_request_expired",
 }
+#: That of a request somebody else ended by asking for the same again.
+REPLACED_MESSAGE_KEY = "change_request_replaced"
 NOTIFICATION_KIND = "change_request_decided"
 
 
@@ -241,7 +243,8 @@ class TargetHandler:
     ``closed`` gives the statements that belong to a rejection, a withdrawal and an
     expiry. They run in the same transaction, in the API and in the worker.
     ``authors`` are people who made what is asked for, beside the requester. They
-    do not approve it either.
+    do not approve it either. ``told_as`` names what a request is about in the
+    notification to its requester, for a kind that has requests of several sorts.
     """
 
     apply: Applier
@@ -250,6 +253,7 @@ class TargetHandler:
     changes_policy: bool = True
     closed: Closed | None = None
     authors: Authors | None = None
+    told_as: Callable[[ChangeRequest], str] | None = None
 
 
 _HANDLERS: dict[str, TargetHandler] = {}
@@ -969,17 +973,30 @@ class Outcome:
     requester_id: uuid.UUID | None
     target_kind: str
     state: str
+    #: A newer one took its place. Its state is ``cancelled`` then.
+    replaced: bool = False
 
     @classmethod
-    def of(cls, row: ChangeRequest) -> Outcome:
-        return cls(row.id, row.requested_by_user_id, row.target_kind, row.state)
+    def of(cls, row: ChangeRequest, *, replaced: bool = False) -> Outcome:
+        load_appliers()
+        handler = _HANDLERS.get(row.target_kind)
+        kind = row.target_kind
+        if handler is not None and handler.told_as is not None:
+            kind = handler.told_as(row)
+        return cls(row.id, row.requested_by_user_id, kind, row.state, replaced)
 
 
 def notification_text(outcome: Outcome) -> tuple[str, str, str]:
     """``(message_key, title, body)`` of the requester's notification."""
-    key = MESSAGE_KEYS[outcome.state]
+    key = REPLACED_MESSAGE_KEY if outcome.replaced else MESSAGE_KEYS[outcome.state]
     kind = outcome.target_kind
-    if outcome.state == "applied":
+    if outcome.replaced:
+        title = "Change request replaced"
+        body = (
+            f"Your {kind} change request was withdrawn because somebody else "
+            "made a newer one in its place."
+        )
+    elif outcome.state == "applied":
         title = "Change request applied"
         body = f"Your {kind} change request was approved and applied."
     elif outcome.state == "rejected":
@@ -1000,7 +1017,8 @@ def _notification_fields(outcome: Outcome) -> dict[str, Any]:
         "kind": NOTIFICATION_KIND,
         "title": title,
         "body": body,
-        "link": "/approvals",
+        # It is in no list any more, and its note says why.
+        "link": f"/approvals?change={outcome.request_id}" if outcome.replaced else "/approvals",
         "target_table": "change_requests",
         "target_id": outcome.request_id,
         "message_key": key,
@@ -1127,7 +1145,7 @@ def expire_one(session: Session, request_id: uuid.UUID, now: datetime) -> Outcom
             }
         ],
     )
-    return Outcome(row.id, row.requested_by_user_id, row.target_kind, "expired")
+    return replace(Outcome.of(row), state="expired")
 
 
 __all__ = [
