@@ -33,13 +33,19 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from core.db import sync_session_scope
 from models import AuditLog, GateVerdict, Project, Scan, SecurityCheckRun
-from services import gate_checks, gate_verdict_retention, security_check_retention
+from services import (
+    gate_checks,
+    gate_verdict_refs,
+    gate_verdict_retention,
+    security_check_retention,
+)
 from services import gate_verdict_posting as posting
 from services import gate_verdict_service as service
 from services.gate_verdict_service import (
     AskedEntry,
     EvidenceMissing,
     asked_entries,
+    asked_more,
     record_verdict,
 )
 from services.source_match_preview import end_bundles_of_deleted_ref
@@ -572,6 +578,83 @@ async def test_a_ref_is_not_waited_for_without_a_scan_on_its_way(
     assert [one.ref for one in asked_entries(verdict)] == [OTHER_REF, MAIN]
     async with db_factory() as session:
         await session.execute(update(Scan).where(Scan.id == scan_id).values(**change))
+        await session.commit()
+    verdict = await asked_for(db_factory, project, MAIN)
+    assert [one.ref for one in asked_entries(verdict)] == [MAIN]
+
+
+@pytest.mark.parametrize("by", ["request", "re-evaluation"])
+async def test_a_ref_that_had_no_room_is_scanned_later(
+    db_factory: async_sessionmaker[Any],
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    by: str,
+) -> None:
+    """It is one more than are kept from then on."""
+    monkeypatch.setattr(gate_verdict_refs, "MAX_ASKED_REFS", 1)
+    await ref_scan(db_factory, project, MAIN, "succeeded")
+    scan_id = await ref_scan(db_factory, project, OTHER_REF, "running")
+    for ref in (MAIN, OTHER_REF, MAIN):
+        verdict = await asked_for(db_factory, project, ref)
+    assert (verdict.target_state, asked_more(verdict)) == ("success", False)
+    [main, nameless] = asked_entries(verdict)
+    assert (main.ref, nameless.ref) == (MAIN, None)
+    assert [name.ref for name in nameless.waiting] == [OTHER_REF]
+    async with db_factory() as session:
+        await session.execute(
+            update(Scan).where(Scan.id == scan_id).values(status="succeeded")
+        )
+        await session.commit()
+    if by == "request":
+        verdict = await asked_for(db_factory, project, MAIN)
+    else:
+        again = await posting.reevaluate_head(
+            engine_of(db_factory),
+            project_id=project.id,
+            commit_sha=SHA,
+            status_name=verdict.status_name,
+            resolver=no_publisher,
+            cause="test",
+        )
+        async with db_factory() as session:
+            verdict = await session.get(GateVerdict, again.verdict_id)
+    assert (verdict.target_state, asked_more(verdict)) == ("failure", True)
+
+
+async def test_a_ref_deleted_while_its_verdict_is_written(
+    db_factory: async_sessionmaker[Any], project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await ref_scan(db_factory, project, MAIN, "succeeded")
+    await ref_scan(db_factory, project, OTHER_REF, "succeeded")
+    await asked_for(db_factory, project, MAIN)
+
+    async def deletion() -> None:
+        async with db_factory() as session:
+            row = await session.get(Project, project.id)
+            at = await session.scalar(select(func.now()))
+            await end_bundles_of_deleted_ref(session, row, OTHER_REF, at=at)
+            await session.commit()
+
+    after_the_snapshot(monkeypatch, deletion)
+    verdict = await asked_for(db_factory, project, OTHER_REF)
+    assert [one.ref for one in asked_entries(verdict)] == [MAIN, OTHER_REF]
+    verdict = await asked_for(db_factory, project, MAIN)
+    assert [one.ref for one in asked_entries(verdict)] == [MAIN]
+
+
+async def test_a_deletion_told_after_another_ref_asked(
+    db_factory: async_sessionmaker[Any], project: Project
+) -> None:
+    """It counts from when it was, not from the newest verdict."""
+    await ref_scan(db_factory, project, MAIN, "succeeded")
+    await ref_scan(db_factory, project, OTHER_REF, "succeeded")
+    await asked_for(db_factory, project, OTHER_REF)
+    async with db_factory() as session:
+        at = await session.scalar(select(func.now()))
+    await asked_for(db_factory, project, MAIN)
+    async with db_factory() as session:
+        row = await session.get(Project, project.id)
+        await end_bundles_of_deleted_ref(session, row, OTHER_REF, at=at)
         await session.commit()
     verdict = await asked_for(db_factory, project, MAIN)
     assert [one.ref for one in asked_entries(verdict)] == [MAIN]
