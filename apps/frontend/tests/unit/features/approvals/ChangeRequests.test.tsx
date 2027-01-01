@@ -433,6 +433,22 @@ describe("Change requests on /approvals", () => {
       expect(screen.getByTestId("source-match-newly-blocking")).toHaveTextContent("beta");
     });
 
+    it("says that matching is off, and shows what the request names", async () => {
+      serve(() => {
+        const body = { type: "about:blank", title: "x", status: 409, reason: "matching_off" };
+        throw new ProblemError("x", {
+          status: 409,
+          title: "x",
+          detail: "x",
+          problem: body as never,
+        });
+      });
+      expect(await screen.findByTestId("change-request-source-match-unread")).toHaveTextContent(
+        "Source matching is off for this project",
+      );
+      expect(screen.getByTestId("source-match-allowed")).toHaveAttribute("data-total", "7");
+    });
+
     it("says nothing of what came after a request that has ended", async () => {
       serve(() => ({ data: { ...bundle, state: "effective" } }), { state: "applied" });
       expect(await screen.findByTestId("source-match-removed")).toBeVisible();

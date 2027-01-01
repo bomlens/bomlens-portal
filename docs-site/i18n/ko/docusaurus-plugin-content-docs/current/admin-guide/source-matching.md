@@ -245,7 +245,7 @@ Docker에서는 호스트의 컨테이너 정보를 볼 수 있는 사람이 실
 | `GET /v1/projects/{project_id}/source-match/items/{item_id}/files` | 200, 401, 403, 404, 409, 422, 429 |
 | `POST /v1/projects/{project_id}/source-match/decisions` | 201, 401, 403, 404, 409, 412, 422, 429, 503 |
 | `POST /v1/projects/{project_id}/source-match/preview` | 202, 401, 403, 404, 409, 412, 422, 429, 503 |
-| `GET /v1/projects/{project_id}/source-match/bundles/{bundle_id}` | 200, 401, 403, 404, 422, 429 |
+| `GET /v1/projects/{project_id}/source-match/bundles/{bundle_id}` | 200, 401, 403, 404, 409, 422, 429 |
 | `POST /v1/projects/{project_id}/source-match/bundles/{bundle_id}/confirm` | 200, 202, 401, 403, 404, 409, 422, 429, 503 |
 
 `409`는 `reason`에 막는 이유를, `422`는 `field`에 잘못된 값을 담습니다. `412`는 읽은 뒤에 다른
@@ -259,6 +259,11 @@ Docker에서는 호스트의 컨테이너 정보를 볼 수 있는 사람이 실
 있습니다. 미리보기는 `202` 응답 뒤에 계산하므로 `state`가 `ready`나 `failed`가 될 때까지 번들을 다시
 읽으세요. 확정은 두 번째 사람의 승인이 필요하면 `202`로 응답하며, `429`는 사용자별 호출 한도를
 넘었다는 뜻입니다.
+
+이 경로는 모두 소스 매칭을 켜고 끄는 설정을 따릅니다. 등록한 서비스가 없거나 사용을 중지했거나
+프로젝트에서 껐다면, 이전 매칭 결과는 보관하지만 읽거나 결정할 수 없고 `matching_off` 이유와 함께
+`409`로 응답합니다. `items?item=<id>`는 매칭 하나를 그 시점의 `ETag`와 함께 읽습니다. 변경이 `412`로
+거절되었을 때 사용하세요.
 
 ## 정상 동작 확인 {#verify}
 

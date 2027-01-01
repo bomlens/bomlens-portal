@@ -47,7 +47,7 @@ reach a state-derived 409:
                                           test_source_match_settings_api.py
   - source match decisions, preview, confirmation and approval × computing,
     superseded, expired, ended, another registration, deleted ref, archived project, more
-    decisions than can be read
+    decisions than can be read; and the three reads × no service, disabled, project off
                                        → 401 (API key) / 404 (stranger, unknown id) /
                                           403 (viewer; who asked for an approval or
                                           made its preview),

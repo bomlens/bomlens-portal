@@ -33,7 +33,7 @@ import {
 } from "./api";
 import { BundleDrawer } from "./BundleDrawer";
 import { ItemDrawer } from "./ItemDrawer";
-import { BUNDLE_TONE, decisionText, ITEM_TONE, reviewErrorMessage } from "./reviewText";
+import { BUNDLE_TONE, decisionText, isOff, ITEM_TONE, reviewErrorMessage } from "./reviewText";
 
 export interface ReviewSectionProps {
   projectId: string;
@@ -47,7 +47,8 @@ export function ReviewSection({ projectId, scanId, pinned }: ReviewSectionProps)
   const { t } = useTranslation("source_match");
   const refresh = useRefreshReview(projectId);
   const [state, setState] = useState<ItemState | "all">("all");
-  const [openItem, setOpenItem] = useState<ReviewItem | null>(null);
+  // The match as the reader saw it, with the version that is of.
+  const [openItem, setOpenItem] = useState<{ item: ReviewItem; etag: string } | null>(null);
   const [openBundle, setOpenBundle] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +56,13 @@ export function ReviewSection({ projectId, scanId, pinned }: ReviewSectionProps)
 
   if (query.isError && !query.data) {
     if (isRefusal(query.error, 403, 404)) return null;
+    if (isOff(query.error)) {
+      return (
+        <p className="text-sm text-muted-foreground" data-testid="source-match-review-off">
+          {t("review.off")}
+        </p>
+      );
+    }
     if (isRefusal(query.error, 409)) {
       return (
         <p className="text-sm text-muted-foreground" data-testid="source-match-review-gone">
@@ -80,8 +88,6 @@ export function ReviewSection({ projectId, scanId, pinned }: ReviewSectionProps)
     );
   }
   const items = pages.flatMap((page) => page.items);
-  // Read again after a refused change it may be in another list than the one shown.
-  const item = items.find((found) => found.id === openItem?.id) ?? openItem;
   const etag = seenEtag(pages);
   const decided = review.counts.decided ?? 0;
   const total = Object.values(review.counts).reduce((sum, count) => sum + count, 0);
@@ -184,7 +190,7 @@ export function ReviewSection({ projectId, scanId, pinned }: ReviewSectionProps)
                         <button
                           type="button"
                           className="break-all text-left font-mono text-xs text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          onClick={() => setOpenItem(row)}
+                          onClick={() => setOpenItem({ item: row, etag })}
                           data-testid="source-match-open-item"
                         >
                           {row.name}
@@ -285,13 +291,12 @@ export function ReviewSection({ projectId, scanId, pinned }: ReviewSectionProps)
           </ul>
         </div>
       ) : null}
-      {item ? (
+      {openItem ? (
         <ItemDrawer
-          key={item.id}
+          key={openItem.item.id}
           projectId={projectId}
           review={review}
-          etag={etag}
-          item={item}
+          opened={openItem}
           onClose={() => setOpenItem(null)}
         />
       ) : null}

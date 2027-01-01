@@ -191,6 +191,23 @@ test.describe("@critical source matching", () => {
       await match.openReview();
       await page.getByTestId("source-match-open-bundle").click();
       await match.expectBundle("effective");
+
+      // Somebody decides about the match that is open, so it leaves the list.
+      await match.gotoProjectDetail(project);
+      await match.openReview();
+      await match.filterBy("recheck");
+      await match.openItem("changed");
+      await page.getByTestId("source-match-decide-ours").check();
+      await page.getByTestId("source-match-decide-reason").fill("ours");
+      match.somebodyDecides("changed");
+      await match.expectSomebodyWasFaster("it is a template");
+      await expectNoAxeViolations(page);
+      const sent = match.writes.length;
+      await match.saveDecision();
+      expect(match.writes.slice(sent - 1).map((write) => write.ifMatch)).toEqual([
+        '"1.4"',
+        '"1.5"',
+      ]);
     });
   }
 });

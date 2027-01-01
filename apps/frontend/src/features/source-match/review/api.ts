@@ -191,6 +191,17 @@ export function useReview(
   });
 }
 
+/** One match as it is now, wherever in the list, and the version that is of. */
+export async function readItem(
+  projectId: string,
+  itemId: string,
+): Promise<{ item: ReviewItem; etag: string } | null> {
+  const { data } = await api.get<ReviewPage>(`${base(projectId)}/items`, {
+    params: { item: itemId },
+  });
+  return data.items[0] ? { item: data.items[0], etag: data.etag } : null;
+}
+
 /** The version the reader has seen: that of the page read first. */
 export function seenEtag(pages: readonly ReviewPage[]): string {
   return pages[0].etag;
@@ -239,16 +250,24 @@ export function useRefreshReview(projectId: string) {
   };
 }
 
-/** The version of our own change, so that the next one need not wait for the list. */
+/**
+ * The version of our own change, so that the next one need not wait for the list.
+ * Only for the lists it was made on: one of another review, or read before
+ * somebody else's change, has to be read again first.
+ */
 export function useKeepEtag(projectId: string) {
   const client = useQueryClient();
-  return (etag: string) =>
+  return (reviewId: string, sent: string, etag: string) =>
     client.setQueriesData<InfiniteData<ReviewPage | ReviewFiles>>(
       { queryKey: reviewKey(projectId) },
       (found) =>
         found && {
           ...found,
-          pages: found.pages.map((page) => ("etag" in page ? { ...page, etag } : page)),
+          pages: found.pages.map((page) =>
+            "etag" in page && page.review_id === reviewId && page.etag === sent
+              ? { ...page, etag }
+              : page,
+          ),
         },
     );
 }

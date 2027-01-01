@@ -16,6 +16,7 @@ import {
   BundleNotes,
   EffectLists,
 } from "@/features/source-match/review/BundleFindings";
+import { isOff } from "@/features/source-match/review/reviewText";
 import "@/features/source-match/sourceMatchLocale";
 import type { ChangeRequest } from "@/lib/changeRequestsApi";
 
@@ -58,7 +59,7 @@ export function SourceMatchRequest({ request }: { request: ChangeRequest }) {
             <Skeleton className="h-16 w-full" />
           ) : bundle.isError ? (
             <Notice tone="warning" data-testid="change-request-source-match-unread">
-              {t("review.request.unread")}
+              {t(isOff(bundle.error) ? "review.request.off" : "review.request.unread")}
             </Notice>
           ) : null}
         </>

@@ -257,7 +257,7 @@ write sends the `ETag` of the last read as `If-Match`, `"none"` without a regist
 | `GET /v1/projects/{project_id}/source-match/items/{item_id}/files` | 200, 401, 403, 404, 409, 422, 429 |
 | `POST /v1/projects/{project_id}/source-match/decisions` | 201, 401, 403, 404, 409, 412, 422, 429, 503 |
 | `POST /v1/projects/{project_id}/source-match/preview` | 202, 401, 403, 404, 409, 412, 422, 429, 503 |
-| `GET /v1/projects/{project_id}/source-match/bundles/{bundle_id}` | 200, 401, 403, 404, 422, 429 |
+| `GET /v1/projects/{project_id}/source-match/bundles/{bundle_id}` | 200, 401, 403, 404, 409, 422, 429 |
 | `POST /v1/projects/{project_id}/source-match/bundles/{bundle_id}/confirm` | 200, 202, 401, 403, 404, 409, 422, 429, 503 |
 
 `409` names what is in the way in `reason`, `422` the value in `field`, and `412` means
@@ -272,6 +272,11 @@ decision and asking for a preview send the `ETag` of `items` as `If-Match`. One 
 to 200 decisions. A preview is worked out after the `202`: read its bundle until `state` is
 `ready` or `failed`. The confirmation answers `202` when a second person has to agree, and
 `429` names a limit per user.
+
+All of them follow the switch of source matching. While no service is registered, it is
+disabled, or the project is off, what an earlier match left is kept, but reading it and
+deciding about it answer `409` with the reason `matching_off`. `items?item=<id>` reads one
+match with the `ETag` it is of, for a change that was refused with `412`.
 
 ## Verify it worked {#verify}
 

@@ -27,6 +27,11 @@ export function reviewErrorMessage(err: unknown, t: TFunction): string {
   return said || sourceMatchErrorMessage(err, t);
 }
 
+/** Matching was switched off: what it left is kept and not shown. */
+export function isOff(err: unknown): boolean {
+  return refusalOf(err) === "matching_off";
+}
+
 /** Why a decision of an earlier scan is not used. The engine has words of its own. */
 export function recheckText(reason: string, t: TFunction): string {
   return t(`source_match:review.recheck.${reason}`, {

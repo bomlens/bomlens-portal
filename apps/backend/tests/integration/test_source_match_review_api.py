@@ -33,7 +33,11 @@ from models.source_match import (
     SourceMatchResult,
     SourceMatchReview,
 )
-from models.source_match_registration import SourceMatchRegistration
+from models.source_match_registration import (
+    PROJECT_EXCLUDED,
+    SourceMatchProject,
+    SourceMatchRegistration,
+)
 from services import source_match_decisions
 from services.api_key_service import issue_api_key
 from tests._db_required import migrate_to_head
@@ -352,6 +356,100 @@ async def test_reading_says_who_before_what(api: Api) -> None:
             assert (await api("developer", "GET", path)).status_code == code, path
 
 
+def _switch(api: Api, off: str | None) -> None:
+    """Off as ``off`` says, or on again. Nothing that was matched is touched."""
+    project_id = api.case.world.project_id
+    with sync_session_scope() as session:
+        session.execute(
+            sa.update(SourceMatchRegistration).values(
+                enabled=off in (None, "the project"),
+                deleted_at=datetime.now(UTC) if off == "unregistered" else None,
+                api_key_encrypted=None,
+            )
+        )
+        session.execute(
+            sa.delete(SourceMatchProject).where(SourceMatchProject.project_id == project_id)
+        )
+        if off == "the project":
+            generation = session.scalars(select(SourceMatchRegistration.generation)).one()
+            session.add(
+                SourceMatchProject(
+                    project_id=project_id, generation=generation, state=PROJECT_EXCLUDED
+                )
+            )
+        session.commit()
+
+
+@pytest.mark.parametrize("off", ["unregistered", "disabled", "the project"])
+async def test_what_was_matched_is_not_read_while_matching_is_off(api: Api, off: str) -> None:
+    """It is kept, and the refusal is only for who could read it."""
+    await api.case.scan()
+    bundle_id = await api.case.preview(*GROUP)
+    item = next(iter(_items(api.case.review_id).values())).id
+    paths = (
+        "/items",
+        f"/items?scan={_scan_id_of(api.case.review_id)}",
+        f"/items?item={item}",
+        f"/items/{item}/files",
+        f"/bundles/{bundle_id}",
+    )
+    _switch(api, off)
+    for path in paths:
+        for who, code in (("", 401), ("key", 401), ("stranger", 404), ("viewer", 403)):
+            assert _said(await api(who, "GET", path)) == (code, None), (who, path)
+        for who in ("developer", "super_admin"):
+            assert _said(await api(who, "GET", path)) == (409, "matching_off"), (who, path)
+    other = uuid.uuid4()
+    for path in (f"/items?scan={other}", f"/items/{other}/files", f"/bundles/{other}"):
+        assert (await api("developer", "GET", path)).status_code == 404, path
+    _switch(api, None)
+    for path in paths:
+        assert (await api("developer", "GET", path)).status_code == 200, path
+
+
+async def test_one_item_is_read_with_the_tag_it_is_of(api: Api) -> None:
+    """After a refused change, wherever in the list the item is now."""
+    await api.case.scan()
+    found = _items(api.case.review_id)
+    alpha = found["alpha"].id
+    await api.case.preview(*GROUP)
+    # A later review of another branch: the item names its own.
+    await api.case.scan(ref="feature", hour=1)
+    whole = await api("developer", "GET", f"/items?scan={_scan_id_of(found['alpha'].review_id)}")
+    response = await api("developer", "GET", f"/items?item={alpha}")
+    page = response.json()
+    assert [x["id"] for x in page["items"]] == [str(alpha)]
+    assert page["items"][0] in whole.json()["items"]
+    assert page["items"][0]["decision"]["decision"] == "ours"
+    assert (page["etag"], page["counts"], page["next_cursor"]) == (
+        whole.json()["etag"],
+        whole.json()["counts"],
+        None,
+    )
+    assert response.headers["etag"] == f'"{page["etag"]}"'
+    missing = await api("developer", "GET", f"/items?item={uuid.uuid4()}")
+    assert missing.status_code == 404
+
+
+async def test_a_preview_whose_time_is_over_reads_as_expired(api: Api) -> None:
+    """Before the sweep has written it, as the confirmation judges it."""
+    await api.case.scan()
+    bundle_id = await api.case.preview(*GROUP)
+
+    async def read() -> tuple[str, list[str]]:
+        seen = (await api("developer", "GET", f"/bundles/{bundle_id}")).json()
+        page = (await api("developer", "GET", "/items")).json()
+        return seen["state"], [x["state"] for x in page["bundles"]]
+
+    assert await read() == ("ready", ["ready"])
+    _expired(api, bundle_id)
+    assert _bundle(bundle_id).state == "ready"
+    assert await read() == ("expired", ["expired"])
+    # A newer one takes its place.
+    assert await api.case.preview() != bundle_id
+    assert await read() == ("superseded", ["ready"])
+
+
 async def test_what_is_not_there_reads_as_what_is_not_yours(api: Api) -> None:
     await api.case.scan()
     bundle_id = await api.case.preview(*GROUP)
@@ -391,6 +489,7 @@ async def test_the_rows_of_another_project_are_not_reached(
     base = f"/v1/projects/{other.project_id}/source-match"
     for method, path in (
         ("GET", f"/items?scan={scan_id}"),
+        ("GET", f"/items?item={item}"),
         ("GET", f"/items/{item}/files"),
         ("GET", f"/bundles/{bundle_id}"),
         ("POST", f"/bundles/{bundle_id}/confirm"),

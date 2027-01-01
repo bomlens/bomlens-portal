@@ -1,16 +1,17 @@
 /** Deciding about a source match: the list, the decision, the preview and its confirmation. */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ToastProvider } from "@/components/primer/toast";
-import type {
-  Bundle,
-  EffectEntry,
-  ReviewItem,
-  ReviewPage,
+import {
+  useKeepEtag,
+  type Bundle,
+  type EffectEntry,
+  type ReviewItem,
+  type ReviewPage,
 } from "@/features/source-match/review/api";
 import { EffectLists } from "@/features/source-match/review/BundleFindings";
 import { ReviewSection } from "@/features/source-match/review/ReviewSection";
@@ -163,10 +164,11 @@ beforeEach(() => {
 });
 
 function show(pinned = false) {
-  return render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, retryDelay: 1 } },
+  });
+  const shown = render(
+    <QueryClientProvider client={client}>
       <ToastProvider>
         <MemoryRouter>
           <ReviewSection projectId={PROJECT} scanId={SCAN} pinned={pinned} />
@@ -174,6 +176,7 @@ function show(pinned = false) {
       </ToastProvider>
     </QueryClientProvider>,
   );
+  return { ...shown, client };
 }
 
 async function openItem() {
@@ -239,6 +242,25 @@ describe("the matches of a scan", () => {
       expect(screen.queryByTestId("source-match-review-loading")).toBeNull(),
     );
     expect(container.textContent).toBe("");
+  });
+
+  it("says that matching is off, and not that the matches were deleted", async () => {
+    review = () => {
+      throw problem(409, { reason: "matching_off" });
+    };
+    show();
+    expect(await screen.findByTestId("source-match-review-off")).toHaveTextContent(
+      "Source matching is off for this project",
+    );
+    expect(screen.queryByTestId("source-match-review-gone")).toBeNull();
+  });
+
+  it("says that the matches were deleted", async () => {
+    review = () => {
+      throw problem(409);
+    };
+    show();
+    expect(await screen.findByTestId("source-match-review-gone")).toBeVisible();
   });
 
   it("reads the next page of the review the first one was of", async () => {
@@ -335,23 +357,140 @@ describe("a decision", () => {
     expect(screen.queryByTestId("source-match-decide-declared")).toBeNull();
   });
 
-  it("says that somebody was faster, and keeps what was typed", async () => {
+  const theirs = {
+    sequence: 9,
+    decision: "coincidence",
+    reason: "a <b>template</b>",
+    declared_as: null,
+    decided_at: AT,
+    on_this_scan: true,
+  };
+
+  /** Somebody else decides while the match is open, and it leaves the list shown. */
+  async function saveAfter(now: () => ReviewItem[]) {
+    const single: unknown[] = [];
     answer = () => problem(412);
     show();
     await openItem();
-    // The list read again has the match in another state.
-    review = () => page({ etag: "1.9", items: [] });
+    review = (params) => {
+      if (params.item) single.push(params);
+      return page({ etag: "1.9", items: params.item ? now() : [] });
+    };
     await userEvent.click(screen.getByTestId("source-match-decide-ours"));
     await userEvent.type(screen.getByTestId("source-match-decide-reason"), "ours");
     await userEvent.click(screen.getByTestId("source-match-decide-save"));
-    expect(await screen.findByTestId("source-match-decide-error")).toHaveTextContent(
-      "Somebody decided about this scan",
+    return single;
+  }
+
+  it("shows what somebody else decided before it can replace that", async () => {
+    const single = await saveAfter(() => [item({ state: "decided", decision: theirs })]);
+    const said = await screen.findByTestId("source-match-conflict");
+    expect(said).toHaveAttribute("data-conflict", "changed");
+    expect(said).toHaveTextContent("The decision now: Coincidental match");
+    expect(said).toHaveTextContent("a <b>template</b>");
+    expect(screen.getByTestId("source-match-item-decision")).toHaveTextContent(
+      "Coincidental match",
     );
+    expect(single).toEqual([{ item: "i1" }]);
     await screen.findByTestId("source-match-review-empty");
+    // What was typed stays, and nothing more was sent by itself.
     expect(screen.getByTestId("source-match-decide-reason")).toHaveValue("ours");
-    await userEvent.click(screen.getByTestId("source-match-decide-save"));
+    expect(posts).toHaveLength(1);
+    answer = () => ({ saved: 1, etag: "1.10" });
+    const save = screen.getByTestId("source-match-decide-save");
+    expect(save).toHaveTextContent("Replace the decision");
+    await userEvent.click(save);
     await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts[1].headers).toEqual({ "If-Match": '"1.9"' });
+    expect(posts.map((post) => post.headers)).toEqual([
+      { "If-Match": '"1.4"' },
+      { "If-Match": '"1.9"' },
+    ]);
+  });
+
+  it("says when somebody decided about another match only", async () => {
+    await saveAfter(() => [item()]);
+    const said = await screen.findByTestId("source-match-conflict");
+    expect(said).toHaveAttribute("data-conflict", "same");
+    expect(said).toHaveTextContent("This one has not changed");
+    expect(screen.getByTestId("source-match-decide-save")).toHaveTextContent("Save the decision");
+  });
+
+  it("cannot take back what somebody else took back", async () => {
+    review = () => page({ items: [item({ state: "decided", decision: theirs })] });
+    answer = () => problem(412);
+    show();
+    await openItem();
+    review = () => page({ etag: "1.9" });
+    await userEvent.click(screen.getByTestId("source-match-decide-later"));
+    await userEvent.click(screen.getByTestId("source-match-decide-save"));
+    expect(await screen.findByTestId("source-match-conflict")).toHaveTextContent(
+      "There is no decision about it on this scan now.",
+    );
+    expect(screen.getByTestId("source-match-decide-save")).toBeDisabled();
+  });
+
+  it.each(["an error", "nothing"])("is not saved until the match was read: %s", async (got) => {
+    let broken = true;
+    await saveAfter(() => {
+      if (!broken) return [item({ state: "decided", decision: theirs })];
+      if (got === "nothing") return [];
+      throw problem(500);
+    });
+    expect(await screen.findByTestId("source-match-decide-error")).toHaveTextContent(
+      "Nothing was saved",
+    );
+    expect(screen.getByTestId("source-match-decide-save")).toBeDisabled();
+    expect(screen.queryByTestId("source-match-conflict")).toBeNull();
+    broken = false;
+    await userEvent.click(screen.getByTestId("source-match-read-again"));
+    expect(await screen.findByTestId("source-match-conflict")).toBeVisible();
+    expect(screen.queryByTestId("source-match-decide-error")).toBeNull();
+    expect(screen.getByTestId("source-match-decide-save")).toBeEnabled();
+    expect(posts).toHaveLength(1);
+  });
+
+  it("is about the match as it was opened, whatever the list reads later", async () => {
+    const { client } = show();
+    await openItem();
+    review = () =>
+      page({ etag: "1.9", items: [item({ state: "decided", decision: theirs })] });
+    await client.invalidateQueries();
+    expect(await screen.findByTestId("source-match-row-decision")).toHaveTextContent(
+      "Coincidental",
+    );
+    expect(screen.queryByTestId("source-match-item-decision")).toBeNull();
+    await userEvent.click(screen.getByTestId("source-match-decide-ours"));
+    await userEvent.type(screen.getByTestId("source-match-decide-reason"), "ours");
+    await userEvent.click(screen.getByTestId("source-match-decide-save"));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].headers).toEqual({ "If-Match": '"1.4"' });
+  });
+
+  it("moves the version only of the lists it was made on", async () => {
+    const client = new QueryClient();
+    const key = (name: string) => ["projects", PROJECT, "source-match-review", name];
+    const pages = (etag: string, review_id = "r1") => ({
+      pages: [page({ etag, review_id })],
+      pageParams: [null],
+    });
+    client.setQueryData(key("same"), pages("1.4"));
+    client.setQueryData(key("older"), pages("1.3"));
+    // Two branches count apart and can be at the same version.
+    client.setQueryData(key("other"), pages("1.4", "r2"));
+    client.setQueryData(key("files"), { pages: [{ total: 0, files: [] }], pageParams: [0] });
+    const { result } = renderHook(() => useKeepEtag(PROJECT), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    result.current("r1", "1.4", "1.5");
+    expect(client.getQueryData(key("same"))).toEqual(pages("1.5"));
+    expect(client.getQueryData(key("older"))).toEqual(pages("1.3"));
+    expect(client.getQueryData(key("other"))).toEqual(pages("1.4", "r2"));
+    expect(client.getQueryData(key("files"))).toEqual({
+      pages: [{ total: 0, files: [] }],
+      pageParams: [0],
+    });
   });
 
   it("cannot be made about a match that cannot be identified", async () => {
@@ -494,6 +633,41 @@ describe("a preview", () => {
     expect(screen.getByTestId("source-match-confirm-error")).toHaveTextContent(
       "Somebody confirmed this preview before",
     );
+    expect(screen.queryByTestId("source-match-confirm-form")).toBeNull();
+  });
+
+  it.each([
+    ["refused", () => problem(409, { reason: "preview_changed" })],
+    ["broken off", () => problem(500)],
+    ["done", () => ({ state: "effective", change_request_id: null })],
+  ] as const)("cannot be confirmed again until it was read: %s", async (_, said) => {
+    const drawer = await open();
+    await within(drawer).findByTestId("source-match-confirm-form");
+    answer = said;
+    found = () => {
+      throw problem(500);
+    };
+    await userEvent.click(screen.getByTestId("source-match-confirm"));
+    expect(screen.getByTestId("source-match-confirm")).toBeDisabled();
+    expect(await screen.findByTestId("source-match-confirm-unread")).toBeVisible();
+    expect(screen.getByTestId("source-match-confirm")).toBeDisabled();
+    // Still not read.
+    await userEvent.click(screen.getByTestId("source-match-confirm-read-again"));
+    await waitFor(() =>
+      expect(screen.getByTestId("source-match-confirm-read-again")).toBeEnabled(),
+    );
+    expect(screen.getByTestId("source-match-confirm")).toBeDisabled();
+    expect(posts).toHaveLength(2);
+    found = () => bundle();
+    await userEvent.click(screen.getByTestId("source-match-confirm-read-again"));
+    await waitFor(() => expect(screen.getByTestId("source-match-confirm")).toBeEnabled());
+    expect(screen.queryByTestId("source-match-confirm-unread")).toBeNull();
+  });
+
+  it("is over once its time is", async () => {
+    found = () => bundle({ state: "expired" });
+    const drawer = await open();
+    expect(await within(drawer).findByTestId("source-match-removed")).toBeVisible();
     expect(screen.queryByTestId("source-match-confirm-form")).toBeNull();
   });
 

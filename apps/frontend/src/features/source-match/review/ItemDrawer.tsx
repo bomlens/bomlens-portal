@@ -3,7 +3,9 @@
 /**
  * One match: what it may be of, its files by name, and the decision. A
  * suggestion of the default branch and a decision that is not used any more are
- * shown apart from the decision in force and only fill in the form.
+ * shown apart from the decision in force and only fill in the form. What is saved
+ * is always about the match as it is on screen: after somebody else was faster it
+ * is read again, shown, and saved only when the reader says so once more.
  */
 import { Radio } from "@primer/react";
 import { useId, useState, type ReactNode } from "react";
@@ -24,6 +26,7 @@ import { problemMessage } from "@/lib/problemMessage";
 
 import {
   DECISIONS,
+  readItem,
   saveDecision,
   useKeepEtag,
   useRefreshReview,
@@ -32,25 +35,31 @@ import {
   type ReviewItem,
   type ReviewPage,
 } from "./api";
-import { decisionText, ITEM_TONE, recheckText, reviewErrorMessage } from "./reviewText";
+import { decisionText, ITEM_TONE, recheckText, refusalOf, reviewErrorMessage } from "./reviewText";
 
 const REASON_MAX = 2000;
 const NAME_MAX = 500;
 
+interface Seen {
+  item: ReviewItem;
+  /** The version the match was read at. */
+  etag: string;
+}
+
 export function ItemDrawer({
   projectId,
   review,
-  etag,
-  item,
+  opened,
   onClose,
 }: {
   projectId: string;
   review: ReviewPage;
-  etag: string;
-  item: ReviewItem;
+  opened: Seen;
   onClose: () => void;
 }) {
   const { t } = useTranslation("source_match");
+  const [seen, setSeen] = useState(opened);
+  const { item } = seen;
   const fact = "text-muted-foreground";
   const versions = Object.entries(item.versions);
   return (
@@ -138,8 +147,8 @@ export function ItemDrawer({
           <DecisionForm
             projectId={projectId}
             reviewId={review.review_id}
-            etag={etag}
-            item={item}
+            seen={seen}
+            onRead={setSeen}
             onSaved={onClose}
           />
         )}
@@ -164,16 +173,17 @@ interface Draft {
 function DecisionForm({
   projectId,
   reviewId,
-  etag,
-  item,
+  seen,
+  onRead,
   onSaved,
 }: {
   projectId: string;
   reviewId: string;
-  etag: string;
-  item: ReviewItem;
+  seen: Seen;
+  onRead: (seen: Seen) => void;
   onSaved: () => void;
 }) {
+  const { item, etag } = seen;
   const { t } = useTranslation("source_match");
   const { toast } = useToast();
   const refresh = useRefreshReview(projectId);
@@ -182,6 +192,8 @@ function DecisionForm({
   const [draft, setDraft] = useState<Draft>({ decision: null, reason: "", name: "" });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Somebody was faster. Until the match is read again nothing can be saved.
+  const [conflict, setConflict] = useState<"unread" | "changed" | "same" | null>(null);
 
   const choices = DECISIONS.filter(
     (decision) =>
@@ -191,10 +203,12 @@ function DecisionForm({
   );
   const { decision } = draft;
   const ready =
-    decision === "later" ||
-    (decision === "declared"
-      ? draft.name.trim() !== ""
-      : decision !== null && draft.reason.trim() !== "");
+    conflict !== "unread" &&
+    // The one to take back may have been taken back.
+    decision !== null &&
+    choices.includes(decision) &&
+    (decision === "later" ||
+      (decision === "declared" ? draft.name.trim() !== "" : draft.reason.trim() !== ""));
   const earlier = item.state === "recheck" ? item.decision : null;
 
   function fill(from: { decision: string; reason: string | null; declared_as: string | null }) {
@@ -203,10 +217,29 @@ function DecisionForm({
     setDraft({ decision: known, reason: from.reason ?? "", name: from.declared_as ?? "" });
   }
 
+  async function readAgain() {
+    setPending(true);
+    setConflict("unread");
+    setError(null);
+    try {
+      const now = await readItem(projectId, item.id);
+      if (now) {
+        onRead(now);
+        setConflict(sameDecision(item, now.item) ? "same" : "changed");
+      } else {
+        setError(t("review.conflict.unread"));
+      }
+    } catch (err) {
+      setError(refusalOf(err) ? reviewErrorMessage(err, t) : t("review.conflict.unread"));
+    }
+    setPending(false);
+  }
+
   async function save() {
     if (decision === null) return;
     setPending(true);
     setError(null);
+    setConflict(null);
     try {
       const saved = await saveDecision(projectId, reviewId, etag, {
         item_number: item.item_number,
@@ -214,12 +247,16 @@ function DecisionForm({
         ...(decision !== "later" && draft.reason.trim() ? { reason: draft.reason.trim() } : {}),
         ...(decision === "declared" ? { declared_as: draft.name.trim() } : {}),
       });
-      keepEtag(saved.etag);
+      keepEtag(reviewId, etag, saved.etag);
       toast(t("review.form.saved"), { tone: "success", key: "source-match-decision" });
       onSaved();
     } catch (err) {
-      setError(reviewErrorMessage(err, t));
-      setPending(false);
+      if (refusalOf(err) === "stale") {
+        await readAgain();
+      } else {
+        setError(reviewErrorMessage(err, t));
+        setPending(false);
+      }
     }
     // After a refusal too: somebody else may have decided, or the branch moved on.
     refresh();
@@ -340,16 +377,55 @@ function DecisionForm({
       {error ? (
         <Notice tone="error" data-testid="source-match-decide-error">
           {error}
+          {conflict === "unread" ? (
+            <span className="mt-2 block">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={pending}
+                onClick={() => void readAgain()}
+                data-testid="source-match-read-again"
+              >
+                {t("review.read_again")}
+              </Button>
+            </span>
+          ) : null}
+        </Notice>
+      ) : null}
+      {conflict === "changed" || conflict === "same" ? (
+        <Notice
+          tone="warning"
+          data-testid="source-match-conflict"
+          data-conflict={conflict}
+        >
+          <p>{t(`review.conflict.${conflict}`)}</p>
+          {conflict === "changed" ? (
+            <p className="break-words">
+              {item.decision?.on_this_scan
+                ? `${t("review.conflict.now")}: ${decisionText(item.decision, t)}`
+                : t("review.conflict.none")}
+              <Reason text={(item.decision?.on_this_scan && item.decision.reason) || null} />
+            </p>
+          ) : null}
         </Notice>
       ) : null}
       <Button type="submit" disabled={!ready || pending} data-testid="source-match-decide-save">
-        {t("review.form.save")}
+        {t(
+          conflict === "changed" && item.decision?.on_this_scan
+            ? "review.conflict.replace"
+            : "review.form.save",
+        )}
       </Button>
       <p className="text-xs text-muted-foreground" data-testid="source-match-exception-note">
         {t("review.form.exception")}
       </p>
     </form>
   );
+}
+
+function sameDecision(before: ReviewItem, now: ReviewItem): boolean {
+  return before.state === now.state && before.decision?.sequence === now.decision?.sequence;
 }
 
 function Field({

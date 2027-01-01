@@ -3,7 +3,8 @@
 """What there is to decide about a project's source match, and what a preview found.
 
 For a developer of the project's group or above. A project, scan, item or preview
-the caller cannot reach answers 404, then the role 403, then what the state allows.
+the caller cannot reach answers 404, then the role 403, then what the state allows:
+409 ``matching_off`` while the project is not matched.
 
 An item is ``decided`` or waits again after a decision made on the same review.
 Before the first one it is as the scan left it (``source_match_items.first_state``).
@@ -28,7 +29,9 @@ from models import Organization, Project, Scan, Team
 from models.source_match import (
     BUNDLE_COMPUTING,
     BUNDLE_EFFECTIVE,
+    BUNDLE_EXPIRED,
     BUNDLE_QUEUED,
+    BUNDLE_READY,
     DECISION_LATER,
     OPEN_BUNDLE_STATES,
     ORIGIN_BRANCH,
@@ -52,6 +55,7 @@ from services.source_match_access import (
     SourceMatchInvalid,
     SourceMatchReviewNotFound,
     reachable_project,
+    refuse_off,
     require_files,
     require_role,
 )
@@ -62,6 +66,18 @@ from services.source_match_preview import bundles_of_place
 
 _MAX_FILE_COUNT: Final = 2**31 - 1
 _MAX_REFS: Final = 50
+
+#: One whose time is over is so before the sweep says it (``source_match_confirm``).
+_BUNDLE_STATE: Final = case(
+    (
+        and_(
+            SourceMatchBundle.state == BUNDLE_READY,
+            SourceMatchBundle.expires_at <= func.clock_timestamp(),
+        ),
+        BUNDLE_EXPIRED,
+    ),
+    else_=SourceMatchBundle.state,
+)
 
 
 def _cursor(file_count: int, number: str) -> str:
@@ -126,6 +142,7 @@ async def _review(
     if review is None:
         raise SourceMatchReviewNotFound()
     require_role(role, REVIEW_READ_MIN_ROLE)
+    await refuse_off(session, project_id)
     return review
 
 
@@ -138,9 +155,10 @@ async def items_page(
     state: str | None,
     cursor: str | None,
     limit: int,
+    item_id: uuid.UUID | None = None,
 ) -> SourceMatchItemList:
-    """Those with the most files first."""
-    review = await _review(session, actor, project_id, scan_id=scan_id)
+    """Those with the most files first, or ``item_id`` alone with the tag it is of."""
+    review = await _review(session, actor, project_id, scan_id=scan_id, item_id=item_id)
     require_files(review)
     after = None if cursor is None else _after(cursor)
     result = SourceMatchResult
@@ -215,6 +233,8 @@ async def items_page(
         last.c.created_at,
         last.c.on_this_scan,
     )
+    if item_id is not None:
+        page = page.where(row.id == item_id)
     if state is not None:
         page = page.where(state_now == state)
     if after is not None:
@@ -329,11 +349,11 @@ async def _bundles_to_show(
     of = bundles_of_place(*place)
     newest = select(row.id).where(*of).order_by(row.queued_at.desc(), row.id).limit(1)
     rows = await session.execute(
-        select(row.id, row.state, row.queued_at)
+        select(row.id, _BUNDLE_STATE, row.queued_at)
         .where(
             *of,
             or_(
-                row.state.in_((*OPEN_BUNDLE_STATES, BUNDLE_EFFECTIVE)),
+                _BUNDLE_STATE.in_((*OPEN_BUNDLE_STATES, BUNDLE_EFFECTIVE)),
                 row.id == newest.scalar_subquery(),
             ),
         )
@@ -479,6 +499,7 @@ async def bundle_view(
 ) -> SourceMatchBundleOut:
     project, role = await reach_bundle(session, actor, project_id, bundle_id)
     require_role(role, REVIEW_READ_MIN_ROLE)
+    await refuse_off(session, project_id)
     row = SourceMatchBundle
     computed = row.state.not_in((BUNDLE_QUEUED, BUNDLE_COMPUTING))
     bundle = (
@@ -488,7 +509,7 @@ async def bundle_view(
                 row.ref,
                 row.origin,
                 row.generation,
-                row.state,
+                _BUNDLE_STATE.label("state"),
                 row.failure_reason,
                 row.review_id,
                 row.last_sequence,

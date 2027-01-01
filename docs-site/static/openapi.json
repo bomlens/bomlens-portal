@@ -60596,6 +60596,16 @@
             },
             "description": "No such project, review or preview, or not yours to see."
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "`reason` is `matching_off`: the project is not matched now."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -60953,6 +60963,25 @@
             }
           },
           {
+            "description": "Only this item, of the scan it is in. `scan` is ignored.",
+            "in": "query",
+            "name": "item",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this item, of the scan it is in. `scan` is ignored.",
+              "title": "Item"
+            }
+          },
+          {
             "in": "query",
             "name": "state",
             "required": false,
@@ -61054,7 +61083,7 @@
                 }
               }
             },
-            "description": "The items have been deleted. Scan again."
+            "description": "`reason` is `matching_off`: the project is not matched now. Without a reason: the items have been deleted. Scan again."
           },
           "422": {
             "content": {
@@ -61186,7 +61215,7 @@
                 }
               }
             },
-            "description": "The items have been deleted. Scan again."
+            "description": "`reason` is `matching_off`: the project is not matched now. Without a reason: the items have been deleted. Scan again."
           },
           "422": {
             "content": {

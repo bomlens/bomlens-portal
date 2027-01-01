@@ -579,6 +579,8 @@ export, so write nothing there that must stay inside.
   decision from the next scan.
 - Some matches cannot be decided, for example one with a file over 16 MB or one where only
   part of a file is alike. The tab says why.
+- While source matching is off for the project, the matches and the decisions are kept but
+  not shown, and nothing can be decided.
 - A very large result has [limits](../admin-guide/source-matching.md#review-limits).
 
 ## Obligations

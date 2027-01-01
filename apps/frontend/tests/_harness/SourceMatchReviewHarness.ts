@@ -118,7 +118,7 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
     );
   }
 
-  private reviewPage(state: string | null): ReviewPage {
+  private reviewPage(state: string | null, only: string | null = null): ReviewPage {
     const counts: Partial<Record<ItemState, number>> = {};
     for (const item of this.items) counts[item.state] = (counts[item.state] ?? 0) + 1;
     return {
@@ -135,7 +135,10 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
         ? [{ id: this.bundle.id, state: this.bundle.state, requested_at: AT }]
         : [],
       counts,
-      items: this.items.filter((item) => state === null || item.state === state),
+      items: this.items.filter(
+        (item) =>
+          (state === null || item.state === state) && (only === null || item.id === only),
+      ),
       next_cursor: null,
     };
   }
@@ -276,7 +279,10 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
       this.bundle = this.preview();
       return reply(202, { id: this.bundle.id, state: "queued" });
     }
-    if (path.endsWith("/items")) return reply(200, this.reviewPage(url.searchParams.get("state")));
+    if (path.endsWith("/items")) {
+      const { searchParams: asked } = url;
+      return reply(200, this.reviewPage(asked.get("state"), asked.get("item")));
+    }
     if (path.endsWith("/files")) {
       return reply(200, {
         total: 2,
@@ -323,9 +329,20 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
     return reply(200, this.request);
   }
 
-  /** Somebody else decides while the page is open. */
-  somebodyDecides(): void {
-    this.version += 1;
+  /** Somebody else decides while the page is open, about the match of that name. */
+  somebodyDecides(name?: string): void {
+    if (name) {
+      this.keep({
+        review_id: "",
+        decisions: [
+          {
+            item_number: `group:${name}`,
+            decision: "coincidence",
+            reason: "it is a template",
+          },
+        ],
+      });
+    } else this.version += 1;
     if (this.bundle) this.bundle.newer_decisions = true;
   }
 
@@ -365,6 +382,18 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
   async saveDecision(): Promise<void> {
     await this.page.getByTestId("source-match-decide-save").click();
     await expect(this.page.getByTestId("source-match-item")).toHaveCount(0);
+  }
+
+  /** Saving is refused, and the match is shown as it is now. Nothing was replaced. */
+  async expectSomebodyWasFaster(reason: string): Promise<void> {
+    await this.page.getByTestId("source-match-decide-save").click();
+    const said = this.page.getByTestId("source-match-conflict");
+    await expect(said).toHaveAttribute("data-conflict", "changed");
+    await expect(said).toContainText(reason);
+  }
+
+  async filterBy(state: ItemState): Promise<void> {
+    await this.page.getByTestId(`source-match-filter-${state}`).click();
   }
 
   /** What the default branch decided only fills in the form here. */

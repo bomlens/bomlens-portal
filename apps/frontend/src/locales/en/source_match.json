@@ -339,7 +339,8 @@
       "replace": "The branch already has an open request. Withdraw it and ask with this preview instead",
       "replace_who": "Whoever made that request, or a group administrator, can do this.",
       "confirmed": "Confirmed. Scan the branch again to use the decisions.",
-      "asked": "A second person has to agree. The request is in Approvals."
+      "asked": "A second person has to agree. The request is in Approvals.",
+      "unread": "The preview could not be read again, so it is not known what became of it."
     },
     "request": {
       "about": "Branch {{branch}}: {{count}} decision about its source match.",
@@ -347,7 +348,8 @@
       "unused": "{{count}} of them is not used.",
       "unused_other": "{{count}} of them are not used.",
       "after": "Once approved, they apply from the next scan of this branch on. A decision whose files, libraries or declared package change later drops out by itself.",
-      "unread": "The libraries, the decisions and what happened since could not be read. Only what the request itself names is shown."
+      "unread": "The libraries, the decisions and what happened since could not be read. Only what the request itself names is shown.",
+      "off": "Source matching is off for this project, so the libraries and the decisions are not shown. Only what the request itself names is shown."
     },
     "errors": {
       "failed": "The request failed.",
@@ -381,6 +383,16 @@
       "declared_as": "The SBOM has no declared package of this name.",
       "justification": "Use 2,000 characters or fewer, without control characters.",
       "input_too_large": "The match result and its decisions are together over 20 MiB, which is too large for a preview. Take back decisions you do not need. If the match result alone is that large, use license exceptions instead."
+    },
+    "off": "Source matching is off for this project, so its matches are not shown and cannot be decided.",
+    "read_again": "Read again",
+    "conflict": {
+      "changed": "Somebody else changed the decision about this match while you had it open.",
+      "same": "Somebody else decided about another match of this scan. This one has not changed. You can save your decision.",
+      "now": "The decision now",
+      "none": "There is no decision about it on this scan now.",
+      "replace": "Replace the decision",
+      "unread": "Somebody else decided about this scan, and the match could not be read again. Nothing was saved."
     }
   }
 }
