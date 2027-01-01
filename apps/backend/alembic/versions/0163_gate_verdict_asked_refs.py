@@ -17,6 +17,9 @@ What:
   - ``ix_gate_verdicts_asked_refs``: finds the head verdicts that name a scan
     there, for the retention sweeps.
 
+    The entry without a ref has ``"more": true`` once the commit was asked for as more
+    refs than are kept.
+
 Notes:
   - Adding a nullable column without a default does not rewrite the table. The
     CHECK reads the table once, and the index has no row to hold at first.
@@ -36,7 +39,7 @@ branch_labels: str | None = None
 depends_on: str | None = None
 
 # Frozen with this revision (``models.gate_verdict`` holds the same number).
-_MAX_ASKED = 9
+_MAX_ASKED = 65
 
 
 def upgrade() -> None:

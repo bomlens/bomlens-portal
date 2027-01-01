@@ -743,27 +743,47 @@ def asked_of(verdict: GateVerdict) -> list[Asked]:
     ]
 
 
-def refs_with(refs: Sequence[str | None], ref: str | None) -> tuple[list[str | None], str | None]:
-    """``refs`` with ``ref`` among them, and what ``ref`` is judged as. Past
-    ``MAX_ASKED_REFS`` a further one is judged like a request without a ref, for
-    which nothing approved counts."""
-    if ref is not None and ref not in refs:
-        if sum(one is not None for one in refs) >= MAX_ASKED_REFS:
-            ref = None
-    return ([*refs] if ref in refs else [*refs, ref]), ref
+def asked_more(verdict: GateVerdict) -> bool:
+    """Whether the commit was asked for as more refs than the verdict lists. It does
+    not pass then (``services.gate_checks.not_every_ref``)."""
+    return any(one.get("more") for one in verdict.asked_refs or ())
 
 
-def _asked_records(asked: Sequence[Asked], ref: str | None) -> list[dict[str, Any]] | None:
+def refs_with(
+    refs: Sequence[str | None], ref: str | None
+) -> tuple[list[str | None], str | None, bool]:
+    """``refs`` with ``ref`` among them, what ``ref`` is judged as, and whether it is
+    one more than ``MAX_ASKED_REFS``. That one is not listed: the entry without a ref
+    stands for it (:func:`asked_more`)."""
+    more = (
+        ref is not None
+        and ref not in refs
+        and sum(one is not None for one in refs) >= MAX_ASKED_REFS
+    )
+    if more:
+        ref = None
+    return ([*refs] if ref in refs else [*refs, ref]), ref, more
+
+
+def _asked_records(
+    asked: Sequence[Asked], ref: str | None, more: bool
+) -> list[dict[str, Any]] | None:
     """``asked_refs`` as stored, checked against the verdict's own ``ref``."""
+    refs = [one for one, _scan in asked]
+    if more and None not in refs:
+        raise ValueError("asked needs an entry without a ref when there are more refs")
     if not asked:
         return None
-    refs = [one for one, _scan in asked]
     if len(asked) > MAX_ASKED or len(set(refs)) != len(refs):
         raise ValueError(f"asked holds at most {MAX_ASKED} refs, each once")
     if ref not in refs or any(one != full_ref(one) for one in refs):
         raise ValueError("asked must hold full names of refs, the verdict's own among them")
     return [
-        {"ref": one, "scan_id": None if scan is None else str(_uuid(scan, "asked[].scan_id"))}
+        {
+            "ref": one,
+            "scan_id": None if scan is None else str(_uuid(scan, "asked[].scan_id")),
+            **({"more": True} if more and one is None else {}),
+        }
         for one, scan in asked
     ]
 
@@ -779,6 +799,7 @@ async def record_verdict(
     target_state: str,
     ref: str | None = None,
     asked: Sequence[Asked] = (),
+    more_asked: bool = False,
     evidence_scan_id: uuid.UUID | None = None,
     evidence_run_ids: Sequence[uuid.UUID] = (),
     sha_source: str | None = None,
@@ -796,7 +817,8 @@ async def record_verdict(
     ``checks`` is the 4-09 results (or their stored JSON). The evidence is
     every scan and run they name, with any ids the caller passes added; a
     verdict stands on one scan at most. ``asked`` is every ref the commit was
-    asked for, ``ref`` among them; a ``success`` needs the scan of each. Raises
+    asked for, ``ref`` among them, and ``more_asked`` says that there were more; a
+    ``success`` needs the scan of each. Raises
     ``ValueError`` for malformed or oversized input or two scans, :class:`ProjectMissing`,
     :class:`StatusNameTaken` when the project posts under another name or
     the name is another project's, :class:`EvidenceForeign`, and for a
@@ -810,7 +832,7 @@ async def record_verdict(
     validate_status_name(status_name)
     if ref != full_ref(ref):
         raise ValueError("ref must be the full name of a ref")
-    asked_refs = _asked_records(asked, ref)
+    asked_refs = _asked_records(asked, ref, more_asked)
     _one_of(overall, GATE_VERDICT_OVERALL_VALUES, "overall")
     _one_of(target_state, GATE_VERDICT_TARGET_STATES, "target_state")
     if sha_source is not None:
@@ -1238,6 +1260,7 @@ __all__ = [
     "stored_checks_size",
     "evidence_of",
     "head_key",
+    "asked_more",
     "asked_of",
     "head_verdict",
     "refs_with",

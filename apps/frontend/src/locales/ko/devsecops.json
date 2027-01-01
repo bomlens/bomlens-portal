@@ -955,6 +955,7 @@
       "incomplete_scan": "불완전한 스캔",
       "malicious": "악성 패키지",
       "source_match_unverified": "이전 소스 매칭에서 찾은 라이브러리",
+      "too_many_refs": "판정할 수 있는 것보다 많은 ref로 요청했습니다",
       "commit_unknown": "커밋을 알 수 없습니다",
       "runs_failed": "실행이 실패했습니다",
       "evidence_truncated": "결과가 일부만 저장됐습니다",

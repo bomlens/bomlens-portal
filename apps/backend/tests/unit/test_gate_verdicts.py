@@ -36,6 +36,7 @@ from models.scan import COMMIT_SHA_PATTERN
 from services.gate_checks import CheckResult, SeverityCounts
 from services.gate_verdict_service import (
     SUFFIX_LENGTHS,
+    asked_more,
     asked_of,
     check_record,
     evidence_of,
@@ -442,20 +443,28 @@ def test_the_migration_freezes_how_many_refs_are_kept() -> None:
 
 
 def test_a_ref_is_added_once_in_the_order_they_asked() -> None:
-    assert refs_with([], "a") == (["a"], "a")
-    assert refs_with(["a"], None) == (["a", None], None)
-    assert refs_with(["a", None], "b") == (["a", None, "b"], "b")
-    assert refs_with(["a", None, "b"], None) == (["a", None, "b"], None)
-    assert refs_with(["a", None, "b"], "a") == (["a", None, "b"], "a")
+    assert refs_with([], "a") == (["a"], "a", False)
+    assert refs_with(["a"], None) == (["a", None], None, False)
+    assert refs_with(["a", None], "b") == (["a", None, "b"], "b", False)
+    assert refs_with(["a", None, "b"], None) == (["a", None, "b"], None, False)
+    assert refs_with(["a", None, "b"], "a") == (["a", None, "b"], "a", False)
 
 
-def test_a_ref_past_the_most_that_are_kept_counts_as_none() -> None:
+def test_a_ref_past_the_most_that_are_kept_is_not_listed() -> None:
     full: list[str | None] = [str(at) for at in range(MAX_ASKED_REFS)]
-    assert refs_with(full[:-1], "x") == ([*full[:-1], "x"], "x")
-    assert refs_with(full, "x") == ([*full, None], None)
-    assert refs_with([None, *full], "x") == ([None, *full], None)
-    assert refs_with(full, "0") == (full, "0")
-    assert len(refs_with(full, None)[0]) == MAX_ASKED
+    assert refs_with(full[:-1], "x") == ([*full[:-1], "x"], "x", False)
+    assert refs_with(full, "x") == ([*full, None], None, True)
+    assert refs_with([None, *full], "x") == ([None, *full], None, True)
+    assert refs_with(full, "0") == (full, "0", False)
+    assert refs_with(full, None) == ([*full, None], None, False)
+    assert len([*full, None]) == MAX_ASKED
+
+
+def test_a_verdict_says_when_there_were_more_refs() -> None:
+    one, none = {"ref": "r", "scan_id": None}, {"ref": None, "scan_id": None}
+    assert not asked_more(GateVerdict(asked_refs=None))
+    assert not asked_more(GateVerdict(asked_refs=[one, none]))
+    assert asked_more(GateVerdict(asked_refs=[one, {**none, "more": True}]))
 
 
 def test_a_verdict_without_a_list_was_asked_for_as_its_own_ref() -> None:

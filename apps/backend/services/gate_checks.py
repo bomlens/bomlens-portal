@@ -211,6 +211,9 @@ REASON_EVIDENCE_TRUNCATED = "evidence_truncated"
 #: excluded`` were left out (``CheckResult.excluded_component_count``). Said
 #: beside the state, not instead of it.
 REASON_SCOPE_EXCLUDED = "scope_excluded"
+#: SCA: the commit was asked for as more refs than a verdict keeps, so not every one
+#: of them has been judged (``CheckResult.blocked_by``).
+REASON_TOO_MANY_REFS = "too_many_refs"
 #: Unit 4-23, a gate with a priority threshold: a finding that could count by
 #: its priority has none stored yet, and the recompute task will store one.
 REASON_PRIORITY_PENDING = "priority_pending"
@@ -601,7 +604,7 @@ async def newest_scan_of_commit(
     session: AsyncSession, project_id: uuid.UUID, commit_sha: str
 ) -> uuid.UUID | None:
     """The newest succeeded scan whose worker-verified ``scanned_sha`` is
-    ``commit_sha``: the only scan of that commit a caller may pin (unit 4-09), and
+    ``commit_sha``: the only scan of that commit a caller without a ref may pin (unit 4-09), and
     but for :func:`_scan_of_commit` the one the SCA gate judges it on (D4-1)."""
     return (
         await session.execute(
@@ -1923,6 +1926,25 @@ async def evaluate_refs_in_snapshot(
         states=[result.state for result in results],
     )
     return evaluations
+
+
+def not_every_ref(evaluation: ChecksEvaluation) -> ChecksEvaluation:
+    """``evaluation`` for a commit that was asked for as more refs than are kept. The
+    SCA gate does not pass: what it finds on the others is not known."""
+    return replace(
+        evaluation,
+        checks=tuple(
+            replace(
+                check,
+                state="violation",
+                verdict="fail",
+                blocked_by=(*check.blocked_by, REASON_TOO_MANY_REFS),
+            )
+            if check.check_type == SCA and check.state == "pass"
+            else check
+            for check in evaluation.checks
+        ),
+    )
 
 
 __all__ = [

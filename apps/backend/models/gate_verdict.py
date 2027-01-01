@@ -26,7 +26,8 @@ and posts them; unit 4-13 re-evaluates and reposts. Writes go through
 * ``ref`` and ``asked_refs``: a commit has one status, and can be asked for as
   several refs. ``asked_refs`` names each of them (null for a request without a
   ref) with the scan it was judged on; ``ref`` is the one whose result, the worst
-  of them, the rest of the row holds.
+  of them, the rest of the row holds. ``more`` on the entry without a ref says that
+  there were more than are kept; the SCA gate does not pass then.
 * ``target_state``: what the host is told: ``success``, ``failure``,
   ``pending`` or ``error``. A verdict whose evidence is gone keeps its state
   (closed: it never becomes success).
@@ -129,7 +130,7 @@ STATUS_NAME_PATTERN = "^bomlens-portal/[a-z0-9]([a-z0-9._-]*[a-z0-9])?$"
 STATUS_NAME_MAX_LENGTH = 255
 #: The most refs a commit is judged for, and the most entries of ``asked_refs``:
 #: those and one without a ref. Frozen in migration 0163's CHECK.
-MAX_ASKED_REFS = 8
+MAX_ASKED_REFS = 64
 MAX_ASKED = MAX_ASKED_REFS + 1
 #: Size bounds, also CHECKs in migration 0131.
 MAX_CHECKS = 32

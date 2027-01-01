@@ -43,8 +43,9 @@ API 키나 사용자의 액세스 토큰을 받습니다. 호출자는 SARIF 업
   상태를 파이프라인에 붙이므로, GitLab에서는 이 값이 있을 때만 게시합니다.
   GitHub에서는 쓰지 않습니다.
 - `scan_id`: 잡이 시작한 스캔입니다. `commit_sha`를 체크아웃해 성공한 이 프로젝트의
-  스캔이어야 하고, 그중 가장 최근 스캔이어야 합니다. 없으면 SCA 게이트는 그 커밋의
-  가장 최근 스캔을 씁니다.
+  스캔이어야 하고, 전체 이름의 `ref`가 없는 요청이면 그중 가장 최근 스캔이어야 합니다.
+  SCA 게이트가 판정할 스캔을 이 값으로 고르지는 않습니다. 그 커밋의 가장 최근 스캔을
+  쓰고, ref가 있고 소스 매칭 결정이 승인되어 있으면 그 ref의 가장 최근 스캔을 씁니다.
 - `repository`: 잡이 실행된 저장소입니다(GitLab `CI_PROJECT_PATH`, GitHub
   `github.repository`). 값을 보내면 대소문자를 구분하지 않고 상태를 게시할 저장소와
   비교합니다. 다른 프로젝트의 id를 보낸 파이프라인은 아무것도 쓰기 전에 거절됩니다.
@@ -55,8 +56,9 @@ API 키나 사용자의 액세스 토큰을 받습니다. 호출자는 SARIF 업
   커밋을 여러 ref로 물으면 ref마다 판정해 가장 나쁜 결과를 게시합니다. 모든 ref가
   통과해야 `success`입니다. 응답의 `asked_refs`는 그동안 물은 ref의 목록이고(ref 없는
   요청은 null) `ref`는 판정에 담긴 결과의 ref입니다. 한 번 물은 ref는 그 커밋의 목록에
-  남으며 [재평가](#reevaluation)도 같은 ref들로 판정합니다. 목록에는 ref를 8개까지
-  두고, 그 뒤의 새 ref는 ref 없는 요청으로 다룹니다. 판정에 담긴 결과가 다른 ref의
+  남으며 [재평가](#reevaluation)도 같은 ref들로 판정합니다. 목록에는 ref를 64개까지
+  둡니다. 더 많은 ref로 물은 커밋은 통과하지 않습니다. SCA 게이트가 `too_many_refs`로
+  실패하고, 목록에서는 null이 나머지 ref를 나타냅니다. 판정에 담긴 결과가 다른 ref의
   것이면 요청한 ref는 감사 로그(`requested_ref`)에 남습니다. 풀 리퀘스트와 병합 결과
   파이프라인에서는 승인된 결정을 세지 않습니다.
 
@@ -403,7 +405,7 @@ SCA 게이트가 차단 모드이면 실패합니다(`baseline_sha_mismatch`). �
 | 40~64자이지만 16진수 커밋 id가 아닌 `commit_sha` | `422` | `…/gate-verdict-invalid-commit-sha` |
 | 이 프로젝트의 성공한 스캔이 아닌 `scan_id` | `404` | `…/gate-verdict-scan-not-found` |
 | 다른 커밋을 체크아웃한 `scan_id` | `422` | `…/gate-verdict-commit-mismatch` |
-| 그 커밋의 가장 최근 스캔이 아닌 `scan_id` | `422` | `…/gate-verdict-scan-not-selectable` |
+| 전체 이름의 `ref` 없이 보낸, 그 커밋의 가장 최근 스캔이 아닌 `scan_id` | `422` | `…/gate-verdict-scan-not-selectable` |
 | 상태를 게시할 저장소가 아닌 `repository` | `422` | `…/gate-verdict-repository-mismatch` |
 | 보관된 프로젝트 | `409` | `…/gate-verdict-project-archived` |
 | 프로젝트의 쓰기 슬롯이 모두 사용 중 | `429` | `…/gate-verdict-too-many-writes` |

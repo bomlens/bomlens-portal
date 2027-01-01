@@ -46,8 +46,10 @@ The body is JSON:
   attaches a status to a pipeline, so the portal posts on GitLab only when
   this is given. GitHub ignores it.
 - `scan_id`: the scan the job started. It must be a succeeded scan of the
-  project that checked out `commit_sha`, and the newest such scan. Without
-  it the SCA gate uses the newest scan of the commit.
+  project that checked out `commit_sha`, and in a request without a full `ref`
+  the newest such scan. It does not choose what the SCA gate judges: that is the
+  newest scan of the commit, or, for a ref, its own newest scan where a decision on
+  the source match is approved.
 - `repository`: the repository the job runs in (GitLab `CI_PROJECT_PATH`,
   GitHub `github.repository`). When given, it must be the repository the
   status is posted to, compared without regard to case, so a pipeline that
@@ -61,8 +63,9 @@ The body is JSON:
   status is `success` only when every ref passes. `asked_refs` of the response
   lists them (null for a request without a ref), and `ref` is the one whose result
   the verdict holds. A ref stays in the list for that commit, and a
-  [re-evaluation](#reevaluation) judges the commit for the same refs. At most 8
-  refs are kept; a further one counts as a request without a ref. The audit log
+  [re-evaluation](#reevaluation) judges the commit for the same refs. At most 64
+  refs are kept. A commit asked for as more does not pass: the SCA gate fails with
+  `too_many_refs`, and null stands for the others in the list. The audit log
   has the ref of a request when the verdict holds the result of another
   (`requested_ref`). On a pull request or a merged
   results pipeline, approved decisions do not count.
@@ -465,7 +468,7 @@ Errors are `application/problem+json`, judged in this order:
 | `commit_sha` of 40 to 64 characters that is not a full hex commit id | `422` | `…/gate-verdict-invalid-commit-sha` |
 | `scan_id` that is not a succeeded scan of the project | `404` | `…/gate-verdict-scan-not-found` |
 | `scan_id` that checked out another commit | `422` | `…/gate-verdict-commit-mismatch` |
-| `scan_id` that is not the newest scan of the commit | `422` | `…/gate-verdict-scan-not-selectable` |
+| `scan_id` that is not the newest scan of the commit, without a full `ref` | `422` | `…/gate-verdict-scan-not-selectable` |
 | `repository` that is not where the status goes | `422` | `…/gate-verdict-repository-mismatch` |
 | Archived project | `409` | `…/gate-verdict-project-archived` |
 | Every write slot of the project taken | `429` | `…/gate-verdict-too-many-writes` |

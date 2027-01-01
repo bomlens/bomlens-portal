@@ -159,6 +159,8 @@ def _prunable(cutoff: datetime, now: datetime) -> ColumnElement[bool]:
 def prune_old_verdicts(session: Session, *, retention_days: int | None = None) -> int:
     """Remove verdict rows older than the audit log retention: every
     non-head row, and a head once it is also outside the repost window.
+    With the last verdict of a commit goes the list of refs it was asked for
+    (``asked_refs``): a later request for the commit starts a new one.
 
     Commits after each batch. Returns how many rows went.
     """

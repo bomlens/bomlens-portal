@@ -38,10 +38,10 @@ from models import (
     Scan,
     ScanArtifact,
     ScanComponent,
+    SecurityCheckPolicy,
     SecurityFinding,
     Team,
 )
-from models.gate_verdict import MAX_ASKED_REFS
 from models.source_match import (
     SourceMatchBundle,
     SourceMatchEvidence,
@@ -49,14 +49,17 @@ from models.source_match import (
     SourceMatchResult,
 )
 from models.source_match_registration import SourceMatchProject, SourceMatchRegistration
-from services import gate_checks, source_match
+from services import gate_checks, gate_verdict_service, source_match
 from services.gate_verdict_posting import (
     EVIDENCE_REMOVED_DESCRIPTION,
     Reevaluation,
+    VerdictCommitMismatch,
+    VerdictScanNotFound,
+    VerdictScanNotSelectable,
     reevaluate_head,
     submit_verdict,
 )
-from services.gate_verdict_service import asked_of
+from services.gate_verdict_service import asked_more, asked_of
 from services.policy_gate import evaluate_gate
 from services.purl_build import purl_without_version
 from services.scan_service import normalize_ref
@@ -1344,6 +1347,27 @@ def _head(world: MatchWorld) -> GateVerdict:
     return head
 
 
+def _policy_mode(world: MatchWorld, mode: str) -> None:
+    """How the SCA gate of the organization is enforced."""
+    with sync_session_scope() as session:
+        organization_id = session.scalars(
+            sa.select(Team.organization_id)
+            .join(Project, Project.group_id == Team.id)
+            .where(Project.id == world.project_id)
+        ).one()
+        session.execute(
+            sa.delete(SecurityCheckPolicy).where(
+                SecurityCheckPolicy.organization_id == organization_id
+            )
+        )
+        session.add(
+            SecurityCheckPolicy(
+                organization_id=organization_id, check_type="sca", enforcement_mode=mode
+            )
+        )
+        session.commit()
+
+
 def _requested(world: MatchWorld) -> list[Any]:
     """What the audit log has of the ref that asked, per verdict."""
     rows = _verdicts(world)
@@ -1401,14 +1425,51 @@ async def test_a_commit_passes_only_when_every_ref_it_was_asked_for_does(
     ]
 
 
-async def test_a_scan_that_is_named_is_that_of_the_ref_that_asks(
+@pytest.mark.parametrize("approved", [(MAIN, FEATURE), (FEATURE,), (MAIN,)])
+async def test_each_ref_names_its_own_scan(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    approved: tuple[str, ...],
+) -> None:
+    """Also where that is not the newest of the commit."""
+    scans = await _approved_on(db_factory, world, *approved)
+    newest = scans[FEATURE]
+    for ref in (MAIN, FEATURE, MAIN):
+        verdict = await _posted_for(db_factory, world, ref, scan_id=scans[ref])
+    state = "success" if len(approved) == 2 else "failure"
+    assert verdict.target_state == state
+    assert asked_of(verdict) == [(MAIN, scans[MAIN]), (FEATURE, newest)]
+
+
+async def test_a_named_scan_does_not_choose_what_a_ref_is_judged_on(
     db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
 ) -> None:
-    """The others are judged on their own."""
-    scans = await _approved_on(db_factory, world, MAIN, FEATURE)
-    await _posted_for(db_factory, world, MAIN)
-    verdict = await _posted_for(db_factory, world, FEATURE, scan_id=scans[FEATURE])
-    assert (verdict.target_state, dict(asked_of(verdict))) == ("success", scans)
+    """Neither a newer one that passes, nor an older one of the ref itself."""
+    scans = await _approved_on(db_factory, world, MAIN)
+    clean = await _clean_scan(world, 5)
+    for named in (None, clean, scans[MAIN], scans[FEATURE]):
+        verdict = await _posted_for(db_factory, world, FEATURE, scan_id=named)
+        assert (verdict.target_state, asked_of(verdict)) == (
+            "failure",
+            [(FEATURE, scans[FEATURE])],
+        )
+    _forget_verdicts(world)
+    for named in (None, clean):
+        verdict = await _posted_for(db_factory, world, None, scan_id=named)
+        assert (verdict.target_state, asked_of(verdict)) == ("success", [(None, clean)])
+    # Without a ref it has to be the newest, and for a ref one of the commit.
+    with pytest.raises(VerdictScanNotSelectable):
+        await _posted_for(db_factory, world, None, scan_id=scans[FEATURE])
+    other = await asyncio.to_thread(world.scan, None, "main", hour=6)
+    with sync_session_scope() as session:
+        session.execute(sa.update(Scan).where(Scan.id == other).values(scanned_sha="d" * 40))
+        session.commit()
+    with pytest.raises(VerdictCommitMismatch):
+        await _posted_for(db_factory, world, FEATURE, scan_id=other)
+    with pytest.raises(VerdictScanNotFound):
+        await _posted_for(db_factory, world, FEATURE, scan_id=uuid.uuid4())
 
 
 async def test_a_commit_asked_for_without_a_ref_as_well(
@@ -1524,18 +1585,70 @@ async def test_a_commit_asked_for_as_two_refs_at_once(
         assert head.target_state == state
 
 
-async def test_more_refs_than_are_kept(
+async def _clean_scan(world: MatchWorld, hour: int) -> uuid.UUID:
+    """One of the commit that nothing is held against, whoever asks."""
+    return await asyncio.to_thread(world.scan, None, "clean", hour=hour)
+
+
+async def test_every_one_of_many_refs_is_judged_on_its_own_scan(
     db_factory: Any, world: MatchWorld, recorded: Engine, registered: None  # noqa: F811
 ) -> None:
-    """The next one counts as a request without a ref."""
-    await _approved_on(db_factory, world, MAIN, FEATURE)
-    for at in range(MAX_ASKED_REFS):
-        await _posted_for(db_factory, world, f"refs/heads/b{at}")
-    for ref in (MAIN, FEATURE, "refs/heads/b0", None):
+    """Also of one that comes late, when all others pass on the commit's newest scan."""
+    scans = await _approved_on(db_factory, world, MAIN)
+    clean = await _clean_scan(world, 5)
+    before = [f"refs/heads/b{at}" for at in range(8)]
+    for ref in before:
         verdict = await _posted_for(db_factory, world, ref)
-        assert verdict.target_state == "failure"
-        asked = [one for one, _scan_id in asked_of(verdict)]
-        assert asked == [*(f"refs/heads/b{at}" for at in range(MAX_ASKED_REFS)), None]
+        assert verdict.target_state == "success"
+    for ref in (FEATURE, "refs/heads/b0", MAIN):
+        verdict = await _posted_for(db_factory, world, ref)
+        assert (verdict.ref, verdict.target_state) == (FEATURE, "failure")
+        again = await _judged_again(db_factory, verdict)
+        assert (again.outcome, again.verdict_id) == ("unchanged", verdict.id)
+    assert asked_of(verdict) == [
+        *((ref, clean) for ref in before),
+        (FEATURE, scans[FEATURE]),
+        (MAIN, scans[MAIN]),
+    ]
+
+
+async def test_a_commit_asked_for_as_more_refs_than_are_kept(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It does not pass, whoever asks after that. Each of these alone would."""
+    monkeypatch.setattr(gate_verdict_service, "MAX_ASKED_REFS", 2)
+    clean = await _clean_scan(world, 0)
+    kept = ["refs/heads/b0", "refs/heads/b1"]
+    for ref in (*kept, None, *kept):
+        verdict = await _posted_for(db_factory, world, ref)
+        assert (verdict.target_state, asked_more(verdict)) == ("success", False)
+    for ref in ("refs/heads/b2", kept[0], "refs/heads/b3", None):
+        verdict = await _posted_for(db_factory, world, ref)
+        assert (verdict.ref, verdict.overall, verdict.target_state) == (None, "fail", "failure")
+        assert asked_of(verdict) == [(one, clean) for one in (*kept, None)]
+        [sca] = [check for check in verdict.checks if check["check_type"] == "sca"]
+        assert (sca["state"], sca["verdict"], sca["reason_codes"]) == (
+            "violation",
+            "fail",
+            ["too_many_refs"],
+        )
+        assert "more refs" in (verdict.delivery_description or "")
+        again = await _judged_again(db_factory, verdict)
+        assert (again.outcome, again.verdict_id) == ("unchanged", verdict.id)
+    # The one that is not listed is in the audit log.
+    assert _requested(world)[-4:] == ["refs/heads/b2", kept[0], "refs/heads/b3", None]
+
+    # A new verdict of a re-evaluation says it as well.
+    _policy_mode(world, "warn")
+    assert (await _judged_again(db_factory, verdict)).outcome == "changed"
+    assert (_head(world).target_state, asked_more(_head(world))) == ("success", True)
+    _policy_mode(world, "block")
+    assert (await _judged_again(db_factory, verdict)).outcome == "changed"
+    assert (_head(world).target_state, asked_more(_head(world))) == ("failure", True)
 
 
 async def test_a_verdict_stored_before_the_refs_were(

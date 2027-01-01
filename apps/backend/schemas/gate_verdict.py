@@ -46,8 +46,9 @@ class GateVerdictCreate(BaseModel):
         default=None,
         description=(
             "Optional: the scan the job started. It must be a succeeded scan of "
-            "the project whose checked-out commit is `commit_sha`, and the newest "
-            "such scan. Without it the SCA gate uses the newest scan of the commit."
+            "the project whose checked-out commit is `commit_sha`, and without a full "
+            "`ref` the newest such scan. It does not choose what is judged: that is the "
+            "newest scan of the commit, or the ref's own where something is approved."
         ),
     )
     pipeline_id: int | None = Field(
@@ -91,8 +92,9 @@ _REF_DESCRIPTION = (
 )
 _ASKED_REFS_DESCRIPTION = (
     "Every ref the commit was asked for under this status name so far, in the order they "
-    "first asked; null stands for a request without a full name. At most 8 refs are "
-    "kept, and a further one counts as null."
+    "first asked; null stands for a request without a full name. At most 64 refs are "
+    "kept. Asked for as more, null is in the list and the SCA gate does not pass "
+    "(`too_many_refs`)."
 )
 
 
