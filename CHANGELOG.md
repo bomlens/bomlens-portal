@@ -56,6 +56,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   - Licenses that only the match gives are marked as not reviewed on the Compliance
     tab and in the NOTICE file. Most libraries found by source matching are not
     checked for vulnerabilities, and the Vulnerabilities tab says so.
+  - Developers decide on the **Identification** tab which matches are not the
+    library, for example because the files are their own. A preview says what the
+    decisions change; once confirmed, with a second person when the organization
+    asks for one, they apply from the next scan of the branch.
   - Super admins get an alert when matching is paused because the service kept
     failing.
 - `GET /v1/components/{id}` takes an optional `project_id` and `scan_id` and reads the
