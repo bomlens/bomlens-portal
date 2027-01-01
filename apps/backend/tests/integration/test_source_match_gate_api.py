@@ -532,6 +532,7 @@ async def test_a_request_that_does_not_name_every_copy_needs_the_same_ones(
         request = SimpleNamespace(
             id=uuid.uuid4(),
             target_id=world.project_id,
+            target_key="",
             organization_id=None,
             group_id=api.team_id,
             justification="x",

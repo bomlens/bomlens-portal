@@ -21,7 +21,7 @@ import asyncio
 import hashlib
 import json
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final
@@ -29,16 +29,21 @@ from typing import Any, Final
 import structlog
 from sqlalchemy import (
     ColumnElement,
+    DateTime,
     Integer,
     Select,
+    Text,
     Update,
+    and_,
     cast,
     extract,
     func,
+    literal,
     or_,
     select,
     update,
 )
+from sqlalchemy.dialects.postgresql import JSONB, UUID, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import get_audit_context
@@ -55,11 +60,13 @@ from models.source_match import (
     OPEN_BUNDLE_STATES,
     SourceMatchBundle,
     SourceMatchDecision,
+    SourceMatchDeletedRef,
+    SourceMatchEvidence,
     SourceMatchReview,
 )
 from services import change_request_service as crs
 from services.scan_service import normalize_ref
-from services.source_match import evidence_key
+from services.source_match import evidence_key, scan_of_ref
 from services.source_match_access import (
     SourceMatchBusy,
     SourceMatchConflict,
@@ -122,6 +129,13 @@ FAILURE_REASONS: Final = (
     INTERNAL_ERROR,
 )
 
+#: What one run works on: the kept files, and the decisions as JSON. The Compose
+#: file gives the engine's worker 1 GiB and two runs at a time. The worker itself and
+#: each of its processes take about 110 MiB, which leaves some 340 MiB a run. A MiB of
+#: files needs about 10 there and a MiB of decisions 12.5 (measured), so this needs up
+#: to 250 and leaves the rest to what the scan has open.
+MAX_INPUT_BYTES: Final = 20 * 1024 * 1024
+
 _INPUT_ROLES: Final = frozenset((*REVIEW_INPUT_ROLES, MANIFEST_ROLE, PORTAL_BEFORE_ROLE))
 _RUNNING: Final = (BUNDLE_QUEUED, BUNDLE_COMPUTING)
 
@@ -132,6 +146,17 @@ def pinned_digest(document: Sequence[Any], premises: dict[str, Any]) -> str:
         {"document": document, "premises": premises}, sort_keys=True, separators=(",", ":")
     )
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def decisions_size(bundle_ids: Collection[uuid.UUID | None]) -> Select[tuple[int | None]]:
+    """The bytes of the decisions those bundles pin."""
+    row = SourceMatchBundle
+    return select(
+        func.sum(
+            func.octet_length(cast(row.document, Text))
+            + func.octet_length(cast(row.premises, Text))
+        )
+    ).where(row.id.in_([x for x in bundle_ids if x is not None]))
 
 
 def fail_stale(project_id: uuid.UUID | None = None) -> tuple[Update, Update]:
@@ -186,13 +211,63 @@ async def end_bundles_of_deleted_ref(
     session: AsyncSession, project: Project, ref: str | None, *, at: datetime
 ) -> int:
     """The host said ``at`` that ``ref`` (as it names it) was deleted. One made again
-    under the name starts without the decisions of before. Does not commit."""
+    under the name starts without the decisions of before, and what was reviewed until
+    then is not used for it
+    (:func:`services.source_match_decisions.refuse_deleted_ref`). Does not commit."""
     scan = Scan(kind="source", ref=normalize_ref(ref), scan_metadata={"ref": ref})
     name, origin = evidence_key(scan)
     if ref is None or name is None:
         return 0
-    row = SourceMatchBundle
+    row, evidence = SourceMatchBundle, SourceMatchEvidence
     await session.execute(lock_project(project.id, exclusive=True))
+    gone = SourceMatchDeletedRef
+    of_scans = scan_of_ref(project.id, name)
+    record = insert(gone).from_select(
+        ["project_id", "ref", "origin", "deleted_at"],
+        select(
+            literal(project.id, UUID(as_uuid=True)),
+            literal(name),
+            literal(origin),
+            literal(at, DateTime(timezone=True)),
+        ).where(of_scans),
+    )
+    await session.execute(
+        record.on_conflict_do_update(
+            index_elements=[gone.project_id, gone.ref, gone.origin],
+            # An earlier delivery can come again.
+            set_={"deleted_at": func.greatest(gone.deleted_at, record.excluded.deleted_at)},
+        )
+    )
+    # What its scans were allowed is not for a branch of the same name either.
+    item = func.jsonb_array_elements(evidence.excluded).table_valued(
+        "value", with_ordinality="n"
+    )
+    item = item.render_derived()
+    judged = await session.scalars(
+        update(evidence)
+        .where(
+            evidence.project_id == project.id,
+            evidence.ref == name,
+            evidence.origin == origin,
+            evidence.scan_created_at <= at,
+            func.jsonb_array_length(evidence.excluded) > 0,
+        )
+        .values(
+            excluded=select(
+                func.jsonb_agg(
+                    aggregate_order_by(  # type: ignore[no-untyped-call]
+                        cast(item.c.value, JSONB).op("||")(literal({"allowed": None}, JSONB)),
+                        item.c.n,
+                    )
+                )
+            )
+            .select_from(item)
+            .scalar_subquery()
+        )
+        .returning(evidence.id)
+        .execution_options(synchronize_session=False)
+    )
+    not_allowed = len(judged.all())
     found = await session.scalars(
         update(row)
         .where(
@@ -207,7 +282,7 @@ async def end_bundles_of_deleted_ref(
         .execution_options(synchronize_session=False)
     )
     ended = sorted(str(bundle_id) for bundle_id in found)
-    if ended:
+    if ended or not_allowed:
         # The listener has no rows of bundles: they hold thousands of file keys.
         context = get_audit_context()
         session.add(
@@ -220,7 +295,12 @@ async def end_bundles_of_deleted_ref(
                 request_id=context.get("request_id"),
                 ip=context.get("ip"),
                 user_agent=context.get("user_agent"),
-                diff={"ref": name, "origin": origin, "bundles": ended},
+                diff={
+                    "ref": name,
+                    "origin": origin,
+                    "bundles": ended,
+                    "approvals_dropped": bool(not_allowed),
+                },
             )
         )
     return len(ended)
@@ -268,6 +348,38 @@ def _refuse_incomplete(review: SourceMatchReview) -> None:
         raise SourceMatchConflict("rescan_needed", "scan again to preview the decisions")
 
 
+async def _as_asked_before(
+    session: AsyncSession, project: Project, of_same: tuple[ColumnElement[bool], ...]
+) -> SourceMatchBundle | None:
+    """The preview the same request made before, whose answer may have been lost: one
+    that is under way, or that can still be confirmed."""
+    from services.source_match_confirm import refuse_changed
+
+    row = SourceMatchBundle
+    found = (
+        await session.scalars(
+            select(row)
+            .where(
+                *of_same,
+                or_(
+                    row.state.in_(_RUNNING),
+                    and_(row.state == BUNDLE_READY, row.expires_at > func.clock_timestamp()),
+                ),
+            )
+            .order_by(row.queued_at.desc(), row.id)
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    if found is None or found.state != BUNDLE_READY:
+        return found
+    try:
+        await refuse_changed(session, project, found)
+    except SourceMatchConflict:
+        return None
+    return found
+
+
 async def request_preview(
     session: AsyncSession,
     actor: CurrentUser,
@@ -277,7 +389,8 @@ async def request_preview(
     expected: str | None,
     enqueue: Callable[[uuid.UUID], Any] | None = None,
 ) -> SourceMatchBundle:
-    """Pin the decisions of the review's ref and have them computed. Commits.
+    """Pin the decisions of the review's ref and have them computed. Commits. Asked
+    for again without a change, it is the same preview.
 
     ``expected`` is the tag of the decisions the caller has read. The refusals are
     those of ``services.source_match_decisions.save_decisions``, in its order."""
@@ -307,12 +420,27 @@ async def request_preview(
         base_id = await session.scalar(effective_bundle(project_id, ref, origin, generation))
         if not last or (not decisions and base_id is None):
             raise SourceMatchConflict("no_decisions", "there is no decision to preview")
+        tag = decisions_tag(generation, last)
+        if expected == tag:
+            same = await _as_asked_before(
+                session,
+                project,
+                (
+                    *of_place,
+                    row.review_id == review.id,
+                    row.last_sequence == last,
+                    row.base_bundle_id.is_not_distinct_from(base_id),
+                ),
+            )
+            if same is not None:
+                await session.commit()
+                return same
         if await session.scalar(
             select(row.id).where(row.project_id == project_id, row.state.in_(_RUNNING)).limit(1)
         ):
             raise SourceMatchConflict("already_computing", "a preview is being computed")
-        if expected != decisions_tag(generation, last):
-            raise SourceMatchStale(decisions_tag(generation, last))
+        if expected != tag:
+            raise SourceMatchStale(tag)
         pinned = await asyncio.to_thread(_pin, decisions)
         await session.execute(
             update(row)
@@ -335,6 +463,12 @@ async def request_preview(
             requested_by_user_id=fresh.id,
         )
         session.add(bundle)
+        await session.flush()
+        size = await session.scalar(decisions_size((bundle.id, base_id)))
+        if review.total_bytes + int(size or 0) > MAX_INPUT_BYTES:
+            raise SourceMatchConflict(
+                INPUT_TOO_LARGE, "the match and its decisions are too large to preview"
+            )
         await session.commit()
     try:
         (enqueue or _enqueue)(bundle.id)
@@ -371,6 +505,7 @@ __all__ = [
     "INTERNAL_ERROR",
     "LEASE",
     "MAX_ATTEMPTS",
+    "MAX_INPUT_BYTES",
     "MAX_WAIT",
     "NOT_STARTED",
     "READY_FOR",
@@ -378,6 +513,7 @@ __all__ = [
     "RESULT_DIFFERS",
     "STOPPED",
     "SWEEP_EVERY",
+    "decisions_size",
     "effective_bundle",
     "end_bundles_of_deleted_ref",
     "fail_stale",

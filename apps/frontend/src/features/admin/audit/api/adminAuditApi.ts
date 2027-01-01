@@ -146,6 +146,7 @@ export const AUDIT_ACTIONS = [
   "sca_pr_comment.updated",
   "service.moved_in",
   "source_archive.uploaded",
+  "source_match.confirmed",
   "source_match.connection_tested",
   "source_match.decided",
   "source_match.evidence_released",

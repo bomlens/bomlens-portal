@@ -410,6 +410,8 @@ async def test_an_api_key_is_not_taken_by_any_route(api: Api) -> None:
 
     await api.register()
     async with _ensure_state(app)() as session:
+        # The fixture's session is closed: used again, its transaction would stay open.
+        api.people.s = session
         _, api.tokens["key"] = await issue_api_key(
             session,
             await api.people.actor("super_admin"),

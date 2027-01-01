@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import shutil
 import uuid
 from collections.abc import Iterator
@@ -583,8 +584,20 @@ async def test_a_decision_can_be_taken_back_over_the_limit(
         viewer = await _person(session, world, "viewer")
         refusal = await _refusal(_save(session, viewer, world, later, *back, expected="1.2"))
         assert isinstance(refusal, SourceMatchForbidden)
-        await _save(session, actor, world, later, *back, expected="1.2")
+        read: list[str] = []
+
+        def note(_c: Any, _cursor: Any, statement: str, *_: Any) -> None:
+            if statement.startswith("SELECT source_match_decisions."):
+                read.append(statement)
+
+        sa.event.listen(sa.Engine, "before_cursor_execute", note)
+        try:
+            await _save(session, actor, world, later, *back, expected="1.2")
+        finally:
+            sa.event.remove(sa.Engine, "before_cursor_execute", note)
     assert [row.decision for row in _rows(world)] == ["ours", "ours", "later", "later"]
+    # Only the library is read of what they pinned.
+    assert read and not any(re.search(r"\.files|\.premises(?! ->>)", x) for x in read)
 
 
 # ---------------------------------------------------------------------------

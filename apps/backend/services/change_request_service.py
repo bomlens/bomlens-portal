@@ -58,7 +58,7 @@ which :func:`load_appliers` imports: ``check_policy`` and ``org_setting``
 (``services.gate_policy_service``), ``not_applicable`` and ``baseline_key``
 (``services.project_check_changes``), ``service_attribute``
 (``services.service_attribute_changes``), ``source_match``
-(``services.source_match_projects``). A policy row request names the
+(``services.source_match_requests``). A policy row request names the
 group whose own row it changes (a reparent moves the group with its row and
 id), and an organization setting is organization-wide. A project's
 declaration or baseline key request follows the project's group
@@ -74,13 +74,13 @@ sweep does nothing while it is off.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import ColumnElement, and_, func, insert, or_, select, update
+from sqlalchemy import ColumnElement, Update, and_, func, insert, or_, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -219,6 +219,10 @@ GroupOf = Callable[[AsyncSession, ChangeRequest], Awaitable[uuid.UUID | None]]
 #: Whether a principal may make the whole change, every group it reaches
 #: included, judged on the rows as they are now.
 Authority = Callable[[AsyncSession, CurrentUser, ChangeRequest], Awaitable[bool]]
+#: What else changes when a request ends in the given state without being applied.
+Closed = Callable[[ChangeRequest, str], Sequence[Update]]
+#: Who made what the request asks for.
+Authors = Callable[[AsyncSession, ChangeRequest], Awaitable[Sequence[uuid.UUID]]]
 
 
 @dataclass(frozen=True)
@@ -234,12 +238,18 @@ class TargetHandler:
     (409, the request stays pending). ``changes_policy`` is false for a change
     that is not one of the policy: applying it leaves ``policy_revision`` alone,
     so the other pending requests stay valid. A policy change still outdates it.
+    ``closed`` gives the statements that belong to a rejection, a withdrawal and an
+    expiry. They run in the same transaction, in the API and in the worker.
+    ``authors`` are people who made what is asked for, beside the requester. They
+    do not approve it either.
     """
 
     apply: Applier
     current_group: GroupOf | None = None
     authority: Authority | None = None
     changes_policy: bool = True
+    closed: Closed | None = None
+    authors: Authors | None = None
 
 
 _HANDLERS: dict[str, TargetHandler] = {}
@@ -283,7 +293,7 @@ def load_appliers() -> None:
     import services.project_check_changes  # noqa: F401
     import services.service_attribute_changes  # noqa: F401
     import services.service_link_changes  # noqa: F401
-    import services.source_match_projects  # noqa: F401
+    import services.source_match_requests  # noqa: F401
 
 
 # ---------------------------------------------------------------------------
@@ -316,7 +326,23 @@ def classify(target_kind: str, changes: Mapping[str, tuple[object, object]]) -> 
 # ---------------------------------------------------------------------------
 
 
+def _closing(row: ChangeRequest, state: str) -> Sequence[Update]:
+    load_appliers()
+    handler = _HANDLERS.get(row.target_kind)
+    return () if handler is None or handler.closed is None else handler.closed(row, state)
+
+
+async def end_request(session: AsyncSession, row: ChangeRequest, state: str, now: datetime) -> None:
+    """End a request the caller holds without applying it. Does not commit."""
+    row.state = state
+    row.closed_at = now
+    await session.flush()
+    for statement in _closing(row, state):
+        await session.execute(statement)
+
+
 async def _current_group(session: AsyncSession, row: ChangeRequest) -> uuid.UUID | None:
+    load_appliers()
     handler = _HANDLERS.get(row.target_kind)
     if handler is not None and handler.current_group is not None:
         return await handler.current_group(session, row)
@@ -479,7 +505,57 @@ async def create_request(
     justification: str | None = None,
     now: datetime | None = None,
 ) -> ChangeRequest:
-    """Open a request and commit it.
+    """Open a request and commit it (:func:`open_request`)."""
+    try:
+        row, expired = await open_request(
+            session,
+            actor,
+            organization_id=organization_id,
+            group_id=group_id,
+            target_kind=target_kind,
+            target_id=target_id,
+            payload=payload,
+            classification=classification,
+            base_revision=base_revision,
+            target_key=target_key,
+            justification=justification,
+            now=now,
+        )
+    except ChangeRequestInvalid:
+        # Refused before anything was read or written.
+        raise
+    except BaseException:
+        await session.rollback()
+        raise
+    await session.commit()
+    await session.refresh(row)
+    log.info(
+        "change_request.created",
+        change_request_id=str(row.id),
+        target_kind=target_kind,
+        classification=classification,
+    )
+    await notify(session, expired)
+    return row
+
+
+async def open_request(
+    session: AsyncSession,
+    actor: CurrentUser,
+    *,
+    organization_id: uuid.UUID,
+    group_id: uuid.UUID | None,
+    target_kind: str,
+    target_id: uuid.UUID,
+    payload: dict[str, Any],
+    classification: str,
+    base_revision: int,
+    target_key: str = "",
+    justification: str | None = None,
+    now: datetime | None = None,
+) -> tuple[ChangeRequest, list[Outcome]]:
+    """Open a request in the caller's transaction. The caller commits, or rolls back
+    after a refusal, and then tells those whose request expired (:func:`notify`).
 
     The writer has authorized ``actor`` for the change and derived the group
     and organization from the target. ``base_revision`` is the organization's
@@ -487,7 +563,7 @@ async def create_request(
     recorded as given, so a policy change that lands between the computation
     and this call makes the approval refuse (409). A pending request on the
     same target is refused (409) unless it is past its expiry, in which case
-    it is closed as expired first and its requester is told after the commit.
+    it is closed as expired first.
     """
     if target_kind not in CHANGE_REQUEST_TARGET_KINDS:
         raise ChangeRequestInvalid(f"unknown target kind {target_kind!r}")
@@ -524,12 +600,9 @@ async def create_request(
         for existing in open_rows:
             if not approval_core.has_expired(existing.expires_at, now):
                 raise ChangeRequestAlreadyOpen("a change request on this target is already open")
-            existing.state = "expired"
-            existing.closed_at = now
-            expired.append(Outcome.of(existing))
-        if open_rows:
             # Out of the one-pending index before the new row goes in.
-            await session.flush()
+            await end_request(session, existing, "expired", now)
+            expired.append(Outcome.of(existing))
         row = ChangeRequest(
             organization_id=organization_id,
             group_id=group_id,
@@ -548,26 +621,12 @@ async def create_request(
         session.add(row)
         await session.flush()
     except IntegrityError as exc:
-        await session.rollback()
         if "uq_change_requests_one_pending" in str(exc.orig):
             raise ChangeRequestAlreadyOpen(
                 "a change request on this target is already open"
             ) from exc
         raise
-    except BaseException:
-        await session.rollback()
-        raise
-    await session.commit()
-    await session.refresh(row)
-    log.info(
-        "change_request.created",
-        change_request_id=str(row.id),
-        target_kind=target_kind,
-        classification=classification,
-    )
-    for outcome in expired:
-        await _notify(session, outcome)
-    return row
+    return row, expired
 
 
 # ---------------------------------------------------------------------------
@@ -678,6 +737,14 @@ async def _principal_after_target(
         raise
 
 
+async def _authors(session: AsyncSession, row: ChangeRequest) -> Sequence[uuid.UUID]:
+    load_appliers()
+    handler = _HANDLERS.get(row.target_kind)
+    if handler is None or handler.authors is None:
+        return ()
+    return await handler.authors(session, row)
+
+
 async def _refuse_decider_without_authority(
     session: AsyncSession, decider: CurrentUser, locked: ChangeRequest
 ) -> TargetHandler | None:
@@ -769,9 +836,7 @@ async def cancel_request(
         now = datetime.now(tz=UTC)
         if approval_core.has_expired(locked.expires_at, now):
             raise ChangeRequestExpired("change request has expired")
-        locked.state = "cancelled"
-        locked.closed_at = now
-        await session.flush()
+        await end_request(session, locked, "cancelled", now)
     except DBAPIError as exc:
         await session.rollback()
         if approval_core.is_lock_busy(exc):
@@ -806,7 +871,7 @@ async def decide_request(
     await _authorize_decider(session, actor, checked_group, request_id)
     approval_core.refuse_self_decision(
         actor.id,
-        [row.requested_by_user_id],
+        [row.requested_by_user_id, *(await _authors(session, row) if approve else ())],
         refuse=lambda: ChangeRequestSelfDecision(
             "the person who asked for this change cannot be the one who decides it"
         ),
@@ -864,12 +929,13 @@ async def decide_request(
             if handler.changes_policy:
                 organization.policy_revision = organization.policy_revision + 1
             locked.state = "applied"
-        else:
-            locked.state = "rejected"
+            locked.closed_at = now
         locked.decided_by_user_id = actor.id
         locked.decision_note = note
-        locked.closed_at = now
-        await session.flush()
+        if approve:
+            await session.flush()
+        else:
+            await end_request(session, locked, "rejected", now)
     except DBAPIError as exc:
         await session.rollback()
         if approval_core.is_lock_busy(exc):
@@ -971,6 +1037,12 @@ async def _notify(session: AsyncSession, outcome: Outcome) -> None:
         log.warning("change_request.notify_failed", error_type=type(exc).__name__)
 
 
+async def notify(session: AsyncSession, outcomes: Sequence[Outcome]) -> None:
+    """Tell the requesters, after the caller has committed."""
+    for outcome in outcomes:
+        await _notify(session, outcome)
+
+
 def notify_sync(session: Session, outcome: Outcome) -> None:
     """:func:`_notify` for the expiry sweep's sync session."""
     from services.notification_service import create_notification_sync
@@ -1032,6 +1104,8 @@ def expire_one(session: Session, request_id: uuid.UUID, now: datetime) -> Outcom
         .values(state="expired", closed_at=now, updated_at=now)
         .execution_options(synchronize_session=False)
     )
+    for statement in _closing(row, "expired"):
+        session.execute(statement)
     session.execute(
         insert(AuditLog),
         [
@@ -1084,12 +1158,15 @@ __all__ = [
     "create_request",
     "decide_request",
     "due_request_ids",
+    "end_request",
     "expire_one",
     "get_request",
     "list_requests",
     "load_appliers",
     "notification_text",
+    "notify",
     "notify_sync",
+    "open_request",
     "register_target_handler",
     "registered_target_kinds",
     "target_handler",

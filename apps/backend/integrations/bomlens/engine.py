@@ -549,11 +549,15 @@ def _fresh_verified_dir(scan_dir: Path) -> Path:
     return path
 
 
-def _failure(exc: PackageError, output: _Output) -> Exception:
-    """The BomLens Portal error for a package error."""
+def _failure(exc: PackageError, output: _Output | None) -> Exception:
+    """The BomLens Portal error for a package error. Without ``output`` it does not
+    quote what the containers printed."""
     if isinstance(exc, ScanCancelled):
         return EngineScanCancelled("the scan was cancelled")
     if isinstance(exc, PackageWroteNoResult):
+        if output is None:
+            log.error("bomlens_engine_no_result")
+            return EngineWroteNoResult("BomLens " + _message(exc))
         result_stage = output.last_stage or ""
         tail = output.tail(result_stage)
         log.error("bomlens_engine_no_result", stage=result_stage, output_tail=tail)
@@ -1014,7 +1018,6 @@ def run_review(
     the container to its own deadline. ``work_dir`` is this run's alone.
     """
     policy, options = build_policy(deep_license=False, include_non_shipped=False)
-    output = _Output(None)
     try:
         result = run_match_review(
             policy,
@@ -1023,11 +1026,12 @@ def run_review(
             scan_id=run_id.hex,
             scan_dir=work_dir,
             result_dir=inputs_dir,
-            on_log=output,
+            on_log=_Output(None),
             **decisions,
         )
     except PackageError as exc:
-        raise _failure(exc, output) from None
+        # The output can name libraries and files of the source.
+        raise _failure(exc, None) from None
     return Path(result.output_dir)
 
 

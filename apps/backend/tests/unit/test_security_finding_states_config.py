@@ -163,6 +163,7 @@ def test_audit_exclusions_are_pinned() -> None:
         "source_match_items",
         "source_match_decisions",
         "source_match_bundles",
+        "source_match_deleted_refs",
     }
 
 

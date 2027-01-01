@@ -56,6 +56,15 @@ class SourceMatchReviewNotFound(SourceMatchError):
         super().__init__("no such source match review")
 
 
+class SourceMatchBundleNotFound(SourceMatchError):
+    status_code = 404
+    title = "Source Match Preview Not Found"
+    type_uri = "https://docs.trustedoss.io/errors/source-match-preview-not-found"
+
+    def __init__(self) -> None:
+        super().__init__("no such source match preview")
+
+
 class SourceMatchForbidden(SourceMatchError):
     status_code = 403
     title = "Source Match Forbidden"
@@ -212,6 +221,7 @@ def require_files(review: SourceMatchReview) -> None:
 __all__ = [
     "LOCK_TIMEOUT_SECONDS",
     "REVIEW_READ_MIN_ROLE",
+    "SourceMatchBundleNotFound",
     "SourceMatchBusy",
     "SourceMatchConflict",
     "SourceMatchError",

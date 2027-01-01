@@ -339,9 +339,11 @@ GUARDED_RESOLVER_USERS: dict[str, frozenset[str]] = {
             "services/security_check_settings_service.py",
             "services/security_check_baseline_service.py",
             "services/change_request_service.py",
-            # The project's lock and group for a release of source match
-            # evidence; it reads no check policy.
+            # The project's lock and group for the change requests of a source
+            # match; they read no check policy.
             "services/source_match_projects.py",
+            "services/source_match_requests.py",
+            "services/source_match_confirm.py",
         }
     ),
     "services.policy_loosening_preview": frozenset(
