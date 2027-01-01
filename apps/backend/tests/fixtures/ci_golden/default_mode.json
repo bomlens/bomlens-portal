@@ -2,9 +2,9 @@
  "action-pr-fail": {
   "code": 1,
   "curl": [
-   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/feature/x\",\"pull_request_number\":7}}",
    "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/heads/feature/x",
    "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
   ],
   "files": {
@@ -13,7 +13,7 @@
   },
   "requests": [
    {
-    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/feature/x\",\"pull_request_number\":7}}",
     "headers": {
      "Accept": "application/json",
      "Authorization": "Bearer tos_abc_S3cr3t-value.1",
@@ -41,7 +41,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=refs%2Fpull%2F7%2Fmerge"
+    "query": "ref=refs%2Fheads%2Ffeature%2Fx"
    },
    {
     "body": "{\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -69,9 +69,9 @@
  "action-pr-fail-advisory": {
   "code": 0,
   "curl": [
-   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/feature/x\",\"pull_request_number\":7}}",
    "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/heads/feature/x",
    "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
   ],
   "files": {
@@ -80,7 +80,7 @@
   },
   "requests": [
    {
-    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/feature/x\",\"pull_request_number\":7}}",
     "headers": {
      "Accept": "application/json",
      "Authorization": "Bearer tos_abc_S3cr3t-value.1",
@@ -108,7 +108,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=refs%2Fpull%2F7%2Fmerge"
+    "query": "ref=refs%2Fheads%2Ffeature%2Fx"
    },
    {
     "body": "{\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -136,9 +136,9 @@
  "action-pr-pass": {
   "code": 0,
   "curl": [
-   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/feature/x\",\"pull_request_number\":7}}",
    "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/heads/feature/x",
    "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
   ],
   "files": {
@@ -147,7 +147,7 @@
   },
   "requests": [
    {
-    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/feature/x\",\"pull_request_number\":7}}",
     "headers": {
      "Accept": "application/json",
      "Authorization": "Bearer tos_abc_S3cr3t-value.1",
@@ -175,7 +175,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=refs%2Fpull%2F7%2Fmerge"
+    "query": "ref=refs%2Fheads%2Ffeature%2Fx"
    },
    {
     "body": "{\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -255,10 +255,10 @@
  "action-sarif": {
   "code": 0,
   "curl": [
-   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/feature/x\",\"pull_request_number\":7}}",
    "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
-   "-q -K - --fail-with-body -sS -H Accept: application/sarif+json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result/sarif --data-urlencode ref=refs/pull/7/merge",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/heads/feature/x",
+   "-q -K - --fail-with-body -sS -H Accept: application/sarif+json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result/sarif --data-urlencode ref=refs/heads/feature/x",
    "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
   ],
   "files": {
@@ -267,7 +267,7 @@
   },
   "requests": [
    {
-    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/feature/x\",\"pull_request_number\":7}}",
     "headers": {
      "Accept": "application/json",
      "Authorization": "Bearer tos_abc_S3cr3t-value.1",
@@ -295,7 +295,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result",
-    "query": "ref=refs%2Fpull%2F7%2Fmerge"
+    "query": "ref=refs%2Fheads%2Ffeature%2Fx"
    },
    {
     "body": "",
@@ -305,7 +305,7 @@
     },
     "method": "GET",
     "path": "/v1/projects/project-1/gate-result/sarif",
-    "query": "ref=refs%2Fpull%2F7%2Fmerge"
+    "query": "ref=refs%2Fheads%2Ffeature%2Fx"
    },
    {
     "body": "{\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}",
@@ -332,7 +332,7 @@
  "action-trigger-422": {
   "code": 1,
   "curl": [
-   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}"
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/feature/x\",\"pull_request_number\":7}}"
   ],
   "files": {
    "outputs": "{}",
@@ -340,7 +340,7 @@
   },
   "requests": [
    {
-    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+    "body": "{\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/feature/x\",\"pull_request_number\":7}}",
     "headers": {
      "Accept": "application/json",
      "Authorization": "Bearer tos_abc_S3cr3t-value.1",

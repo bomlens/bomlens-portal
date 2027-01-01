@@ -95,6 +95,9 @@ class _Remote:
             "refs/pull/12/head",
             "refs/pull/12/merge",
             "refs/merge-requests/7/head",
+            # Those of the recorded deliveries.
+            "refs/heads/feature/rate-limit",
+            "refs/heads/chore/pin-oidc",
             f"refs/keep-around/{self.request}",
         ):
             _git("update-ref", ref, self.request, cwd=self.path)
@@ -103,11 +106,11 @@ class _Remote:
         _git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=self.path)
 
     def _merge_request_8(self, work: Path) -> None:
-        """Merge request 8 merges ``feature``. GitLab made two commits for it that
+        """Merge request 8 merges ``topic``. GitLab made two commits for it that
         are on no branch: the merged result and the merge train's."""
-        _git("checkout", "-q", "-b", "feature", cwd=work)
+        _git("checkout", "-q", "-b", "topic", cwd=work)
         self.feature = self._commit(work, "feature")
-        _git("push", "-q", str(self.path), "feature", cwd=work)
+        _git("push", "-q", str(self.path), "topic", cwd=work)
         _git("update-ref", "refs/merge-requests/8/head", self.feature, cwd=self.path)
         self.results = {}
         for kind in ("merge", "train"):
@@ -399,7 +402,7 @@ async def test_a_webhook_scan(
     assert (CHANGE_REQUEST_KEY in metadata) is case.endswith("same_repository")
 
 
-@pytest.mark.parametrize("ref", ["feature", "refs/heads/feature"])
+@pytest.mark.parametrize("ref", ["topic", "refs/heads/topic"])
 @pytest.mark.parametrize(
     ("event", "commit", "expected"),
     [
@@ -438,7 +441,7 @@ async def test_a_gitlab_job_that_names_its_branch_and_commit(
     assert response.status_code in (201, 202), response.text
     reason, recorded = _after_checkout(response.json()["id"], tmp_path)
     assert recorded.get("merged_result_of") == (None if commit == "feature" else "8")
-    assert recorded[FETCHED_REF_KEY] == "refs/heads/feature"
+    assert recorded[FETCHED_REF_KEY] == "refs/heads/topic"
     assert reason == expected
 
 

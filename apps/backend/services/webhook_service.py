@@ -61,11 +61,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.crypto import SecretDecryptionError, decrypt_secret
 from core.pii_mask import mask_git_url
+from integrations.vcs import confirmed_change_request
 from models import Project, WebhookDelivery
 from services.engine_login import change_request_record
 from services.scan_service import (
     capacity_guard_reason,
     enqueue_system_triggered_scan_async,
+    normalize_ref,
     system_requested_sha,
 )
 from services.source_match_preview import end_bundles_of_deleted_ref
@@ -968,6 +970,12 @@ async def process_github_webhook(
     )
 
 
+def _branch_ref(name: object) -> str | None:
+    """The full name of a branch, or ``None`` for a name no scan can be grouped by."""
+    ref = f"refs/heads/{name}" if isinstance(name, str) else None
+    return ref if normalize_ref(ref) is not None else None
+
+
 def _github_ref(payload: dict[str, Any], event_type: str) -> str | None:
     """Return the ref this GitHub event targets, in a form the normalizer knows.
 
@@ -977,14 +985,18 @@ def _github_ref(payload: dict[str, Any], event_type: str) -> str | None:
     scan of that PR, never grouped with the same PR's action-triggered scans,
     and collided with unrelated ref-less scans over the one active-scan slot.
 
-    ``refs/pull/<n>/merge`` is the same long form the GitHub action sends, so
-    both paths normalize to ``pr-<n>`` and describe one target.
+    A pull request of the repository itself is its branch, and one of a fork
+    ``refs/pull/<n>/head``: the refs the GitHub action sends, so a pull request, a
+    push to its branch and a CI run describe one target.
     """
     if event_type == "pull_request":
-        number = (payload.get("pull_request") or {}).get("number")
-        if isinstance(number, int):
-            return f"refs/pull/{number}/merge"
-        return None
+        pull = payload.get("pull_request") or {}
+        if confirmed_change_request("github", payload) is not None:
+            own = _branch_ref(pull["head"].get("ref"))
+            if own is not None:
+                return own
+        number = pull.get("number")
+        return f"refs/pull/{number}/head" if isinstance(number, int) else None
     ref = payload.get("ref")
     return ref if isinstance(ref, str) else None
 
@@ -993,11 +1005,16 @@ def _gitlab_ref(payload: dict[str, Any], event_header: str) -> str | None:
     """GitLab's counterpart to :func:`_github_ref`.
 
     Merge request hooks carry no top-level ``ref`` either; the IID lives under
-    ``object_attributes``. ``refs/merge-requests/<iid>/head`` normalizes to
-    ``mr-<iid>``.
+    ``object_attributes``. One whose branch is in the project itself is that
+    branch, any other ``refs/merge-requests/<iid>/head``.
     """
     if event_header == "Merge Request Hook":
-        iid = (payload.get("object_attributes") or {}).get("iid")
+        request = payload.get("object_attributes") or {}
+        if confirmed_change_request("gitlab", payload) is not None:
+            own = _branch_ref(request.get("source_branch"))
+            if own is not None:
+                return own
+        iid = request.get("iid")
         if isinstance(iid, int):
             return f"refs/merge-requests/{iid}/head"
         return None

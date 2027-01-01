@@ -40,7 +40,10 @@ pipeline {
           // GitLab 머지 요청은 "refs/merge-requests/${env.CHANGE_ID}/head"를
           // 씁니다.
           if (env.CHANGE_ID) {
-            env.SCAN_REF = "refs/pull/${env.CHANGE_ID}/merge"
+            // 풀 리퀘스트의 브랜치입니다. 포크의 브랜치는 이 저장소에 없습니다.
+            def own = !env.CHANGE_FORK && env.CHANGE_BRANCH ==~ '[A-Za-z0-9._/+-]{1,244}'
+            env.SCAN_REF = own ?
+                "refs/heads/${env.CHANGE_BRANCH}" : "refs/pull/${env.CHANGE_ID}/head"
           } else if (env.TAG_NAME) {
             env.SCAN_REF = "refs/tags/${env.TAG_NAME}"
           } else if (env.BRANCH_NAME) {

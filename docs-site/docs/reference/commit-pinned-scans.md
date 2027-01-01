@@ -15,7 +15,7 @@ off, a scan request that names `commit_sha` (even as `null`) is refused with
 document (`/openapi.json`) leaves the field out.
 :::
 
-A source scan normally fetches a ref (a branch, a tag, `refs/pull/N/merge`)
+A source scan normally fetches a ref (a branch, a tag, `refs/pull/N/head`)
 and scans whatever that ref points at when a worker picks the scan up. If the
 ref has gone by then, the scan falls back to the default branch. Either way
 the scan can describe a different commit from the one that triggered it. A

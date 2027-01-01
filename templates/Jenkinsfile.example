@@ -121,7 +121,13 @@ pipeline {
                     // normalizer lands on the same key the webhook path
                     // produces for the same target.
                     if (env.CHANGE_ID) {
-                        env.TRUSTEDOSS_REF = "refs/pull/${env.CHANGE_ID}/merge"
+                        // The branch of a pull request, the same as a push to
+                        // it. CHANGE_FORK is set for one from a fork, which has
+                        // no branch here, and the portal does not take every
+                        // branch name.
+                        def own = !env.CHANGE_FORK && env.CHANGE_BRANCH ==~ '[A-Za-z0-9._/+-]{1,244}'
+                        env.TRUSTEDOSS_REF = own ?
+                            "refs/heads/${env.CHANGE_BRANCH}" : "refs/pull/${env.CHANGE_ID}/head"
                     } else if (env.TAG_NAME) {
                         env.TRUSTEDOSS_REF = "refs/tags/${env.TAG_NAME}"
                     } else if (env.BRANCH_NAME) {

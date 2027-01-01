@@ -380,6 +380,8 @@ GITHUB_PULL_REQUEST = {
     "repository": "acme/app",
     "event.pull_request.number": "7",
     "event.pull_request.head.sha": PR_HEAD_SHA,
+    "event.pull_request.head.ref": "feature/x",
+    "event.pull_request.head.repo.full_name": "acme/app",
 }
 
 

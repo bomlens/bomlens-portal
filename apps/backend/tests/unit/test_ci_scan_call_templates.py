@@ -356,8 +356,18 @@ def test_jenkins_names_the_ref_in_full(path: str, variable: str) -> None:
     """Read, not run: which variable of Jenkins becomes which ref."""
     text = (repo_root() / path).read_text(encoding="utf-8")
     chosen = re.findall(rf"if \(env\.(\w+)\) \{{\s+env\.{variable} = \"([^\"]+)\"", text)
+    # A pull request is its branch, or its head where the portal cannot use that.
+    [(own, branch, otherwise)] = re.findall(
+        rf"if \(env\.CHANGE_ID\) \{{(?:\s+//.*)*\s+def own = (.+)\s+env\.{variable} = own \?"
+        r'\s+"([^"]+)" : "([^"]+)"',
+        text,
+    )
+    assert own == "!env.CHANGE_FORK && env.CHANGE_BRANCH ==~ '[A-Za-z0-9._/+-]{1,244}'"
+    assert (branch, otherwise) == (
+        "refs/heads/${env.CHANGE_BRANCH}",
+        "refs/pull/${env.CHANGE_ID}/head",
+    )
     assert chosen == [
-        ("CHANGE_ID", "refs/pull/${env.CHANGE_ID}/merge"),
         ("TAG_NAME", "refs/tags/${env.TAG_NAME}"),
         ("BRANCH_NAME", "refs/heads/${env.BRANCH_NAME}"),
     ]

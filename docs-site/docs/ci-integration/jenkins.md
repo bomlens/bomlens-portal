@@ -40,7 +40,10 @@ pipeline {
           // wrong code. For GitLab merge requests use
           // "refs/merge-requests/${env.CHANGE_ID}/head".
           if (env.CHANGE_ID) {
-            env.SCAN_REF = "refs/pull/${env.CHANGE_ID}/merge"
+            // The branch of the pull request. One from a fork has none here.
+            def own = !env.CHANGE_FORK && env.CHANGE_BRANCH ==~ '[A-Za-z0-9._/+-]{1,244}'
+            env.SCAN_REF = own ?
+                "refs/heads/${env.CHANGE_BRANCH}" : "refs/pull/${env.CHANGE_ID}/head"
           } else if (env.TAG_NAME) {
             env.SCAN_REF = "refs/tags/${env.TAG_NAME}"
           } else if (env.BRANCH_NAME) {

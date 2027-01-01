@@ -38,11 +38,11 @@ The retention target uses a **normalized** form of the ref so that the same logi
 | Incoming ref | Normalized | Notes |
 |---|---|---|
 | `refs/heads/main` | `main` | Branch refs drop the `refs/heads/` prefix. |
-| `refs/pull/12/merge` | `pr-12` | GitHub PR merge refs become `pr-<number>`. |
+| `refs/pull/12/head` | `pr-12` | GitHub PR refs become `pr-<number>`. The action, the Jenkins example and the webhook send them for pull requests from forks. |
 | `refs/merge-requests/7/head` | `mr-7` | GitLab MR refs become `mr-<iid>`. |
 | `main`, `release/2.0` | `main`, `release/2.0` | A bare branch name is kept as-is. |
 
-The [GitHub Action](../ci-integration/github-actions.md#how-the-ref-becomes-a-retention-key) forwards `github.ref` (or the PR number) and the [GitLab CI template](../ci-integration/gitlab-ci.md#how-the-ref-becomes-a-retention-key) forwards the full name of the branch or tag and the MR IID, so you get correct grouping without configuration. The [Jenkinsfile snippet](../ci-integration/jenkins.md#quick-start) forwards `refs/heads/<BRANCH_NAME>` the same way.
+The [GitHub Action](../ci-integration/github-actions.md#how-the-ref-becomes-a-retention-key) forwards the branch or tag, for a pull request its own branch, and the [GitLab CI template](../ci-integration/gitlab-ci.md#how-the-ref-becomes-a-retention-key) forwards the full name of the branch or tag and the MR IID, so you get correct grouping without configuration. The [Jenkinsfile snippet](../ci-integration/jenkins.md#quick-start) forwards `refs/heads/<BRANCH_NAME>` the same way.
 
 ## Retention policy variables
 
@@ -224,7 +224,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 ### Two scans on the same branch both stay live
 
-Either they are not on the same normalized target, or one of them carries a `release` label. Confirm both forwarded the **same** `metadata.ref`: a bare branch name (`main`) and a fully-qualified ref (`refs/heads/main`) normalize to the same target, but a PR merge ref (`refs/pull/12/merge` → `pr-12`) is a distinct target from the base branch — that is intentional. Then check `metadata.release` on both: a labelled scan is only displaced by another scan claiming the same label, never by branch traffic.
+Either they are not on the same normalized target, or one of them carries a `release` label. Confirm both forwarded the **same** `metadata.ref`: a bare branch name (`main`) and a fully-qualified ref (`refs/heads/main`) normalize to the same target, but a PR ref (`refs/pull/12/head` → `pr-12`) is a distinct target from any branch. That is intentional. Then check `metadata.release` on both: a labelled scan is only displaced by another scan claiming the same label, never by branch traffic.
 
 ### A scan I expected to be reclaimed is still here
 

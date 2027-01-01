@@ -81,11 +81,11 @@ jobs:
 
 1. `kind=source`로 `POST /v1/projects/{project-id}/scans`를 호출해 cdxgen + scancode + Trivy를 큐에 넣습니다.
 2. 30초마다 `GET /v1/scans/{scan-id}`를 폴링해 최종 상태(`succeeded` / `failed` / `cancelled`)에 도달할 때까지 대기, 30분 타임아웃.
-3. `GET /v1/projects/{project-id}/gate-result?ref=<github.ref>`를 호출해 verdict를 워크플로의 job summary에 기록.
+3. `GET /v1/projects/{project-id}/gate-result?ref=<ref>`를 호출해 verdict를 워크플로의 job summary에 기록.
 4. `pull_request` 이벤트에서는 `POST /v1/scans/{scan-id}/post-pr-comment`를 호출해 SCA Markdown 보고서를 PR 코멘트로 게시.
 5. 게이트 verdict가 `fail`이면 1로 종료.
 
-3단계의 `ref`가 풀 리퀘스트의 판정을 그 브랜치의 것으로 지켜 줍니다. ref 없이 프로젝트의 게이트 결과를 물으면 포털은 메인 라인에서 가장 최근에 성공한 스캔으로 답합니다. 그래서 자기 스캔이 끝나기를 기다린 PR 빌드가 정작 `main` 기준으로 판정됩니다. 자기가 넣지도 않은 심각한 취약점 때문에 막히거나, 반대로 자기가 들여온 취약점을 안은 채 통과합니다. action은 스캔을 요청할 때 보낸 `github.ref`를 그대로 다시 보내고, 포털은 양쪽을 같은 규칙으로 정규화하므로(`refs/pull/12/merge`와 `pr-12`는 같은 키입니다) 판정은 언제나 실제로 스캔한 코드를 가리킵니다.
+3단계의 `ref`가 풀 리퀘스트의 판정을 그 브랜치의 것으로 지켜 줍니다. ref 없이 프로젝트의 게이트 결과를 물으면 포털은 메인 라인에서 가장 최근에 성공한 스캔으로 답합니다. 그래서 자기 스캔이 끝나기를 기다린 PR 빌드가 정작 `main` 기준으로 판정됩니다. 자기가 넣지도 않은 심각한 취약점 때문에 막히거나, 반대로 자기가 들여온 취약점을 안은 채 통과합니다. action은 스캔을 요청할 때 보낸 ref를 그대로 다시 보내고, 포털은 양쪽을 같은 규칙으로 정규화하므로(`refs/heads/main`과 `main`은 같은 키입니다) 판정은 언제나 실제로 스캔한 코드를 가리킵니다.
 
 성공한 스캔이 없는 ref는 다른 브랜치의 결과 대신 신호 없음(pass)을 돌려줍니다. 의도된 동작입니다. 브랜치를 지정했다면 그 브랜치이거나 아무것도 아니어야 합니다.
 
@@ -481,11 +481,11 @@ git ls-remote https://github.com/bomlens/bomlens-portal 'refs/tags/<tag>^{}'
 
 ## ref가 하는 일 {#how-the-ref-becomes-a-retention-key}
 
-액션은 워크플로의 ref를 스캔 metadata로 자동 전달합니다. push에서는 `github.ref`(`refs/heads/<branch>`), `pull_request` 이벤트에서는 PR 번호(`refs/pull/<n>/merge`)입니다. 이 값은 두 가지 일을 합니다.
+액션은 워크플로의 ref를 스캔 metadata로 자동 전달합니다. push에서는 `github.ref`(`refs/heads/<branch>`)를 보냅니다. 풀 리퀘스트에서는 두 게이트 모드 모두 풀 리퀘스트의 브랜치인 `refs/heads/<head 브랜치>`를 보냅니다. 포크에서 온 풀 리퀘스트는 저장소에 브랜치가 없으므로 `refs/pull/<n>/head`로 보냅니다. 브랜치 이름에 영문자, 숫자, `. _ / + -` 외의 문자가 있을 때도 같습니다. 이 값은 두 가지 일을 합니다.
 
-포털이 이 ref를 체크아웃합니다. 워커가 보낸 ref를 가져와 그 트리를 스캔하므로, 풀 리퀘스트의 스캔은 풀 리퀘스트의 의존성을 봅니다. 워커가 스캔을 집어들 시점에 그 ref가 사라졌다면(대기 중에 머지되거나 force-push된 경우) 기본 브랜치로 넘어가고 `metadata.ref_fallback`에 그 사실을 기록합니다.
+포털이 이 ref를 체크아웃합니다. 워커가 보낸 ref를 가져와 그 트리를 스캔하므로, 풀 리퀘스트의 스캔은 병합한 뒤의 상태가 아니라 브랜치에 있는 그대로의 의존성을 봅니다. GitHub가 만드는 병합 커밋(`refs/pull/<n>/merge`)은 스캔하지 않습니다. 워커가 스캔을 집어들 시점에 그 ref가 사라졌다면(대기 중에 머지되거나 force-push된 경우) 기본 브랜치로 넘어가고 `metadata.ref_fallback`에 그 사실을 기록합니다.
 
-보존 키이기도 합니다. 포털은 ref를 정규화하고(`refs/heads/main` → `main`, `refs/pull/12/merge` → `pr-12`) `(project, 정규화된 ref)`로 스캔을 묶습니다. 키별로 가장 최근 성공 스캔이 살아 있고 이전 것을 대체합니다.
+보존 키이기도 합니다. 포털은 ref를 정규화하고(`refs/heads/main` → `main`, `refs/pull/12/head` → `pr-12`) `(project, 정규화된 ref)`로 스캔을 묶습니다. 키별로 가장 최근 성공 스캔이 살아 있고 이전 것을 대체합니다.
 
 이를 위해 설정할 것은 없습니다. `push`·`pull_request`에서 액션을 실행하면 브랜치별·PR별 그룹화가 즉시 올바르게 동작합니다. 스캔을 영구 보존하려면(태그 릴리스용) `release` 입력을 지정하십시오. 전체 모델과 release 면제는 [스캔 보존](../admin-guide/scan-retention.md) 페이지에서 다룹니다.
 

@@ -230,11 +230,12 @@ runs:
         TOS_SCAN_KIND: ${{ inputs.scan-kind }}
         # scan-retention: forward the ref so the portal groups this branch's /
         # PR's scans under one retention key (the latest succeeds the prior).
-        # `github.ref` is `refs/heads/<branch>` on push and `refs/pull/<n>/merge`
-        # on pull_request — the portal normalizes both. `pull_request.number` is
-        # empty on push events.
-        TOS_REF: ${{ github.ref }}
+        # `pull_request.*` is empty on push events.
+        TOS_GITHUB_REF: ${{ github.ref }}
         TOS_PR_NUMBER: ${{ github.event.pull_request.number }}
+        TOS_PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        TOS_PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        TOS_REPOSITORY: ${{ github.repository }}
         TOS_IMAGE_REF: ${{ inputs.image-ref }}
         TOS_RELEASE: ${{ inputs.release }}
         # Gate mode. Status is posted on the pull request's head commit (the
@@ -289,7 +290,21 @@ runs:
           echo "::error::poll-interval-seconds must be a number of seconds (at most 4 digits)."
           exit 1
         fi
+        # What the scan, the gate and the verdict are asked for. A pull request
+        # of this repository is its branch, the same as a push to it. That of a
+        # fork has no branch here, and a branch name the portal does not take is
+        # none it can group by, so those are the head GitHub keeps for them.
+        TOS_REF="${TOS_GITHUB_REF:-}"
+        if [ -n "${TOS_PR_NUMBER:-}" ]; then
+          if [ "${TOS_PR_HEAD_REPOSITORY:-}" = "${TOS_REPOSITORY}" ] &&
+            printf '%s' "${TOS_PR_HEAD_REF:-}" | LC_ALL=C grep -Eqx '[A-Za-z0-9._/+-]{1,244}'; then
+            TOS_REF="refs/heads/${TOS_PR_HEAD_REF}"
+          else
+            TOS_REF="refs/pull/${TOS_PR_NUMBER}/head"
+          fi
+        fi
         {
+          echo "ref=${TOS_REF}"
           echo "gate_mode=${gate_mode}"
           echo "verdict_sha=${verdict_sha}"
           echo "pin_sha=${pin_sha}"
@@ -540,10 +555,10 @@ runs:
     #
     #    The `ref` query anchors the verdict to the branch this job scanned.
     #    Without it the portal answers with its MAIN LINE's newest succeeded
-    #    scan, so a pull_request build that just waited out its own `pr-<n>`
+    #    scan, so a pull_request build that just waited out its own branch's
     #    scan would be judged by `main` — a passing PR blocked by a critical
     #    CVE that only exists on the default branch, and vice versa. We send
-    #    the same raw `github.ref` the trigger step sent; the portal applies
+    #    the same ref the trigger step sent; the portal applies
     #    one normalization to both, so the two always agree on the key.
     # -------------------------------------------------------------------------
     - name: Evaluate build gate
@@ -554,7 +569,7 @@ runs:
         TOS_API_URL: ${{ inputs.api-url }}
         TOS_API_KEY: ${{ inputs.api-key }}
         TOS_PROJECT_ID: ${{ inputs.project-id }}
-        TOS_REF: ${{ github.ref }}
+        TOS_REF: ${{ steps.trigger.outputs.ref }}
         TOS_PIN_SHA: ${{ steps.trigger.outputs.pin_sha }}
         TOS_SCAN_ID: ${{ steps.trigger.outputs.scan_id }}
         TOS_SARIF_FILE: ${{ inputs.sarif-file }}
@@ -868,7 +883,7 @@ runs:
         TOS_VERDICT_SHA: ${{ steps.trigger.outputs.verdict_sha }}
         TOS_PIN_SHA: ${{ steps.trigger.outputs.pin_sha }}
         TOS_REPOSITORY: ${{ github.repository }}
-        TOS_REF: ${{ github.ref }}
+        TOS_REF: ${{ steps.trigger.outputs.ref }}
         VERDICT_TIMEOUT: ${{ inputs.verdict-timeout-seconds }}
         POLL_INTERVAL: ${{ inputs.poll-interval-seconds }}
       run: |

@@ -274,7 +274,7 @@ async def test_full_disk_skips_without_erroring(
 async def test_mr_scan_is_keyed_to_the_merge_request(
     client: AsyncClient, captured_dispatches: list[str]
 ) -> None:
-    """The scan's ref must be ``mr-<iid>``; MR hooks carry no top-level ref."""
+    """The scan's ref must be the source branch; MR hooks carry no top-level ref."""
     project, secret = await _make_gitlab_project(client)
     result = await _post_mr(
         client, project, secret, action="update", delivery_uuid=str(uuid.uuid4())
@@ -290,7 +290,7 @@ async def test_mr_scan_is_keyed_to_the_merge_request(
                 select(Scan).where(Scan.id == uuid.UUID(str(result["scan_id"])))
             )
         ).scalar_one()
-        assert scan.ref == "mr-7"
+        assert scan.ref == "chore/pin-oidc"
         assert scan.scan_metadata["source"] == "webhook-gitlab"
 
 

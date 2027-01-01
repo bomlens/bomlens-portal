@@ -30,7 +30,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from core.crypto import encrypt_secret
-from models import Project, Scan
+from models import Project, Scan, ScanFollowup
 from models.auth import AuditLog
 from models.source_match import SourceMatchBundle
 from services import webhook_service
@@ -202,6 +202,37 @@ async def _deliver(client: AsyncClient, case: str, value: object = None) -> Scan
 
 
 _PUSHED = "c0ffee" + "0" * 33 + "1"
+
+
+@pytest.mark.parametrize("newer", [False, True])
+@pytest.mark.parametrize("provider", ["github", "gitlab"])
+async def test_a_push_and_its_pull_request_share_the_scan(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, provider: str, newer: bool
+) -> None:
+    """Of one commit they need one scan. Of a newer commit the second is scanned after
+    the one that runs."""
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", "true")
+    monkeypatch.setattr("tasks.scan_followup.scan_followup_task.apply_async", lambda **_kw: None)
+    url, secret = await _project(client, provider)
+    if provider == "github":
+        request, head = _github_pr(url), GITHUB_PR_HEAD
+        branch = request["pull_request"]["head"]["ref"]
+        push = {**_github_push(url, _PUSHED if newer else head), "ref": f"refs/heads/{branch}"}
+        scan = await _scan(client, await _github(client, "push", push, secret))
+        second = await _github(client, "pull_request", request, secret)
+    else:
+        request, head = _gitlab_mr(url), GITLAB_MR_HEAD
+        branch = request["object_attributes"]["source_branch"]
+        push = {**_gitlab_push(url, _PUSHED if newer else head), "ref": f"refs/heads/{branch}"}
+        scan = await _scan(client, await _gitlab(client, "Push Hook", push, secret))
+        second = await _gitlab(client, "Merge Request Hook", request, secret)
+    assert scan.ref == branch
+    assert second["status"] == "skipped_active_scan"
+    async with (await _factory(client))() as session:
+        waiting = await session.scalars(
+            select(ScanFollowup).where(ScanFollowup.project_id == scan.project_id)
+        )
+        assert [(x.ref, x.commit_sha) for x in waiting] == ([(branch, head)] if newer else [])
 
 
 @pytest.mark.parametrize(

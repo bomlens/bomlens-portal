@@ -84,11 +84,11 @@ That's the minimum. The action:
 
 1. Calls `POST /v1/projects/{project-id}/scans` with `kind=source` to enqueue cdxgen + scancode + Trivy.
 2. Polls `GET /v1/scans/{scan-id}` every 30 seconds until terminal (`succeeded` / `failed` / `cancelled`), with a 30-minute timeout.
-3. Calls `GET /v1/projects/{project-id}/gate-result?ref=<github.ref>` and writes the verdict into the workflow's job summary.
+3. Calls `GET /v1/projects/{project-id}/gate-result?ref=<ref>` and writes the verdict into the workflow's job summary.
 4. On `pull_request` events, calls `POST /v1/scans/{scan-id}/post-pr-comment` so the SCA Markdown report shows up as a PR comment.
 5. Exits 1 if the gate verdict is `fail`.
 
-The `ref` in step 3 is what keeps a pull request's verdict its own. Ask for a project's gate result without one and the portal answers with the newest succeeded scan of its **main line**, so a PR build that just waited out its own scan would be judged by `main` — blocked by a critical CVE it never introduced, or passed while carrying one of its own. The action sends the same `github.ref` it sent when triggering, and the portal normalizes both ends the same way (`refs/pull/12/merge` and `pr-12` are one key), so the verdict always describes the code that was scanned.
+The `ref` in step 3 is what keeps a pull request's verdict its own. Ask for a project's gate result without one and the portal answers with the newest succeeded scan of its **main line**, so a PR build that just waited out its own scan would be judged by `main`: blocked by a critical CVE it never introduced, or passed while carrying one of its own. The action sends the same ref it sent when triggering, and the portal normalizes both ends the same way (`refs/heads/main` and `main` are one key), so the verdict always describes the code that was scanned.
 
 A ref with no succeeded scan yields the no-signal `pass` rather than another branch's findings. That is deliberate: naming a branch means that branch or nothing.
 
@@ -499,13 +499,13 @@ git ls-remote https://github.com/bomlens/bomlens-portal 'refs/tags/<tag>^{}'
 
 ## What the ref does {#how-the-ref-becomes-a-retention-key}
 
-The action automatically forwards the workflow's ref as scan metadata: `github.ref` (`refs/heads/<branch>`) on a push, or the PR number (`refs/pull/<n>/merge`) on a `pull_request` event. That value does two jobs.
+The action automatically forwards the workflow's ref as scan metadata. On a push it is `github.ref` (`refs/heads/<branch>`). On a pull request it is the pull request's own branch, `refs/heads/<head branch>`, in both gate modes. A pull request from a fork has no branch in the repository, so it is sent as `refs/pull/<n>/head`, and so is one whose branch name has characters other than letters, digits and `. _ / + -`. That value does two jobs.
 
-The portal checks it out. The worker fetches the ref you sent and scans that tree, so a pull request's scan sees the pull request's dependencies. If the ref has disappeared by the time a worker picks the scan up — merged or force-pushed while it queued — the scan falls back to the default branch and records `metadata.ref_fallback` saying so.
+The portal checks it out. The worker fetches the ref you sent and scans that tree, so a pull request's scan sees the dependencies of its branch as they are there, not as they would be after the merge. GitHub's merge commit (`refs/pull/<n>/merge`) is not scanned. If the ref has disappeared by the time a worker picks the scan up (merged or force-pushed while it queued), the scan falls back to the default branch and records `metadata.ref_fallback` saying so.
 
-It is also the retention key. The portal normalizes the ref — `refs/heads/main` → `main`, `refs/pull/12/merge` → `pr-12` — and uses `(project, normalized ref)` to group scans: the latest successful scan for a key stays live and supersedes the previous one.
+It is also the retention key. The portal normalizes the ref (`refs/heads/main` → `main`, `refs/pull/12/head` → `pr-12`) and uses `(project, normalized ref)` to group scans: the latest successful scan for a key stays live and supersedes the previous one.
 
-You do not configure anything for this: running the action on `push` and `pull_request` gives correct per-branch and per-PR grouping out of the box. To keep a scan permanently (for a tagged release), set the `release` input; the [Scan retention](../admin-guide/scan-retention.md) page covers the full model and the release exemption.
+You do not configure anything for this: running the action on `push` and `pull_request` keeps one current scan for each branch, which a pull request from that branch shares. When both events start for one push, the second attaches to the scan that is already running. To keep a scan permanently (for a tagged release), set the `release` input; the [Scan retention](../admin-guide/scan-retention.md) page covers the full model and the release exemption.
 
 ## How the PR comment is posted
 
