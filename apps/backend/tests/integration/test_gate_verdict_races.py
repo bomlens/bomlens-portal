@@ -589,6 +589,8 @@ async def test_a_ref_is_not_waited_for_without_a_scan_on_its_way(
         ({}, MAIN, True),
         # What is set on the project is not what this scan is of.
         ({}, OTHER_REF, False),
+        ({"status": "queued"}, MAIN, True),
+        ({"status": "failed"}, MAIN, False),
         ({"scanned_sha": None}, MAIN, True),
         ({"scanned_sha": "d" * 40}, MAIN, False),
         ({"scanned_sha": None, "requested_sha": "d" * 40}, MAIN, False),
@@ -596,6 +598,8 @@ async def test_a_ref_is_not_waited_for_without_a_scan_on_its_way(
         ({"kind": "container"}, MAIN, False),
         ({"fetched_branch": "release"}, MAIN, False),
         ({"fetched_branch": "release"}, "refs/heads/release", True),
+        ({"fetched_branch": "release", "default_branch": "main"}, MAIN, False),
+        ({"fetched_branch": "release", "default_branch": "main"}, "refs/heads/release", True),
         ({}, "refs/tags/main", False),
     ],
 )
@@ -612,7 +616,12 @@ async def test_a_scan_on_its_way_that_names_no_ref_is_of_the_default_branch(
         scan = await make_scan(session, project=project, status="running", ref=None)
         scan.scanned_sha = SHA
         for name, value in change.items():
-            setattr(scan, name, value)
+            if name == "default_branch":
+                await session.execute(
+                    update(Project).where(Project.id == project.id).values(default_branch=value)
+                )
+            else:
+                setattr(scan, name, value)
         await session.commit()
     for ref in (asked, other):
         verdict = await asked_for(db_factory, project, ref)
