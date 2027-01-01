@@ -86,11 +86,11 @@ describe("IdentificationTab", () => {
       );
   });
 
-  it("says what a confirmed match added and what waits for a review", async () => {
+  it("says what a verified match added and what waits for a review", async () => {
     show({ result: result() });
-    expect(await screen.findByTestId("identification-status")).toHaveTextContent("Confirmed");
+    expect(await screen.findByTestId("identification-status")).toHaveTextContent("Verified");
     expect(screen.getByTestId("identification-facts")).toHaveTextContent(
-      "3 libraries added to the SBOM, 1 match to review",
+      "3 libraries added to the SBOM, 1 match to decide about",
     );
     expect(screen.queryByTestId("identification-judged-on")).toBeNull();
     expect(screen.queryByTestId("identification-libraries")).toBeNull();
@@ -105,7 +105,7 @@ describe("IdentificationTab", () => {
     });
   });
 
-  it("says why a match is not confirmed and what the gate judges instead", async () => {
+  it("says why a match is not verified and what the gate judges instead", async () => {
     show({
       result: result({
         status: "unverified",
@@ -121,7 +121,7 @@ describe("IdentificationTab", () => {
       "did not answer",
     );
     expect(screen.getByTestId("identification-judged-on")).toHaveTextContent(
-      "the last confirmed match found on default branch",
+      "the last verified match found on default branch",
     );
     expect(screen.queryByTestId("identification-facts")).toBeNull();
     const table = screen.getByTestId("identification-libraries");
@@ -132,7 +132,7 @@ describe("IdentificationTab", () => {
     const row = within(table).getByTestId("identification-row");
     expect(row).toHaveTextContent("lib 1.0");
     expect(row).toHaveTextContent("GPL-3.0-only, MIT");
-    expect(row).toHaveTextContent("not confirmed");
+    expect(row).toHaveTextContent("not verified");
     expect(within(row).getByRole("link")).toHaveAttribute("href", `/scans/${EARLIER}`);
   });
 

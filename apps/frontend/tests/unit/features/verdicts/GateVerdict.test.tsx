@@ -125,7 +125,7 @@ describe("GateVerdictPage", () => {
     const asked = within(page).getByTestId("verdict-asked-refs");
     expect(within(asked).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       "refs/heads/feature",
-      "A request without a full ref name",
+      "A request without a full branch or tag name (ref)",
       "refs/heads/main",
     ]);
     expect(asked.textContent).toContain("worst result");
@@ -204,7 +204,9 @@ describe("GateVerdictPage", () => {
     expect(within(page).getByTestId("verdict-delivery").textContent).toContain(
       "the host refused the status",
     );
-    expect(within(page).getByTestId("verdict-ref").textContent).toContain("No ref was given");
+    expect(within(page).getByTestId("verdict-ref").textContent).toContain(
+      "No full branch or tag name (ref) was given",
+    );
     expect(within(page).queryByTestId("verdict-asked-refs")).toBeNull();
     const row = within(page).getByTestId("verdict-gate");
     expect(row.getAttribute("data-failed")).toBe("true");

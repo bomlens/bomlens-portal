@@ -45,7 +45,8 @@ SBOM 업로드, 공개 데모는 매칭하지 않습니다. 예전부터 있던
 ### Docker Compose에서 {#docker-compose}
 
 1. 서비스에 키가 있으면 먼저
-   [`GITHUB_APP_ENCRYPTION_KEY`](../installation/docker-compose.md)를 설정합니다. 서비스의 키를
+   `.env`에 [`GITHUB_APP_ENCRYPTION_KEY`](../installation/docker-compose.md#after-the-wizard)를
+   설정하고 [컨테이너를 다시 만들어](../installation/docker-compose.md#apply-env-changes) 읽게 합니다. 서비스의 키를
    이 값으로 암호화해 저장하므로, 설정하지 않으면 저장을 409로 거절합니다. 키가 없는
    서비스에는 필요 없습니다.
 2. `SCAN_BOMLENS_NETWORK`에
@@ -255,9 +256,10 @@ Docker에서는 호스트의 컨테이너 정보를 볼 수 있는 사람이 실
 
 `items`부터의 경로는 [매칭에 대한 결정](../user-guide/components-and-licenses.md#source-match-decide)에
 쓰며 그룹의 개발자 이상이 쓸 수 있습니다. 그룹의 다른 사람에게는 `403`으로 응답합니다. 결정을 저장하거나
-미리보기를 요청할 때는 `items`의 `ETag`를 `If-Match`로 보냅니다. 요청 하나에 결정을 200건까지 담을 수
-있습니다. 미리보기는 `202` 응답 뒤에 계산하므로 `state`가 `ready`나 `failed`가 될 때까지 번들을 다시
-읽으세요. 확정은 두 번째 사람의 승인이 필요하면 `202`로 응답하며, `429`는 사용자별 호출 한도를
+미리보기를 요청할 때는 `items` 응답의 `ETag` 헤더 값을 `If-Match` 헤더로 보냅니다. 요청 하나에 결정을
+200건까지 담을 수 있습니다. 미리보기는 번들로 저장합니다. 번들에는 미리보기에 사용한 결정, 달라지는 내용,
+상태가 들어 있습니다. 계산은 `202` 응답 뒤에 하므로 `state`가 `ready`나 `failed`가 될 때까지
+`bundles/{bundle_id}`를 다시 읽으세요. 확정은 두 번째 사람의 승인이 필요하면 `202`로 응답하며, `429`는 사용자별 호출 한도를
 넘었다는 뜻입니다.
 
 이 경로는 모두 소스 매칭을 켜고 끄는 설정을 따릅니다. 등록한 서비스가 없거나 사용을 중지했거나

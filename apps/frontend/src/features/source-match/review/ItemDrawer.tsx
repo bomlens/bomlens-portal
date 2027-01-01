@@ -139,7 +139,8 @@ export function ItemDrawer({
           <Notice tone="warning" data-testid="source-match-item-blocked">
             {t(`review.blocked.${item.blocked}`, {
               defaultValue: t("review.blocked.no_key"),
-            })}
+            })}{" "}
+            {t("review.blocked_next")}
           </Notice>
         ) : !review.is_latest ? (
           <Notice data-testid="source-match-item-old">{t("review.not_latest")}</Notice>
@@ -209,6 +210,17 @@ function DecisionForm({
     choices.includes(decision) &&
     (decision === "later" ||
       (decision === "declared" ? draft.name.trim() !== "" : draft.reason.trim() !== ""));
+  // What keeps the button off, said next to it.
+  const missing =
+    conflict === "unread"
+      ? null
+      : decision === null || !choices.includes(decision)
+        ? "need_choice"
+        : ready
+          ? null
+          : decision === "declared"
+            ? "need_name"
+            : "need_reason";
   const earlier = item.state === "recheck" ? item.decision : null;
 
   function fill(from: { decision: string; reason: string | null; declared_as: string | null }) {
@@ -410,13 +422,27 @@ function DecisionForm({
           ) : null}
         </Notice>
       ) : null}
-      <Button type="submit" disabled={!ready || pending} data-testid="source-match-decide-save">
+      <Button
+        type="submit"
+        disabled={!ready || pending}
+        aria-describedby={missing ? `${id}-missing` : undefined}
+        data-testid="source-match-decide-save"
+      >
         {t(
           conflict === "changed" && item.decision?.on_this_scan
             ? "review.conflict.replace"
             : "review.form.save",
         )}
       </Button>
+      {missing ? (
+        <p
+          id={`${id}-missing`}
+          className="text-xs text-muted-foreground"
+          data-testid="source-match-decide-missing"
+        >
+          {t(`review.form.${missing}`)}
+        </p>
+      ) : null}
       <p className="text-xs text-muted-foreground" data-testid="source-match-exception-note">
         {t("review.form.exception")}
       </p>

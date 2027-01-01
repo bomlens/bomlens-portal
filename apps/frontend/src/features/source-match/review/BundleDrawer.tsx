@@ -15,6 +15,7 @@ import { StatusPill } from "@/components/primer/status-pill";
 import { Textarea } from "@/components/primer/Textarea";
 import { useToast } from "@/components/primer/toast";
 import "@/features/source-match/sourceMatchLocale";
+import { formatAbsoluteTime } from "@/lib/absoluteTime";
 import { problemMessage } from "@/lib/problemMessage";
 
 import {
@@ -23,9 +24,13 @@ import {
   useBundle,
   useRefreshReview,
   type Bundle,
+  type BundleState,
 } from "./api";
 import { BundleFindings, BundleNotes } from "./BundleFindings";
 import { BUNDLE_TONE, refusalOf, reviewErrorMessage } from "./reviewText";
+
+/** Over without having been used, or used no more. */
+const ENDED: readonly BundleState[] = ["superseded", "rejected", "cancelled", "expired"];
 
 export function BundleDrawer({
   projectId,
@@ -96,6 +101,11 @@ function Detail({
   const [error, setError] = useState<string | null>(null);
   return (
     <div className="space-y-4">
+      {ENDED.includes(bundle.state) ? (
+        <Notice data-testid="source-match-bundle-ended">
+          {t(`review.bundle.${bundle.state}`)}
+        </Notice>
+      ) : null}
       {error ? (
         <Notice tone="error" data-testid="source-match-confirm-error">
           {error}
@@ -159,7 +169,7 @@ function ConfirmForm({
   readAgain: () => Promise<boolean>;
   onError: (message: string | null) => void;
 }) {
-  const { t } = useTranslation("source_match");
+  const { t, i18n } = useTranslation("source_match");
   const { toast } = useToast();
   const reasonId = useId();
   const replaceId = useId();
@@ -209,6 +219,13 @@ function ConfirmForm({
       <p className="text-sm" data-testid="source-match-needs-approval">
         {t(asks ? "review.confirm.needs_approval" : "review.confirm.alone")}
       </p>
+      {bundle.expires_at ? (
+        <p className="text-xs text-muted-foreground" data-testid="source-match-confirm-deadline">
+          {t("review.confirm.deadline", {
+            date: formatAbsoluteTime(bundle.expires_at, i18n.resolvedLanguage),
+          })}
+        </p>
+      ) : null}
       <div className="space-y-1">
         <Label htmlFor={reasonId}>
           {t(asks ? "review.confirm.reason_for_approval" : "review.confirm.reason")}

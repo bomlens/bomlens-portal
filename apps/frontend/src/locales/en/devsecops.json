@@ -905,9 +905,9 @@
     },
     "superseded": "superseded",
     "superseded_note": "A newer verdict for this commit replaced this one.",
-    "no_ref": "No ref was given in full. Decisions approved for a ref do not count",
-    "asked_without_ref": "A request without a full ref name",
-    "asked_refs_note": "The commit was judged for each. The worst result is shown and posted.",
+    "no_ref": "No full branch or tag name (ref) was given. Decisions approved for a branch or tag do not count",
+    "asked_without_ref": "A request without a full branch or tag name (ref)",
+    "asked_refs_note": "The commit was judged for each of these branches and tags. The worst result is shown and posted.",
     "delivery": {
       "none": "Not sent",
       "unknown": "Not confirmed",
@@ -1018,10 +1018,10 @@
     },
     "ref_not_kept": "Has no finished scan of this commit. The next verdict leaves it out unless it has one by then.",
     "clear": {
-      "open": "Start the list anew",
-      "title": "Forget the refs of this commit?",
-      "body": "The commit is judged again right away, for no ref: decisions approved for a ref do not count, so it can fail. The next pipeline that asks starts a new list.",
-      "submit": "Forget them and judge again",
+      "open": "Clear the list",
+      "title": "Clear the branches and tags of this commit?",
+      "body": "The commit is judged again right away without a branch or tag. Decisions about source matches are approved for one branch or tag, so none of them counts then, and a commit that passes now can fail. The list starts anew with the next pipeline that asks for a verdict.",
+      "submit": "Clear and judge again",
       "cancel": "Cancel",
       "failed": "The list was not changed."
     }

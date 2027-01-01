@@ -518,7 +518,7 @@ describe("a decision", () => {
     expect(row.textContent).not.toMatch(/approved|confirmed/i);
     await openItem();
     const said = screen.getByTestId("source-match-proposal");
-    expect(said).toHaveTextContent("This branch needs its own approval.");
+    expect(said).toHaveTextContent("It counts for this branch only after you save and confirm it here.");
     // A reason is text, whatever it holds.
     expect(said).toHaveTextContent("<img src=x>");
     expect(said.querySelector("img")).toBeNull();
@@ -592,7 +592,91 @@ describe("a decision", () => {
   });
 });
 
+describe("what to do next", () => {
+  it("is said for a list without a match, by why it is empty", async () => {
+    review = () => page({ items: [], counts: { decided: 1 } });
+    show();
+    expect(await screen.findByTestId("source-match-review-empty")).toHaveTextContent(
+      "This scan has no match to decide about.",
+    );
+    await userEvent.click(screen.getByTestId("source-match-filter-decided"));
+    await waitFor(() =>
+      expect(screen.getByTestId("source-match-review-empty")).toHaveTextContent("Choose All"),
+    );
+  });
+
+  it("is said where the preview is off", async () => {
+    show();
+    const button = await screen.findByTestId("source-match-preview");
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(/Save a decision about a match first/);
+  });
+
+  it("is said where the preview is on", async () => {
+    review = () => page({ counts: { decided: 1 } });
+    show();
+    const button = await screen.findByTestId("source-match-preview");
+    expect(button).toBeEnabled();
+    expect(button).toHaveAccessibleDescription("A preview changes nothing.");
+  });
+
+  it("is said for what keeps a decision from being saved", async () => {
+    show();
+    await openItem();
+    const save = screen.getByTestId("source-match-decide-save");
+    expect(save).toHaveAccessibleDescription("Choose what it is before you save.");
+    await userEvent.click(screen.getByTestId("source-match-decide-ours"));
+    expect(save).toHaveAccessibleDescription("Enter a reason before you save.");
+    await userEvent.type(screen.getByTestId("source-match-decide-reason"), "ours");
+    expect(save).toBeEnabled();
+    expect(screen.queryByTestId("source-match-decide-missing")).toBeNull();
+    await userEvent.click(screen.getByTestId("source-match-decide-declared"));
+    expect(save).toBeDisabled();
+    expect(save).toHaveAccessibleDescription(
+      "Enter the name of the declared package before you save.",
+    );
+  });
+
+  it("is said for a match nobody can decide about", async () => {
+    review = () => page({ items: [item({ blocked: "partial" })] });
+    show();
+    await openItem();
+    const said = screen.getByTestId("source-match-item-blocked");
+    expect(said).toHaveTextContent("Only part of a file matches");
+    expect(said).toHaveTextContent("license exception on the Compliance tab");
+  });
+
+  it("is said for an older scan", async () => {
+    review = () => page({ is_latest: false });
+    show();
+    expect(await screen.findByTestId("source-match-not-latest")).toHaveTextContent("Releases tab");
+  });
+});
+
 describe("a preview", () => {
+  it.each([
+    ["superseded", "a newer preview or confirmation took its place"],
+    ["rejected", "The second person rejected the request"],
+    ["cancelled", "The request was withdrawn"],
+    ["expired", "The time to confirm or approve this ran out"],
+  ] as const)("says what %s means", async (state, said) => {
+    review = () => page({ counts: { decided: 1 }, bundles: [bundle({ state })] });
+    found = () => bundle({ state, expires_at: null });
+    show();
+    await userEvent.click(await screen.findByTestId("source-match-open-bundle"));
+    expect(await screen.findByTestId("source-match-bundle-ended")).toHaveTextContent(said);
+    expect(screen.queryByTestId("source-match-confirm-form")).toBeNull();
+  });
+
+  it("says until when it can be confirmed, and what a problem is", async () => {
+    await open();
+    expect(screen.queryByTestId("source-match-bundle-ended")).toBeNull();
+    expect(screen.getByTestId("source-match-confirm-deadline")).toHaveTextContent(
+      /Confirm it by 12\/20\/2026/,
+    );
+    expect(screen.getByTestId("source-match-effect-help")).toHaveTextContent("build gate");
+  });
+
   async function open() {
     review = () => page({ counts: { decided: 1 } });
     show();
@@ -739,7 +823,7 @@ describe("what is held against the project", () => {
     const lines = screen.getAllByRole("listitem").map((line) => line.textContent);
     expect(lines).toEqual([
       "pkg:npm/a: approval for MPL-2.0, EPL-2.0, decided before",
-      "Whole scan: EPSS data is missing",
+      "Whole scan: EPSS data (the predicted chance of exploitation) is missing",
     ]);
     expect(screen.getByTestId("source-match-allowed-cut")).toHaveTextContent("first 2 of 5");
   });

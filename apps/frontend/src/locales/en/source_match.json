@@ -12,7 +12,7 @@
     "failed": "The change was not made.",
     "stale": "Somebody changed these settings since you opened them. Close this window, look at them again and repeat the change.",
     "url": "This address cannot be used. Enter https:// with a host and, if needed, a port: no path, no login and no query. Loopback, link-local and cloud metadata addresses are refused.",
-    "api_key": "The key was refused. It needs at least 8 characters without spaces, and it has to be entered again when the address changes.",
+    "api_key": "The key could not be saved. It needs at least 8 characters without spaces, and it has to be entered again when the address changes.",
     "secret_name": "The Secret name was refused. Enter the name of a Kubernetes Secret, and use a new one for another address.",
     "agreed": "Agree to what is sent first.",
     "default_branch": "Enter the project's default branch.",
@@ -73,12 +73,12 @@
     "release_pending": "Source matching is off for this project, and the evidence of an earlier match is waiting to be released.",
     "default_branch": "default branch",
     "status": {
-      "verified": "Confirmed",
-      "unverified": "Not confirmed",
+      "verified": "Verified",
+      "unverified": "Not verified",
       "withdrawn": "Matching off"
     },
     "status_detail": {
-      "verified": "The source match finished, and the scan is judged on its own components.",
+      "verified": "The source match finished. The build gate judges this scan by its own SBOM, with the libraries the match added.",
       "unverified": "The source match did not finish, so its result does not count.",
       "withdrawn": "Source matching was off for this scan, and an earlier match had found libraries."
     },
@@ -97,14 +97,14 @@
       "registration_deleted": "The match service was removed."
     },
     "judged_on": {
-      "evidence": "The build gate judges the libraries the last confirmed match found on {{branch}}.",
+      "evidence": "The build gate judges the libraries the last verified match found on {{branch}}.",
       "nothing": "There is no library of an earlier match to judge.",
       "released": "The libraries of the earlier match were released and do not count any more."
     },
     "included": "{{count}} library added to the SBOM",
     "included_other": "{{count}} libraries added to the SBOM",
-    "review": "{{count}} match to review",
-    "review_other": "{{count}} matches to review",
+    "review": "{{count}} match to decide about",
+    "review_other": "{{count}} matches to decide about",
     "host": "match service {{host}}",
     "shown": "The first {{shown}} of {{total}} are listed.",
     "column": {
@@ -121,8 +121,8 @@
     "why": {
       "name_declared": "A package of the same name is declared",
       "declared_otherwise": "Its package is declared with other licenses",
-      "excluded_by_decision": "A review took it out",
-      "not_confirmed": "This scan's match is not confirmed"
+      "excluded_by_decision": "A decision took it out",
+      "not_confirmed": "This scan's match is not verified"
     },
     "origin": {
       "branch": "Branch",
@@ -133,7 +133,7 @@
     },
     "libraries": {
       "title": "Libraries of earlier matches",
-      "description": "The build gate judges these until a match is confirmed.",
+      "description": "The build gate judges these until a match is verified.",
       "carried": "The match found these again and did not add them. The build gate still judges them.",
       "released": "These were released. The build gate does not judge them any more."
     },
@@ -147,7 +147,7 @@
     },
     "evidence": {
       "title": "Evidence by branch",
-      "description": "What the last confirmed match of each branch found, as it is now."
+      "description": "What the last verified match of each branch found, as it is now."
     }
   },
   "vulnerabilities_note": "Most libraries found by source matching are not checked for vulnerabilities. Such libraries in this scan: {{count}}. An empty list does not mean that they have none.",
@@ -155,13 +155,13 @@
     "title": "Matches to decide about",
     "description": "Say which of these are not the library they match. A decision changes nothing until you confirm a preview and scan again.",
     "of_scan": "Branch {{branch}}, scan {{scan}}",
-    "of_ref": "Ref {{branch}}, scan {{scan}}",
+    "of_ref": "Tag or other ref {{branch}}, scan {{scan}}",
     "of_upload": "Uploaded source, scan {{scan}}",
     "upload": "Decisions about uploaded source take effect when you upload the same files again.",
-    "not_latest": "This is not the latest scan of its branch, so nothing can be decided here.",
+    "not_latest": "This is not the latest scan of its branch, so nothing can be decided here. Open the branch's latest scan from the Releases tab.",
     "load_failed": "Could not load the matches.",
     "files_gone": "The matches of this scan have been deleted. Scan again to decide about them.",
-    "empty": "No match in this list.",
+    "empty": "No match is in this state. Choose All to see the others.",
     "more": "Show more",
     "filter": "Filter by state",
     "all": "All",
@@ -195,7 +195,10 @@
     },
     "why": {
       "copyleft": "Copyleft license",
-      "contest": "Several libraries claim it"
+      "contest": "Several libraries claim it",
+      "license": "The match names no license",
+      "versions": "No single version has all of its files",
+      "partial": "Part of a file matches"
     },
     "blocked": {
       "no_key": "A file of it cannot be identified, so nobody can decide about it.",
@@ -212,7 +215,7 @@
       "candidates": "The libraries it may be of changed.",
       "contests": "The files it shares with other libraries changed.",
       "declared": "The declared package changed.",
-      "depends": "A decision it depends on is not used.",
+      "depends": "Another decision it only works together with is not used.",
       "other": "The engine did not accept it."
     },
     "decision": {
@@ -224,7 +227,7 @@
     "declared_as": "as {{name}}",
     "proposed": "Suggested",
     "proposal": {
-      "title": "Suggested by a decision on the default branch. This branch needs its own approval.",
+      "title": "Suggested by a decision on the default branch. It counts for this branch only after you save and confirm it here.",
       "gone": "That decision is not in force there any more.",
       "use": "Fill in the suggestion"
     },
@@ -246,7 +249,7 @@
       "legend": "What is it?",
       "ours_help": "The library is taken out of the SBOM.",
       "coincidence_help": "The files are alike by chance. The library is taken out of the SBOM.",
-      "declared_help": "It is part of a package the SBOM already has under another name.",
+      "declared_help": "It is part of a package the SBOM already has under another name. The library is taken out of the SBOM, and that package stays as it is declared.",
       "later_help": "The match waits for a decision again.",
       "reason": "Reason",
       "reason_help": "It is part of the SBOMs you export.",
@@ -254,13 +257,17 @@
       "name_help": "As it is in the SBOM.",
       "save": "Save the decision",
       "saved": "Saved. Preview the decisions to see what they change.",
-      "exception": "Is the match right, and the library allowed here? Add a license exception instead. An exception applies at once, a decision from the next scan."
+      "exception": "Is the match right, and the library allowed here? Then a group administrator adds a license exception on the Compliance tab instead. An exception applies at once, a decision from the next scan.",
+      "need_choice": "Choose what it is before you save.",
+      "need_reason": "Enter a reason before you save.",
+      "need_name": "Enter the name of the declared package before you save."
     },
     "bar": {
       "decided": "{{count}} decision on this scan",
       "decided_other": "{{count}} decisions on this scan",
       "preview": "Preview",
-      "help": "A preview changes nothing."
+      "help": "A preview changes nothing.",
+      "nothing": "Save a decision about a match first. Then you can preview what it changes."
     },
     "bundles": {
       "title": "Previews and confirmed decisions",
@@ -288,15 +295,20 @@
       "deleted": "It ended long ago, and its details have been deleted.",
       "newer_scan": "The branch was scanned again after this preview. A decision whose files or libraries changed since drops out.",
       "newer_decisions": "Decisions were made after this preview. They are not part of it.",
-      "same_commit": "These refs were scanned at the same commit: {{refs}}. Decisions confirmed here are not approved for them.",
+      "same_commit": "These branches and tags were scanned at the same commit: {{refs}}. The decisions here do not count for them. Confirm decisions there as well if they need them.",
       "decisions": "Decisions ({{count}})",
       "not_used": "Not used",
       "removed": "Leaves the SBOM ({{count}})",
       "removed_none": "No library leaves the SBOM.",
-      "allowed": "No longer held against the project ({{count}})",
-      "allowed_none": "Nothing that is held against the project goes away.",
-      "newly_blocking": "Newly held against the project ({{count}})",
-      "shown": "The first {{shown}} of {{total}} are listed."
+      "allowed": "Problems that go away ({{count}})",
+      "allowed_none": "No problem goes away.",
+      "newly_blocking": "New problems ({{count}})",
+      "shown": "The first {{shown}} of {{total}} are listed.",
+      "superseded": "This is not in use any more: a newer preview or confirmation took its place, or the branch was deleted.",
+      "rejected": "The second person rejected the request, so nothing changed. The decisions are still saved. Change them if needed and ask for a new preview.",
+      "cancelled": "The request was withdrawn, so nothing changed. The decisions are still saved. To use them, ask for a new preview.",
+      "expired": "The time to confirm or approve this ran out, so nothing changed. The decisions are still saved. To use them, ask for a new preview.",
+      "effect_help": "Problems are what the build gate and the SCA (software composition analysis) check look at, components that need approval, and open vulnerabilities."
     },
     "failure": {
       "not_started": "The preview could not be started. Ask for it again.",
@@ -305,7 +317,7 @@
       "result_differs": "The match could not be worked out again as it was in the scan. Scan again.",
       "input_too_large": "The match result and its decisions are together over 20 MiB, which is too large for a preview. Take back decisions you do not need. If the match result alone is that large, use license exceptions instead.",
       "engine_failed": "The engine could not compute the preview. Ask for it again.",
-      "engine_differs": "The engine left out something else than expected, so the preview was dropped.",
+      "engine_differs": "The scan engine took out other libraries than the decisions name, so this preview cannot be used. Ask for it again, and tell an administrator if it happens again.",
       "internal_error": "The preview failed. Ask for it again, and tell an administrator if it fails again.",
       "no_time_left": "The scan had no time left for it.",
       "evidence_too_large": "There are more libraries than can be kept.",
@@ -318,10 +330,10 @@
       "forbidden_license": "forbidden license {{value}}",
       "malicious": "known-malicious package",
       "critical_cve": "{{value}}, critical",
-      "epss": "{{value}}, over the EPSS limit",
+      "epss": "{{value}}, over the limit for EPSS (the predicted chance of exploitation)",
       "kev": "{{value}}, known to be exploited",
       "check_cve": "{{value}}, over the limit of the SCA check",
-      "epss_no_data": "EPSS data is missing",
+      "epss_no_data": "EPSS data (the predicted chance of exploitation) is missing",
       "kev_no_data": "data on known exploitation is missing",
       "component_approval": "approval for {{value}}",
       "component_approval_decided": "approval for {{value}}, decided before",
@@ -338,9 +350,10 @@
       "ask": "Ask for approval",
       "replace": "The branch already has an open request. Withdraw it and ask with this preview instead",
       "replace_who": "Whoever made that request, or a group administrator, can do this.",
-      "confirmed": "Confirmed. Scan the branch again to use the decisions.",
+      "confirmed": "Confirmed. Scan the branch again to use the decisions: the Scan button in Projects scans the default branch, your pipeline or the API any other.",
       "asked": "A second person has to agree. The request is in Approvals.",
-      "unread": "The preview could not be read again, so it is not known what became of it."
+      "unread": "The preview could not be read again, so it is not known what became of it.",
+      "deadline": "Confirm it by {{date}}. After that you need a new preview."
     },
     "request": {
       "about": "Branch {{branch}}: {{count}} decision about its source match.",
@@ -393,6 +406,8 @@
       "none": "There is no decision about it on this scan now.",
       "replace": "Replace the decision",
       "unread": "Somebody else decided about this scan, and the match could not be read again. Nothing was saved."
-    }
+    },
+    "empty_all": "This scan has no match to decide about.",
+    "blocked_next": "If the library blocks the build, a group administrator can add a license exception on the Compliance tab. Otherwise take the files out of the repository and scan again."
   }
 }

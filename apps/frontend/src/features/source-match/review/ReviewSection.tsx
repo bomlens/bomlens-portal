@@ -90,6 +90,8 @@ export function ReviewSection({ projectId, scanId, pinned }: ReviewSectionProps)
   const items = pages.flatMap((page) => page.items);
   const etag = seenEtag(pages);
   const decided = review.counts.decided ?? 0;
+  // All of them taken back is a change too, once some were confirmed.
+  const nothing = decided === 0 && review.bundles.length === 0;
   const total = Object.values(review.counts).reduce((sum, count) => sum + count, 0);
 
   async function preview() {
@@ -160,7 +162,7 @@ export function ReviewSection({ projectId, scanId, pinned }: ReviewSectionProps)
           />
           {items.length === 0 ? (
             <p className="text-sm text-muted-foreground" data-testid="source-match-review-empty">
-              {t("review.empty")}
+              {t(state === "all" ? "review.empty_all" : "review.empty")}
             </p>
           ) : (
             <TableFrame scrollLabel={t("review.title")} maxHeight="60vh">
@@ -243,14 +245,14 @@ export function ReviewSection({ projectId, scanId, pinned }: ReviewSectionProps)
             >
               <span>
                 {t("review.bar.decided", { count: decided })}
-                <span className="block text-xs text-muted-foreground">
-                  {t("review.bar.help")}
+                <span id="source-match-bar-help" className="block text-xs text-muted-foreground">
+                  {t(nothing ? "review.bar.nothing" : "review.bar.help")}
                 </span>
               </span>
               <Button
                 size="sm"
-                // All of them taken back is a change too, once some were confirmed.
-                disabled={asking || (decided === 0 && review.bundles.length === 0)}
+                disabled={asking || nothing}
+                aria-describedby="source-match-bar-help"
                 onClick={() => void preview()}
                 data-testid="source-match-preview"
               >

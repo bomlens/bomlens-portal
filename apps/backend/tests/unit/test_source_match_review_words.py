@@ -110,6 +110,26 @@ def test_every_state_of_a_preview_has_a_text(language: str) -> None:
 
 
 @pytest.mark.parametrize("language", ["en", "ko"])
+def test_every_state_that_ends_a_preview_is_explained(language: str) -> None:
+    ended = {
+        model.BUNDLE_SUPERSEDED,
+        *source_match_confirm._ENDS_AS.values(),
+    }
+    assert ended == {"superseded", "rejected", "cancelled", "expired"}
+    assert ended <= set(_words(language)["bundle"])
+
+
+@pytest.mark.parametrize("language", ["en", "ko"])
+def test_the_guide_names_the_states_and_decisions_as_the_screen_does(language: str) -> None:
+    place = "docs" if language == "en" else "i18n/ko/docusaurus-plugin-content-docs/current"
+    guide = BACKEND.parents[1] / "docs-site" / place / "user-guide/components-and-licenses.md"
+    text = guide.read_text(encoding="utf-8")
+    words = _words(language)
+    for name in (*words["state"].values(), *words["decision"].values()):
+        assert f"| **{name}** |" in text, name
+
+
+@pytest.mark.parametrize("language", ["en", "ko"])
 def test_the_texts_name_the_limit_of_a_preview(language: str) -> None:
     from services.source_match_preview import MAX_INPUT_BYTES
 

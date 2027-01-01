@@ -157,6 +157,13 @@ The API and GitHub name the failed state `failure`. With
 `HOST_TEXT_LANGUAGE=ko` the description words `Warning:` and `Blocked:` read
 `경고:` and `차단:`.
 
+When a commit was scanned for more than one branch or tag, the page lists them with the result
+for each, and the worst one is the result of the commit. **Clear the list** is there for a group
+administrator. It judges the commit again at once without a branch or tag. Decisions about source
+matches are approved for one branch or tag, so none of them counts then, and a commit that passed
+can fail. Run the pipelines whose branches and tags should count again. See
+[Clearing the list](../reference/gate-verdicts-api.md#clear-refs).
+
 The newest verdict of a commit is the one in force. The portal judges it again
 when something it rests on changes (an exception approved, revoked or expired, a
 policy change, a decision on a finding, a new vulnerability found by rematching)

@@ -48,7 +48,9 @@ engine. How it is done depends on where the engine runs.
 ### With Docker Compose {#docker-compose}
 
 1. For a service with a key, set
-   [`GITHUB_APP_ENCRYPTION_KEY`](../installation/docker-compose.md) first. The key of the
+   [`GITHUB_APP_ENCRYPTION_KEY`](../installation/docker-compose.md#after-the-wizard) in `.env`
+   first, and [create the containers again](../installation/docker-compose.md#apply-env-changes)
+   so that they read it. The key of the
    service is stored encrypted with it, and saving one is refused with 409 as long as it is
    missing. A service without a key does not need it.
 2. Check that `SCAN_BOMLENS_NETWORK` names the
@@ -159,11 +161,11 @@ found there. The settings warn when it changed after matching was turned on, or 
 from what the code host last gave. If it is removed, matching goes on: the settings and the
 **Source matching** page of the administration say so until one is set.
 
-## Confirmed matches and evidence {#evidence}
+## Verified matches and evidence {#evidence}
 
-A match is **confirmed** when the service answered and its result could be read. What it
-found is kept as the **evidence** of the branch until the next confirmed match of that
-branch replaces it. A match that is not confirmed changes no evidence.
+A match is **verified** when the service answered and its result could be read. What it
+found is kept as the **evidence** of the branch until the next verified match of that
+branch replaces it. A match that is not verified changes no evidence.
 
 ## When the service does not answer {#unavailable}
 
@@ -175,7 +177,7 @@ earlier match there is nothing to judge it on, and the build gate says so.
 Matching pauses after repeated failures, and scans go on without it meanwhile:
 
 - **For all projects, for 30 minutes**, when the service failed in three projects without a
-  confirmed match in between. If more than one group uses matching, the failures have to come from
+  verified match in between. If more than one group uses matching, the failures have to come from
   at least two. [Super admins get an alert](./alerting.md#operator-alerts) once the pause
   has lasted 15 minutes. There is no alert for the other two.
 - **For one branch or change request, for a day**, when its match used up the time or the
@@ -200,7 +202,7 @@ then cannot be taken back. A deletion also deletes the key. After a new registra
 be turned on again, and those that were turned off stay off.
 
 Another key or Secret name ends the matches that use the old one in the same way. Those
-scans are not confirmed; the next ones use the new key.
+scans are not verified; the next ones use the new key.
 
 What an earlier match found is not forgotten: if one of those libraries blocks a build,
 it keeps blocking until a group administrator chooses **Release the evidence** in the
@@ -269,7 +271,8 @@ another change or a scan that is finishing holds the settings: try again after
 The routes from `items` on are for [decisions about matches](../user-guide/components-and-licenses.md#source-match-decide)
 and take a developer of the group or above; anybody else in the group gets `403`. Saving a
 decision and asking for a preview send the `ETag` of `items` as `If-Match`. One request takes up
-to 200 decisions. A preview is worked out after the `202`: read its bundle until `state` is
+to 200 decisions. A preview is kept as a bundle: the decisions it was made of, what they change
+and its state. It is worked out after the `202`: read `bundles/{bundle_id}` until `state` is
 `ready` or `failed`. The confirmation answers `202` when a second person has to agree, and
 `429` names a limit per user.
 
@@ -306,11 +309,11 @@ match with the `ETag` it is of, for a change that was refused with `412`.
 
 <!-- docs-uat: id=source-matching-first-scan kind=manual tier=manual -->
 - After the next source scan of a project where it is on, the project has an
-  **Identification** tab that says "Confirmed".
+  **Identification** tab that says "Verified".
 
 ## Troubleshooting {#troubleshooting}
 
-### The test passes, but scans are not confirmed
+### The test passes, but scans are not verified {#the-test-passes-but-scans-are-not-confirmed}
 
 Read the reason on the Identification tab. When it says that the match was not made or
 was stopped, the scan log names the cause. For a service that could not be reached, compare the network, proxy and certificates of the engine containers with

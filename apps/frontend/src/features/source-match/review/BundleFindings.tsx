@@ -50,7 +50,7 @@ function Listed({
   );
 }
 
-/** What stops and what starts to be held against the project. */
+/** The problems that go away and the new ones, for the gate and for the approvals. */
 export function EffectLists({
   allowed,
   allowedCount,
@@ -92,6 +92,11 @@ export function EffectLists({
         >
           {lines(blocking)}
         </Listed>
+      ) : null}
+      {allowedCount + blockingCount > 0 ? (
+        <p className="text-xs text-muted-foreground" data-testid="source-match-effect-help">
+          {t("review.bundle.effect_help")}
+        </p>
       ) : null}
     </>
   );
