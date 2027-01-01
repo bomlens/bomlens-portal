@@ -1013,14 +1013,14 @@ async def test_an_approval_for_a_branch_that_was_deleted(case: Case) -> None:
 
 
 async def test_a_deletion_is_of_one_ref(case: Case) -> None:
+    await case.scan(ref="feature")
     await case.scan()
     bundle_id = await case.preview(*GROUP)
     at = case.world.start + timedelta(minutes=30)
-    await _deleted(case, "refs/heads/feature", at)
-    assert _deletions(case.world) == {}
-    for ref in ("refs/tags/main", "refs/heads/feature"):
+    # Nothing is kept of a ref that was never scanned.
+    for ref in ("refs/tags/main", "refs/heads/feature", "refs/heads/other"):
         await _deleted(case, ref, at)
-    assert set(_deletions(case.world)) == {("main", "other_ref")}
+    assert set(_deletions(case.world)) == {("main", "other_ref"), ("feature", "branch")}
     assert (await case.confirm(bundle_id)).state == "effective"
 
 
