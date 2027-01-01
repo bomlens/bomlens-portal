@@ -231,12 +231,13 @@ async def end_bundles_of_deleted_ref(
             literal(at, DateTime(timezone=True)),
         ).where(of_scans),
     )
-    await session.execute(
+    recorded = await session.scalar(
         record.on_conflict_do_update(
             index_elements=[gone.project_id, gone.ref, gone.origin],
+            set_={"deleted_at": record.excluded.deleted_at},
             # An earlier delivery can come again.
-            set_={"deleted_at": func.greatest(gone.deleted_at, record.excluded.deleted_at)},
-        )
+            where=gone.deleted_at < record.excluded.deleted_at,
+        ).returning(gone.deleted_at)
     )
     # What its scans were allowed is not for a branch of the same name either.
     item = func.jsonb_array_elements(evidence.excluded).table_valued(
@@ -282,7 +283,7 @@ async def end_bundles_of_deleted_ref(
         .execution_options(synchronize_session=False)
     )
     ended = sorted(str(bundle_id) for bundle_id in found)
-    if ended or not_allowed:
+    if recorded is not None or ended or not_allowed:
         # The listener has no rows of bundles: they hold thousands of file keys.
         context = get_audit_context()
         session.add(
@@ -298,6 +299,7 @@ async def end_bundles_of_deleted_ref(
                 diff={
                     "ref": name,
                     "origin": origin,
+                    "deleted_at": at.isoformat(),
                     "bundles": ended,
                     "approvals_dropped": bool(not_allowed),
                 },

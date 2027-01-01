@@ -32,7 +32,7 @@ from core.ratelimit import limiter, rate_limit_exceeded_handler
 from core.security import create_access_token
 from models import Project
 from models.change_request import ChangeRequest
-from models.source_match import SourceMatchItem, SourceMatchReview
+from models.source_match import SourceMatchDeletedRef, SourceMatchItem, SourceMatchReview
 from services import source_match_decisions
 from services.api_key_service import issue_api_key
 from tests._db_required import migrate_to_head
@@ -278,6 +278,20 @@ def _archived(api: Api, _bundle_id: uuid.UUID) -> None:
         session.commit()
 
 
+def _ref_deleted(api: Api, _bundle_id: uuid.UUID) -> None:
+    """After the preview was asked for, as the host told it."""
+    with sync_session_scope() as session:
+        session.add(
+            SourceMatchDeletedRef(
+                project_id=api.case.world.project_id,
+                ref="main",
+                origin="branch",
+                deleted_at=api.case.world.start + timedelta(minutes=30),
+            )
+        )
+        session.commit()
+
+
 STATES: dict[str, tuple[Any, tuple[int, str | None]]] = {
     "ready": (lambda _api, _id: None, (200, None)),
     "computing": (_in("computing"), (409, "preview_running")),
@@ -293,6 +307,7 @@ STATES: dict[str, tuple[Any, tuple[int, str | None]]] = {
         (409, "preview_changed"),
     ),
     "archived": (_archived, (409, "project_archived")),
+    "ref deleted": (_ref_deleted, (409, "ref_deleted")),
 }
 WHO: dict[str, int | None] = {
     "": 401,
@@ -430,6 +445,7 @@ REQUESTS: dict[str, tuple[Any, tuple[int, str | None]]] = {
         (409, "apply_unavailable"),
     ),
     "archived": (_archived, (409, "apply_unavailable")),
+    "ref deleted": (_ref_deleted, (409, "apply_unavailable")),
 }
 
 

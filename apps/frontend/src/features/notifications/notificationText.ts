@@ -28,6 +28,9 @@ export interface NotificationText {
 /** Same rule the server applies before storing a key. */
 const MESSAGE_KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 
+/** What a change request can be about. Those of a source match are of two sorts. */
+const CHANGE_TARGETS: readonly string[] = [...CHANGE_REQUEST_KINDS, "source_match_decisions"];
+
 /** Worst first, matching the server's own English breakdown. */
 const SEVERITY_ORDER = ["critical", "high", "medium", "low"] as const;
 
@@ -100,7 +103,7 @@ function interpolationValues(
   // what stayed as it was. An unknown kind leaves them unset, so the stored
   // text is shown.
   const kind = params.target_kind;
-  if (typeof kind === "string" && (CHANGE_REQUEST_KINDS as readonly string[]).includes(kind)) {
+  if (typeof kind === "string" && CHANGE_TARGETS.includes(kind)) {
     values.target = t(`notifications:change_target.${kind}.name`);
     values.unchanged = t(`notifications:change_target.${kind}.unchanged`);
   }

@@ -136,6 +136,7 @@ Besides the verbs `create`, `update` and `delete`, these actions are written:
 | `source_archive.uploaded` | A source `.zip` is uploaded | `projects` |
 | `source_match.connection_tested` | A super admin [tests the connection](./source-matching.md#register) to the match service; `diff` holds the generation of the registration and the outcome | `source_match_registrations` |
 | `source_match.evidence_released` | The evidence of an earlier [source match](./source-matching.md#off) is released; `diff` holds what was released and how many finished scans it reached | `source_match_evidence` |
+| `source_match.ref_deleted` | The code host reports that a branch or tag was deleted that the project has a scan of; `diff` holds its name, the time and what ended with it | `source_match_bundles` |
 | `user.mfa_cleared` | A second factor is cleared by an administrator | `users` |
 | `user.sessions_revoked` | An administrator signs a user out everywhere; `diff` holds the number of sessions | `users` |
 | `user.sign_in_unlocked` | A locked sign-in is unlocked | `users` |

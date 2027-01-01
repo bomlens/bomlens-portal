@@ -151,6 +151,7 @@ export const AUDIT_ACTIONS = [
   "source_match.decided",
   "source_match.evidence_released",
   "source_match.ref_deleted",
+  "source_match.request_replaced",
   "user.mfa_cleared",
   "user.sessions_revoked",
   "user.sign_in_unlocked",

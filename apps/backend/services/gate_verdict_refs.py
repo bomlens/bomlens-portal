@@ -28,11 +28,16 @@ from sqlalchemy import String, cast, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
-from models import Scan
+from models import Project, Scan
 from models.gate_verdict import MAX_ASKED_REFS, GateVerdict
-from models.source_match import SourceMatchDeletedRef
+from models.source_match import ORIGIN_BRANCH, SourceMatchDeletedRef
 from services.gate_verdict_service import AskedEntry, full_ref, ref_key
-from services.source_match import evidence_key, scan_ref_of
+from services.source_match import (
+    default_branch_name,
+    evidence_key,
+    last_fetched_branch,
+    scan_ref_of,
+)
 from services.source_match_gate import asked_key
 
 #: The ref and origin that a scan and a deletion of the ref are recorded under.
@@ -60,6 +65,50 @@ def _with_waiting(entries: Iterable[AskedEntry]) -> list[AskedEntry]:
     """``entries``, and after them the refs that had no room among them."""
     listed = [*entries]
     return [*listed, *(name for one in listed for name in one.waiting)]
+
+
+async def _unnamed_scans(
+    session: AsyncSession, project_id: uuid.UUID, commit_sha: str
+) -> dict[str, datetime]:
+    """The branches that a queued or running scan is of without naming one, with when
+    the newest was created: the branch git gave it, else the project's default branch."""
+    scans = await session.scalars(
+        select(Scan)
+        .options(
+            load_only(
+                Scan.kind,
+                Scan.ref,
+                Scan.scan_metadata,
+                Scan.sha_source,
+                Scan.fetched_branch,
+                Scan.created_at,
+                raiseload=True,
+            )
+        )
+        .where(
+            Scan.project_id == project_id,
+            cast(Scan.status, String).in_(("queued", "running")),
+            cast(Scan.kind, String) == "source",
+            Scan.ref.is_(None),
+            func.coalesce(Scan.scanned_sha, Scan.requested_sha, commit_sha) == commit_sha,
+        )
+    )
+    found = [(evidence_key(scan), scan.created_at) for scan in scans]
+    started = [(name, at) for (name, origin), at in found if origin == ORIGIN_BRANCH]
+    if not started:
+        return {}
+    configured, fetched = (
+        await session.execute(
+            select(Project.default_branch, last_fetched_branch(project_id)).where(
+                Project.id == project_id
+            )
+        )
+    ).one()
+    default = default_branch_name(configured, fetched)
+    newest: dict[str, datetime] = {}
+    for name, at in started:
+        newest[name or default] = max(newest.get(name or default, at), at)
+    return newest
 
 
 async def ref_records(
@@ -117,12 +166,15 @@ async def ref_records(
         .group_by(Scan.ref)
     )
     running: dict[str | None, datetime] = {name: at for name, at in started}
-    pending = {
-        ref
-        for ref, of in keys.items()
-        if (at := running.get(scan_ref_of(of[0]))) is not None
-        and (of not in deletions or deletions[of] < at)
-    }
+    unnamed = await _unnamed_scans(session, project_id, commit_sha)
+    pending = set()
+    for ref, of in keys.items():
+        starts = [running.get(scan_ref_of(of[0]))]
+        if of[0] is not None and of[1] == ORIGIN_BRANCH:
+            starts.append(unnamed.get(of[0]))
+        at = max((x for x in starts if x is not None), default=None)
+        if at is not None and (of not in deletions or deletions[of] < at):
+            pending.add(ref)
     scanned, deleted = set(), set()
     for ref, of in keys.items():
         scan_at, gone_at = newest.get(of), deletions.get(of)

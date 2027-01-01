@@ -331,7 +331,8 @@ async def confirm_bundle(
     Commits.
 
     ``replace`` withdraws the ref's open request first. Only who made that request
-    and the administrators of the group may."""
+    and the administrators of the group may. The request keeps ``justification`` as
+    its note, and who made it is told when it was somebody else and they can read it."""
     seen, _ = await _reach_to_confirm(session, actor, project_id, bundle_id)
     organization_id = (
         await session.execute(select(Team.organization_id).where(Team.id == seen.team_id))
@@ -357,7 +358,7 @@ async def confirm_bundle(
             raise SourceMatchConflict(*_NOT_READY[BUNDLE_EXPIRED])
         await refuse_changed(session, project, bundle)
         now = datetime.now(UTC)
-        expired = await _end_open_request(
+        ended, replaced = await _end_open_request(
             session,
             project_id,
             request_key(bundle.ref, bundle.origin),
@@ -374,6 +375,11 @@ async def confirm_bundle(
             except CheckPolicyRequestsDisabled as exc:
                 raise SourceMatchConflict(exc.reason, str(exc)) from None
         reason = clean_text("justification", justification, MAX_JUSTIFICATION)
+        told: crs.Outcome | None = None
+        if ended is not None and replaced:
+            told = await _replaced_by(session, project, bundle, ended, fresh, reason)
+        elif ended is not None and ended.state == "expired":
+            told = crs.Outcome.of(ended)
         if asks:
             confirmed = await _ask(session, fresh, organization, project, bundle, reason, now)
         else:
@@ -385,7 +391,8 @@ async def confirm_bundle(
     log.info(
         "source_match_bundle_confirmed", bundle_id=str(bundle_id), state=confirmed.state
     )
-    await crs.notify(session, expired)
+    if told is not None:
+        await crs.notify(session, [told])
     return confirmed
 
 
@@ -396,9 +403,9 @@ async def _end_open_request(
     *,
     may_replace: Any,
     now: datetime,
-) -> list[crs.Outcome]:
-    """Take the ref's open request out of the way, or refuse. Those to tell are
-    returned."""
+) -> tuple[ChangeRequest | None, bool]:
+    """Take the ref's open request out of the way, or refuse. It is returned, and
+    whether it could still be approved: only that one is replaced."""
     row, bundle = ChangeRequest, SourceMatchBundle
     request = (
         await session.scalars(
@@ -414,13 +421,16 @@ async def _end_open_request(
         )
     ).one_or_none()
     if request is None:
-        return []
+        return None, False
+    # Who may read it, and what is written on it now, goes with the project's group.
+    await crs.follow_target(session, request)
     if approval_core.has_expired(request.expires_at, now):
         await crs.end_request(session, request, "expired", now)
-        return [crs.Outcome.of(request)]
+        return request, False
     waiting = (bundle.change_request_id == request.id, bundle.state == BUNDLE_PENDING_APPROVAL)
     # Nobody can approve one whose bundle has ended, with its branch for example.
-    if await session.scalar(select(bundle.id).where(*waiting)) is not None:
+    alive = await session.scalar(select(bundle.id).where(*waiting)) is not None
+    if alive:
         if not may_replace(request):
             raise SourceMatchConflict(
                 REQUEST_OPEN, "a request to confirm decisions of this branch is open"
@@ -432,7 +442,75 @@ async def _end_open_request(
             .execution_options(synchronize_session=False)
         )
     await crs.end_request(session, request, "cancelled", now)
-    return []
+    return request, alive
+
+
+async def _replaced_by(
+    session: AsyncSession,
+    project: Project,
+    bundle: SourceMatchBundle,
+    request: ChangeRequest,
+    actor: CurrentUser,
+    reason: str | None,
+) -> crs.Outcome | None:
+    """Say on the ref's request that ``bundle`` took its place, and why. What its
+    requester is told is returned."""
+    request.decision_note = reason
+    _emit_audit(
+        session,
+        project,
+        action="source_match.request_replaced",
+        about=request,
+        diff={
+            "project_id": str(project.id),
+            "ref": bundle.ref,
+            "origin": bundle.origin,
+            "replaced_by_bundle_id": str(bundle.id),
+            "requested_by_user_id": (
+                str(request.requested_by_user_id) if request.requested_by_user_id else None
+            ),
+        },
+    )
+    asked_by = request.requested_by_user_id
+    if asked_by is None or asked_by == actor.id:
+        return None
+    # The notification leads to the request, which a former member cannot read.
+    requester = await crs.principal_of(session, asked_by)
+    if (
+        requester is None
+        or await effective_project_role(session, requester, project.team_id) is None
+    ):
+        return None
+    return crs.Outcome.of(request, replaced=True)
+
+
+def _emit_audit(
+    session: AsyncSession,
+    project: Project,
+    *,
+    action: str,
+    about: ChangeRequest | SourceMatchBundle,
+    diff: dict[str, Any],
+) -> None:
+    context = get_audit_context()
+    actor_id = context.get("user_id")
+    session.add(
+        AuditLog(
+            actor_user_id=uuid.UUID(str(actor_id)) if actor_id else None,
+            group_id=project.team_id,
+            action=action,
+            target_table=(
+                ChangeRequest.__tablename__
+                if isinstance(about, ChangeRequest)
+                else SourceMatchBundle.__tablename__
+            ),
+            target_id=str(about.id),
+            request_id=context.get("request_id"),
+            ip=context.get("ip"),
+            user_agent=context.get("user_agent"),
+            diff=diff,
+        )
+    )
 
 
 def _payload(project: Project, bundle: SourceMatchBundle) -> dict[str, Any]:
@@ -546,31 +624,23 @@ async def _put_in_force(
         expires_at=None,
     )
     # The listener has no rows of bundles: they hold thousands of file keys.
-    context = get_audit_context()
-    actor_id = context.get("user_id")
-    session.add(
-        AuditLog(
-            actor_user_id=uuid.UUID(str(actor_id)) if actor_id else None,
-            group_id=project.team_id,
-            action="source_match.confirmed",
-            target_table=SourceMatchBundle.__tablename__,
-            target_id=str(bundle.id),
-            request_id=context.get("request_id"),
-            ip=context.get("ip"),
-            user_agent=context.get("user_agent"),
-            diff={
-                "project_id": str(project.id),
-                "ref": bundle.ref,
-                "origin": bundle.origin,
-                "generation": bundle.generation,
-                "last_sequence": bundle.last_sequence,
-                "pinned_sha256": bundle.pinned_sha256,
-                "replaces": str(bundle.base_bundle_id) if bundle.base_bundle_id else None,
-                "allowed_count": len(bundle.allowed or ()),
-                "newly_blocking_count": len(bundle.newly_blocking or ()),
-                "change_request_id": str(request_id) if request_id else None,
-            },
-        )
+    _emit_audit(
+        session,
+        project,
+        action="source_match.confirmed",
+        about=bundle,
+        diff={
+            "project_id": str(project.id),
+            "ref": bundle.ref,
+            "origin": bundle.origin,
+            "generation": bundle.generation,
+            "last_sequence": bundle.last_sequence,
+            "pinned_sha256": bundle.pinned_sha256,
+            "replaces": str(bundle.base_bundle_id) if bundle.base_bundle_id else None,
+            "allowed_count": len(bundle.allowed or ()),
+            "newly_blocking_count": len(bundle.newly_blocking or ()),
+            "change_request_id": str(request_id) if request_id else None,
+        },
     )
     await session.flush()
 

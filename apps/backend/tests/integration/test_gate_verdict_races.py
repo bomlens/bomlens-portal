@@ -583,6 +583,88 @@ async def test_a_ref_is_not_waited_for_without_a_scan_on_its_way(
     assert [one.ref for one in asked_entries(verdict)] == [MAIN]
 
 
+@pytest.mark.parametrize(
+    ("change", "asked", "stays"),
+    [
+        ({}, MAIN, True),
+        # What is set on the project is not what this scan is of.
+        ({}, OTHER_REF, False),
+        ({"status": "queued"}, MAIN, True),
+        ({"status": "failed"}, MAIN, False),
+        ({"scanned_sha": None}, MAIN, True),
+        ({"scanned_sha": "d" * 40}, MAIN, False),
+        ({"scanned_sha": None, "requested_sha": "d" * 40}, MAIN, False),
+        ({"scan_metadata": {"source_type": "zip"}}, MAIN, False),
+        ({"kind": "container"}, MAIN, False),
+        ({"fetched_branch": "release"}, MAIN, False),
+        ({"fetched_branch": "release"}, "refs/heads/release", True),
+        ({"fetched_branch": "release", "default_branch": "main"}, MAIN, False),
+        ({"fetched_branch": "release", "default_branch": "main"}, "refs/heads/release", True),
+        ({}, "refs/tags/main", False),
+    ],
+)
+async def test_a_scan_on_its_way_that_names_no_ref_is_of_the_default_branch(
+    db_factory: async_sessionmaker[Any],
+    project: Project,
+    change: dict[str, Any],
+    asked: str,
+    stays: bool,
+) -> None:
+    other = "refs/heads/asks"
+    await ref_scan(db_factory, project, other, "succeeded")
+    async with db_factory() as session:
+        scan = await make_scan(session, project=project, status="running", ref=None)
+        scan.scanned_sha = SHA
+        for name, value in change.items():
+            if name == "default_branch":
+                await session.execute(
+                    update(Project).where(Project.id == project.id).values(default_branch=value)
+                )
+            else:
+                setattr(scan, name, value)
+        await session.commit()
+    for ref in (asked, other):
+        verdict = await asked_for(db_factory, project, ref)
+    verdict = await asked_for(db_factory, project, other)
+    listed = [one.ref for one in asked_entries(verdict)]
+    assert listed == ([asked, other] if stays else [other])
+
+
+@pytest.mark.parametrize("named", [True, False])
+@pytest.mark.parametrize("started", ["after", "before"])
+async def test_a_deleted_ref_with_a_scan_on_its_way(
+    db_factory: async_sessionmaker[Any], project: Project, started: str, named: bool
+) -> None:
+    """One that started after the deletion is of a ref made again under the name."""
+    other = "refs/heads/asks"
+    await ref_scan(db_factory, project, other, "succeeded")
+    await ref_scan(db_factory, project, MAIN, "succeeded")
+    for ref in (MAIN, other):
+        await asked_for(db_factory, project, ref)
+
+    async def scan() -> None:
+        scan_id = await ref_scan(db_factory, project, MAIN, "running")
+        if not named:
+            async with db_factory() as session:
+                await session.execute(
+                    update(Scan).where(Scan.id == scan_id).values(ref=None, scan_metadata={})
+                )
+                await session.commit()
+
+    if started == "before":
+        await scan()
+    async with db_factory() as session:
+        row = await session.get(Project, project.id)
+        at = await session.scalar(select(func.now()))
+        await end_bundles_of_deleted_ref(session, row, MAIN, at=at)
+        await session.commit()
+    if started == "after":
+        await scan()
+    verdict = await asked_for(db_factory, project, other)
+    listed = [one.ref for one in asked_entries(verdict)]
+    assert listed == ([MAIN, other] if started == "after" else [other])
+
+
 @pytest.mark.parametrize("by", ["request", "re-evaluation"])
 async def test_a_ref_that_had_no_room_is_scanned_later(
     db_factory: async_sessionmaker[Any],

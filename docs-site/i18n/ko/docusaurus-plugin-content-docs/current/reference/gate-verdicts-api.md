@@ -94,7 +94,8 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 - ref 없는 요청(목록에서는 null)
 
 그런 스캔이 없는 ref는 그 요청에서만 셉니다. 다음 요청까지 이 커밋을 스캔한 기록이
-생기지 않고 대기하거나 실행 중인 스캔도 없으면 목록에서 빠집니다. 응답의 `ref_results`에는 ref마다 상태, 판정에 쓴 스캔,
+생기지 않고 대기하거나 실행 중인 스캔도 없으면 목록에서 빠집니다. ref 없이 시작한 스캔은
+기본 브랜치의 스캔으로 봅니다. 응답의 `ref_results`에는 ref마다 상태, 판정에 쓴 스캔,
 다음 판정이 이어받는지(`kept`)가 있습니다. [재평가](#reevaluation)는 저장된 판정의 ref로
 판정합니다.
 
