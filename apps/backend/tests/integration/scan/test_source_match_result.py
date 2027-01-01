@@ -353,6 +353,31 @@ def test_forgetting_the_matched_libraries_leaves_the_scan_as_it_was(world: Match
     assert rows() == before
 
 
+def test_a_library_a_person_has_said_is_there_is_marked(world: MatchWorld) -> None:
+    """On the match's own component, and on the declared one that it noted."""
+    libraries: list[MatchedLibrary] = []
+
+    def declared_only(document: dict[str, Any]) -> None:
+        rest, matched = split_matched(document)
+        libraries.extend(matched)
+        document["components"] = rest["components"]
+
+    scan_id = _scan(world, matching=False, edits={"sbom.cyclonedx": declared_only})
+    with sync_session_scope() as session:
+        persist_matched_components(
+            session, scan_uuid=scan_id, libraries=libraries, reviewed={"lodash.js", "openssl"}
+        )
+        session.commit()
+    found = {
+        purl: (raw.get("reviewed"), raw.get("fingerprint_match", {}).get("reviewed"))
+        for purl, (_, raw) in _stored(scan_id).items()
+    }
+    assert {purl: marks for purl, marks in found.items() if any(marks)} == {
+        OPENSSL: (True, None),
+        LODASH: (None, True),
+    }
+
+
 def _without_matches(
     edit: Callable[[dict[str, Any]], None],
 ) -> Callable[[dict[str, Any]], None]:
