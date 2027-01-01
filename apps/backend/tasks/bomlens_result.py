@@ -45,7 +45,7 @@ import hashlib
 import json
 import os
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
@@ -784,13 +784,21 @@ def apply_bomlens_result(
             """Put the scan with the decisions in the place of the one just stored."""
             forget_matched_components(session, scan_uuid=scan_uuid, noted=noted)
             persist_matched_components(
-                session, scan_uuid=scan_uuid, libraries=chosen.applied.matched
+                session,
+                scan_uuid=scan_uuid,
+                libraries=chosen.applied.matched,
+                reviewed=chosen.applied.changes.reviewed,
             )
             _record_scope(session, scan_uuid, stored_as(chosen))
             gone = _addresses(sbom.document) - _addresses(chosen.sbom)
             nonlocal replaced
+            # By the package URL it was asked about, which the scan has. Without the
+            # type it is not put together again from the name.
+            new = [{k: v for k, v in x.items() if k != "Type"} for x in chosen.trivy]
             replaced = persist_trivy_findings(
-                session, scan_uuid=scan_uuid, trivy_report=_report_without(trivy_report, gone)
+                session,
+                scan_uuid=scan_uuid,
+                trivy_report=_with_results(_report_without(trivy_report, gone), new),
             )
             _replace_artifact(
                 session,
@@ -804,7 +812,7 @@ def apply_bomlens_result(
                 scan_uuid,
                 "trivy_sbom_report",
                 trivy_path,
-                _as_json(_report_without(trivy.document, gone)),
+                _as_json(_with_results(_report_without(trivy.document, gone), chosen.trivy)),
             )
 
         chosen = apply_decisions(scan_uuid, swap)
@@ -866,6 +874,13 @@ def _report_without(report: dict[str, Any], gone: set[str]) -> dict[str, Any]:
     if not gone or not isinstance(results, list):
         return report
     return {**report, "Results": [without(block) for block in results]}
+
+
+def _with_results(report: dict[str, Any], results: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """The Trivy report with what it says of packages the engine did not ask about."""
+    if not results:
+        return report
+    return {**report, "Results": [*(report.get("Results") or ()), *results]}
 
 
 def _replace_artifact(

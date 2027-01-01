@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Which decisions hold for a review, and which libraries they take out."""
+"""Which decisions hold for a review, and what they make of its libraries."""
 
 from __future__ import annotations
 
@@ -13,14 +13,15 @@ import pytest
 
 from services.source_match import SameAddress
 from services.source_match_premises import (
+    Changes,
     Item,
     Now,
+    changes_of,
     connected,
     declared_packages,
-    left_out,
     to_recheck,
 )
-from tasks.source_match_rebuild import carried_without, engine_agrees, library_key
+from tasks.source_match_rebuild import MatchFiles, carried_without, engine_agrees, library_key
 from tasks.source_match_result import MatchedLibrary
 
 SCOPE = {"ref": "main", "generation": 1, "engine_version": "1.19.2"}
@@ -180,7 +181,52 @@ def test_a_new_candidate_ties_decisions_too() -> None:
     ],
 )
 def test_the_libraries_that_go(decided: set[str], gone: set[str]) -> None:
-    assert left_out(ITEMS, decided) == gone
+    ours = {number: {"decision": "ours"} for number in decided}
+    assert changes_of(ITEMS, ours) == Changes(gone=frozenset(gone))
+
+
+def _origin(name: str) -> dict[str, Any]:
+    return {"decision": "origin", "choice": f"pkg:x/{name}"}
+
+
+@pytest.mark.parametrize(
+    ("decided", "changes"),
+    [
+        ({"g:a": {"decision": "add"}}, Changes(accepted=frozenset({"a"}))),
+        ({"g:a": {"decision": "version", "version": "2"}}, Changes(versions={"a": "2"})),
+        # What the library is does not say whose the shared file is, and b may be there.
+        (
+            {"g:a": {"decision": "add"}, "c:x": {"decision": "ours"}},
+            Changes(accepted=frozenset("a")),
+        ),
+        # c has nothing but y. b has x as well, which waits.
+        ({"c:y": _origin("b")}, Changes(gone=frozenset("c"), accepted=frozenset("b"))),
+        ({"c:y": _origin("c")}, Changes(accepted=frozenset("c"))),
+        (
+            {"c:x": _origin("a"), "c:y": _origin("c")},
+            Changes(gone=frozenset("b"), accepted=frozenset("ac")),
+        ),
+        # One of its files is its own. The other files are somebody else's.
+        ({"c:x": _origin("b")}, Changes(accepted=frozenset("b"))),
+        # Its own files are not it, and the shared one is.
+        ({"g:a": {"decision": "ours"}, "c:x": _origin("a")}, Changes(accepted=frozenset("a"))),
+        (
+            {"g:a": {"decision": "ours"}, "c:x": _origin("b")},
+            Changes(gone=frozenset("a"), accepted=frozenset("b")),
+        ),
+        # The choice is none of them, which says nothing about the others either.
+        ({"c:w": _origin("z")}, Changes()),
+    ],
+)
+def test_what_the_decisions_change(decided: dict[str, Any], changes: Changes) -> None:
+    assert changes_of(ITEMS, decided) == changes
+    assert changes.reviewed == changes.accepted | set(changes.versions)
+
+
+def test_two_candidates_of_one_address_cannot_be_told_apart() -> None:
+    both = [_candidate("e"), {**_candidate("f"), "purls": ["pkg:x/e"]}]
+    item = Item("c:w", "contest", both, [["w", ""]], None)
+    assert changes_of([item], {"c:w": _origin("e")}) == Changes()
 
 
 def test_declared_packages_come_in_one_order() -> None:
@@ -234,6 +280,23 @@ def test_carried_evidence_goes_only_for_the_same_files(
     kept = carried_without([item], {library_key("A")}, [LIBRARY], digests)
     assert kept == ([] if goes else [item])
     assert carried_without([item], set(), [LIBRARY], digests) == [item]
+
+
+@pytest.mark.parametrize(
+    ("waiting", "stays"),
+    [
+        # Nobody has decided, or the decision that put it there is one to confirm again.
+        (None, True),
+        ({"a"}, True),
+        # It was taken back, or it is applied and the library is one of the scan.
+        ((), False),
+        ({"b"}, False),
+    ],
+)
+def test_evidence_that_a_decision_put_there(waiting: Any, stays: bool) -> None:
+    item = _with(put_in=["a"])
+    kept = carried_without([item, CARRIED], (), [], {}, waiting)
+    assert kept == ([item, CARRIED] if stays else [CARRIED])
 
 
 BOTH = replace(
@@ -315,6 +378,27 @@ def _component(name: str, matched: bool = True, **values: Any) -> dict[str, Any]
 )
 def test_the_engine_keeps_what_was_there(kept: list[dict[str, Any]] | None, agrees: bool) -> None:
     sbom = {"components": [_component("A"), _component("b"), _component("c", matched=False)]}
+    files = MatchFiles(sbom=sbom, stored=sbom, listed=(), answers=None, names=())
     reviewed = None if kept is None else {"components": kept}
-    assert engine_agrees(sbom, reviewed, {"a"}) is agrees
-    assert engine_agrees(sbom, None, set())
+    assert engine_agrees(files, reviewed, Changes(gone=frozenset("a"))) is agrees
+    assert engine_agrees(files, None, Changes())
+
+
+@pytest.mark.parametrize(
+    ("purl", "after"),
+    [
+        ("pkg:x/a@1", "pkg:x/a@2%3A0"),
+        ("pkg:npm/%40s/a@1?type=x#lib", "pkg:npm/%40s/a@2%3A0?type=x#lib"),
+        # The engine gives a package URL no version it did not have.
+        ("pkg:npm/%40s/a", "pkg:npm/%40s/a"),
+        ("pkg:npm/@s/a", "pkg:npm/@s/a"),
+        (None, None),
+    ],
+)
+def test_the_engine_corrects_a_version(purl: str | None, after: str | None) -> None:
+    sbom = {"components": [_component("A", purl=purl), _component("a", matched=False)]}
+    files = MatchFiles(sbom=sbom, stored=sbom, listed=(), answers=None, names=())
+    changes = Changes(versions={"a": "2:0"})
+    right = [_component("A", version="2:0", purl=after), _component("a", matched=False)]
+    assert engine_agrees(files, {"components": right}, changes)
+    assert not engine_agrees(files, None, changes)

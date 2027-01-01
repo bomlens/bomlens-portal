@@ -122,6 +122,7 @@
       "name_declared": "같은 이름의 패키지가 선언되어 있음",
       "declared_otherwise": "해당 패키지가 다른 라이선스로 선언되어 있음",
       "excluded_by_decision": "결정에 따라 뺌",
+      "decision_not_applied": "결정으로 추가했으나 이 스캔에 반영하지 못함",
       "not_confirmed": "이 스캔의 매칭이 확인되지 않음"
     },
     "origin": {
@@ -317,14 +318,15 @@
       "result_differs": "스캔 때와 같은 결과가 나오지 않았습니다. 다시 스캔하세요.",
       "input_too_large": "매칭 결과와 결정을 합한 크기가 20 MiB를 넘어 미리보기를 만들 수 없습니다. 필요하지 않은 결정을 취소하세요. 매칭 결과만으로도 크기를 넘으면 라이선스 예외를 사용하세요.",
       "engine_failed": "엔진이 미리보기를 계산하지 못했습니다. 다시 요청하세요.",
-      "engine_differs": "스캔 엔진이 결정과 다른 라이브러리를 빼서 이 미리보기를 사용할 수 없습니다. 다시 요청하고, 계속 같은 결과가 나오면 관리자에게 알리세요.",
+      "engine_differs": "스캔 엔진이 결정과 다른 라이브러리를 바꿔 이 미리보기를 사용할 수 없습니다. 다시 요청하고, 계속 같은 결과가 나오면 관리자에게 알리세요.",
+      "vulnerabilities_failed": "달라지는 라이브러리의 취약점을 조회하지 못했습니다. 다시 요청하고, 계속 실패하면 관리자에게 알리세요.",
       "internal_error": "미리보기에 실패했습니다. 다시 요청하고, 계속 실패하면 관리자에게 알리세요.",
       "no_time_left": "스캔에 남은 시간이 없었습니다.",
       "evidence_too_large": "라이브러리가 보관할 수 있는 양을 넘었습니다.",
       "changed_meanwhile": "스캔하는 동안 결정이 바뀌었습니다. 다시 스캔하세요.",
       "not_allowed": "확정한 것보다 많은 항목이 사라집니다. 결정을 다시 미리 보세요.",
       "needs_approval": "이제 두 번째 사람의 승인이 필요합니다. 다시 미리 보고 확정하세요.",
-      "new_address": "어떤 스캔에도 없던 패키지 주소가 생깁니다."
+      "new_address": "취약점을 확인하지 못한 패키지 주소가 생깁니다."
     },
     "rule": {
       "forbidden_license": "금지 라이선스 {{value}}",
@@ -335,6 +337,7 @@
       "check_cve": "{{value}}, SCA 검사 기준 초과",
       "epss_no_data": "EPSS(악용 가능성 예측) 데이터 없음",
       "kev_no_data": "악용 여부 데이터 없음",
+      "end_of_life": "지원 종료",
       "component_approval": "{{value}} 사용 승인",
       "component_approval_decided": "{{value}} 사용 승인, 이미 결정함",
       "open_vulnerability": "{{value}}, 아직 열려 있음",

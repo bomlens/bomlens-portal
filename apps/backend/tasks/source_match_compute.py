@@ -24,6 +24,8 @@ from core.config import workspace_root
 from integrations.bomlens.contract import VerifiedOutput
 from integrations.bomlens.match_review import ReviewFolders, not_carried, reviewed_sbom
 from models.source_match import (
+    DECISION_ADD,
+    DECISION_VERSION,
     ITEM_GROUP,
     SourceMatchBundle,
     SourceMatchItem,
@@ -32,7 +34,14 @@ from models.source_match import (
 from services.source_match_decisions import scope_of
 from services.source_match_files import PORTAL_BEFORE_ROLE, read_kept
 from services.source_match_items import digests_of, pins
-from services.source_match_premises import Item, Now, left_out, to_recheck
+from services.source_match_premises import (
+    Changes,
+    Item,
+    Now,
+    accepted_library,
+    changes_of,
+    to_recheck,
+)
 from services.source_match_preview import (
     ENGINE_DIFFERS,
     INPUT_TOO_LARGE,
@@ -47,7 +56,9 @@ from tasks.source_match_rebuild import (
     carried_without,
     engine_agrees,
     entries_of,
-    libraries_without,
+    libraries_with,
+    library_key,
+    put_in,
 )
 from tasks.source_match_result import MatchedLibrary
 
@@ -63,11 +74,13 @@ class Decisions:
 
     document: Sequence[dict[str, Any]]
     decisions: Sequence[dict[str, Any]]
+    #: ``False``: nobody has decided. Without an entry, all were taken back.
+    made: bool = True
 
     @classmethod
     def of(cls, bundle: SourceMatchBundle | None) -> Decisions:
         if bundle is None:
-            return cls((), ())
+            return cls((), (), made=False)
         return cls(bundle.document, bundle.premises["decisions"])
 
 
@@ -93,11 +106,13 @@ class Applied:
     libraries: list[dict[str, Any]]
     #: The decisions that do not hold, by their place, and why.
     recheck: list[dict[str, Any]]
-    #: The libraries that go (``tasks.source_match_rebuild.library_key``).
-    gone: frozenset[str] = frozenset()
-    #: What the match has without them, as the scan stores it.
+    #: By library (``tasks.source_match_rebuild.library_key``).
+    changes: Changes = Changes()
+    #: The libraries that are there by the decisions alone.
+    put_in: frozenset[str] = frozenset()
+    #: What the match has with them, as the scan stores it.
     matched: tuple[MatchedLibrary, ...] = ()
-    #: The engine's SBOM without them. ``None``: it is the one the scan has.
+    #: The engine's SBOM with them. ``None``: it is the one the scan has.
     reviewed: VerifiedOutput | None = None
 
 
@@ -186,7 +201,7 @@ def _document(entries: Sequence[dict[str, Any]]) -> bytes:
 
 def undecided(inputs: Inputs, files: MatchFiles, before: Before) -> list[dict[str, Any]]:
     """The libraries without a decision, which have to be those the scan stored."""
-    libraries = libraries_without(files, ())
+    libraries = libraries_with(files, Changes())
     if libraries != before.libraries:
         raise ComputeFailed(RESULT_DIFFERS)
     return entries_of(files, libraries, inputs.carried)
@@ -208,21 +223,56 @@ def to_check(
     return to_recheck(given.decisions, given.document, now, refused)
 
 
-def without(
+def _waiting(given: Decisions, places: Collection[int]) -> set[str] | None:
+    """The libraries that are there by a decision which is not applied."""
+    if not given.made:
+        return None
+    return {
+        library
+        for place, (entry, decision) in enumerate(
+            zip(given.document, given.decisions, strict=True)
+        )
+        if place not in places
+        and (
+            library := accepted_library(
+                entry["decision"], decision["premises"]["candidates"], entry.get("choice")
+            )
+        )
+        is not None
+    }
+
+
+def with_decisions(
     inputs: Inputs, given: Decisions, places: Collection[int], files: MatchFiles, before: Before
 ) -> Applied:
     """The libraries with the decisions at ``places``, without asking the engine."""
-    decided = {given.decisions[place]["item_number"] for place in places}
-    gone = left_out(inputs.items.values(), decided)
-    matched = libraries_without(files, gone)
+    changes = changes_of(
+        inputs.items.values(),
+        {given.decisions[place]["item_number"]: given.document[place] for place in places},
+    )
+    matched = libraries_with(files, changes)
+    had = {
+        library_key(name)
+        for library in before.libraries
+        for name in (library.name, *(other.name for other in library.also))
+    }
     return Applied(
         libraries=entries_of(
             files,
             matched,
-            carried_without(inputs.carried, gone, before.libraries, inputs.digests),
+            carried_without(
+                inputs.carried,
+                changes.gone,
+                before.libraries,
+                inputs.digests,
+                _waiting(given, places),
+            ),
+            changes,
+            before.libraries,
         ),
         recheck=[],
-        gone=gone,
+        changes=changes,
+        put_in=put_in(files, changes) - had,
         matched=matched,
     )
 
@@ -231,25 +281,29 @@ def reviewed_by_engine(
     inputs: Inputs,
     given: Decisions,
     places: Collection[int],
-    gone: Collection[str],
+    changes: Changes,
     files: MatchFiles,
     folders: ReviewFolders,
 ) -> VerifiedOutput | None:
-    """The engine's SBOM without the libraries ``gone``, and nothing else.
+    """The engine's SBOM with the ``changes``, and nothing else.
 
     It takes out a library whose group is decided, also while files it shares with
-    others wait (``services.source_match_premises.left_out``). Such a decision
+    others wait (``services.source_match_premises.changes_of``). Such a decision
     changes nothing yet, so the engine is not told of it."""
 
     def counts(place: int) -> bool:
         item = inputs.items[given.decisions[place]["item_number"]]
-        return item.kind != ITEM_GROUP or item.libraries[0] in gone
+        return (
+            item.kind != ITEM_GROUP
+            or given.document[place]["decision"] in (DECISION_ADD, DECISION_VERSION)
+            or item.libraries[0] in changes.gone
+        )
 
     told = [place for place in sorted(places) if counts(place)]
     if not told:
         return None
     reviewed = reviewed_sbom(folders, _document([given.document[place] for place in told]))
-    if not engine_agrees(files.sbom, None if reviewed is None else reviewed.document, gone):
+    if not engine_agrees(files, None if reviewed is None else reviewed.document, changes):
         raise ComputeFailed(ENGINE_DIFFERS)
     return reviewed
 
@@ -260,8 +314,8 @@ def apply(
     """The libraries with those decisions that hold, and those that do not."""
     recheck = to_check(inputs, given, before, folders)
     valid = [place for place in range(len(given.document)) if place not in recheck]
-    applied = without(inputs, given, valid, files, before)
-    reviewed = reviewed_by_engine(inputs, given, valid, applied.gone, files, folders)
+    applied = with_decisions(inputs, given, valid, files, before)
+    reviewed = reviewed_by_engine(inputs, given, valid, applied.changes, files, folders)
     return replace(applied, recheck=rechecks(given, recheck), reviewed=reviewed)
 
 
@@ -289,6 +343,6 @@ __all__ = [
     "reviewed_by_engine",
     "to_check",
     "undecided",
-    "without",
+    "with_decisions",
     "workspace",
 ]

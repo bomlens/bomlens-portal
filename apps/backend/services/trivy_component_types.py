@@ -15,12 +15,17 @@ Both are answered by naming a type Trivy reads. Only Trivy's copy is edited
 the inventory, the conformance verdict and the signature, is never touched.
 SPDX documents need nothing, every ``primaryPackagePurpose`` is read.
 
+Trivy looks a package up by the component's ``group`` and ``name``, not by its
+purl. A component that a source match found has the name its match service gave,
+so :func:`name_matched_libraries` names it as its purl does.
+
 Nesting is a separate matter, handled by :mod:`services.trivy_component_tree`.
 """
 
 from __future__ import annotations
 
 from typing import Any, Final
+from urllib.parse import unquote
 
 from integrations.bomlens.scan_target import engine_scan_targets
 from services import sbom_component_walk
@@ -39,6 +44,7 @@ TRIVY_COMPONENT_TYPES: Final[frozenset[str]] = frozenset(
     }
 )
 
+_MATCHED: Final = {"name": "bomlens:identifiedBy", "value": "scanoss"}
 _ROOT_REPLACEMENT: Final = "application"
 _COMPONENT_REPLACEMENT: Final = "library"
 
@@ -71,6 +77,37 @@ def replace_unreadable_types(doc: dict[str, Any]) -> int:
             component["type"] = _COMPONENT_REPLACEMENT
             replaced += 1
     return replaced
+
+
+def name_matched_libraries(doc: dict[str, Any]) -> int:
+    """Edit ``doc`` (CycloneDX) in place; return how many components were renamed.
+
+    Only a purl with a version is matched, and a source match gives one only to a
+    library whose version a person decided on."""
+    renamed = 0
+    for component in sbom_component_walk.iter_components(doc.get("components")):
+        purl = component.get("purl")
+        properties = component.get("properties")
+        if (
+            not isinstance(purl, str)
+            or not isinstance(properties, list)
+            or _MATCHED not in properties
+        ):
+            continue
+        head = purl.split("?", 1)[0].split("#", 1)[0]
+        path, slash, last = head.partition("/")[2].rpartition("/")
+        name, versioned, _ = last.partition("@")
+        if not versioned or not name:
+            continue
+        group = unquote(path) if slash else None
+        if component.get("name") == unquote(name) and component.get("group") == group:
+            continue
+        component["name"] = unquote(name)
+        component.pop("group", None)
+        if group is not None:
+            component["group"] = group
+        renamed += 1
+    return renamed
 
 
 def _readable(value: Any) -> bool:

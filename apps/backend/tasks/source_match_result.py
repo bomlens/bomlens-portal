@@ -24,7 +24,7 @@ import hashlib
 import re
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -611,17 +611,26 @@ def complete_libraries(
 
 
 def persist_matched_components(
-    session: Session, *, scan_uuid: uuid.UUID, libraries: Iterable[MatchedLibrary]
+    session: Session,
+    *,
+    scan_uuid: uuid.UUID,
+    libraries: Iterable[MatchedLibrary],
+    reviewed: Collection[str] = (),
 ) -> dict[uuid.UUID, str | None]:
     """Store what the match added, after the scan's declared components.
 
     A library the package manager also declared stays one component, with the
-    match noted on it. Returns the scope each of those had
+    match noted on it. ``reviewed`` are the libraries a person has said are there, by
+    name in lower case. Returns the scope each of those had
     (:func:`forget_matched_components`).
     """
     noted: dict[uuid.UUID, str | None] = {}
     stored: list[ComponentVersion] = []
     licensed: dict[uuid.UUID, set[str]] = {}
+
+    def is_reviewed(library: MatchedLibrary) -> bool:
+        names = (library.name, *(other.name for other in library.also))
+        return any(storable_text(name.lower()) in reviewed for name in names)
 
     def store_licenses(component_version_id: uuid.UUID, library: MatchedLibrary) -> None:
         seen = licensed.setdefault(component_version_id, set())
@@ -697,7 +706,11 @@ def persist_matched_components(
                     scan_id=scan_uuid,
                     component_version_id=component_version.id,
                     direct=False,
-                    raw_data={"source": _SCANOSS_SOURCE, "matched_files": library.matched_files},
+                    raw_data={
+                        "source": _SCANOSS_SOURCE,
+                        "matched_files": library.matched_files,
+                        **({"reviewed": True} if is_reviewed(library) else {}),
+                    },
                 )
             )
         store_licenses(component_version.id, library)

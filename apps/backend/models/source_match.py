@@ -148,16 +148,22 @@ REVIEW_PROBLEMS: tuple[str, ...] = (REVIEW_TOO_LARGE, REVIEW_UNREADABLE, REVIEW_
 DECISION_OURS: Final = "ours"
 DECISION_COINCIDENCE: Final = "coincidence"
 DECISION_DECLARED: Final = "declared"
+#: It is that library, whatever the engine lists.
+DECISION_ADD: Final = "add"
+#: It is that library in another version.
+DECISION_VERSION: Final = "version"
+#: Which of the libraries that claim a file it came from.
+DECISION_ORIGIN: Final = "origin"
 #: Takes back the decision before it.
 DECISION_LATER: Final = "later"
-#: The engine's words. ``add``, ``version`` and ``origin`` are not accepted yet.
+#: The engine's words.
 SOURCE_MATCH_DECISIONS: tuple[str, ...] = (
     DECISION_OURS,
     DECISION_COINCIDENCE,
     DECISION_DECLARED,
-    "add",
-    "version",
-    "origin",
+    DECISION_ADD,
+    DECISION_VERSION,
+    DECISION_ORIGIN,
     DECISION_LATER,
 )
 
@@ -660,10 +666,13 @@ __all__ = [
     "BUNDLE_REJECTED",
     "BUNDLE_STATES",
     "BUNDLE_SUPERSEDED",
+    "DECISION_ADD",
     "DECISION_COINCIDENCE",
     "DECISION_DECLARED",
     "DECISION_LATER",
+    "DECISION_ORIGIN",
     "DECISION_OURS",
+    "DECISION_VERSION",
     "EVIDENCE_ACTIVE",
     "EVIDENCE_RELEASED",
     "EVIDENCE_RELEASE_PENDING",

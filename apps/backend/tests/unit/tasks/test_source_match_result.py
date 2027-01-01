@@ -618,6 +618,23 @@ def test_a_library_that_also_counts_is_not_carried_on_twice() -> None:
     assert item["carried"]["why"] == "name_declared"
 
 
+def test_a_library_of_a_decision_is_carried_on_while_it_can_be_there() -> None:
+    def item(name: str, **more: Any) -> dict[str, Any]:
+        return {"purl": f"pkg:npm/{name}@1", "name": name, "licenses": ["GPL-3.0-only"], **more}
+
+    evidence = SourceMatchEvidence(
+        components=[item("a", put_in=["a"]), item("b", put_in=["b"]), item("c")],
+        excluded=[item("d", put_in=["d"], allowed=[])],
+        scan_id=uuid.uuid4(),
+        scan_created_at=datetime.now(UTC),
+    )
+    [carried] = _carried(evidence, [], [], [], lambda x: x["name"] == "a")
+    assert (carried["name"], carried["put_in"]) == ("a", ["a"])
+    assert carried["carried"]["why"] == "decision_not_applied"
+    # The match itself has it now.
+    assert _carried(evidence, [item("a"), item("b")], [], []) == []
+
+
 def test_a_library_that_is_nowhere_for_no_known_reason_is_not_confirmed(
     tmp_path: Path,
 ) -> None:

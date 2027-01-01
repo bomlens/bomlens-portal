@@ -62,6 +62,7 @@ from services.baseline_scan import TAGS, baseline_scan_condition, is_shared_tag_
 from services.license_expression import license_ids
 from services.malicious import malicious_catalog
 from services.portal_finding_identity import portal_identity
+from services.source_match import CARRIED_PUT_IN
 from services.source_match_switch import matching_on
 
 log = structlog.get_logger("source_match.gate")
@@ -121,13 +122,26 @@ RESOLVE_EXCLUDED: Final = (
 )
 
 
+RESOLVE_NOT_APPLIED: Final = (
+    "Preview the decisions of the branch again and confirm them, then scan again, or take "
+    "the decision about the library back, or add an exception for the license or package, or "
+    "record a verdict on a CVE that the project's vulnerabilities list. An exception needs "
+    "no new scan."
+)
+
+
 VerdictState = Literal[
-    "unconfirmed", "hidden_by_declaration", "excluded_by_decision", "release_pending"
+    "unconfirmed",
+    "hidden_by_declaration",
+    "excluded_by_decision",
+    "decision_not_applied",
+    "release_pending",
 ]
 _RESOLVE: Final[Mapping[VerdictState, str]] = {
     "unconfirmed": RESOLVE_UNCONFIRMED,
     "hidden_by_declaration": RESOLVE_HIDDEN,
     "excluded_by_decision": RESOLVE_EXCLUDED,
+    "decision_not_applied": RESOLVE_NOT_APPLIED,
     "release_pending": RESOLVE_RELEASE_PENDING,
 }
 
@@ -149,7 +163,8 @@ class BlockingLibrary:
     scan_created_at: datetime | None
     #: Set when a later match found it and did not count it: a package of its
     #: name is declared, or its package with other licenses
-    #: (``services.source_match.CARRIED_*``), or decisions took it out.
+    #: (``services.source_match.CARRIED_*``), or decisions took it out, or it was
+    #: there by a decision that the scan did not get.
     hidden_by: str | None = None
     #: The single licenses that make them forbidden: what an exception can name.
     exception_licenses: tuple[str, ...] = ()
@@ -182,7 +197,10 @@ class EvidenceVerdict:
             return "release_pending"
         if self.reason is not None:
             return "unconfirmed"
-        if {b.hidden_by for b in self.blocking} == {EXCLUDED_BY_DECISION}:
+        hidden_by = {b.hidden_by for b in self.blocking}
+        if CARRIED_PUT_IN in hidden_by:
+            return "decision_not_applied"
+        if hidden_by == {EXCLUDED_BY_DECISION}:
             return "excluded_by_decision"
         return "hidden_by_declaration"
 
@@ -667,6 +685,11 @@ def blocking_clause(match: EvidenceVerdict) -> str:
         return (
             f"{libraries} left out by a review of the source match {blocks} this build for a "
             "reason the review did not cover"
+        )
+    if match.state == "decision_not_applied":
+        return (
+            f"a decision about the source match was not used in this scan, and {libraries} of "
+            f"the last confirmed match still {blocks} this build"
         )
     if match.reason is None:
         return (

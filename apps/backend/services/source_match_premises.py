@@ -17,10 +17,20 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Final
 
-from models.source_match import BLOCKED_CANDIDATES_DIFFER, ITEM_CONTEST, ITEM_GROUP
+from models.source_match import (
+    BLOCKED_CANDIDATES_DIFFER,
+    DECISION_ADD,
+    DECISION_COINCIDENCE,
+    DECISION_DECLARED,
+    DECISION_ORIGIN,
+    DECISION_OURS,
+    DECISION_VERSION,
+    ITEM_CONTEST,
+    ITEM_GROUP,
+)
 
 #: Why a decision is not used.
 GONE: Final = "gone"
@@ -34,6 +44,8 @@ DECLARED: Final = "declared"
 DEPENDS: Final = "depends"
 #: Followed by the engine's own reason.
 ENGINE: Final = "engine_"
+
+_NOT_THE_LIBRARY: Final = (DECISION_OURS, DECISION_COINCIDENCE, DECISION_DECLARED)
 
 
 @dataclass(frozen=True)
@@ -211,22 +223,92 @@ def connected(
     return found
 
 
-def left_out(items: Iterable[Item], decided: Collection[str]) -> frozenset[str]:
-    """The libraries decisions about the items ``decided`` take out.
+@dataclass(frozen=True)
+class Changes:
+    """What decisions make of a match, by library."""
 
-    Every accepted decision says that the item is not that library. The engine
-    leaves out a library whose group is decided, also while files it shares with
-    others wait. Here those have to be decided too: each of them may be its only
-    honest evidence, and nobody has looked at it.
+    #: Those that go.
+    gone: frozenset[str] = frozenset()
+    #: The version of those that are another one than the match says.
+    versions: Mapping[str, str] = field(default_factory=dict)
+    #: Those that are there, also where the engine does not list them.
+    accepted: frozenset[str] = frozenset()
+
+    @property
+    def reviewed(self) -> frozenset[str]:
+        """Those a person has said are there."""
+        return self.accepted | self.versions.keys()
+
+
+def choice_of(candidate: Mapping[str, Any]) -> str:
+    """How the engine names a library that claims a file."""
+    purls = candidate["purls"]
+    return str(purls[0] if purls else candidate["name_key"])
+
+
+def chosen_candidate(
+    candidates: Iterable[Mapping[str, Any]], choice: str | None
+) -> Mapping[str, Any] | None:
+    """The library ``choice`` names, or ``None`` when it names none or several."""
+    found = [c for c in candidates if choice in (c["purls"] or [c["name_key"]])]
+    return found[0] if len(found) == 1 else None
+
+
+def accepted_library(
+    decision: str, candidates: Sequence[Mapping[str, Any]], choice: str | None
+) -> str | None:
+    """The library that is there by the decision, whether or not the engine lists it."""
+    if decision == DECISION_ADD:
+        return str(candidates[0]["name_key"])
+    chosen = chosen_candidate(candidates, choice) if decision == DECISION_ORIGIN else None
+    return None if chosen is None else str(chosen["name_key"])
+
+
+def changes_of(items: Iterable[Item], decided: Mapping[str, Mapping[str, Any]]) -> Changes:
+    """What the decisions change. ``decided`` has the entry of the document for the
+    number of each item there is a decision about.
+
+    A library goes when the decisions say so of all its files. The engine leaves out
+    a library whose group is decided, also while files it shares with others wait.
+    Here those have to be decided too: each of them may be its only honest evidence,
+    and nobody has looked at it.
     """
     items = list(items)
     contests = contests_of(items)
     groups = {item.libraries[0]: item for item in items if item.kind == ITEM_GROUP}
-    return frozenset(
-        library
-        for library in {*groups, *contests}
-        if (library not in groups or groups[library].number in decided)
-        and all(contest.number in decided for contest in contests.get(library, ()))
+    entries = {item.number: decided.get(item.number) for item in items}
+    accepted: dict[str, str | None] = {}
+    for item in items:
+        if (entry := entries[item.number]) is not None:
+            library = accepted_library(entry["decision"], item.candidates, entry.get("choice"))
+            # A choice that names none of them decides nothing.
+            if library is not None or entry["decision"] != DECISION_ORIGIN:
+                accepted[item.number] = library
+
+    def refused(library: str) -> bool:
+        """Whether its own files are decided, and are not it."""
+        if library not in groups:
+            return True
+        entry = entries[groups[library].number]
+        return entry is not None and entry["decision"] in _NOT_THE_LIBRARY
+
+    return Changes(
+        gone=frozenset(
+            library
+            for library in {*groups, *contests}
+            if refused(library)
+            and all(
+                contest.number in accepted and accepted[contest.number] != library
+                for contest in contests.get(library, ())
+            )
+        ),
+        versions={
+            library: str(entry["version"])
+            for library, item in groups.items()
+            if (entry := entries[item.number]) is not None
+            and entry["decision"] == DECISION_VERSION
+        },
+        accepted=frozenset(library for library in accepted.values() if library is not None),
     )
 
 
@@ -240,11 +322,15 @@ __all__ = [
     "FILES",
     "GONE",
     "SCOPE",
+    "Changes",
     "Item",
     "Now",
+    "accepted_library",
+    "changes_of",
+    "choice_of",
+    "chosen_candidate",
     "connected",
     "contests_of",
     "declared_packages",
-    "left_out",
     "to_recheck",
 ]

@@ -122,6 +122,7 @@
       "name_declared": "A package of the same name is declared",
       "declared_otherwise": "Its package is declared with other licenses",
       "excluded_by_decision": "A decision took it out",
+      "decision_not_applied": "A decision put it in, and this scan did not use the decision",
       "not_confirmed": "This scan's match is not verified"
     },
     "origin": {
@@ -317,14 +318,15 @@
       "result_differs": "The match could not be worked out again as it was in the scan. Scan again.",
       "input_too_large": "The match result and its decisions are together over 20 MiB, which is too large for a preview. Take back decisions you do not need. If the match result alone is that large, use license exceptions instead.",
       "engine_failed": "The engine could not compute the preview. Ask for it again.",
-      "engine_differs": "The scan engine took out other libraries than the decisions name, so this preview cannot be used. Ask for it again, and tell an administrator if it happens again.",
+      "engine_differs": "The scan engine changed other libraries than the decisions name, so this preview cannot be used. Ask for it again, and tell an administrator if it happens again.",
+      "vulnerabilities_failed": "The vulnerabilities of the changed libraries could not be looked up. Ask for it again, and tell an administrator if it happens again.",
       "internal_error": "The preview failed. Ask for it again, and tell an administrator if it fails again.",
       "no_time_left": "The scan had no time left for it.",
       "evidence_too_large": "There are more libraries than can be kept.",
       "changed_meanwhile": "The decisions changed while the scan ran. Scan again.",
       "not_allowed": "More would go away than was confirmed. Preview the decisions again.",
       "needs_approval": "They now need the approval of a second person. Preview and confirm them again.",
-      "new_address": "The result would have a package address that no scan had."
+      "new_address": "The result would have a package address whose vulnerabilities are not known."
     },
     "rule": {
       "forbidden_license": "forbidden license {{value}}",
@@ -335,6 +337,7 @@
       "check_cve": "{{value}}, over the limit of the SCA check",
       "epss_no_data": "EPSS data (the predicted chance of exploitation) is missing",
       "kev_no_data": "data on known exploitation is missing",
+      "end_of_life": "past end of life",
       "component_approval": "approval for {{value}}",
       "component_approval_decided": "approval for {{value}}, decided before",
       "open_vulnerability": "{{value}}, still open",

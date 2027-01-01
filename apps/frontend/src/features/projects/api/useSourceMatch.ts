@@ -29,7 +29,12 @@ export interface SourceMatchLibrary {
   version: string | null;
   licenses: string[];
   /** Set when a later match found it and did not count it. */
-  hidden_by: "name_declared" | "declared_otherwise" | "excluded_by_decision" | null;
+  hidden_by:
+    | "name_declared"
+    | "declared_otherwise"
+    | "excluded_by_decision"
+    | "decision_not_applied"
+    | null;
   scan_id: string | null;
   scan_created_at: string | null;
 }
