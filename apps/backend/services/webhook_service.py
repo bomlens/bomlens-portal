@@ -1074,8 +1074,7 @@ def _add_commit_sha(
     if sha is not None:
         scan_metadata["commit_sha"] = sha
         before = system_requested_sha(previous)
-        # All zeros for a branch that is new.
-        if before is not None and before.strip("0"):
+        if before is not None:
             scan_metadata["previous_commit_sha"] = before
 
 

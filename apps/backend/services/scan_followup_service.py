@@ -102,7 +102,7 @@ def _replace(row: Any, commit: str, metadata: dict[str, Any]) -> Update | None:
     # From the waiting commit back to an earlier one: a forced push.
     if commit in older and previous != row.commit_sha:
         return None
-    known = dict.fromkeys(x for x in (*older, previous, row.commit_sha) if x and x != commit)
+    known = dict.fromkeys(x for x in (*older, previous, row.commit_sha) if x)
     return (
         update(ScanFollowup)
         .where(ScanFollowup.id == row.id)
