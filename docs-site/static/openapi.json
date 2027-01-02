@@ -28959,6 +28959,129 @@
         "title": "SourceMatchConfirmOut",
         "type": "object"
       },
+      "SourceMatchConfirmedDecision": {
+        "description": "The confirmed decision about an item: the next scan takes it.",
+        "properties": {
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The branch it was confirmed for. Null for uploaded source.",
+            "title": "Branch"
+          },
+          "choice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choice"
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "declared_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared As"
+          },
+          "from_default_branch": {
+            "description": "The scan takes the default branch's: its ref has no confirmed decisions, or the scan was of a commit the ref did not hold.",
+            "title": "From Default Branch",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "unused_because": {
+            "anyOf": [
+              {
+                "enum": [
+                  "held",
+                  "failed",
+                  "confirmed_after"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this scan does not have it. Null when it has it, or where that is not known.",
+            "title": "Unused Because"
+          },
+          "used": {
+            "description": "This scan has it. False also when it was confirmed later.",
+            "title": "Used",
+            "type": "boolean"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "sequence",
+          "decision",
+          "reason",
+          "declared_as",
+          "version",
+          "choice",
+          "branch",
+          "from_default_branch",
+          "used",
+          "unused_because",
+          "confirmed_at"
+        ],
+        "title": "SourceMatchConfirmedDecision",
+        "type": "object"
+      },
       "SourceMatchDecisionIn": {
         "additionalProperties": false,
         "properties": {
@@ -29394,6 +29517,16 @@
             "title": "Candidates",
             "type": "array"
           },
+          "confirmed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceMatchConfirmedDecision"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "decision": {
             "anyOf": [
               {
@@ -29518,7 +29651,8 @@
           "recheck_reason",
           "proposed",
           "proposal",
-          "decision"
+          "decision",
+          "confirmed"
         ],
         "title": "SourceMatchItemOut",
         "type": "object"

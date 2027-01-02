@@ -49,6 +49,14 @@ from services.source_match_switch import matching_on
 #: As the component API.
 READ_MIN_ROLE: Final = "viewer"
 _FIRST: Final = literal(f"$[0 to {MAX_LISTED - 1}]", JSONPATH)
+#: All but what a decision left in another version and no licence of the old one
+#: behind: the library is there, and the gate counts nothing of the entry. One
+#: whose ``allowed`` is null has no approval, and the gate counts its CVEs.
+_LISTABLE: Final = literal(
+    '$[*] ? (!(@.allowed.type() == "array" && @.licenses.size() == 0'
+    ' && exists(@.decisions[*]) && !exists(@.decisions[*] ? (@.decision != "version"))))',
+    JSONPATH,
+)
 
 
 async def _role(session: AsyncSession, actor: CurrentUser, project_id: uuid.UUID) -> str:
@@ -80,6 +88,11 @@ async def _result(
     # A confirmed match is judged on what it found again and did not count. Both
     # on what decisions took out.
     copy = case((row.status == MATCH_VERIFIED, stored["carried"]), else_=stored["components"])
+    # What was allowed for another ref allows nothing here, so all of it is judged.
+    listable = case(
+        (stored["borrowed"].is_not(None), copied),
+        else_=func.jsonb_path_query_array(copied, _LISTABLE),
+    )
     found = (
         await session.execute(
             select(
@@ -93,11 +106,15 @@ async def _result(
                 stored["scan_id"].astext.label("evidence_scan_id"),
                 stored["scan_created_at"].astext.label("evidence_scan_created_at"),
                 or_(copy.is_not(None), stored["excluded"].is_not(None)).label("has_evidence"),
+                select(Scan.created_at)
+                .where(Scan.id == scan_id)
+                .scalar_subquery()
+                .label("of_scan_at"),
                 matching_on(project_id).label("on"),
                 *(
                     column.label(name)
                     for names, items in (
-                        (("libraries", "library_count"), copied),
+                        (("libraries", "library_count"), listable),
                         (("left_out", "left_out_count"), stored["left_out"]),
                         (("differs", "differs_count"), stored["differs"]),
                     )
@@ -118,14 +135,20 @@ async def _result(
 
     def library(item: dict[str, Any]) -> SourceMatchLibrary:
         carried = item.get("carried") or {}
+        # What decisions took out of this scan's own match was found by this scan.
+        own = "allowed" in item and found.status == MATCH_VERIFIED
         return SourceMatchLibrary(
             purl=item["purl"],
             name=item["name"],
             version=item["version"],
             licenses=item["licenses"],
             hidden_by=EXCLUDED_BY_DECISION if "allowed" in item else carried.get("why"),
-            scan_id=carried.get("scan_id") or found.evidence_scan_id,
-            scan_created_at=carried.get("scan_created_at") or found.evidence_scan_created_at,
+            scan_id=carried.get("scan_id")
+            or found.evidence_scan_id
+            or (scan_id if own else None),
+            scan_created_at=carried.get("scan_created_at")
+            or found.evidence_scan_created_at
+            or (found.of_scan_at if own else None),
         )
 
     return SourceMatchScanResult(

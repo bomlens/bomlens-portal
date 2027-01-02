@@ -1,0 +1,533 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-3.0-only"
+          }
+        }
+      ],
+      "name": "alpha",
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/alpha"
+        },
+        {
+          "name": "bomlens:layer",
+          "value": "layer-1"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "strong-copyleft"
+        },
+        {
+          "name": "bomlens:licenseConflict",
+          "value": "incompatible"
+        },
+        {
+          "name": "bomlens:licenseConflict:why",
+          "value": "Distributing a combined work requires the whole work to be offered under the copyleft license, which the declared permissive outbound license does not do."
+        }
+      ],
+      "purl": "pkg:github/example/alpha",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "name": "beta",
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/beta"
+        },
+        {
+          "name": "bomlens:layer",
+          "value": "layer-1"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "permissive"
+        },
+        {
+          "name": "bomlens:licenseConflict",
+          "value": "compatible"
+        },
+        {
+          "name": "bomlens:licenseConflict:why",
+          "value": "Both are permissive; keep the notices."
+        }
+      ],
+      "purl": "pkg:github/example/beta",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-3.0-only"
+          }
+        }
+      ],
+      "name": "coinlib",
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/coinlib"
+        },
+        {
+          "name": "bomlens:layer",
+          "value": "layer-1"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "strong-copyleft"
+        },
+        {
+          "name": "bomlens:licenseConflict",
+          "value": "incompatible"
+        },
+        {
+          "name": "bomlens:licenseConflict:why",
+          "value": "Distributing a combined work requires the whole work to be offered under the copyleft license, which the declared permissive outbound license does not do."
+        }
+      ],
+      "purl": "pkg:github/example/coinlib",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "name": "keeper",
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/keeper"
+        },
+        {
+          "name": "bomlens:layer",
+          "value": "layer-1"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "permissive"
+        },
+        {
+          "name": "bomlens:licenseConflict",
+          "value": "compatible"
+        },
+        {
+          "name": "bomlens:licenseConflict:why",
+          "value": "Both are permissive; keep the notices."
+        }
+      ],
+      "purl": "pkg:github/example/keeper",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2.0-only"
+          }
+        }
+      ],
+      "name": "laterlib",
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/laterlib"
+        },
+        {
+          "name": "bomlens:layer",
+          "value": "layer-1"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "strong-copyleft"
+        },
+        {
+          "name": "bomlens:licenseConflict",
+          "value": "incompatible"
+        },
+        {
+          "name": "bomlens:licenseConflict:why",
+          "value": "Distributing a combined work requires the whole work to be offered under the copyleft license, which the declared permissive outbound license does not do."
+        }
+      ],
+      "purl": "pkg:github/example/laterlib",
+      "type": "library",
+      "version": "2.0.0"
+    },
+    {
+      "licenses": [
+        {
+          "license": {
+            "name": "GPL-2.0-only"
+          }
+        }
+      ],
+      "name": "ourlib",
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:github/example/ourlib"
+        },
+        {
+          "name": "bomlens:layer",
+          "value": "layer-1"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "strong-copyleft"
+        },
+        {
+          "name": "bomlens:licenseConflict",
+          "value": "incompatible"
+        },
+        {
+          "name": "bomlens:licenseConflict:why",
+          "value": "Distributing a combined work requires the whole work to be offered under the copyleft license, which the declared permissive outbound license does not do."
+        }
+      ],
+      "purl": "pkg:github/example/ourlib",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
+      "bom-ref": "pkg:npm/lodash@4.17.21",
+      "evidence": {
+        "identity": [
+          {
+            "concludedValue": "package-lock.json",
+            "confidence": 1,
+            "field": "purl",
+            "methods": [
+              {
+                "confidence": 1,
+                "technique": "manifest-analysis",
+                "value": "package-lock.json"
+              }
+            ]
+          }
+        ]
+      },
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz"
+        }
+      ],
+      "group": "",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "bf690311ee7b95e713ba568322e3533f2dd1cb880b189e99d4edef13592b81764daec43e2c54c61d5c558dc5cfb35ecb85b65519e74026ff17675b6f8f916f4a"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT",
+            "properties": [
+              {
+                "name": "cdx:license:category",
+                "value": "Permissive"
+              },
+              {
+                "name": "cdx:license:foss",
+                "value": "true"
+              },
+              {
+                "name": "cdx:license:osiApproved",
+                "value": "true"
+              },
+              {
+                "name": "cdx:license:fsfLibre",
+                "value": "true"
+              },
+              {
+                "name": "cdx:license:deprecated",
+                "value": "false"
+              }
+            ],
+            "url": "https://opensource.org/licenses/MIT"
+          }
+        }
+      ],
+      "name": "lodash",
+      "properties": [
+        {
+          "name": "cdx:license:category",
+          "value": "Permissive"
+        },
+        {
+          "name": "internal:ResolvedUrl",
+          "value": "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz"
+        },
+        {
+          "name": "internal:SrcFile",
+          "value": "package-lock.json"
+        },
+        {
+          "name": "bomlens:layer",
+          "value": "smlive-app"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "permissive"
+        },
+        {
+          "name": "bomlens:licenseConflict",
+          "value": "compatible"
+        },
+        {
+          "name": "bomlens:licenseConflict:why",
+          "value": "Both are permissive; keep the notices."
+        }
+      ],
+      "purl": "pkg:npm/lodash@4.17.21",
+      "type": "library",
+      "version": "4.17.21"
+    },
+    {
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "name": "minimist",
+      "properties": [
+        {
+          "name": "bomlens:layer",
+          "value": "vendored"
+        },
+        {
+          "name": "bomlens:identifiedBy",
+          "value": "scanoss"
+        },
+        {
+          "name": "bomlens:scanoss:files",
+          "value": "2"
+        },
+        {
+          "name": "bomlens:scanoss:match",
+          "value": "100%"
+        },
+        {
+          "name": "bomlens:scanoss:purl",
+          "value": "pkg:npm/minimist"
+        },
+        {
+          "name": "bomlens:layer",
+          "value": "layer-1"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "permissive"
+        },
+        {
+          "name": "bomlens:licenseConflict",
+          "value": "compatible"
+        },
+        {
+          "name": "bomlens:licenseConflict:why",
+          "value": "Both are permissive; keep the notices."
+        }
+      ],
+      "purl": "pkg:npm/minimist",
+      "type": "library",
+      "version": "0.0.8"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "pkg:npm/lodash@4.17.21"
+      ],
+      "ref": "pkg:npm/smlive-app@1.0.0"
+    }
+  ],
+  "metadata": {
+    "authors": [
+      {
+        "name": "BomLens 1.19.2"
+      }
+    ],
+    "component": {
+      "licenses": [
+        {
+          "license": {
+            "acknowledgement": "declared",
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "smlive-app",
+      "type": "application",
+      "version": "13c33ff41d90",
+      "properties": [
+        {
+          "name": "bomlens:source:versionPinning",
+          "value": "pinned"
+        }
+      ]
+    },
+    "lifecycles": [
+      {
+        "phase": "pre-build"
+      }
+    ],
+    "properties": [
+      {
+        "name": "bomlens:undeclared-fields",
+        "value": "unknown-to-author"
+      },
+      {
+        "name": "bomlens:sbom-author-source",
+        "value": "tool"
+      }
+    ],
+    "timestamp": "2027-01-02T05:41:17Z",
+    "tools": {
+      "components": [
+        {
+          "name": "bomlens-merge",
+          "type": "application",
+          "version": "unknown"
+        },
+        {
+          "name": "BomLens",
+          "publisher": "SK Telecom",
+          "type": "application",
+          "version": "1.19.2"
+        }
+      ]
+    }
+  },
+  "specVersion": "1.6",
+  "version": 1,
+  "compositions": [
+    {
+      "aggregate": "unknown",
+      "dependencies": [
+        "pkg:npm/smlive-app@1.0.0"
+      ]
+    }
+  ]
+}

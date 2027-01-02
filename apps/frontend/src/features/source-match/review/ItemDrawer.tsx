@@ -35,6 +35,7 @@ import {
   type ReviewItem,
   type ReviewPage,
 } from "./api";
+import { DecisionFacts } from "./DecisionInForce";
 import { decisionText, ITEM_TONE, recheckText, refusalOf, reviewErrorMessage } from "./reviewText";
 
 const REASON_MAX = 2000;
@@ -92,7 +93,9 @@ export function ItemDrawer({
               <dt className={fact}>{t("review.drawer.why")}</dt>
               <dd>
                 {item.reasons
-                  .map((reason) => t(`review.why.${reason}`, { defaultValue: reason }))
+                  .map((reason) =>
+                    t(`review.why.${reason}`, { defaultValue: t("review.unknown.why") }),
+                  )
                   .join(", ")}
               </dd>
             </>
@@ -148,15 +151,7 @@ export function ItemDrawer({
               </dd>
             </>
           ) : null}
-          {item.decision?.on_this_scan ? (
-            <>
-              <dt className={fact}>{t("review.column.decision")}</dt>
-              <dd className="break-words" data-testid="source-match-item-decision">
-                {decisionText(item.decision, t)}
-                <Reason text={item.decision.reason} />
-              </dd>
-            </>
-          ) : null}
+          <DecisionFacts item={item} origin={review.origin} term={fact} />
         </dl>
 
         {item.blocked ? (
@@ -370,7 +365,7 @@ function DecisionForm({
             {item.recheck_reason ? recheckText(item.recheck_reason, t) : null}
           </p>
           <p className="break-words">
-            {`${t("review.earlier.said")}: ${decisionText(earlier, t)}`}
+            {`${t("review.earlier.said")}: ${decisionText(earlier, t, item.candidates)}`}
             <Reason text={earlier.reason} />
           </p>
           <Button
@@ -390,7 +385,7 @@ function DecisionForm({
           {item.proposal ? (
             <>
               <p className="break-words">
-                {decisionText(item.proposal, t)}
+                {decisionText(item.proposal, t, item.candidates)}
                 <Reason text={item.proposal.reason} />
               </p>
               <Button
@@ -570,7 +565,7 @@ function DecisionForm({
           {conflict === "changed" ? (
             <p className="break-words">
               {item.decision?.on_this_scan
-                ? `${t("review.conflict.now")}: ${decisionText(item.decision, t)}`
+                ? `${t("review.conflict.now")}: ${decisionText(item.decision, t, item.candidates)}`
                 : t("review.conflict.none")}
               <Reason text={(item.decision?.on_this_scan && item.decision.reason) || null} />
             </p>

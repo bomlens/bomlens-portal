@@ -32,10 +32,10 @@ import {
   type ReviewPage,
 } from "./api";
 import { BundleDrawer } from "./BundleDrawer";
+import { DecisionInForce } from "./DecisionInForce";
 import { ItemDrawer } from "./ItemDrawer";
 import {
   BUNDLE_TONE,
-  decisionText,
   isOff,
   ITEM_TONE,
   outcomeText,
@@ -220,7 +220,7 @@ export function ReviewSection({ projectId, scanId, pinned }: ReviewSectionProps)
                       <td className="px-3 py-2 tabular-nums">{row.file_count}</td>
                       <td className="px-3 py-2">{row.licenses.join(", ")}</td>
                       <td className="px-3 py-2" data-testid="source-match-row-decision">
-                        {row.decision?.on_this_scan ? decisionText(row.decision, t) : null}
+                        <DecisionInForce item={row} origin={review.origin} />
                       </td>
                     </tr>
                   ))}

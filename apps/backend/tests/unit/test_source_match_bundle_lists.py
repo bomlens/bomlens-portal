@@ -212,3 +212,14 @@ def test_licences_that_are_not_known_are_not_compared() -> None:
         assert unranked(candidate)
     assert unranked(_candidate("both", "MIT", "Something else"))
     assert not unranked(LIGHT) and not unranked(_candidate("source", "CC-BY-NC-4.0"))
+
+
+def test_a_declared_package_does_not_leave_with_its_match() -> None:
+    declared = _library("a", "1", declared=True)
+    hidden = _library("b", "1", absent="name_declared")
+    copied = _library("c", "1", declared=False, absent=None)
+
+    found = _compared([declared, hidden, copied], [])
+
+    assert _shown(found) == {"removed": [("c", "1")], "added": [], "changed": []}
+    assert _shown(_all_compared([declared], [declared], []))["removed"] == []

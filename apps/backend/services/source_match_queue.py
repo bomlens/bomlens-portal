@@ -17,6 +17,7 @@ import base64
 import json
 import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from datetime import datetime
 from typing import Any, Final
 
 from sqlalchemy import String, and_, case, cast, column, func, literal, or_, select, true
@@ -38,6 +39,8 @@ from models.source_match import (
     DECISION_VERSION,
     OPEN_BUNDLE_STATES,
     ORIGIN_BRANCH,
+    OUTCOME_FAILED,
+    OUTCOME_HELD,
     STATE_DECIDED,
     STATE_RECHECK,
     SourceMatchBundle,
@@ -54,8 +57,10 @@ from schemas.source_match_review import (
 )
 from services.source_match import (
     CARRIED_NAME_DECLARED,
+    decision_places,
     default_branch_name,
     last_fetched_branch,
+    named_default_branch,
 )
 from services.source_match_access import (
     REVIEW_READ_MIN_ROLE,
@@ -74,7 +79,7 @@ from services.source_match_premises import (
     unranked,
     weaker_than_another,
 )
-from services.source_match_preview import bundles_of_place
+from services.source_match_preview import bundles_of_place, effective_bundle
 
 _MAX_FILE_COUNT: Final = 2**31 - 1
 _MAX_REFS: Final = 50
@@ -174,13 +179,16 @@ async def items_page(
     require_files(review)
     after = None if cursor is None else _after(cursor)
     result = SourceMatchResult
-    generation, outcome, detail = (
+    generation, outcome, detail, used_bundle = (
         await session.execute(
-            select(result.generation, result.review_outcome, result.review_detail).where(
-                result.scan_id == review.scan_id
-            )
+            select(
+                result.generation,
+                result.review_outcome,
+                result.review_detail,
+                result.bundle_id,
+            ).where(result.scan_id == review.scan_id)
         )
-    ).one_or_none() or (0, None, None)
+    ).one_or_none() or (0, None, None, None)
     detail = detail or {}
     place = (project_id, review.ref, review.origin, generation or 0)
     # Before the list: a decision saved in between is in the list and not in the tag,
@@ -240,6 +248,7 @@ async def items_page(
         row.file_count,
         row.blocked,
         state_now.label("state"),
+        row.first_state,
         last.c.sequence,
         last.c.decision,
         last.c.reason,
@@ -275,6 +284,14 @@ async def items_page(
         [item.item_number for item in shown if item.item_number in proposed],
     )
     bundles = await _bundles_to_show(session, place)
+    confirmed = await _confirmed_decisions(
+        session,
+        project_id,
+        review,
+        generation or 0,
+        [item.item_number for item in shown],
+        skip_not_own=proposed,
+    )
     return SourceMatchItemList.model_validate(
         {
             "review_id": review.id,
@@ -320,6 +337,13 @@ async def items_page(
                     else None,
                     "proposed": item.item_number in proposed,
                     "proposal": proposals.get(item.item_number),
+                    "confirmed": _confirmed_said(
+                        confirmed.get(item.item_number),
+                        decided=item.first_state == STATE_DECIDED,
+                        used_bundle=used_bundle,
+                        outcome=outcome,
+                        reviewed_at=review.created_at,
+                    ),
                     "decision": None
                     if item.decision in (None, DECISION_LATER)
                     else {
@@ -361,6 +385,117 @@ async def _proposals(
         )
     )
     return {found.item_number: dict(found._mapping) for found in rows}
+
+
+async def _confirmed_decisions(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    review: SourceMatchReview,
+    generation: int,
+    numbers: list[str],
+    *,
+    skip_not_own: Collection[str],
+) -> dict[str, dict[str, Any]]:
+    """The confirmed decision about each of those items, by the bundle the review's
+    scan takes (:func:`services.source_match.decision_places`). Where that is not
+    the scan's own, not of the ones shown as a suggestion."""
+    if not numbers:
+        return {}
+    scan = None if review.scan_id is None else await session.get(Scan, review.scan_id)
+    configured, fetched = (
+        await session.execute(
+            select(Project.default_branch, last_fetched_branch(project_id)).where(
+                Project.id == project_id
+            )
+        )
+    ).one()
+    default = named_default_branch(configured, fetched)
+    if scan is not None:
+        places = decision_places(scan, default)
+    else:
+        # The scan is gone, and with it what only it could say of its commit.
+        places = [((review.ref, review.origin), True)]
+        if default is not None and (default, ORIGIN_BRANCH) != (review.ref, review.origin):
+            places.append(((default, ORIGIN_BRANCH), False))
+    taken = None
+    for (ref, origin), own in places:
+        bundle_id = await session.scalar(
+            effective_bundle(project_id, ref, origin, generation)
+        )
+        if bundle_id is not None:
+            taken = ref, own
+            break
+    if taken is None:
+        return {}
+    ref, own = taken
+    if not own:
+        numbers = [number for number in numbers if number not in skip_not_own]
+    row = SourceMatchBundle
+    about, entry = (
+        func.jsonb_array_elements(values)
+        .table_valued(column("value", JSONB), with_ordinality="n", name=name)
+        .render_derived()
+        for name, values in (("about", row.premises["decisions"]), ("entry", row.document))
+    )
+    rows = await session.execute(
+        select(
+            about.c.value["item_number"].astext,
+            about.c.value["sequence"],
+            entry.c.value["decision"],
+            entry.c.value["reason"],
+            entry.c.value["declared_as"],
+            entry.c.value["version"],
+            entry.c.value["choice"],
+            row.confirmed_at,
+        )
+        .select_from(row)
+        .join(about, true())
+        .join(entry, entry.c.n == about.c.n)
+        .where(row.id == bundle_id, about.c.value["item_number"].astext.in_(numbers))
+    )
+    names = (
+        "sequence",
+        "decision",
+        "reason",
+        "declared_as",
+        "version",
+        "choice",
+        "confirmed_at",
+    )
+    return {
+        values[0]: {
+            **dict(zip(names, values[1:], strict=True)),
+            "branch": ref,
+            "from_default_branch": not own,
+            "bundle_id": bundle_id,
+        }
+        for values in rows
+    }
+
+
+def _confirmed_said(
+    found: dict[str, Any] | None,
+    *,
+    decided: bool,
+    used_bundle: uuid.UUID | None,
+    outcome: str | None,
+    reviewed_at: datetime,
+) -> dict[str, Any] | None:
+    """``found`` with whether the scan has it and, where that is known, why not."""
+    if found is None:
+        return None
+    said = {k: v for k, v in found.items() if k != "bundle_id"}
+    of_scan = found["bundle_id"] == used_bundle
+    used = of_scan and decided
+    because = None
+    if not used:
+        if of_scan:
+            because = outcome if outcome in (OUTCOME_HELD, OUTCOME_FAILED) else None
+        elif found["confirmed_at"] and found["confirmed_at"] > reviewed_at:
+            because = "confirmed_after"
+        elif used_bundle is None and outcome == OUTCOME_FAILED:
+            because = OUTCOME_FAILED
+    return {**said, "used": used, "unused_because": because}
 
 
 async def _bundles_to_show(
@@ -457,7 +592,20 @@ def _compared(
             added.append(part)
         elif was["version"] != part["version"]:
             changed.append({**part, "previous_version": was["version"]})
-    return {"removed": [gone[key] for key in sorted(gone)], "added": added, "changed": changed}
+    stays = _not_from_the_match(libraries)
+    removed = [gone[key] for key in sorted(gone) if key not in stays]
+    return {"removed": removed, "added": added, "changed": changed}
+
+
+def _not_from_the_match(libraries: Iterable[Mapping[str, Any]]) -> set[tuple[str, str]]:
+    """Those the SBOM does not have by the match, so none of them can leave it: a
+    declared package it also found stays, and one a declared name hides was never in."""
+    return {
+        (x["purl"], part["name"])
+        for x in libraries
+        if x.get("declared") or x.get("absent")
+        for part in (x, *(x.get("also") or ()))
+    }
 
 
 def _places(

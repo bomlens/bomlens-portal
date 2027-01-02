@@ -178,6 +178,9 @@ describe("IdentificationTab", () => {
     expect(await screen.findByTestId("identification-libraries")).toHaveTextContent(
       "A package of the same name is declared",
     );
+    expect(screen.getByTestId("identification-libraries")).toHaveTextContent(
+      "only the licenses and vulnerabilities that the decision did not take out",
+    );
     expect(screen.getByTestId("identification-left-out")).toHaveTextContent("GPL-3.0-only");
     const differs = screen.getByTestId("identification-differs");
     expect(differs).toHaveTextContent("pkg:npm/lodash@4");

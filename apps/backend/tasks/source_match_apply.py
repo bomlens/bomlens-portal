@@ -41,8 +41,6 @@ from integrations.bomlens.match_review import ReviewFolders
 from models import Organization, Project, Scan, Team
 from models.source_match import (
     MATCH_VERIFIED,
-    ORIGIN_BRANCH,
-    ORIGIN_UNREADABLE,
     OUTCOME_APPLIED,
     OUTCOME_FAILED,
     OUTCOME_HELD,
@@ -59,13 +57,13 @@ from services.purl_build import purl_without_version
 from services.source_match import (
     EvidenceTooLarge,
     carried_now,
+    decision_places,
     evidence_key,
     fits,
     found_by,
     known_default_branch,
     left_out_entry,
     note_decisions,
-    of_another_commit,
     with_critical_cves,
 )
 from services.source_match_effect import (
@@ -196,19 +194,11 @@ class _Worked:
 
 def _bundle_for(session: Session, scan: Scan, generation: int) -> _Found | None:
     """The bundle whose decisions the scan gets."""
-    ref, origin = evidence_key(scan)
-    own = None
-    if not of_another_commit(scan) and (ref is not None or origin != ORIGIN_UNREADABLE):
-        own = (ref, origin)
-    places = [own] if own is not None else []
-    # The name of the branch as somebody or git gave it. Nothing is applied by a guess.
     default = known_default_branch(session, scan.project_id)
-    if default is not None and (default, ORIGIN_BRANCH) != own:
-        places.append((default, ORIGIN_BRANCH))
-    for place in places:
+    for place, own in decision_places(scan, default):
         bundle_id = session.scalar(effective_bundle(scan.project_id, *place, generation))
         if bundle_id is not None:
-            return _Found(bundle_id, place == own, place)
+            return _Found(bundle_id, own, place)
     return None
 
 
