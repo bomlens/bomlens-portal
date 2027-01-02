@@ -230,15 +230,19 @@ Docker에서는 호스트의 컨테이너 정보를 볼 수 있는 사람이 실
 
 결정으로 라이브러리의 패키지 URL이 새로 생기면 작업자가 Trivy로 취약점을 조회합니다. 미리보기를 만들
 때와 그 결정을 사용하는 스캔마다 조회합니다. 조회하지 못하면 미리보기가 실패하거나, 스캔이 결정 없이
-계속됩니다. 다음을 확인하세요.
+계속됩니다.
 
-- **작업자에 Trivy 데이터베이스가 없음.** 한 번도 내려받지 못한 경우 등입니다. 상태는
-  [시스템 상태 페이지](./disk-and-health.md#health)에 나옵니다.
-- **시간 부족.** 조회에는 최대 2분을 씁니다. 스캔에서는 남은 시간이 10분보다 많아야 하며, 전체 시간은
-  `SCAN_SOFT_TIME_LIMIT_SECONDS`로 정합니다.
-- **응답이 너무 큼.** 32 MiB가 넘으면 읽지 않습니다. 결정을 나누어 적용하세요.
+작업자 로그에는 미리보기면 `source_match_preview_not_computed`에 `bundle_id`가, 스캔이면
+`source_match_decisions_not_applied`에 `scan_id`가 나옵니다. `reason`은 `vulnerabilities_failed`이고,
+`cause`는 다음 중 하나입니다.
 
-작업자 로그의 `source_match_decisions_not_applied`에 스캔과 이유가 나옵니다.
+| `cause` | 뜻 | 할 일 |
+|---|---|---|
+| `no_database` | 작업자에 Trivy 데이터베이스가 없음. 한 번도 내려받지 못한 경우 등 | [시스템 상태 페이지](./disk-and-health.md#health)에서 상태를 확인합니다 |
+| `no_time` | 시간이 부족함. 조회에는 최대 2분을 쓰고, 스캔에서는 남은 시간이 10분보다 많아야 함 | 다시 시도합니다. 스캔에서 계속되면 `SCAN_SOFT_TIME_LIMIT_SECONDS`를 늘립니다 |
+| `report_too_large` | 응답이 32 MiB를 넘어 읽지 않음 | 결정을 나누어 적용합니다 |
+| `unusable_report` | 응답이 완전하지 않거나 읽을 수 없음 | 다시 시도합니다. 계속되면 로그와 함께 알려 주세요 |
+| `trivy_failed` | Trivy가 오류로 끝남 | 로그에서 바로 앞의 `trivy_sbom_failed`를 확인합니다 |
 
 ## 상태 코드 {#api}
 

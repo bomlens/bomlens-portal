@@ -10,6 +10,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
+from tasks import source_match_trivy
+
 
 class Trivy:
     """Answers each component by its package URL as the SBOM it reads has it."""
@@ -21,6 +25,18 @@ class Trivy:
         self.unread: set[str] = set()
         self.given: dict[str, Any] = {}
         self.change: Callable[[dict[str, Any]], None] = lambda _report: None
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """In the place of Trivy. The libraries of the recorded answers are of GitHub,
+        which the real one has no advisories for. This one has, but for ``unread``."""
+        of = source_match_trivy._type
+
+        def kind(purl: str) -> str:
+            known = of(purl) != "github" or purl in self.unread
+            return of(purl) if known else "npm"
+
+        monkeypatch.setattr(source_match_trivy, "_type", kind)
+        monkeypatch.setattr(source_match_trivy, "run_trivy_sbom", self)
 
     def __call__(self, sbom: Path, _folder: Path, **given: Any) -> Any:
         self.given = given

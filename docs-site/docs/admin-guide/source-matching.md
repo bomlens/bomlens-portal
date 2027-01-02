@@ -244,15 +244,19 @@ with a single administrator needs a super admin to approve it.
 
 When decisions give a library a new package URL, the worker looks up its vulnerabilities with
 Trivy, in the preview and in each scan that uses the decisions. If that fails, the preview
-fails, or the scan goes on without the decisions. Check these:
+fails, or the scan goes on without the decisions.
 
-- **No Trivy database on the worker**, for example because it was never downloaded. The
-  [System Health page](./disk-and-health.md#health) shows its state.
-- **No time.** The lookup may take two minutes. In a scan it also needs the scan to have more
-  than ten minutes left, which `SCAN_SOFT_TIME_LIMIT_SECONDS` sets.
-- **Too large an answer.** More than 32 MiB is not read. Use fewer decisions at a time.
+The worker log says so under `source_match_preview_not_computed` with the `bundle_id` of the
+preview, or under `source_match_decisions_not_applied` with the `scan_id`. The `reason` is
+`vulnerabilities_failed`, and `cause` is one of these:
 
-The worker log has the scan and the reason under `source_match_decisions_not_applied`.
+| `cause` | Meaning | What to do |
+|---|---|---|
+| `no_database` | The worker has no Trivy database, for example because it was never downloaded | See its state on the [System Health page](./disk-and-health.md#health) |
+| `no_time` | The lookup takes two minutes at most. In a scan it also needs the scan to have more than ten minutes left | Try again. If it stays, raise `SCAN_SOFT_TIME_LIMIT_SECONDS` for scans |
+| `report_too_large` | The answer is over 32 MiB, which is not read | Use fewer decisions at a time |
+| `unusable_report` | The answer is not complete or cannot be read | Try again. If it stays, report it with the log |
+| `trivy_failed` | Trivy ended with an error | See `trivy_sbom_failed` just before it in the log |
 
 ## Status codes {#api}
 

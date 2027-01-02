@@ -107,6 +107,10 @@ class TrivyFailed(TrivyError):
         self.safe_detail = safe_detail or "Vulnerability scan failed"
 
 
+class TrivyReportTooLarge(TrivyFailed):
+    """The report is over the limit for its size, and was not read."""
+
+
 class TrivyTimeout(TrivyError):
     """Trivy ran longer than the per-stage timeout.
 
@@ -509,7 +513,7 @@ def _load_json(path: Path, cap: int = _MAX_REPORT_SIZE_BYTES) -> dict[str, Any]:
     deserialise into adversarial nested structures, so we refuse instead.
 
     Raises:
-        TrivyFailed: file size exceeds ``cap``.
+        TrivyReportTooLarge: file size exceeds ``cap``.
     """
     size = path.stat().st_size
     if size > cap:
@@ -519,7 +523,7 @@ def _load_json(path: Path, cap: int = _MAX_REPORT_SIZE_BYTES) -> dict[str, Any]:
             size=size,
             cap=cap,
         )
-        raise TrivyFailed(
+        raise TrivyReportTooLarge(
             f"trivy output too large: {size} bytes > "
             f"{cap} cap (corrupt or fault-injected at "
             f"{path})",
