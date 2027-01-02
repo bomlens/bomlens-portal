@@ -153,9 +153,9 @@ billiard==4.2.4 \
     --hash=sha256:525b42bdec68d2b983347ac312f892db930858495db601b5836ac24e6477cde5 \
     --hash=sha256:55f542c371209e03cd5862299b74e52e4fbcba8250ba611ad94276b369b6a85f
     # via celery
-bomlens-runner==1.19.2 \
-    --hash=sha256:9fdaef50c5b02be302158f09f9045faea014183ded04233d026e3529146e7f79 \
-    --hash=sha256:ee3ff56c02b71b8e8f2708b179e5157b6b1e02df47ab54eb1a974ffc48c6d3c0
+bomlens-runner==1.19.7 \
+    --hash=sha256:8ebbed40edc036054ceb49c2f37c6d934b7f4eba0af3dce9f7432d8c40a7eefe \
+    --hash=sha256:d971c90900d21df802f7ffd588383d3603974a539379e10ac7e214e42ae8ca5b
     # via -r requirements.txt
 brotli==1.2.1 \
     --hash=sha256:0023348c448140a6ea71615eba331835c971d38ae8acf8a89b4e963b1f38f131 \

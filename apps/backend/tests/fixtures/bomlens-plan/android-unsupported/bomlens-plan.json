@@ -4,9 +4,9 @@
     "version": "1.7.0"
   },
   "engine": {
-    "version": "1.19.2",
-    "image": "ghcr.io/sktelecom/bomlens:1.19.2",
-    "image_digest": "sha256:c1ff5cf6928be54c32e512602107432fa9a6014b791085c53ab12cb803b4d12d"
+    "version": "1.19.7",
+    "image": "ghcr.io/sktelecom/bomlens:1.19.7",
+    "image_digest": "sha256:1ae4762e7dc453e432d18485bf070fdd13c71ececf6fa9c48471174cb08fad1b"
   },
   "input": {
     "kind": "source",
@@ -28,7 +28,7 @@
       {
         "kind": "engine",
         "name": "build-prep.sh",
-        "sha256": "db685846f860d1625f8cda882c7f186220616ee8851bff1c540f12f1af6560c2"
+        "sha256": "e97b20078fd842f53b1cec2d98dfb68a6fc294b96a58347d61e915cb34388850"
       },
       {
         "kind": "engine",
@@ -54,7 +54,7 @@
       {
         "kind": "image",
         "name": "bomlens",
-        "sha256": "c1ff5cf6928be54c32e512602107432fa9a6014b791085c53ab12cb803b4d12d"
+        "sha256": "1ae4762e7dc453e432d18485bf070fdd13c71ececf6fa9c48471174cb08fad1b"
       },
       {
         "kind": "image",

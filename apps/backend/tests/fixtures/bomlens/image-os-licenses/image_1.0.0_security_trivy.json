@@ -1,11 +1,11 @@
 {
   "SchemaVersion": 2,
   "Trivy": {
-    "Version": "0.75.0"
+    "Version": "0.77.0"
   },
-  "ReportID": "01a2c103-ef45-7a8e-9247-3f1c1bd0a670",
-  "CreatedAt": "2026-12-29T08:56:30.277692366Z",
-  "ArtifactName": "/tmp/tmp.gSEFoyUk4I",
+  "ReportID": "01a2d585-655b-72e6-ad83-2671c149417b",
+  "CreatedAt": "2027-01-02T08:30:18.971191042Z",
+  "ArtifactName": "/tmp/tmp.KS57HxgrPd",
   "ArtifactType": "cyclonedx",
   "Metadata": {
     "OS": {
@@ -15,7 +15,7 @@
   },
   "Results": [
     {
-      "Target": "/tmp/tmp.gSEFoyUk4I (debian 12.15)",
+      "Target": "/tmp/tmp.KS57HxgrPd (debian 12.15)",
       "Class": "os-pkgs",
       "Type": "debian",
       "Packages": [
@@ -124,7 +124,7 @@
             "Name": "Debian Security Tracker",
             "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
           },
-          "Fingerprint": "sha256:e2938b9f0686de7db5a5a4a520788b6fda08c31492121f30d0c13343f87a79ba",
+          "Fingerprint": "sha256:f4a8a57cbf0750f7f6fb127a71ae285b0a79a67d23303aed96ef1e262499c1f7",
           "Title": "ca-certificates - security update",
           "Description": "Description Not Available",
           "Severity": "UNKNOWN"
@@ -149,7 +149,7 @@
             "Name": "Debian Security Tracker",
             "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
           },
-          "Fingerprint": "sha256:2e365b7df9ffbced1a03a4a344701a2ab8606c048bc5dd6aee595c2d7e7cc753",
+          "Fingerprint": "sha256:51e4ccd2d1ba9ef6d6831a406dff36941f3574180d82f92768b4a450cfdab2ae",
           "Title": "tzdata - new timezone database",
           "Description": "Description Not Available",
           "Severity": "UNKNOWN"
@@ -174,7 +174,7 @@
             "Name": "Debian Security Tracker",
             "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
           },
-          "Fingerprint": "sha256:4fb62b92d76cc061119f09c0b3c131d690c8dd71f68cdab5f705a186691dddeb",
+          "Fingerprint": "sha256:94edee0489018a60d04edaa1c5215c008ac5bf5c92ef30fb5a5b49cca61e427b",
           "Title": "tzdata - new timezone database",
           "Description": "Description Not Available",
           "Severity": "UNKNOWN"
@@ -199,7 +199,7 @@
             "Name": "Debian Security Tracker",
             "URL": "https://salsa.debian.org/security-tracker-team/security-tracker"
           },
-          "Fingerprint": "sha256:db00fc49fb799deb4d5795b97ee3c90858e39d145a9e1680bb01d466fb4a1f61",
+          "Fingerprint": "sha256:ecc6eefa4b5cf46421de6b54bed1b6f3789b833ef087cd626e425c322566c9e3",
           "Title": "tzdata - new timezone database",
           "Description": "Description Not Available",
           "Severity": "UNKNOWN"

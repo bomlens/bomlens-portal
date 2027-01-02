@@ -110,19 +110,19 @@ section.
 <!-- recapture:begin images -->
 | | |
 |---|---|
-| Image | `ghcr.io/sktelecom/bomlens:1.19.2` |
-| Digest | `sha256:c1ff5cf6928be54c32e512602107432fa9a6014b791085c53ab12cb803b4d12d` (index; the linux/arm64 manifest ran) |
-| Deep-license image | `ghcr.io/sktelecom/bomlens-deep-license:1.19.2` |
-| Deep-license digest | `sha256:89a1f26165955619c5d96104f9ea8e8cd277795cfd33c5710132779c9abaa25c` (index; the linux/arm64 manifest ran) |
-| Source commit | image label `org.opencontainers.image.revision=5fd15cfe` (engine contract `1.7.0`) |
-| Trivy in the image | 0.75.0 |
-| Trivy database | schema 2, `UpdatedAt` 2026-12-28T19:11:35.278705Z, `trivy.db` sha256 `f229158e874a4ebf300a47046610aebfd1756b2646abd7ea86e3b5780329a9d4`, its dates moved 10 days forward for the capture |
+| Image | `ghcr.io/sktelecom/bomlens:1.19.7` |
+| Digest | `sha256:1ae4762e7dc453e432d18485bf070fdd13c71ececf6fa9c48471174cb08fad1b` (index; the linux/arm64 manifest ran) |
+| Deep-license image | `ghcr.io/sktelecom/bomlens-deep-license:1.19.7` |
+| Deep-license digest | `sha256:74a998ff42523329a4d93ee5968cc9aa2f2a11b5da5fb487a372b0d99563635c` (index; the linux/arm64 manifest ran) |
+| Source commit | image label `org.opencontainers.image.revision=a2152162` (engine contract `1.7.0`) |
+| Trivy in the image | 0.77.0 |
+| Trivy database | schema 2, `UpdatedAt` 2027-01-01T19:11:35.278705Z, `trivy.db` sha256 `f229158e874a4ebf300a47046610aebfd1756b2646abd7ea86e3b5780329a9d4`, its dates moved 14 days forward for the capture |
 <!-- recapture:end images -->
 
 <!-- recapture:begin captured -->
 Used for `image-os-licenses`, `source-trivy-db`, `source-trivy-db-stale`,
 `image-registry-alpine`, `source-deep-license-trivy-db` and `source-go-vulndb`,
-captured on 2026-12-29 with `bomlens-runner` 1.19.2 by
+captured on 2027-01-02 with `bomlens-runner` 1.19.7 by
 `scripts/bomlens/recapture-fixtures.py`.
 <!-- recapture:end captured -->
 
@@ -139,8 +139,10 @@ used a copy of the same database whose `metadata.json` dates are twelve days
 earlier than the fresh copy's.
 
 <!-- recapture:begin replaces -->
-They replace captures of the same cases from the `1.19.0` release. Outside the run times, serial numbers, report IDs, database dates and output digests, these cases differ: `image-os-licenses` (6 places), `image-registry-alpine` (6 places), `source-trivy-db` (16 places), `source-trivy-db-stale` (16 places), `source-deep-license-trivy-db` (16 places), `source-go-vulndb` (83 places).
+They replace captures of the same cases from the `1.19.2` release. Outside the run times, serial numbers, report IDs, database dates and output digests, these cases differ: `image-os-licenses` (7 places), `image-registry-alpine` (7 places), `source-trivy-db` (10 places), `source-trivy-db-stale` (10 places), `source-deep-license-trivy-db` (14 places), `source-go-vulndb` (41 places).
 <!-- recapture:end replaces -->
+
+Before that they replaced captures of the same cases from the `1.19.0` release. Outside the run times, serial numbers, report IDs, database dates and output digests, these cases differ: `image-os-licenses` (6 places), `image-registry-alpine` (6 places), `source-trivy-db` (16 places), `source-trivy-db-stale` (16 places), `source-deep-license-trivy-db` (16 places), `source-go-vulndb` (83 places).
 
 Before that they replaced captures of the same cases from the `1.15.7` release. Outside the run times, serial numbers, report IDs, database dates and output digests, these cases differ: `image-os-licenses` (47 places), `image-registry-alpine` (741 places), `source-trivy-db` (48 places), `source-trivy-db-stale` (49 places), `source-deep-license-trivy-db` (52 places), `source-go-vulndb` (684 places).
 

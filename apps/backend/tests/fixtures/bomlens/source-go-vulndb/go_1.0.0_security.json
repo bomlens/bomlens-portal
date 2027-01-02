@@ -1,10 +1,10 @@
 {
   "SchemaVersion": 2,
   "Trivy": {
-    "Version": "0.75.0"
+    "Version": "0.77.0"
   },
-  "ReportID": "01a2c105-9894-7f27-b8de-b25ba95f607c",
-  "CreatedAt": "2026-12-29T08:58:19.156994015Z",
+  "ReportID": "01a2d587-8d28-76f1-8c3a-7d3b55f8f845",
+  "CreatedAt": "2027-01-02T08:32:40.232456734Z",
   "ArtifactName": "go_1.0.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Results": [
@@ -18,7 +18,7 @@
           "Name": "golang.org/x/net",
           "Identifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "Version": "v0.17.0",
@@ -28,21 +28,33 @@
           "DependsOn": [
             "golang.org/x/text@v0.13.0"
           ],
-          "Digest": "sha256:a5569771cbb6a333e30977b07ebd52ef1cdaff37174e2b72f5c09d5d06128c83"
+          "Digest": "sha256:a5569771cbb6a333e30977b07ebd52ef1cdaff37174e2b72f5c09d5d06128c83",
+          "Digests": [
+            {
+              "Digest": "sha256:a5569771cbb6a333e30977b07ebd52ef1cdaff37174e2b72f5c09d5d06128c83",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "golang.org/x/text@v0.13.0",
           "Name": "golang.org/x/text",
           "Identifier": {
             "PURL": "pkg:golang/golang.org/x/text@v0.13.0",
-            "UID": "e29a561ff3c222e6",
+            "UID": "577ba2ab9af24dbf",
             "BOMRef": "pkg:golang/golang.org/x/text@v0.13.0"
           },
           "Version": "v0.13.0",
           "Licenses": [
             "BSD-3-Clause"
           ],
-          "Digest": "sha256:69b950a1251dd2d45d2b165ec0ff3407e05aa9e289b9586e4718ff764aee9f79"
+          "Digest": "sha256:69b950a1251dd2d45d2b165ec0ff3407e05aa9e289b9586e4718ff764aee9f79",
+          "Digests": [
+            {
+              "Digest": "sha256:69b950a1251dd2d45d2b165ec0ff3407e05aa9e289b9586e4718ff764aee9f79",
+              "Source": "sbom"
+            }
+          ]
         }
       ],
       "Vulnerabilities": [
@@ -56,7 +68,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -150,7 +162,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -212,7 +224,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -289,7 +301,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -363,7 +375,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -532,7 +544,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -789,7 +801,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -845,7 +857,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -898,7 +910,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -993,7 +1005,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1052,7 +1064,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1103,7 +1115,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1165,7 +1177,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1224,7 +1236,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1287,7 +1299,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1353,7 +1365,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1406,7 +1418,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1483,7 +1495,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1536,7 +1548,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1643,7 +1655,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1727,7 +1739,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1831,7 +1843,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1935,7 +1947,7 @@
           "PkgName": "golang.org/x/net",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/net@v0.17.0",
-            "UID": "f5eb0cfc8835e473",
+            "UID": "e054444863dcfe49",
             "BOMRef": "pkg:golang/golang.org/x/net@v0.17.0"
           },
           "InstalledVersion": "v0.17.0",
@@ -1988,7 +2000,7 @@
           "PkgName": "golang.org/x/text",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/text@v0.13.0",
-            "UID": "e29a561ff3c222e6",
+            "UID": "577ba2ab9af24dbf",
             "BOMRef": "pkg:golang/golang.org/x/text@v0.13.0"
           },
           "InstalledVersion": "v0.13.0",
@@ -2041,7 +2053,7 @@
           "PkgName": "golang.org/x/text",
           "PkgIdentifier": {
             "PURL": "pkg:golang/golang.org/x/text@v0.13.0",
-            "UID": "e29a561ff3c222e6",
+            "UID": "577ba2ab9af24dbf",
             "BOMRef": "pkg:golang/golang.org/x/text@v0.13.0"
           },
           "InstalledVersion": "v0.13.0",

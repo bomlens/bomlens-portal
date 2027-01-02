@@ -21,8 +21,8 @@
       "subjects": [
         "pkg:npm/baseline-mixed-policy-fixture@1.0.0"
       ],
-      "text": "This Software Bill-of-Materials (SBOM) document was created on Tuesday, December 29, 2026 with cdxgen. The data was captured during the build lifecycle phase. The document describes an application named 'baseline-mixed-policy-fixture' with version '1.0.0'.",
-      "timestamp": "2026-12-29T08:57:08Z"
+      "text": "This Software Bill-of-Materials (SBOM) document was created on Saturday, January 2, 2027 with cdxgen. The data was captured during the build lifecycle phase. The document describes an application named 'baseline-mixed-policy-fixture' with version '1.0.0'.",
+      "timestamp": "2027-01-02T08:31:09Z"
     }
   ],
   "bomFormat": "CycloneDX",
@@ -93,7 +93,7 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.19.2"
+        "name": "BomLens 1.19.7"
       }
     ],
     "component": {
@@ -144,7 +144,7 @@
         "value": "tool"
       }
     ],
-    "timestamp": "2026-12-29T08:57:08Z",
+    "timestamp": "2027-01-02T08:31:09Z",
     "tools": {
       "components": [
         {
@@ -165,12 +165,12 @@
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.19.2"
+          "version": "1.19.7"
         }
       ]
     }
   },
-  "serialNumber": "urn:uuid:bcc70634-8875-42a7-a10e-aa2813ef987e",
+  "serialNumber": "urn:uuid:7315d213-ed6c-4860-95c8-95bbd510c193",
   "services": [],
   "specVersion": "1.6",
   "version": 1,

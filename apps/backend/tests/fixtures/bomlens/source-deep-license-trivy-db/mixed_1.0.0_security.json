@@ -1,10 +1,10 @@
 {
   "SchemaVersion": 2,
   "Trivy": {
-    "Version": "0.75.0"
+    "Version": "0.77.0"
   },
-  "ReportID": "01a2c104-e30d-7312-b0d4-12c424e3b763",
-  "CreatedAt": "2026-12-29T08:57:32.685202145Z",
+  "ReportID": "01a2d586-ad96-7ee4-a735-266bd93df4c8",
+  "CreatedAt": "2027-01-02T08:31:42.99897756Z",
   "ArtifactName": "mixed_1.0.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Results": [
@@ -18,11 +18,17 @@
           "Name": "lodash",
           "Identifier": {
             "PURL": "pkg:npm/lodash@4.17.21",
-            "UID": "98c3ca8442377e96",
+            "UID": "b5c2f2d7e92c1568",
             "BOMRef": "pkg:npm/lodash@4.17.21"
           },
           "Version": "4.17.21",
-          "Digest": "sha512:bf690311ee7b95e713ba568322e3533f2dd1cb880b189e99d4edef13592b81764daec43e2c54c61d5c558dc5cfb35ecb85b65519e74026ff17675b6f8f916f4a"
+          "Digest": "sha512:bf690311ee7b95e713ba568322e3533f2dd1cb880b189e99d4edef13592b81764daec43e2c54c61d5c558dc5cfb35ecb85b65519e74026ff17675b6f8f916f4a",
+          "Digests": [
+            {
+              "Digest": "sha512:bf690311ee7b95e713ba568322e3533f2dd1cb880b189e99d4edef13592b81764daec43e2c54c61d5c558dc5cfb35ecb85b65519e74026ff17675b6f8f916f4a",
+              "Source": "sbom"
+            }
+          ]
         }
       ],
       "Vulnerabilities": [
@@ -35,7 +41,7 @@
           "PkgName": "lodash",
           "PkgIdentifier": {
             "PURL": "pkg:npm/lodash@4.17.21",
-            "UID": "98c3ca8442377e96",
+            "UID": "b5c2f2d7e92c1568",
             "BOMRef": "pkg:npm/lodash@4.17.21"
           },
           "InstalledVersion": "4.17.21",
@@ -200,7 +206,7 @@
           "PkgName": "lodash",
           "PkgIdentifier": {
             "PURL": "pkg:npm/lodash@4.17.21",
-            "UID": "98c3ca8442377e96",
+            "UID": "b5c2f2d7e92c1568",
             "BOMRef": "pkg:npm/lodash@4.17.21"
           },
           "InstalledVersion": "4.17.21",
