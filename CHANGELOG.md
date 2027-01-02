@@ -90,8 +90,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
     from. A preview says what the decisions change and lists the added or changed
     libraries whose vulnerabilities cannot be looked up; once confirmed, with a
     second person when the organization asks for one, they apply from the next scan
-    of the branch. Another branch takes a decision that brings in such a library only
-    after an approval. Whoever asked for a request that a newer one replaces is told.
+    of the branch. A confirmed decision whose evidence changed says to decide again.
+    Another branch takes a decision that brings in such a library only after an
+    approval. Whoever asked for a request that a newer one replaces is told.
   - Super admins get an alert when matching is paused because the service kept
     failing.
 - `POST /v1/projects/{project_id}/gate-verdicts` takes an optional full `ref`
