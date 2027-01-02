@@ -341,7 +341,8 @@
       "component_approval": "{{value}} 사용 승인",
       "component_approval_decided": "{{value}} 사용 승인, 이미 결정함",
       "open_vulnerability": "{{value}}, 아직 열려 있음",
-      "not_matched": "취약점을 확인하지 못함"
+      "not_matched": "취약점을 확인하지 못함",
+      "unchecked": "취약점을 조회할 수 없음"
     },
     "whole_scan": "스캔 전체",
     "confirm": {

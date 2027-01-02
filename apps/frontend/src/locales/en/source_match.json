@@ -341,7 +341,8 @@
       "component_approval": "approval for {{value}}",
       "component_approval_decided": "approval for {{value}}, decided before",
       "open_vulnerability": "{{value}}, still open",
-      "not_matched": "not checked for vulnerabilities"
+      "not_matched": "not checked for vulnerabilities",
+      "unchecked": "its vulnerabilities cannot be looked up"
     },
     "whole_scan": "Whole scan",
     "confirm": {
