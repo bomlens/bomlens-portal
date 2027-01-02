@@ -384,6 +384,21 @@ def _audit_rows_use_a_known_target_table(request: pytest.FixtureRequest) -> Iter
 
 
 @pytest.fixture(autouse=True)
+def _pooled_connections_keep_no_settings() -> Iterator[None]:
+    """Fail the test that left a setting on a connection the next one gets."""
+    yield
+    from tests._pooled_settings import take_left_settings
+
+    left = take_left_settings()
+    if left:
+        pytest.fail(
+            f"settings left on a pooled connection of core.db: {left}. Later tests would run "
+            "with them, whichever those are. Use SET LOCAL, which ends with the transaction.",
+            pytrace=False,
+        )
+
+
+@pytest.fixture(autouse=True)
 def _reset_rate_limiter() -> None:
     """Clear slowapi's in-memory storage so rate-limit state never leaks."""
     try:

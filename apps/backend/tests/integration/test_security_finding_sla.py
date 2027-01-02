@@ -955,8 +955,10 @@ async def test_the_deadline_does_not_depend_on_the_session_time_zone(
         for start in (base - timedelta(minutes=1), base, base + timedelta(hours=15, minutes=30))
     ]
     with sync_session_scope() as session:
-        session.execute(sa.text("SET TIME ZONE 'Asia/Seoul'"))
+        # LOCAL: the connection goes back to the pool and on to other tests.
+        session.execute(sa.text("SET LOCAL TIME ZONE 'Asia/Seoul'"))
         sla.refresh_pair(session, scene.project_id, "sast", today=_today())
+        assert session.scalar(sa.text("SHOW TIME ZONE")) == "Asia/Seoul"
         session.commit()
     for finding_id in made:
         row = await _row(client, finding_id)
