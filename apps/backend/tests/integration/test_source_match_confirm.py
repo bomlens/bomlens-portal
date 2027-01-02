@@ -52,6 +52,7 @@ from services.source_match_access import (
     SourceMatchInvalid,
 )
 from services.source_match_confirm import Confirmed, confirm_bundle, request_key
+from services.source_match_effect import Effect
 from services.source_match_preview import end_bundles_of_deleted_ref
 from services.source_match_retention import held_for_approval, sweep
 from services.source_match_switch import lock_project
@@ -286,6 +287,33 @@ async def test_an_open_vulnerability_where_one_person_may_not_close_one(case: Ca
     assert confirmed.state == "pending_approval"
     [request] = _requests(case.world)
     assert {entry["rule"] for entry in request.payload["allowed"]} == {"open_vulnerability"}
+
+
+async def test_the_request_names_what_nobody_can_check_apart(case: Case) -> None:
+    _organization(case.world, policy_change_approval="loosening_only")
+    await case.scan("matched")
+    bundle_id = await case.preview(*HARMLESS)
+    other = {"rule": "critical_cve", "purl": "pkg:npm/a@1", "value": "CVE-1"}
+    unchecked = {"rule": "unchecked", "purl": "pkg:github/o/r@1", "value": None}
+    found = Effect([other, unchecked], [])
+
+    async def compared(*_: Any, **__: Any) -> Effect:
+        return found
+
+    with sync_session_scope() as session:
+        session.execute(
+            sa.update(SourceMatchBundle)
+            .where(SourceMatchBundle.id == bundle_id)
+            .values(allowed=found.allowed, newly_blocking=[])
+        )
+        session.commit()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(source_match_confirm, "compare", compared)
+        confirmed = await case.confirm(bundle_id)
+    assert confirmed.state == "pending_approval"
+    [request] = _requests(case.world)
+    names = ("allowed", "allowed_count", "unchecked", "unchecked_count")
+    assert [request.payload[name] for name in names] == [[other], 1, [unchecked], 1]
 
 
 async def test_without_change_requests_nothing_is_asked(

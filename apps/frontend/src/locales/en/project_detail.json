@@ -324,6 +324,7 @@
         "unconfirmed_without_evidence": "The source match of this scan could not be confirmed, and there is no earlier match to judge it on.",
         "hidden_by_declaration": "The source match found a library again and does not count it, because a package is declared with its name or address.",
         "excluded_by_decision": "A review took a library out of the source match, and the library now blocks for something that was not part of that review.",
+        "decision_not_applied": "A decision put a library in, and this scan could not use the decision. The library still counts.",
         "release_pending": "Source matching is off, and the evidence of an earlier match is waiting to be released.",
         "forbidden": "forbidden license {{name}}",
         "malicious": "known-malicious package",
@@ -331,6 +332,7 @@
         "resolve_unconfirmed": "To resolve this, scan again once the match service answers, add an exception for the license or package, or record a verdict on a CVE that the Vulnerabilities tab lists. An exception needs no new scan. Matching can pause for up to a day after repeated failures.",
         "resolve_hidden_by_declaration": "To resolve this, remove the copy from the source and scan again, add an exception for the license or package, or record a verdict on a CVE that the Vulnerabilities tab lists. An exception needs no new scan.",
         "resolve_excluded_by_decision": "To resolve this, preview the decisions about the library again and confirm them, or take them back, and scan again, or add an exception for the license or package. An exception needs no new scan.",
+        "resolve_decision_not_applied": "To resolve this, preview the decisions of the branch again and confirm them, or take the decision about the library back, and scan again. You can also add an exception for the license or package, or record a verdict on a CVE that the Vulnerabilities tab lists. An exception needs no new scan.",
         "resolve_release_pending": "To resolve this, ask a group administrator to release the evidence, add an exception for the license or package, or record a verdict on a CVE that the Vulnerabilities tab lists. None of them needs a new scan.",
         "exceptions": "Add an exception for a license",
         "decide": "Is a library not what the match says? Decide about it in the Identification tab. A decision applies from the next scan, an exception at once."

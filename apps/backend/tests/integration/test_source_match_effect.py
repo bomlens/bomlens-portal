@@ -27,11 +27,13 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
+from models.source_match import SourceMatchResult
 from services.component_approval_service import _group_license_sets, _license_set_select
 from services.policy_gate import evaluate_gate
 from services.source_match_effect import Effect, compare, hits_of, load
+from services.source_match_premises import Changes
 from tasks import source_match_compute as task
-from tasks.source_match_rebuild import entries_of, libraries_without, read_files
+from tasks.source_match_rebuild import entries_of, libraries_with, read_files
 from tests._db_required import migrate_to_head
 from tests._source_match_settings import one_registration  # noqa: F401
 from tests._source_match_world import MatchWorld, remove_worlds
@@ -63,7 +65,8 @@ def _lists(world: MatchWorld, scan_id: uuid.UUID, *gone: str) -> tuple[list[Any]
     before = task.copy_files(review, folder)
     files = read_files(folder, before)
     return tuple(  # type: ignore[return-value]
-        entries_of(files, libraries_without(files, names), ()) for names in ((), gone)
+        entries_of(files, libraries_with(files, Changes(gone=frozenset(names))), ())
+        for names in ((), gone)
     )
 
 
@@ -237,6 +240,73 @@ async def test_what_the_policy_of_the_project_adds(
     monkeypatch.setenv("GATE_CHECKS_ENABLED", "false")
     effect = await _compare(db_factory, world, scan_id, "openssl")
     assert "check_cve" not in {x["rule"] for x in effect.allowed}
+
+
+async def test_what_the_lists_say_takes_the_place_of_what_the_scan_found(
+    db_factory: Any, world: MatchWorld
+) -> None:
+    """An exception that is in force now holds for it too, and so does what the scan
+    found out about a CVE that both have."""
+    scan_id = _scan(world, "matched")
+    purl = _purls(world, scan_id)["openssl"]
+    both, before_only = (_finding(scan_id, purl, severity="critical") for _ in range(2))
+    closed = _finding(scan_id, purl, severity="critical", status="not_affected")
+    other = _finding(scan_id, _purls(world, scan_id)["named"])
+    with sync_session_scope() as session:
+        session.execute(
+            sa.update(VulnerabilityFinding)
+            .where(
+                VulnerabilityFinding.scan_id == scan_id,
+                VulnerabilityFinding.vulnerability_id
+                == select(Vulnerability.id)
+                .where(Vulnerability.external_id == both)
+                .scalar_subquery(),
+            )
+            .values(reachable=False)
+        )
+        session.commit()
+    before, _ = _lists(world, scan_id)
+    said = [[both, "critical"], [closed, "critical"], ["CVE-2099-1", "high"]]
+    listed = [{**x, "cves": said} if x["purl"] == purl else x for x in before]
+    async with db_factory() as session:
+        facts = await load(
+            session,
+            project_id=world.project_id,
+            scan_id=scan_id,
+            lists=[listed],
+            now=datetime.now(UTC),
+        )
+    assert {(f.cve, f.reachable) for f in facts.of_lists} == {
+        (both, False),
+        ("CVE-2099-1", None),
+    }
+    assert {f.cve for f in facts.replaced} == {before_only}
+    mine = {both, before_only, closed, other}
+    assert {f.cve for f in facts.findings} & mine == {other}
+    assert {f.cve for f in facts.stored} & mine == {both, before_only, other}
+
+
+async def test_what_the_scan_has_only_by_decisions_is_not_what_it_had(
+    db_factory: Any, world: MatchWorld
+) -> None:
+    scan_id = _scan(world, "matched")
+    purls = _purls(world, scan_id)
+    mine = {name: _finding(scan_id, purls[name]) for name in ("openssl", "named")}
+    with sync_session_scope() as session:
+        result = session.get_one(SourceMatchResult, scan_id)
+        result.evidence = {**(result.evidence or {}), "new_purls": [purls["openssl"]]}
+        session.commit()
+    before, _ = _lists(world, scan_id, "openssl")
+    async with db_factory() as session:
+        facts = await load(
+            session,
+            project_id=world.project_id,
+            scan_id=scan_id,
+            lists=[before],
+            now=datetime.now(UTC),
+        )
+    for rows in (facts.findings, facts.stored):
+        assert {f.cve for f in rows} & set(mine.values()) == {mine["named"]}
 
 
 @pytest.mark.parametrize("synced", [None, "before", "after"])

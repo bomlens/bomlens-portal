@@ -61,7 +61,7 @@ from services.source_match_access import (
 )
 from services.source_match_confirm import reach_bundle
 from services.source_match_decisions import decisions_tag, in_force, last_sequence, of_place
-from services.source_match_effect import approval_needed, hits_in
+from services.source_match_effect import approval_needed, hits_in, split_unchecked
 from services.source_match_preview import bundles_of_place
 
 _MAX_FILE_COUNT: Final = 2**31 - 1
@@ -454,9 +454,11 @@ def _described(
 ) -> dict[str, Any]:
     recheck = {entry["index"]: entry["reason"] for entry in found.recheck or ()}
     before, after = _parts(found.before_libraries or ()), _parts(found.after_libraries or ())
+    allowed, unchecked = split_unchecked(found.allowed or ())
     lists: dict[str, Sequence[dict[str, Any]]] = {
         "removed": [before[key] for key in sorted(before.keys() - after.keys())],
-        "allowed": found.allowed or [],
+        "allowed": allowed,
+        "unchecked": unchecked,
         "newly_blocking": found.newly_blocking or [],
     }
     described: dict[str, Any] = {

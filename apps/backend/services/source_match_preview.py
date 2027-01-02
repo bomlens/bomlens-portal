@@ -110,6 +110,7 @@ RESULT_DIFFERS: Final = "result_differs"
 INPUT_TOO_LARGE: Final = "input_too_large"
 ENGINE_FAILED: Final = "engine_failed"
 ENGINE_DIFFERS: Final = "engine_differs"
+VULNERABILITIES_FAILED: Final = "vulnerabilities_failed"
 INTERNAL_ERROR: Final = "internal_error"
 #: ``source_match_bundles.failure_reason``.
 FAILURE_REASONS: Final = (
@@ -124,8 +125,10 @@ FAILURE_REASONS: Final = (
     # The kept files and the decisions are more than the worker has memory for.
     INPUT_TOO_LARGE,
     ENGINE_FAILED,
-    # The engine left out something else than Portal expects.
+    # The engine changed something else than Portal expects.
     ENGINE_DIFFERS,
+    # Trivy did not say what it knows of a package URL the scan did not have.
+    VULNERABILITIES_FAILED,
     INTERNAL_ERROR,
 )
 
@@ -514,6 +517,7 @@ __all__ = [
     "RESCAN_NEEDED",
     "RESULT_DIFFERS",
     "STOPPED",
+    "VULNERABILITIES_FAILED",
     "SWEEP_EVERY",
     "bundles_of_place",
     "decisions_size",

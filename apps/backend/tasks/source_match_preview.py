@@ -83,6 +83,7 @@ from tasks.source_match_compute import (
 from tasks.source_match_rebuild import (
     read_files,
 )
+from tasks.source_match_trivy import ask
 
 log = structlog.get_logger("source_match.preview")
 
@@ -254,11 +255,13 @@ def _compute(inputs: Inputs) -> dict[str, Any]:
         without = undecided(inputs, files, before)
         base = apply(inputs, inputs.base, files, before, folders)
         after = apply(inputs, inputs.new, files, before, folders)
-    effect = asyncio.run(_compare(inputs, (without, base.libraries, after.libraries)))
+        found = ask(folder, without, (base.libraries, after.libraries))
+    lists = [found.noted(x) for x in (without, base.libraries, after.libraries)]
+    effect = asyncio.run(_compare(inputs, lists))
     return {
-        "before_libraries": without,
-        "base_libraries": base.libraries,
-        "after_libraries": after.libraries,
+        "before_libraries": lists[0],
+        "base_libraries": lists[1],
+        "after_libraries": lists[2],
         "allowed": effect.allowed,
         "newly_blocking": effect.newly_blocking,
         "recheck": after.recheck,

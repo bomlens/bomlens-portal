@@ -68,7 +68,7 @@ from services.source_match_access import (
     writing,
 )
 from services.source_match_decisions import clean_text, refuse_deleted_ref, scope_of
-from services.source_match_effect import approval_needed, compare, hits_in
+from services.source_match_effect import approval_needed, compare, hits_in, split_unchecked
 from services.source_match_files import PORTAL_BEFORE_ROLE, read_kept, repository_digest
 from services.source_match_items import pins
 from services.source_match_premises import Item, Now, to_recheck
@@ -516,7 +516,8 @@ def _emit_audit(
 def _payload(project: Project, bundle: SourceMatchBundle) -> dict[str, Any]:
     """What the request says of the bundle. Everybody in the group may read a
     request, and only a developer the decisions: those are not quoted."""
-    allowed, blocking = bundle.allowed or [], bundle.newly_blocking or []
+    allowed, unchecked = split_unchecked(bundle.allowed or ())
+    blocking = bundle.newly_blocking or []
     return {
         "action": APPLY_BUNDLE,
         "project_id": str(project.id),
@@ -532,6 +533,8 @@ def _payload(project: Project, bundle: SourceMatchBundle) -> dict[str, Any]:
         "recheck_count": len(bundle.recheck or ()),
         "allowed_count": len(allowed),
         "allowed": allowed[:MAX_NAMED],
+        "unchecked_count": len(unchecked),
+        "unchecked": unchecked[:MAX_NAMED],
         "newly_blocking_count": len(blocking),
         "newly_blocking": blocking[:MAX_NAMED],
     }

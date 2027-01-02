@@ -30,7 +30,7 @@ from services.sca_comment import (
     build_pr_comment_markdown,
     post_pr_comment,
 )
-from services.source_match_gate import BlockingLibrary, EvidenceVerdict
+from services.source_match_gate import BlockingLibrary, EvidenceVerdict, blocking_clause
 
 
 def _make_gate_result(
@@ -588,3 +588,13 @@ def test_markdown_says_that_a_declaration_hides_a_library() -> None:
     lines = _match_section(match)
     assert lines[0] == "### Matched libraries hidden by a declared package"
     assert lines[-1] == TEXT["en"]["source_match_resolve_hidden_by_declaration"]
+
+
+@pytest.mark.parametrize("language", ["en", "ko"])
+def test_markdown_says_that_a_decision_was_not_used(language: str) -> None:
+    put_in = _library(malicious=True, hidden_by="decision_not_applied")
+    match = EvidenceVerdict(None, False, blocking=(_library(malicious=True), put_in))
+    lines = _match_section(match, language)
+    assert lines[0] == f"### {TEXT[language]['source_match_title_decision_not_applied']}"
+    assert lines[-1] == TEXT[language]["source_match_resolve_decision_not_applied"]
+    assert "was not used in this scan, and 2 libraries" in blocking_clause(match)

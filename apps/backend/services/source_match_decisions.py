@@ -43,10 +43,13 @@ from models import Project, Scan
 from models.auth import AuditLog
 from models.source_match import (
     BLOCKED_CANDIDATES_DIFFER,
+    DECISION_ADD,
     DECISION_COINCIDENCE,
     DECISION_DECLARED,
     DECISION_LATER,
+    DECISION_ORIGIN,
     DECISION_OURS,
+    DECISION_VERSION,
     ITEM_CONTEST,
     ITEM_GROUP,
     ORIGIN_UNREADABLE,
@@ -70,7 +73,11 @@ from services.source_match_access import (
 )
 from services.source_match_files import PORTAL_BEFORE_ROLE, read_kept, repository_digest
 from services.source_match_items import pins
-from services.source_match_premises import declared_packages
+from services.source_match_premises import (
+    choice_of,
+    chosen_candidate,
+    declared_packages,
+)
 from services.source_match_registration import live_registration
 from services.source_match_switch import lock_project, lock_registration, matching_on
 
@@ -82,10 +89,14 @@ ACCEPTED_DECISIONS: Final = (
     DECISION_DECLARED,
     DECISION_LATER,
 )
-_NEEDS_REASON: Final = (DECISION_OURS, DECISION_COINCIDENCE)
+_NEEDS_REASON: Final = (DECISION_OURS, DECISION_COINCIDENCE, DECISION_ADD, DECISION_ORIGIN)
+#: About a library, not about a file that several claim.
+_OF_A_GROUP: Final = (DECISION_DECLARED, DECISION_ADD, DECISION_VERSION)
 MAX_AT_ONCE: Final = 200
 MAX_REASON: Final = 2_000
 MAX_DECLARED_AS: Final = 500
+MAX_VERSION: Final = 200
+MAX_CHOICE: Final = 1_000
 #: Of the decisions file, which the engine runner refuses over it.
 MAX_DOCUMENT_BYTES: Final = 8 * 1024 * 1024
 #: What one request may add to the database in files and premises.
@@ -102,6 +113,20 @@ class DecisionInput:
     decision: str
     reason: str | None = None
     declared_as: str | None = None
+    version: str | None = None
+    #: The library a file came from, by its ``name_key`` among the candidates.
+    choice: str | None = None
+
+
+@dataclass(frozen=True)
+class _Checked:
+    """The texts of a decision, cleaned."""
+
+    reason: str | None
+    declared_as: str | None = None
+    version: str | None = None
+    #: As the engine names it (``services.source_match_premises.choice_of``).
+    choice: str | None = None
 
 
 @dataclass(frozen=True)
@@ -327,22 +352,44 @@ def _refuse_blocked(item: SourceMatchItem, contests: Iterable[SourceMatchItem]) 
         )
 
 
-def _checked(entry: DecisionInput, kind: str) -> tuple[str | None, str | None]:
-    """The reason and the declared name, cleaned."""
+def _checked(entry: DecisionInput, about: About) -> _Checked:
+    kind, _ = _named(about)
     if entry.decision not in ACCEPTED_DECISIONS:
         raise SourceMatchInvalid("decision", "this decision is not available")
     reason = clean_text("reason", entry.reason, MAX_REASON)
     declared_as = clean_text("declared_as", entry.declared_as, MAX_DECLARED_AS)
+    version = clean_text("version", entry.version, MAX_VERSION)
+    choice = clean_text("choice", entry.choice, MAX_CHOICE)
     if entry.decision in _NEEDS_REASON and reason is None:
         raise SourceMatchInvalid("reason", "this decision needs a reason")
-    if entry.decision == DECISION_DECLARED:
-        if kind != ITEM_GROUP:
-            raise SourceMatchInvalid("decision", "a contested file is not a declared package")
-        if declared_as is None:
-            raise SourceMatchInvalid("declared_as", "name the declared package")
-    elif declared_as is not None:
-        raise SourceMatchInvalid("declared_as", "only for a declared package")
-    return reason, declared_as
+    if entry.decision in _OF_A_GROUP and kind != ITEM_GROUP:
+        raise SourceMatchInvalid("decision", "this decision is not for a contested file")
+    if entry.decision == DECISION_ORIGIN and kind != ITEM_CONTEST:
+        raise SourceMatchInvalid("decision", "this decision is for a contested file only")
+    for field, value, of in (
+        ("declared_as", declared_as, DECISION_DECLARED),
+        ("version", version, DECISION_VERSION),
+        ("choice", choice, DECISION_ORIGIN),
+    ):
+        if (value is None) == (entry.decision == of):
+            raise SourceMatchInvalid(
+                field, "this decision needs it" if value is None else "not for this decision"
+            )
+    if version is not None and (version.lower() == "unknown" or any(map(str.isspace, version))):
+        raise SourceMatchInvalid("version", "not a version")
+    if choice is not None and isinstance(about, SourceMatchItem):
+        choice = _named_by_engine(about, choice)
+    return _Checked(reason, declared_as, version, choice)
+
+
+def _named_by_engine(item: SourceMatchItem, name_key: str) -> str:
+    chosen = [c for c in item.candidates if c["name_key"] == name_key]
+    if not chosen:
+        raise SourceMatchInvalid("choice", "no such library claims this file")
+    choice = choice_of(chosen[0])
+    if chosen_candidate(item.candidates, choice) is None:
+        raise SourceMatchInvalid("choice", "two libraries of this file share a package URL")
+    return choice
 
 
 async def _declared(
@@ -479,6 +526,17 @@ def too_many_decisions() -> SourceMatchConflict:
     )
 
 
+def _others(premises: dict[str, Any], choice: str) -> list[dict[str, str]]:
+    """The other libraries that claimed the file. The engine asks again about a new
+    one with another kind of licence, and only then."""
+    return [
+        {"purl": purl, "license": ", ".join(candidate["licenses"])[:MAX_CHOICE]}
+        for candidate in premises["candidates"]
+        for purl in candidate["purls"] or [candidate["name_key"]]
+        if purl != choice
+    ]
+
+
 def decision_document(decisions: Iterable[SourceMatchDecision]) -> bytes:
     """The decisions as the engine reads them (its ``match-decisions-1.json``)."""
     entries = []
@@ -495,6 +553,12 @@ def decision_document(decisions: Iterable[SourceMatchDecision]) -> bytes:
                 "decision": row.decision,
                 **({"reason": row.reason} if row.reason else {}),
                 **({"declared_as": row.declared_as} if row.declared_as else {}),
+                **({"version": row.version} if row.version else {}),
+                **(
+                    {"choice": row.choice, "others": _others(row.premises, row.choice)}
+                    if row.choice
+                    else {}
+                ),
                 "files": [{"key": key, "alt": alt} for key, alt in row.files],
             }
         )
@@ -567,11 +631,13 @@ async def save_decisions(
             raise SourceMatchInvalid("decisions", f"send 1 to {MAX_AT_ONCE} decisions")
         if len(set(numbers)) != len(numbers):
             raise SourceMatchInvalid("decisions", "one decision for each item")
-        checked = [_checked(entry, _named(items[entry.item_number])[0]) for entry in entries]
-        packages = await _declared(review, {name for _, name in checked if name is not None})
+        checked = [_checked(entry, items[entry.item_number]) for entry in entries]
+        packages = await _declared(
+            review, {texts.declared_as for texts in checked if texts.declared_as is not None}
+        )
         added = []
         pinned = 0
-        for place, (entry, (reason, declared_as)) in enumerate(
+        for place, (entry, texts) in enumerate(
             zip(entries, checked, strict=True), start=1
         ):
             about = items[entry.item_number]
@@ -589,7 +655,7 @@ async def save_decisions(
                         generation,
                         about,
                         contests_with(about),
-                        None if declared_as is None else packages[declared_as],
+                        None if texts.declared_as is None else packages[texts.declared_as],
                     ),
                 }
             pinned += sum(
@@ -609,8 +675,10 @@ async def save_decisions(
                     item_kind=kind,
                     item_name=name,
                     decision=entry.decision,
-                    reason=reason,
-                    declared_as=declared_as,
+                    reason=texts.reason,
+                    declared_as=texts.declared_as,
+                    version=texts.version,
+                    choice=texts.choice,
                     files=files,
                     premises=premises,
                     decided_by_user_id=fresh.id,
@@ -673,11 +741,13 @@ def _audit(
 __all__ = [
     "ACCEPTED_DECISIONS",
     "MAX_AT_ONCE",
+    "MAX_CHOICE",
     "MAX_DECLARED_AS",
     "MAX_DOCUMENT_BYTES",
     "MAX_PINNED_BYTES",
     "MAX_REASON",
     "MAX_TOTAL_BYTES",
+    "MAX_VERSION",
     "DecisionInput",
     "SavedDecisions",
     "clean_text",

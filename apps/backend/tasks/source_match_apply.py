@@ -23,8 +23,8 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Final
 
@@ -69,21 +69,22 @@ from services.source_match import (
     with_critical_cves,
 )
 from services.source_match_effect import (
-    NOT_MATCHED,
     Facts,
     Hit,
     approval_needed,
     entries,
     gone_purls,
     hits_in,
-    hits_of,
     kept_findings,
+    let_go,
     load,
+    unchecked,
 )
 from services.source_match_premises import connected
 from services.source_match_preview import ENGINE_FAILED, INTERNAL_ERROR, effective_bundle
 from services.source_match_switch import lock_project, lock_registration, why_off
 from tasks._scan_pipeline import ScanSaveDeferred, run_save_step
+from tasks.source_match_before import Before
 from tasks.source_match_compute import (
     Applied,
     ComputeFailed,
@@ -96,18 +97,21 @@ from tasks.source_match_compute import (
     reviewed_by_engine,
     to_check,
     undecided,
-    without,
+    with_decisions,
     workspace,
 )
 from tasks.source_match_rebuild import MatchFiles, chosen_sbom, library_key, read_files
 from tasks.source_match_result import outcome_of
 from tasks.source_match_run import seconds_left
+from tasks.source_match_trivy import Answer, ask, new_purls
 
 log = structlog.get_logger("source_match.apply")
 
 #: Seconds the scan has to have left: two runs of the engine at their limit, and the
 #: steps after this one.
 MIN_SECONDS_LEFT: Final = 900.0
+#: Of that, what the steps after Trivy need, and its own end when it is stuck.
+_SECONDS_AFTER_TRIVY: Final = 600.0
 #: How long to look for decisions of the default branch that let nothing go, where
 #: all of them together do.
 _CHOOSING_SECONDS: Final = 60.0
@@ -131,6 +135,10 @@ class Chosen:
     #: The SBOM the scan has from now on, and its bytes where the engine wrote them.
     sbom: dict[str, Any]
     data: bytes | None
+    #: The package URLs the scan has only by the decisions, and the ``Results`` of
+    #: Trivy about them.
+    new_purls: frozenset[str] = frozenset()
+    trivy: Sequence[dict[str, Any]] = ()
 
 
 #: Puts it in the place of what is stored, in the given transaction.
@@ -175,6 +183,15 @@ class _Worked:
     #: Of the default branch: they hold here and would let something go.
     proposals: Sequence[int]
     chosen: Chosen
+
+    @property
+    def changed(self) -> bool:
+        """Whether anything is different with them, also only what is said of a
+        library or of a hidden one."""
+        applied = self.chosen.applied
+        changes = applied.changes
+        carried = sum("carried" in x for x in applied.libraries)
+        return bool(changes.gone or changes.reviewed) or carried != len(self.inputs.carried)
 
 
 def _bundle_for(session: Session, scan: Scan, generation: int) -> _Found | None:
@@ -266,31 +283,25 @@ def _facts(
     return asyncio.run(read())
 
 
-def _let_go(
-    before: list[dict[str, Any]], after: list[dict[str, Any]], facts: Facts
-) -> tuple[set[Hit], set[str]]:
-    """What is no longer held against the scan, and package URLs nothing is known of."""
-    first, second = (hits_of(libraries, before, facts) for libraries in (before, after))
-    new = {hit.purl or "" for hit in second - first if hit.rule == NOT_MATCHED}
-    return first - second, new
-
-
 def _harmless(
     inputs: Inputs,
     given: Decisions,
     valid: Sequence[int],
     files: MatchFiles,
-    kept: Any,
+    kept: Before,
     before: list[dict[str, Any]],
+    answer: Answer,
 ) -> list[int]:
     """The decisions that let nothing go: all, or as many as can be found in time,
     always with those they depend on."""
-    everything = without(inputs, given, valid, files, kept)
-    facts = _facts(inputs.project_id, inputs.scan_id, (before, everything.libraries))
+
+    def libraries(places: Sequence[int]) -> list[dict[str, Any]]:
+        return answer.noted(with_decisions(inputs, given, places, files, kept).libraries)
+
+    facts = _facts(inputs.project_id, inputs.scan_id, (before, libraries(valid)))
 
     def lets_go(places: Sequence[int]) -> bool:
-        after = without(inputs, given, places, files, kept).libraries
-        return any(_let_go(before, after, facts))
+        return any(let_go(before, libraries(places), facts))
 
     if not lets_go(valid):
         return list(valid)
@@ -306,7 +317,9 @@ def _harmless(
     return sorted(chosen)
 
 
-def _work_out(given: _Given, inputs: Inputs, mode: str) -> _Worked:
+def _work_out(
+    given: _Given, inputs: Inputs, mode: str, left: Callable[[], float]
+) -> _Worked:
     decisions = given.decisions
     with workspace() as folder:
         folders = ReviewFolders(work=folder, inputs=folder / "inputs")
@@ -315,16 +328,22 @@ def _work_out(given: _Given, inputs: Inputs, mode: str) -> _Worked:
         before = undecided(inputs, files, kept)
         recheck = to_check(inputs, decisions, kept, folders)
         valid = [place for place in range(len(decisions.document)) if place not in recheck]
-        places = valid
-        if not given.own and valid:
-            # Under ``all`` every confirmation needs an approval, and this one has none.
-            places = (
-                [] if mode == "all" else _harmless(inputs, decisions, valid, files, kept, before)
-            )
-        applied = without(inputs, decisions, places, files, kept)
-        reviewed = reviewed_by_engine(inputs, decisions, places, applied.gone, files, folders)
+        # Under ``all`` every confirmation needs an approval, and this one has none.
+        places = [] if not given.own and mode == "all" else valid
+        applied = with_decisions(inputs, decisions, places, files, kept)
+        seconds = left() - _SECONDS_AFTER_TRIVY
+        answer = ask(folder, before, [applied.libraries], seconds=seconds)
+        before = answer.noted(before)
+        if not given.own and places:
+            places = _harmless(inputs, decisions, places, files, kept, before, answer)
+            applied = with_decisions(inputs, decisions, places, files, kept)
+        reviewed = reviewed_by_engine(
+            inputs, decisions, places, applied.changes, files, folders
+        )
+    applied = replace(applied, libraries=answer.noted(applied.libraries))
+    new = new_purls(before, [applied.libraries])
     engine_sbom = files.sbom if reviewed is None else reviewed.document
-    sbom = chosen_sbom(files, engine_sbom, applied.gone) if applied.gone else engine_sbom
+    sbom = chosen_sbom(files, engine_sbom, applied.changes)
     data = reviewed.data if reviewed is not None and sbom is engine_sbom else None
     return _Worked(
         given,
@@ -334,7 +353,7 @@ def _work_out(given: _Given, inputs: Inputs, mode: str) -> _Worked:
         places,
         recheck,
         sorted(set(valid) - set(places)),
-        Chosen(applied, sbom, data),
+        Chosen(applied, sbom, data, frozenset(new), answer.report_of(new)),
     )
 
 
@@ -365,7 +384,7 @@ def _without_data(
     return [
         {"rule": rule, "purl": row.purl, "value": row.cve}
         for rule in rules
-        for row in facts.findings
+        for row in (*facts.findings, *facts.of_lists, *facts.replaced)
         if row.purl in gone
     ]
 
@@ -380,14 +399,35 @@ def _excluded(
 ) -> list[dict[str, Any]]:
     """What the decisions took out of the components (``before`` and ``after`` as the
     evidence has them) and of the evidence that is carried on (``dropped``)."""
+    allowed = [*(worked.given.allowed if worked.given.own else ()), *without_data]
+
+    def allowed_of(purl: str) -> list[dict[str, Any]]:
+        return [x for x in allowed if x["purl"] in (purl, purl_without_version(purl))]
+
+    def names_of(item: Mapping[str, Any]) -> set[str]:
+        return {library_key(part["name"]) for part in (item, *item.get("also", ()))}
+
     stays = {item["purl"]: item for item in after}
+    #: With a corrected version, by the package URL before.
+    moved: dict[str, list[dict[str, Any]]] = {}
+    for library in worked.chosen.applied.libraries:
+        for purl in library.get("replaces", ()):
+            if library["purl"] in stays:
+                moved.setdefault(purl, []).append(stays[library["purl"]])
     gone: list[dict[str, Any]] = []
     for item in before:
         now = stays.get(item["purl"])
+        others = moved.get(item["purl"], ())
         if now is None:
-            gone.append(item)
+            if not others:
+                gone.append(item)
+                continue
+            # It is there in another version, and its licences are judged with that.
+            left = {**item, "licenses": _less(item["licenses"], others)}
+            if left["licenses"] or allowed_of(item["purl"]):
+                gone.append(left)
             continue
-        names = {library_key(part["name"]) for part in (now, *now.get("also", ()))}
+        names = names_of(now).union(*map(names_of, others))
         parts = [
             part
             for part in (item, *item.get("also", ()))
@@ -401,7 +441,7 @@ def _excluded(
             {
                 **{key: value for key, value in parts[0].items() if key != "also"},
                 "purl": item["purl"],
-                "licenses": [x for x in item["licenses"] if x not in now["licenses"]],
+                "licenses": _less(item["licenses"], (now, *others)),
                 "critical_cves": [],
                 **({"also": parts[1:]} if parts[1:] else {}),
             }
@@ -412,14 +452,19 @@ def _excluded(
             of=of,
             bundle_id=worked.given.bundle_id,
             decisions=_made_by(worked, item),
-            allowed=[
-                entry
-                for entry in (*(worked.given.allowed if worked.given.own else ()), *without_data)
-                if entry["purl"] in (item["purl"], purl_without_version(item["purl"]))
-            ],
+            allowed=allowed_of(item["purl"]),
         )
-        for item in (*gone, *dropped)
+        for item in (
+            *gone,
+            # What a decision put in is a library of the scan where it is applied.
+            *(x for x in dropped if x["purl"] not in stays or not x.get("put_in")),
+        )
     ]
+
+
+def _less(licenses: Sequence[str], others: Iterable[Mapping[str, Any]]) -> list[str]:
+    there = {name for other in others for name in other["licenses"]}
+    return [name for name in licenses if name not in there]
 
 
 def _numbers(worked: _Worked, places: Collection[int]) -> list[str]:
@@ -466,6 +511,7 @@ def _judge(
     if not worked.given.own:
         # Chosen because nothing went. A policy has changed since.
         return {"reason": NOT_ALLOWED, "beyond": entries(gone)} if gone else None
+    gone = gone | unchecked(worked.before, worked.chosen.applied.libraries)
     beyond = gone - hits_in(worked.given.allowed)
     if beyond:
         return {"reason": NOT_ALLOWED, "beyond": entries(beyond)}
@@ -497,7 +543,7 @@ def _save(scan_uuid: uuid.UUID, worked: _Worked, swap: Swap) -> bool:
             # Which of the default branch's decisions are taken depends on it.
             raise _Changed
         facts = _facts(scan.project_id, scan_uuid, (worked.before, applied.libraries))
-        gone, new = _let_go(worked.before, applied.libraries, facts)
+        gone, new = let_go(worked.before, applied.libraries, facts)
         held = _judge(worked, facts, gone, new, mode)
         detail: dict[str, Any] = held or {}
         if worked.given.own and worked.recheck:
@@ -510,8 +556,7 @@ def _save(scan_uuid: uuid.UUID, worked: _Worked, swap: Swap) -> bool:
         )
         result.review_detail = detail or None
         _start_items(session, worked, result, applied=held is None)
-        # Also where only what is said of a hidden library is different.
-        changes = held is None and bool(applied.gone)
+        changes = held is None and worked.changed
         if changes:
             _note(session, scan, result, worked, facts, seen, gone)
             swap(session, worked.chosen)
@@ -539,6 +584,10 @@ def _note(
         review_count=None,
     )
     found = found_by(outcome)
+    for item in found["components"]:
+        names = {library_key(part["name"]) for part in (item, *item.get("also", ()))}
+        if put_in := sorted(names & applied.put_in):
+            item["put_in"] = put_in
     stay = [item for item in applied.libraries if "carried" in item]
     kept = [place for place, item in enumerate(seen) if item in stay]
     excluded = _excluded(
@@ -562,11 +611,12 @@ def _note(
         session,
         result,
         components=found["components"],
-        gone=sorted(applied.gone),
+        gone=sorted(applied.changes.gone),
         seen=seen,
         kept=kept,
         excluded=excluded,
-        open_findings=kept_findings(facts.findings, gone),
+        open_findings=kept_findings(facts.stored, gone),
+        new_purls=sorted(worked.chosen.new_purls),
     )
     result.included_count = sum(not x.declared for x in outcome.components)
     session.flush()
@@ -587,7 +637,7 @@ def _saved(scan_uuid: uuid.UUID, worked: _Worked) -> bool | None:
         result = session.get(SourceMatchResult, scan_uuid)
         if result is None or result.bundle_id != worked.given.bundle_id:
             return None
-        return result.review_outcome == OUTCOME_APPLIED and bool(worked.chosen.applied.gone)
+        return result.review_outcome in (OUTCOME_APPLIED, OUTCOME_NONE) and worked.changed
 
 
 def _failed(scan_uuid: uuid.UUID, reason: str) -> bool:
@@ -610,9 +660,10 @@ def _try(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
     loaded = _load(scan_uuid)
     if loaded is None:
         return None
-    if seconds_left(scan_uuid)() < MIN_SECONDS_LEFT:
+    left = seconds_left(scan_uuid)
+    if left() < MIN_SECONDS_LEFT:
         raise ComputeFailed(NO_TIME_LEFT)
-    worked = _work_out(*loaded)
+    worked = _work_out(*loaded, left)
     try:
         changed = run_save_step(scan_uuid, lambda: _save(scan_uuid, worked, swap))
     except (SoftTimeLimitExceeded, ScanSaveDeferred, _Changed):

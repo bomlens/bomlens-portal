@@ -1549,7 +1549,9 @@ services:
       # Engine tasks open one session at a time. Counted by the connection budget.
       DB_SYNC_POOL_SIZE: "1"
       DB_SYNC_MAX_OVERFLOW: "1"
-      # Trivy does not run in this container.
+      # Trivy runs here on the few libraries a source match review changes. It
+      # reads the database that worker-default and worker-scan keep, and never
+      # fetches one.
       TRIVY_DB_BOOTSTRAP_ON_START: "false"
       DOCKER_HOST: tcp://docker-socket-proxy:2375
       # No broadcast control commands: a message on the broker cannot drive
@@ -1565,6 +1567,7 @@ services:
       - /tmp:mode=1777,size=256m
     volumes:
       - workspace:/workspace
+      - trivy-cache:/var/lib/trivy:ro
       # BACKUPS_ROOT comes with the shared env anchor; mounted so nothing this
       # worker might write there lands in its writable layer. It runs no
       # backup task (its only queue is trustedoss.engine).

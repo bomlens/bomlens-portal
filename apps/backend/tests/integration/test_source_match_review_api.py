@@ -746,7 +746,7 @@ async def test_what_reading_a_preview_reads(api: Api) -> None:
             statements.clear()
             seen = (await api("developer", "GET", f"/bundles/{bundle_id}")).json()
             assert seen["needs_approval"] is None
-            for name in ("decisions", "removed", "allowed", "newly_blocking"):
+            for name in ("decisions", "removed", "allowed", "unchecked", "newly_blocking"):
                 assert (seen[name], seen[f"{name}_count"]) == ([], 0)
             assert statements and not any("document" in x or "premises" in x for x in statements)
         _set(bundle_id, state="ready")
@@ -763,6 +763,19 @@ async def test_what_reading_a_preview_reads(api: Api) -> None:
     assert not any(
         re.search(r"(document|premises)( AS \w+)?(,|\s+FROM)", x) for x in statements
     ), statements
+
+
+async def test_what_nobody_can_check_is_listed_apart(api: Api) -> None:
+    await api.case.scan()
+    bundle_id = await api.case.preview(*GROUP)
+    await api.case.person("developer")
+    other = {"rule": "critical_cve", "purl": "pkg:npm/a@1", "value": "CVE-1"}
+    unchecked = {"rule": "unchecked", "purl": "pkg:github/o/r@1", "value": None}
+    _set(bundle_id, allowed=[unchecked, other])
+    seen = (await api("developer", "GET", f"/bundles/{bundle_id}")).json()
+    for name, entry in (("allowed", other), ("unchecked", unchecked)):
+        assert [x["rule"] for x in seen[name]] == [entry["rule"]]
+        assert (seen[name][0]["purl"], seen[f"{name}_count"]) == (entry["purl"], 1)
 
 
 async def test_the_limits_are_on(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:

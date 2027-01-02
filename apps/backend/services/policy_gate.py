@@ -763,7 +763,8 @@ class _ComponentTallies:
     malicious_assessed: int = 0
     eol: int = 0
     eol_known: int = 0
-    #: Those past end of life that only a source match found; not in ``eol``.
+    #: Those past end of life that only a source match found and nobody has
+    #: reviewed; not in ``eol``.
     eol_matched: int = 0
 
 
@@ -784,8 +785,9 @@ async def _component_tallies(
     component of a large scan into Python has a cost the axis does not need
     to pay.
 
-    ``matched`` are the scans with a source match. Nobody has reviewed what it
-    found, so those components do not count as past end of life there.
+    ``matched`` are the scans with a source match. What it found does not count as
+    past end of life there, unless a person has said that it is that library
+    (``reviewed``, :mod:`tasks.source_match_result`).
     """
     version = ComponentVersion
     past = version.eol_state == "eol"
@@ -796,6 +798,7 @@ async def _component_tallies(
             past,
             ScanComponent.scan_id == func.any(_ids(matched)),
             func.coalesce(ScanComponent.raw_data["source"].astext, "") == "scanoss",
+            func.coalesce(ScanComponent.raw_data["reviewed"].astext, "") != "true",
         )
         eol = [func.count().filter(past, not_(only_matched)), func.count().filter(only_matched)]
     else:
@@ -1776,6 +1779,7 @@ class Judging:
     epss_on_missing_data: str
     kev: bool
     kev_on_missing_data: str
+    eol: bool
     reachable_critical_only: bool
     malicious_gate_enabled: bool
     policy: JudgingPolicy | None
@@ -1789,6 +1793,7 @@ async def judging_of(session: AsyncSession, project_id: uuid.UUID) -> Judging:
         epss_on_missing_data=axes.epss_on_missing_data,
         kev=axes.kev,
         kev_on_missing_data=axes.kev_on_missing_data,
+        eol=axes.eol,
         reachable_critical_only=settings.reachable_critical_only,
         malicious_gate_enabled=settings.malicious_gate_enabled,
         policy=(await applied_license_policies(session, [project_id]))[project_id],

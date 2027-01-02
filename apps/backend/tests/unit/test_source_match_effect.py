@@ -18,8 +18,13 @@ from services.source_match_effect import (
     Hit,
     LicenseRow,
     Rules,
+    approval_needed,
     differences,
+    entries,
     hits_of,
+    let_go,
+    split_unchecked,
+    unchecked,
 )
 from services.source_match_gate import LibraryFacts, MatchRecord
 
@@ -333,6 +338,151 @@ def test_a_carried_cve_that_was_closed_does_not_count() -> None:
         Hit("critical_cve", _purl("a"), "CVE-2"),
         Hit("open_vulnerability", _purl("a"), "CVE-2"),
     }
+
+
+# ---------------------------------------------------------------------------
+# Libraries the scan has only by decisions
+# ---------------------------------------------------------------------------
+
+
+def _moved(name: str, *licenses: str, to: str = "2.0", **more: Any) -> dict[str, Any]:
+    """The library with a corrected version."""
+    return _library(
+        name,
+        *licenses,
+        **{
+            "purl": _purl(name).replace("@1.0", f"@{to}"),
+            "version": to,
+            "reviewed": True,
+            "replaces": [_purl(name)],
+            **more,
+        },
+    )
+
+
+def test_a_version_without_the_cve_lets_it_go() -> None:
+    before, after = [_library("a")], [_moved("a")]
+    facts = _facts(
+        asked=frozenset({_purl("a"), after[0]["purl"]}), of_lists=[_cve("a", "CVE-1")]
+    )
+    gone = Hit("critical_cve", _purl("a"), "CVE-1")
+    assert differences(before, before, after, facts) == ({gone}, set())
+    assert let_go(before, after, facts) == ({gone}, set())
+    # And back, as when the decision is taken back.
+    assert differences(before, after, before, facts) == (set(), {gone})
+
+
+def test_of_two_libraries_with_one_address_one_can_stay() -> None:
+    """The CVE of the one that stays says nothing about the one that moves."""
+    before = [_library("a")]
+    after = [_library("a"), _moved("a")]
+    new = after[1]["purl"]
+    facts = _facts(
+        asked=frozenset({_purl("a"), new}),
+        of_lists=[_cve("a", "CVE-1"), _cve("a", "CVE-1", purl=new)],
+    )
+    also = Hit("critical_cve", new, "CVE-1")
+    assert differences(before, before, after, facts) == (set(), {also})
+    # Taken back, it is only on the address that both have.
+    assert differences(before, after, before, facts) == ({also}, set())
+    # Where nothing stays there, it is the same thing.
+    assert differences(before, before, after[1:], facts) == (set(), set())
+
+
+def test_what_only_the_scan_found_goes_and_makes_nothing_old() -> None:
+    before, after = [_library("a")], [_moved("a")]
+    new = after[0]["purl"]
+    facts = _facts(
+        asked=frozenset({_purl("a"), new}),
+        of_lists=[_cve("a", "CVE-1", purl=new)],
+        replaced=[_cve("a", "CVE-1"), _cve("a", "CVE-2")],
+    )
+    gone = Hit("critical_cve", _purl("a"), "CVE-2")
+    came = Hit("critical_cve", new, "CVE-1")
+    assert differences(before, before, after, facts) == ({gone}, {came})
+    assert let_go(before, after, facts) == ({gone}, set())
+    # It stays with its library.
+    assert differences(before, [], before, facts) == (set(), set())
+
+
+def test_a_library_nobody_can_check_has_to_be_allowed() -> None:
+    before, there = [_library("a")], _library("b", unchecked=True)
+    facts = _facts(asked=frozenset({_purl("b")}))
+    hit = Hit("unchecked", _purl("b"), None)
+    assert differences(before, before, [*before, there], facts) == ({hit}, set())
+    # Again where it is in force already, and not when it goes.
+    assert differences(before, [*before, there], [*before, there], facts) == ({hit}, set())
+    assert differences(before, [*before, there], before, facts) == (set(), set())
+    # The scan has it without decisions, or does not get it.
+    assert unchecked([there], [there]) == set()
+    assert unchecked([], [_library("b", unchecked=True, absent="name_declared")]) == set()
+    assert approval_needed({hit}, "loosening_only")
+    [entry] = entries({hit})
+    other = {"rule": "critical_cve", "purl": "p", "value": "CVE-1"}
+    assert split_unchecked([other, entry]) == ([other], [entry])
+
+
+def test_what_stays_the_same_in_the_other_version() -> None:
+    before, after = [_library("a", "GPL-2.0-only")], [_moved("a", "GPL-2.0-only")]
+    new = after[0]["purl"]
+    facts = _facts(
+        asked=frozenset({_purl("a"), new}),
+        of_lists=[
+            _cve("a", "CVE-1"),
+            _cve("a", "CVE-1", purl=new),
+            _cve("a", "CVE-2", purl=new),
+        ],
+        forbidden={("GPL-2.0-only", _purl("a")), ("GPL-2.0-only", new)},
+    )
+    assert differences(before, before, after, facts) == (
+        set(),
+        {Hit("critical_cve", new, "CVE-2")},
+    )
+    assert let_go(before, after, facts) == (set(), set())
+    # An exception for the old version says nothing about the new one.
+    excepted = replace(facts, forbidden={("GPL-2.0-only", new)})
+    assert Hit("forbidden_license", new, "GPL-2.0-only") in differences(
+        before, before, after, excepted
+    )[1]
+
+
+def test_a_version_corrected_twice() -> None:
+    """Both previews are about the version the match says."""
+    before, base = [_library("a", "GPL-2.0-only")], [_moved("a", "GPL-2.0-only")]
+    after = [_moved("a", "GPL-2.0-only", to="3.0")]
+    purls = {x["purl"] for x in (*before, *base, *after)}
+    facts = _facts(
+        asked=frozenset(purls), forbidden={("GPL-2.0-only", purl) for purl in purls}
+    )
+    assert differences(before, base, after, facts) == (set(), set())
+
+
+def test_only_a_library_nothing_is_known_of_is_named_as_such() -> None:
+    before, after = [_library("a")], [_library("a"), _library("b"), _library("c")]
+    facts = _facts(asked=frozenset({_purl("b")}))
+    assert differences(before, before, after, facts)[1] == {Hit("not_matched", _purl("c"), None)}
+    assert let_go(before, after, facts) == (set(), {_purl("c")})
+    assert let_go(before, after[:2], facts) == (set(), set())
+
+
+@pytest.mark.parametrize(
+    ("more", "counts"),
+    [
+        ({"reviewed": True}, True),
+        # Nobody has said that it is that library.
+        ({}, False),
+        # A package manager names it, so it counts without the match.
+        ({"reviewed": True, "declared": True}, False),
+    ],
+)
+def test_end_of_life_of_a_library_somebody_looked_at(more: dict[str, Any], counts: bool) -> None:
+    facts = _facts(
+        Rules(eol_blocks=True), libraries=LibraryFacts(end_of_life=frozenset({_purl("a")}))
+    )
+    after = [_library("a", **more)]
+    expected = {Hit("end_of_life", _purl("a"), None)} if counts else set()
+    assert hits_of(after, after, facts) == expected
+    assert hits_of(after, after, replace(facts, rules=Rules())) == set()
 
 
 def test_the_rules_are_listed_once() -> None:

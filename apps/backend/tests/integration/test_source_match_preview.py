@@ -75,6 +75,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("one_registration
 
 ANSWERS = Path(__file__).resolve().parents[1] / "fixtures" / "bomlens-match-review"
 Entry = tuple[str, str, str | None]
+#: What the third of an entry is, by the second.
+_OF = {"declared": "declared_as", "version": "version", "origin": "choice"}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -146,10 +148,10 @@ async def _decide(
         DecisionInput(
             item_number=number,
             decision=decision,
-            reason=None if decision in ("declared", "later") else "we wrote it",
-            declared_as=declared_as,
+            reason=None if decision in ("declared", "later", "version") else "we wrote it",
+            **({_OF[decision]: text} if decision in _OF else {}),
         )
-        for name, decision, declared_as in entries
+        for name, decision, text in entries
         for item, number in items
         if name in ("*", item)
     ]

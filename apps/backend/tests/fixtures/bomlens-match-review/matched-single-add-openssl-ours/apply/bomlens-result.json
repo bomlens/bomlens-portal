@@ -1,0 +1,68 @@
+{
+  "contract": {
+    "name": "bomlens-engine",
+    "version": "1.7.0"
+  },
+  "engine": {
+    "version": "1.19.2",
+    "image": "ghcr.io/sktelecom/bomlens:1.19.2",
+    "image_digest": "sha256:c1ff5cf6928be54c32e512602107432fa9a6014b791085c53ab12cb803b4d12d"
+  },
+  "input": {
+    "kind": "sbom",
+    "mode": "REVIEW",
+    "target": null
+  },
+  "run": {
+    "status": "succeeded",
+    "reason": null,
+    "started_at": "2027-01-01T22:42:25Z",
+    "ended_at": "2027-01-01T22:42:25Z",
+    "exit_code": 0
+  },
+  "steps": [
+    {
+      "id": "match-apply",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-01T22:42:25Z",
+      "ended_at": "2027-01-01T22:42:25Z",
+      "counts": {
+        "decisions": 2,
+        "matched": 2,
+        "left_out": 1,
+        "pending": 5,
+        "components": 9
+      },
+      "match_decisions": {
+        "sha256": "31762980debe64d4029b80498372b1f16a7d0a3fa0f62cc7a7b0c5aab6b152b1",
+        "bytes": 439,
+        "applied": true
+      },
+      "stage": 2
+    }
+  ],
+  "tools": {
+    "syft": "1.57.2"
+  },
+  "engines": [],
+  "data_sources": {
+    "trivy_db": null,
+    "go_vulndb": null
+  },
+  "outputs": [
+    {
+      "role": "sbom.cyclonedx.reviewed",
+      "path": "demo_1.0.0_bom.reviewed.json",
+      "sha256": "28a90da38d963c36a153bc54ff5d3653f7e16913e7967fd465c495ebc25822b4",
+      "bytes": 12105
+    },
+    {
+      "role": "match-review.counts",
+      "path": "demo_1.0.0_match_counts.json",
+      "sha256": "25b0fb36367fba94cfac3d1439bb7ee461ba9be528e4a26421ab882820abb76d",
+      "bytes": 109
+    }
+  ]
+}

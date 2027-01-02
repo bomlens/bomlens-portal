@@ -1,0 +1,1 @@
+[{"files":[{"alt":"","key":"e25d3666973428e446a368bfbe8d50cd96a5a2311aea2a4c53f605ecb5598713"}],"choice":"pkg:github/example/beta","others":[{"purl":"pkg:github/example/alpha","license":"GPL-3.0-only"}],"reason":"we wrote it","contest":"contest:f0cc40b56c524b5ea13c2c51","decision":"origin"}]

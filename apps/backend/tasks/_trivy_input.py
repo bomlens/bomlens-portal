@@ -14,7 +14,8 @@ Preparation means three things:
 * :mod:`services.os_context` adds the ``operating-system`` component that
   distro packages need in order to match at all.
 * :mod:`services.trivy_component_types` renames the CycloneDX component types
-  Trivy cannot read, so a firmware or device SBOM is matched at all.
+  Trivy cannot read, so a firmware or device SBOM is matched at all, and gives the
+  libraries of a source match the name of their package.
 * :mod:`services.trivy_component_tree` lists nested components at the top
   level and removes what would hide or fail a match there.
 
@@ -208,12 +209,13 @@ def _prepare(
     if document is None:
         return None
     cyclonedx = fmt == FORMAT_CYCLONEDX
-    retyped = moved = renamed = names = hidden = 0
+    retyped = moved = renamed = names = hidden = libraries = 0
     left_out: Counter[str] = Counter()
     if cyclonedx:
         # Types first: the engine's scan target is recognised by its position,
         # which flattening changes.
         retyped = trivy_component_types.replace_unreadable_types(document)
+        libraries = trivy_component_types.name_matched_libraries(document)
         # Before anything compares distributions, so two names of one are one.
         names = os_names.rename_distro_names(document)
         moved, left_out = trivy_component_tree.flatten_components(
@@ -230,7 +232,8 @@ def _prepare(
         left_out += trivy_component_tree.drop_unmatchable_os_packages(document)
     elif fmt == FORMAT_SPDX_JSON:
         left_out += trivy_spdx.drop_unmatchable_os_packages(document)
-    if context is None and not (retyped or names or moved or renamed or hidden or left_out):
+    edited_any = retyped or libraries or names or moved or renamed or hidden or left_out
+    if context is None and not edited_any:
         return None
     return document, context, retyped, names, moved, left_out
 

@@ -95,7 +95,7 @@ from services.engine_login import FETCHED_REF_KEY
 from services.license_expression import ExpressionParseError, fold_expression
 from services.purl_build import purl_without_version
 from services.source_match_files import KeptReview
-from services.source_match_items import ReviewItem
+from services.source_match_items import ReviewItem, digests_of
 from services.source_match_switch import (
     evidence_state,
     lock_project,
@@ -126,6 +126,8 @@ _REASONS: Final[Mapping[str, tuple[str | None, ...]]] = {
 #: Why an item of evidence was carried on (:func:`_carried`).
 CARRIED_NAME_DECLARED: Final = "name_declared"
 CARRIED_DECLARED_OTHERWISE: Final = "declared_otherwise"
+#: It is there by a decision alone, and the scan did not get the decision.
+CARRIED_PUT_IN: Final = "decision_not_applied"
 #: What a library that decisions took out has in ``excluded`` beside its entry
 #: (:func:`left_out_entry`).
 _MARKS: Final = frozenset({"of", "bundle_id", "decisions", "allowed"})
@@ -410,7 +412,11 @@ def carried_before_decisions(evidence: Mapping[str, Any] | None) -> list[dict[st
     stored = evidence or {}
     return [
         *(stored.get("carried") or ()),
-        *(as_found(item) for item in stored.get("excluded") or () if "carried" in item),
+        *(
+            as_found(item)
+            for item in stored.get("excluded") or ()
+            if "carried" in item and not item.get("put_in")
+        ),
     ]
 
 
@@ -661,12 +667,19 @@ def settle_on_success(session: Session, scan: Scan, *, current: Callable[[], boo
         "left_out": [item for item in left_out if stays(item)],
         "differs": differs,
         "open_findings": pending.get("open_findings"),
+        "new_purls": pending.get("new_purls"),
     }
     if result.status == MATCH_VERIFIED:
         try:
             components = with_critical_cves(session, scan.id, pending.get("components") or [])
             counted = pending["undecided"] if "undecided" in pending else components
-            carried = _carried(evidence_for(session, scan), counted, left_out, also_declared)
+            carried = _carried(
+                evidence_for(session, scan),
+                counted,
+                left_out,
+                also_declared,
+                _still_there(session, scan),
+            )
             carried, excluded = _after_decisions(pending, carried)
             kept = _within_limits([*components, *carried, *excluded])
             components = kept[: len(kept) - len(excluded)]
@@ -716,6 +729,7 @@ def carried_now(session: Session, scan: Scan, pending: dict[str, Any]) -> list[d
         pending["components"],
         pending["left_out"],
         _with_stored_licenses(session, scan.id, pending["also_declared"]),
+        _still_there(session, scan),
     )
 
 
@@ -729,13 +743,14 @@ def note_decisions(
     kept: list[int],
     excluded: list[dict[str, Any]],
     open_findings: dict[str, list[Any]],
+    new_purls: list[str],
 ) -> None:
     """Say in the pending evidence of a scan what decisions left of it. ``seen``
     is what it carried on when they were judged, and ``kept`` the places of those
     that stay. ``gone`` are the libraries, as the review's items name them.
-    ``open_findings`` is kept for a later comparison
-    (``services.source_match_effect``). Call it before the licences of the match are
-    changed."""
+    ``open_findings`` and ``new_purls``, those the scan has by the decisions only, are
+    kept for a later comparison (``services.source_match_effect``). Call it before the
+    licences of the match are changed."""
     pending = dict(result.evidence or {})
     also_declared = _with_stored_licenses(session, result.scan_id, pending["also_declared"])
     result.evidence = {
@@ -748,6 +763,7 @@ def note_decisions(
         "kept": kept,
         "excluded": excluded,
         "open_findings": open_findings,
+        "new_purls": new_purls,
     }
 
 
@@ -862,11 +878,51 @@ def _with_stored_licenses(
     return [{**item, "stored": stored[item["declared_purl"]]} for item in also_declared]
 
 
+def _still_there(session: Session, scan: Scan) -> Callable[[dict[str, Any]], bool]:
+    """Whether a library that is there by a decision alone (``put_in``) can still be in
+    the source: the scan recognised the same files as it. Where that cannot be told, it
+    can. Nothing is read before there is one to ask about."""
+    found: list[tuple[set[str], dict[str, str]] | None] = []
+
+    def read() -> tuple[set[str], dict[str, str]] | None:
+        review = session.execute(
+            select(SourceMatchReview.id, SourceMatchReview.problem).where(
+                SourceMatchReview.scan_id == scan.id
+            )
+        ).one_or_none()
+        if review is None or review.problem is not None:
+            return None
+        rows = session.scalars(
+            select(SourceMatchItem).where(SourceMatchItem.review_id == review.id)
+        ).all()
+        names = {candidate["name_key"] for row in rows for candidate in row.candidates}
+        return names, digests_of(rows)
+
+    def still_there(item: dict[str, Any]) -> bool:
+        if not found:
+            found.append(read())
+        if found[0] is None:
+            return True
+        names, digests = found[0]
+        had = {
+            storable_text(x["name"].lower()): x.get("files_sha256")
+            for x in (item, *item.get("also", ()))
+        }
+        return any(
+            name in names
+            and (None in (had.get(name), digests.get(name)) or had[name] == digests[name])
+            for name in item["put_in"]
+        )
+
+    return still_there
+
+
 def _carried(
     evidence: SourceMatchEvidence | None,
     components: list[dict[str, Any]],
     left_out: list[dict[str, Any]],
     also_declared: list[dict[str, Any]],
+    still_there: Callable[[dict[str, Any]], bool] = lambda _put_in: True,
 ) -> list[dict[str, Any]]:
     """The evidence so far that this match found again and does not count.
 
@@ -874,12 +930,17 @@ def _carried(
     that package with another licence, is no reason to forget it. Nor is an
     answer that names fewer licences than an earlier one: the declared ones are
     compared with those of the evidence. Nor is a decision that took it out, which
-    can be taken back. Each keeps where it was last counted
+    can be taken back. What was there by a decision alone is not found without it, and
+    is carried on while its files are the same. Each keeps where it was last counted
     (``carried``), however often it is carried on.
     """
     if evidence is None:
         return []
-    before = [*evidence.components, *map(as_found, excluded_of(evidence))]
+    before = [
+        *evidence.components,
+        # A decision that put one in and was taken back leaves nothing to carry on.
+        *(as_found(x) for x in excluded_of(evidence) if not x.get("put_in")),
+    ]
     names = {name_key(item["name"]) for item in left_out}
     counted = {item["purl"]: item["licenses"] for item in components}
 
@@ -901,7 +962,9 @@ def _carried(
     found = []
     for item in before:
         own = {name_key(library["name"]) for library in (item, *item.get("also", ()))}
-        if own & names:
+        if item.get("put_in") and still_there(item):
+            why = CARRIED_PUT_IN
+        elif own & names:
             why = CARRIED_NAME_DECLARED
         elif declared_otherwise(item, own):
             why = CARRIED_DECLARED_OTHERWISE

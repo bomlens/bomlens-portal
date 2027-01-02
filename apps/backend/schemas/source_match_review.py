@@ -222,6 +222,11 @@ class SourceMatchBundleOut(BaseModel):
     allowed: list[SourceMatchEffectEntry] = Field(
         description="What is no longer held against the project."
     )
+    unchecked_count: int
+    unchecked: list[SourceMatchEffectEntry] = Field(
+        description="Libraries that decisions bring in and whose vulnerabilities cannot be "
+        "looked up. To accept one counts as letting something go."
+    )
     newly_blocking_count: int
     newly_blocking: list[SourceMatchEffectEntry]
 

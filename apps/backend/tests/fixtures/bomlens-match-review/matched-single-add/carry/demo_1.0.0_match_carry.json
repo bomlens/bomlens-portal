@@ -1,0 +1,1 @@
+{"schema": 1, "usable": 1, "needsRecheck": 0, "alreadyDecided": 0, "entries": [{"component": "pkg:github/example/single", "decision": "add", "reason": "we wrote it", "files": [{"key": "d31582ad82a5f6f50f8ea5871d6f6ac047f235d0e6cc0c457f4bd77fddef695c", "alt": ""}], "carried_from": "d849d1ee-fff7-43e1-8d54-1497f6f32b66"}], "notCarried": []}

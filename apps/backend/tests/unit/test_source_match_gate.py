@@ -19,7 +19,11 @@ from schemas.policy_gate import (
     SourceMatchReason,
 )
 from services.host_text import TEXT
-from services.source_match import CARRIED_DECLARED_OTHERWISE, CARRIED_NAME_DECLARED
+from services.source_match import (
+    CARRIED_DECLARED_OTHERWISE,
+    CARRIED_NAME_DECLARED,
+    CARRIED_PUT_IN,
+)
 from services.source_match_gate import (
     BATCH_BYTES,
     EXCLUDED_BY_DECISION,
@@ -81,6 +85,7 @@ def test_the_answer_has_the_words_of_the_model() -> None:
     assert set(get_args(get_args(hidden_by)[0])) == {
         CARRIED_NAME_DECLARED,
         CARRIED_DECLARED_OTHERWISE,
+        CARRIED_PUT_IN,
         EXCLUDED_BY_DECISION,
     }
     states = GateSourceMatch.model_fields["state"].annotation

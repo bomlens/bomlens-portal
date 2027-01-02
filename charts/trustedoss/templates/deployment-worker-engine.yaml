@@ -82,8 +82,9 @@ spec:
             # the scan row's own status do that instead.
             - name: CELERY_WORKER_REMOTE_CONTROL
               value: "false"
-            # This worker never runs Trivy and its NetworkPolicy has no route to
-            # the registry. worker-default and worker-scan fill the shared cache.
+            # Trivy runs here on the few libraries a source match review changes.
+            # The NetworkPolicy has no route to the registry: worker-default and
+            # worker-scan fill the shared cache.
             - name: TRIVY_DB_BOOTSTRAP_ON_START
               value: "false"
             - name: SCAN_ENGINE_BACKEND
@@ -136,8 +137,8 @@ spec:
             {{- end }}
             - name: workspace
               mountPath: {{ .Values.workspace.mountPath }}
-            # Only the path is used (the Jobs mount the claim themselves), and
-            # only read: this worker never writes the database.
+            # Only read: this worker never writes the database. The Jobs mount
+            # the claim themselves.
             - name: trivy-cache
               mountPath: {{ .Values.env.trivy.dbCacheDir }}
               readOnly: true
