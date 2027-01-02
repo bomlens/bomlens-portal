@@ -29038,7 +29038,8 @@
                 "enum": [
                   "held",
                   "failed",
-                  "confirmed_after"
+                  "confirmed_after",
+                  "recheck"
                 ],
                 "type": "string"
               },

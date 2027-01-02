@@ -1218,6 +1218,27 @@ async def test_a_scan_that_holds_the_decision_says_it_was_not_used(api: Api) -> 
     assert alpha["confirmed"]["unused_because"] == "held"
 
 
+@pytest.mark.parametrize(
+    ("refused", "outcome"), [((1,), "applied"), ((0, 1), "none")], ids=["one", "all"]
+)
+async def test_a_decision_whose_evidence_changed_says_to_decide_again(
+    api: Api, monkeypatch: pytest.MonkeyPatch, refused: tuple[int, ...], outcome: str
+) -> None:
+    await api.case.scan()
+    await api.case.confirm(await api.case.preview(*GROUP))
+    monkeypatch.setattr(source_match_apply, "to_check", lambda *_: dict.fromkeys(refused, "files"))
+    await api.case.scan(hour=1)
+    page = (await api("developer", "GET", "/items")).json()
+    assert page["outcome"] == outcome
+    said = {x["name"]: x for x in page["items"] if x["confirmed"]}
+    again = [x for x in said.values() if x["state"] == "recheck"]
+    assert len(again) == len(refused)
+    assert {x["confirmed"]["unused_because"] for x in again} == {"recheck"}
+    rest = [x for x in said.values() if x["state"] != "recheck"]
+    assert len(said) == len(GROUP)
+    assert all(x["confirmed"]["used"] and x["confirmed"]["unused_because"] is None for x in rest)
+
+
 async def test_a_suggestion_is_not_said_twice(api: Api) -> None:
     """What the default branch's decision would let go is shown as a suggestion."""
     await api.case.scan()

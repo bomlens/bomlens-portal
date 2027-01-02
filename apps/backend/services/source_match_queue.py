@@ -340,6 +340,7 @@ async def items_page(
                     "confirmed": _confirmed_said(
                         confirmed.get(item.item_number),
                         decided=item.first_state == STATE_DECIDED,
+                        rechecked=item.first_state == STATE_RECHECK,
                         used_bundle=used_bundle,
                         outcome=outcome,
                         reviewed_at=review.created_at,
@@ -477,6 +478,7 @@ def _confirmed_said(
     found: dict[str, Any] | None,
     *,
     decided: bool,
+    rechecked: bool,
     used_bundle: uuid.UUID | None,
     outcome: str | None,
     reviewed_at: datetime,
@@ -490,7 +492,11 @@ def _confirmed_said(
     because = None
     if not used:
         if of_scan:
-            because = outcome if outcome in (OUTCOME_HELD, OUTCOME_FAILED) else None
+            if outcome in (OUTCOME_HELD, OUTCOME_FAILED):
+                because = outcome
+            elif rechecked:
+                # Another scan of the same source ends the same way.
+                because = STATE_RECHECK
         elif found["confirmed_at"] and found["confirmed_at"] > reviewed_at:
             because = "confirmed_after"
         elif used_bundle is None and outcome == OUTCOME_FAILED:

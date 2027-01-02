@@ -98,7 +98,7 @@ export interface ReviewItem {
         from_default_branch: boolean;
         used: boolean;
         /** Why not, where that is known. */
-        unused_because: "held" | "failed" | "confirmed_after" | null;
+        unused_because: "held" | "failed" | "confirmed_after" | "recheck" | null;
         confirmed_at: string | null;
       })
     | null;
