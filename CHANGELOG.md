@@ -116,6 +116,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   `ref` has to be the newest scan of the commit. The GitLab CI template, the GitHub
   action and the Jenkins example send the full ref name.
 - The worker image has Gradle 8.14.9, cosign 3.1.7 and, for npm and cdxgen, tar 7.5.24.
+- The malicious package list and the end-of-life dates are from 2027-01-02. The list
+  has 123 more packages than the one of 2026-12-29. A listed version is flagged at the
+  next scan or weekly refresh, and the build gate blocks it unless you turned that
+  condition off.
 - A license exception added to a team without a license policy of its own is kept with
   the team. The policy of the parent group or the organization stays in effect for
   everything else, the exception applies in addition to it, and removing it restores
