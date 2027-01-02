@@ -80,6 +80,15 @@ describe("date shift on captured bodies", () => {
   });
 });
 
+describe("component detail", () => {
+  it("moves the time of the scan it was read from", () => {
+    const body = { scan_created_at: "2026-01-01T00:00:00Z" };
+    expect(shiftDates(body, DAY)).toEqual({
+      scan_created_at: "2026-01-02T00:00:00Z",
+    });
+  });
+});
+
 describe("shiftValue", () => {
   it("keeps the written precision and zone style", () => {
     expect(shiftValue("2026-12-10T14:55:17.876209Z", DAY)).toBe(
