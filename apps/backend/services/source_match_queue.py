@@ -17,6 +17,7 @@ import base64
 import json
 import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from datetime import datetime
 from typing import Any, Final
 
 from sqlalchemy import String, and_, case, cast, column, func, literal, or_, select, true
@@ -38,6 +39,8 @@ from models.source_match import (
     DECISION_VERSION,
     OPEN_BUNDLE_STATES,
     ORIGIN_BRANCH,
+    OUTCOME_FAILED,
+    OUTCOME_HELD,
     STATE_DECIDED,
     STATE_RECHECK,
     SourceMatchBundle,
@@ -54,8 +57,10 @@ from schemas.source_match_review import (
 )
 from services.source_match import (
     CARRIED_NAME_DECLARED,
+    decision_places,
     default_branch_name,
     last_fetched_branch,
+    named_default_branch,
 )
 from services.source_match_access import (
     REVIEW_READ_MIN_ROLE,
@@ -282,9 +287,10 @@ async def items_page(
     confirmed = await _confirmed_decisions(
         session,
         project_id,
-        place,
+        review,
+        generation or 0,
         [item.item_number for item in shown],
-        skip_default=proposed,
+        skip_not_own=proposed,
     )
     return SourceMatchItemList.model_validate(
         {
@@ -331,13 +337,13 @@ async def items_page(
                     else None,
                     "proposed": item.item_number in proposed,
                     "proposal": proposals.get(item.item_number),
-                    "confirmed": None
-                    if (found := confirmed.get(item.item_number)) is None
-                    else {
-                        **{k: v for k, v in found.items() if k != "bundle_id"},
-                        "used": found["bundle_id"] == used_bundle
-                        and item.first_state == STATE_DECIDED,
-                    },
+                    "confirmed": _confirmed_said(
+                        confirmed.get(item.item_number),
+                        decided=item.first_state == STATE_DECIDED,
+                        used_bundle=used_bundle,
+                        outcome=outcome,
+                        reviewed_at=review.created_at,
+                    ),
                     "decision": None
                     if item.decision in (None, DECISION_LATER)
                     else {
@@ -384,37 +390,46 @@ async def _proposals(
 async def _confirmed_decisions(
     session: AsyncSession,
     project_id: uuid.UUID,
-    place: tuple[uuid.UUID, str | None, str, int],
+    review: SourceMatchReview,
+    generation: int,
     numbers: list[str],
     *,
-    skip_default: Collection[str],
+    skip_not_own: Collection[str],
 ) -> dict[str, dict[str, Any]]:
-    """The confirmed decision about each of those items, by the bundle a scan of the
-    review's branch takes (``tasks.source_match_apply``): its own, else the default
-    branch's. Of the latter, not the ones shown as a suggestion."""
-    _, ref, origin, generation = place
+    """The confirmed decision about each of those items, by the bundle the review's
+    scan takes (:func:`services.source_match.decision_places`). Where that is not
+    the scan's own, not of the ones shown as a suggestion."""
     if not numbers:
         return {}
-    bundle_id = await session.scalar(effective_bundle(project_id, ref, origin, generation))
-    from_default = False
-    if bundle_id is None:
-        configured, fetched = (
-            await session.execute(
-                select(Project.default_branch, last_fetched_branch(project_id)).where(
-                    Project.id == project_id
-                )
+    scan = None if review.scan_id is None else await session.get(Scan, review.scan_id)
+    configured, fetched = (
+        await session.execute(
+            select(Project.default_branch, last_fetched_branch(project_id)).where(
+                Project.id == project_id
             )
-        ).one()
-        if not (configured or "").strip() and not fetched:
-            return {}
-        name = default_branch_name(configured, fetched)
-        if (name, ORIGIN_BRANCH) == (ref, origin):
-            return {}
-        ref, origin, from_default = name, ORIGIN_BRANCH, True
-        bundle_id = await session.scalar(effective_bundle(project_id, ref, origin, generation))
-        if bundle_id is None:
-            return {}
-        numbers = [number for number in numbers if number not in skip_default]
+        )
+    ).one()
+    default = named_default_branch(configured, fetched)
+    if scan is not None:
+        places = decision_places(scan, default)
+    else:
+        # The scan is gone, and with it what only it could say of its commit.
+        places = [((review.ref, review.origin), True)]
+        if default is not None and (default, ORIGIN_BRANCH) != (review.ref, review.origin):
+            places.append(((default, ORIGIN_BRANCH), False))
+    taken = None
+    for (ref, origin), own in places:
+        bundle_id = await session.scalar(
+            effective_bundle(project_id, ref, origin, generation)
+        )
+        if bundle_id is not None:
+            taken = ref, own
+            break
+    if taken is None:
+        return {}
+    ref, own = taken
+    if not own:
+        numbers = [number for number in numbers if number not in skip_not_own]
     row = SourceMatchBundle
     about, entry = (
         func.jsonb_array_elements(values)
@@ -431,22 +446,56 @@ async def _confirmed_decisions(
             entry.c.value["declared_as"],
             entry.c.value["version"],
             entry.c.value["choice"],
+            row.confirmed_at,
         )
         .select_from(row)
         .join(about, true())
         .join(entry, entry.c.n == about.c.n)
         .where(row.id == bundle_id, about.c.value["item_number"].astext.in_(numbers))
     )
-    names = ("sequence", "decision", "reason", "declared_as", "version", "choice")
+    names = (
+        "sequence",
+        "decision",
+        "reason",
+        "declared_as",
+        "version",
+        "choice",
+        "confirmed_at",
+    )
     return {
         values[0]: {
             **dict(zip(names, values[1:], strict=True)),
             "branch": ref,
-            "from_default_branch": from_default,
+            "from_default_branch": not own,
             "bundle_id": bundle_id,
         }
         for values in rows
     }
+
+
+def _confirmed_said(
+    found: dict[str, Any] | None,
+    *,
+    decided: bool,
+    used_bundle: uuid.UUID | None,
+    outcome: str | None,
+    reviewed_at: datetime,
+) -> dict[str, Any] | None:
+    """``found`` with whether the scan has it and, where that is known, why not."""
+    if found is None:
+        return None
+    said = {k: v for k, v in found.items() if k != "bundle_id"}
+    of_scan = found["bundle_id"] == used_bundle
+    used = of_scan and decided
+    because = None
+    if not used:
+        if of_scan:
+            because = outcome if outcome in (OUTCOME_HELD, OUTCOME_FAILED) else None
+        elif found["confirmed_at"] and found["confirmed_at"] > reviewed_at:
+            because = "confirmed_after"
+        elif used_bundle is None and outcome == OUTCOME_FAILED:
+            because = OUTCOME_FAILED
+    return {**said, "used": used, "unused_because": because}
 
 
 async def _bundles_to_show(

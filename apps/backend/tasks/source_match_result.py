@@ -599,11 +599,11 @@ def _outside_sbom(
     A declared package of the name is the library too, and ``add`` would do nothing.
     """
     present = {
-        storable_text(name.lower())
+        storable_text(name_key(name))
         for library in libraries
         if library.absent is None
         for name in library.names
-    } | {storable_text(name.lower()) for name in names if isinstance(name, str)}
+    } | {storable_text(name_key(name)) for name in names if isinstance(name, str)}
     outside = [
         item.tier == _TIER_AUTO and not present & {c["name_key"] for c in item.candidates}
         for item in review.items

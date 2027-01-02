@@ -87,10 +87,15 @@ class SourceMatchConfirmedDecision(BaseModel):
         description="The branch it was confirmed for. Null for uploaded source."
     )
     from_default_branch: bool = Field(
-        description="The scan's own branch has no confirmed decisions, so these of the "
-        "default branch are taken."
+        description="The scan takes the default branch's: its ref has no confirmed "
+        "decisions, or the scan was of a commit the ref did not hold."
     )
     used: bool = Field(description="This scan has it. False also when it was confirmed later.")
+    unused_because: Literal["held", "failed", "confirmed_after"] | None = Field(
+        description="Why this scan does not have it. Null when it has it, or where "
+        "that is not known."
+    )
+    confirmed_at: datetime | None
 
 
 class SourceMatchProposal(BaseModel):

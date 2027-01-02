@@ -50,9 +50,10 @@ from services.source_match_switch import matching_on
 READ_MIN_ROLE: Final = "viewer"
 _FIRST: Final = literal(f"$[0 to {MAX_LISTED - 1}]", JSONPATH)
 #: All but what a decision left in another version and no licence of the old one
-#: behind: the library is there, and the gate counts nothing of the entry.
+#: behind: the library is there, and the gate counts nothing of the entry. One
+#: whose ``allowed`` is null has no approval, and the gate counts its CVEs.
 _LISTABLE: Final = literal(
-    "$[*] ? (!(exists(@.allowed) && @.licenses.size() == 0"
+    '$[*] ? (!(@.allowed.type() == "array" && @.licenses.size() == 0'
     ' && exists(@.decisions[*]) && !exists(@.decisions[*] ? (@.decision != "version"))))',
     JSONPATH,
 )
@@ -87,7 +88,11 @@ async def _result(
     # A confirmed match is judged on what it found again and did not count. Both
     # on what decisions took out.
     copy = case((row.status == MATCH_VERIFIED, stored["carried"]), else_=stored["components"])
-    listable = func.jsonb_path_query_array(copied, _LISTABLE)
+    # What was allowed for another ref allows nothing here, so all of it is judged.
+    listable = case(
+        (stored["borrowed"].is_not(None), copied),
+        else_=func.jsonb_path_query_array(copied, _LISTABLE),
+    )
     found = (
         await session.execute(
             select(

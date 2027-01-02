@@ -1042,15 +1042,37 @@ def _replace_evidence(
     return replaced
 
 
-def known_default_branch(session: Session, project_id: uuid.UUID) -> str | None:
+def named_default_branch(configured: str | None, fetched: str | None) -> str | None:
     """The default branch when the project or git named one, and no guess."""
+    known = bool((configured or "").strip(REF_WHITESPACE) or fetched)
+    return default_branch_name(configured, fetched) if known else None
+
+
+def known_default_branch(session: Session, project_id: uuid.UUID) -> str | None:
+    """:func:`named_default_branch` of the project."""
     configured, fetched = session.execute(
         select(Project.default_branch, last_fetched_branch(project_id)).where(
             Project.id == project_id
         )
     ).one()
-    known = bool((configured or "").strip(REF_WHITESPACE) or fetched)
-    return default_branch_name(configured, fetched) if known else None
+    return named_default_branch(configured, fetched)
+
+
+def decision_places(
+    scan: Scan, default: str | None
+) -> list[tuple[tuple[str | None, str], bool]]:
+    """Whose confirmed decisions ``scan`` takes, the first that has any: the ref
+    and origin, and whether they are the scan's own. A scan of a commit its ref
+    did not hold has none of its own. ``default`` is
+    :func:`named_default_branch`; nothing is applied by a guess."""
+    ref, origin = evidence_key(scan)
+    own = None
+    if not of_another_commit(scan) and (ref is not None or origin != ORIGIN_UNREADABLE):
+        own = (ref, origin)
+    places = [(own, True)] if own is not None else []
+    if default is not None and (default, ORIGIN_BRANCH) != own:
+        places.append(((default, ORIGIN_BRANCH), False))
+    return places
 
 
 def _is_the_default_branch(session: Session, scan: Scan, ref: str, origin: str) -> bool:
@@ -1250,6 +1272,7 @@ def refresh_critical_cves(session: Session, scan_id: uuid.UUID) -> None:
 
 
 __all__ = [
+    "decision_places",
     "with_critical_cves",
     "MAX_EVIDENCE_BYTES",
     "MAX_EVIDENCE_COMPONENTS",
@@ -1274,6 +1297,7 @@ __all__ = [
     "excluded_of",
     "fits",
     "known_default_branch",
+    "named_default_branch",
     "last_fetched_branch",
     "licenses_cover",
     "left_out_entry",

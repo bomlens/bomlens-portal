@@ -696,7 +696,7 @@ describe("a decision", () => {
     show();
     const row = await screen.findByTestId("source-match-row");
     expect(within(row).getByTestId("source-match-row-proposed")).toHaveTextContent("Suggested");
-    expect(within(row).getByTestId("source-match-row-decision")).toBeEmptyDOMElement();
+    expect(within(row).getByTestId("source-match-row-decision")).toHaveTextContent("No decision");
     expect(row.textContent).not.toMatch(/approved|confirmed/i);
     await openItem();
     const said = screen.getByTestId("source-match-proposal");
@@ -761,7 +761,7 @@ describe("a decision", () => {
         ],
       });
     show();
-    expect(await screen.findByTestId("source-match-row-decision")).toBeEmptyDOMElement();
+    expect(await screen.findByTestId("source-match-row-decision")).toHaveTextContent("No decision");
     await openItem();
     expect(screen.getByTestId("source-match-earlier")).toHaveTextContent("Its files changed.");
     await userEvent.click(screen.getByTestId("source-match-earlier-use"));
@@ -770,13 +770,32 @@ describe("a decision", () => {
   });
 
   it.each([
-    [{ used: true }, ["Confirmed on this branch"]],
-    [{ used: false }, ["Confirmed on this branch", "Not used in this scan"]],
+    ["branch", { used: true }, ["Confirmed on this branch"]],
+    ["other_ref", { used: true }, ["Confirmed on this ref"]],
+    ["fallback", { used: true }, ["Confirmed on this ref"]],
+    ["upload", { used: true }, ["Confirmed for uploaded source"]],
     [
-      { used: false, from_default_branch: true, branch: "main" },
-      ["Confirmed on the default branch main", "Not used in this scan"],
+      "branch",
+      { used: false },
+      ["Confirmed on this branch", "Not used in this scan. Scan again."],
     ],
-  ] as const)("shows the confirmed decision of an earlier scan: %o", async (where, said) => {
+    [
+      "branch",
+      { used: false, unused_because: "failed" },
+      [
+        "Confirmed on this branch",
+        "Not used in this scan: the decisions could not be worked out. Scan again.",
+      ],
+    ],
+    [
+      "branch",
+      { used: false, unused_because: "confirmed_after", from_default_branch: true, branch: "main" },
+      [
+        "Confirmed on the default branch main",
+        "Not used in this scan: it was confirmed after the scan. Scan again.",
+      ],
+    ],
+  ] as const)("shows the confirmed decision of an earlier scan: %s %o", async (origin, where, said) => {
     const decided = {
       sequence: 1,
       decision: "coincidence" as const,
@@ -787,6 +806,7 @@ describe("a decision", () => {
     };
     review = () =>
       page({
+        origin,
         items: [
           item({
             state: "decided",
@@ -795,6 +815,8 @@ describe("a decision", () => {
               ...decided,
               branch: "feature",
               from_default_branch: false,
+              unused_because: null,
+              confirmed_at: AT,
               ...where,
             },
           }),
@@ -809,10 +831,70 @@ describe("a decision", () => {
         .map((line) => line.textContent),
     ).toEqual(said);
     await openItem();
-    const drawn = screen.getByTestId("source-match-item-decision");
-    expect(drawn).toHaveTextContent("Coincidental match");
-    expect(drawn).toHaveTextContent("a template");
-    expect(drawn).toHaveTextContent(said[said.length - 1]);
+    expect(screen.getByTestId("source-match-item-decision")).toHaveTextContent(
+      "Coincidental match",
+    );
+    expect(screen.getByTestId("source-match-item-reason")).toHaveTextContent("a template");
+    const from = screen.getByTestId("source-match-item-from");
+    for (const line of said) expect(from).toHaveTextContent(line);
+    const drawer = screen.getByTestId("source-match-item");
+    expect(drawer.querySelector(`time[datetime="${AT}"]`)).not.toBeNull();
+  });
+
+  it.each([
+    ["pkg:github/example/alpha", "Copied from one library: pkg:github/example/alpha"],
+    ["alpha-key", "Copied from one library: Alpha"],
+    ["gone-key", "Copied from one library"],
+  ])("names the chosen library and never a key: %s", async (choice, said) => {
+    review = () =>
+      page({
+        items: [
+          item({
+            state: "decided",
+            candidates: [{ ...item().candidates[0], library: "alpha-key", name: "Alpha" }],
+            decision: {
+              sequence: 1,
+              decision: "origin",
+              reason: null,
+              declared_as: null,
+              version: null,
+              choice,
+              decided_at: AT,
+              on_this_scan: true,
+            },
+          }),
+        ],
+      });
+    show();
+    const cell = await screen.findByTestId("source-match-row-decision");
+    expect(cell.textContent).toBe(said);
+  });
+
+  it("says no code it has no words for", async () => {
+    review = () =>
+      page({
+        items: [
+          item({
+            reasons: ["some_new_code"],
+            decision: {
+              sequence: 1,
+              decision: "some_new_decision" as never,
+              reason: null,
+              declared_as: null,
+              version: null,
+              choice: null,
+              decided_at: AT,
+              on_this_scan: true,
+            },
+          }),
+        ],
+      });
+    show();
+    const cell = await screen.findByTestId("source-match-row-decision");
+    expect(cell.textContent).toBe("Another decision");
+    const drawer = await openItem();
+    expect(drawer).toHaveTextContent("Another reason");
+    expect(drawer.textContent).not.toContain("some_new");
   });
 
   it("shows the names of the files only", async () => {

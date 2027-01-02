@@ -27,8 +27,8 @@ from core.db import sync_session_scope
 from integrations.bomlens.engine import BomLensEngineError
 from integrations.trivy import TrivyFailed
 from models import LicensePolicy, Project, ScanComponent, Team
-from models.source_match import SourceMatchDecision
-from services import source_match_view
+from models.source_match import SourceMatchDecision, SourceMatchResult
+from services import source_match_queue, source_match_view
 from services.eol import eol_catalog
 from services.malicious import malicious_catalog
 from services.source_match_access import SourceMatchInvalid
@@ -833,3 +833,69 @@ async def test_the_libraries_listed_are_those_the_gate_judges(
         entry = libraries["openssl"]
         assert entry.hidden_by == "excluded_by_decision"
         assert entry.scan_id == second and entry.scan_created_at is not None
+
+
+@pytest.mark.parametrize("void", ["allowed", "borrowed"])
+async def test_a_corrected_version_without_an_approval_stays_listed(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    trivy: Trivy,
+    void: str,
+) -> None:
+    """The gate counts the CVEs of the old version again then."""
+    trivy.known = {OPENSSL: [(_cve(), "CRITICAL")]}
+    first = await _scan(world, "matched")
+    await _confirmed(db_factory, world, first, ("openssl", "version", "3.0.9"))
+    second = await _scan(world, "matched", hour=1)
+    with sync_session_scope() as session:
+        row = session.get_one(SourceMatchResult, second)
+        evidence = dict(row.evidence or {})
+        if void == "allowed":
+            evidence["excluded"] = [{**x, "allowed": None} for x in evidence["excluded"]]
+        else:
+            evidence["borrowed"] = True
+        row.evidence = evidence
+        session.commit()
+
+    count, libraries = await _libraries(db_factory, world, second)
+
+    assert "openssl" in libraries and count == len(libraries)
+
+
+async def test_the_screen_and_the_scan_take_the_same_decisions(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    trivy: Trivy,
+) -> None:
+    """A scan of a commit its branch did not hold takes those of the default branch."""
+    first = await _scan(world, "matched")
+    await _confirmed(db_factory, world, first, ("single", "add", None))
+    topic = await _scan(world, "matched", "topic", hour=1)
+    await _confirmed(db_factory, world, topic, ("openssl", "version", "3.0.9"))
+    pinned = await _scan(world, "matched", "topic", hour=2, pin=("a" * 40, "b" * 40))
+
+    async with db_factory() as session:
+        actor = await _person(session, world, "developer")
+        page = await source_match_queue.items_page(
+            session,
+            actor,
+            world.project_id,
+            scan_id=pinned,
+            state=None,
+            cursor=None,
+            limit=100,
+        )
+
+    assert SINGLE in _purls(pinned)
+    said = next(x for x in page.items if x.name == "single").confirmed
+    assert said is not None
+    assert (said.decision, said.branch, said.from_default_branch, said.used) == (
+        "add",
+        "main",
+        True,
+        True,
+    )

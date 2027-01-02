@@ -8,7 +8,7 @@ import { sourceMatchErrorMessage } from "@/features/source-match/sourceMatchErro
 import "@/features/source-match/sourceMatchLocale";
 import { ProblemError } from "@/lib/problem";
 
-import type { BundleState, EffectEntry, ItemState, ReviewItem } from "./api";
+import type { BundleState, Candidate, EffectEntry, ItemState } from "./api";
 
 export function refusalOf(err: unknown): string | null {
   if (!(err instanceof ProblemError)) return null;
@@ -58,12 +58,20 @@ export function decisionText(
     choice: string | null;
   },
   t: TFunction,
+  candidates: Candidate[] = [],
 ): string {
   const said = t(`source_match:review.decision.${decided.decision}`, {
-    defaultValue: decided.decision,
+    defaultValue: t("source_match:review.unknown.decision"),
   });
-  const names = decided.declared_as ?? decided.version ?? decided.choice;
+  const names =
+    decided.declared_as ?? decided.version ?? chosenText(decided.choice, candidates);
   return names ? `${said}: ${names}` : said;
+}
+
+/** A library as `choice` names it: by package URL, else by a key that is not shown. */
+function chosenText(choice: string | null, candidates: Candidate[]): string | null {
+  if (choice === null || choice.startsWith("pkg:")) return choice;
+  return candidates.find((candidate) => candidate.library === choice)?.name ?? null;
 }
 
 /** One entry of what is, or is no longer, held against the project. */
@@ -72,7 +80,7 @@ export function effectText(entry: EffectEntry, t: TFunction): string {
   const rule = entry.decided === true ? `${entry.rule}_decided` : entry.rule;
   const said = t(`source_match:review.rule.${rule}`, {
     value,
-    defaultValue: [entry.rule, value].filter(Boolean).join(" "),
+    defaultValue: [t("source_match:review.unknown.rule"), value].filter(Boolean).join(": "),
   });
   return `${entry.purl ?? t("source_match:review.whole_scan")}: ${said}`;
 }
@@ -98,8 +106,3 @@ export const BUNDLE_TONE: Record<BundleState, StatusPillTone> = {
   expired: "neutral",
   failed: "danger",
 };
-
-/** Whether a match has a decision that holds (`DecisionInForce`). */
-export function inForce(item: ReviewItem): boolean {
-  return Boolean(item.decision?.on_this_scan || item.confirmed);
-}

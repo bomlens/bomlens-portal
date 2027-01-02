@@ -91,6 +91,8 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
         branch: "main",
         from_default_branch: false,
         used: false,
+        unused_because: "held",
+        confirmed_at: "2027-01-01T00:00:00Z",
       },
     }),
     found({

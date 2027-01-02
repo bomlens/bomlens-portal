@@ -543,6 +543,12 @@ branch ([what is sent and how to set it up](../admin-guide/source-matching.md)).
 - The same tab lists the matches somebody can decide about, for developers of the project's
   group and group administrators. With a lower role the list is not there.
 
+**Libraries of earlier matches** on that tab lists what the build gate still judges from an earlier
+match. For a library that a decision took out, the gate judges only the licenses and
+vulnerabilities that the decision did not take out. A library whose version a decision corrected
+is listed under its new version among the components; the old version stays in this list only
+when it still counts, for example because the approval no longer holds.
+
 If an earlier match blocks a build, see
 [how to resolve it](./merge-gates.md#source-match).
 
@@ -571,7 +577,7 @@ A match is the service's estimate. A developer of the project's group says under
   license terms, by the portal's own classes of licenses and not by your license policy, and when
   the terms of a candidate are not known.
 - **Our own code, a coincidental match and a declared package** take the library out of the
-  SBOM. A declared package stays as it is declared.
+  SBOM. A declared package stays as it is declared, and the preview does not list it as leaving.
 - The reason can be in the SBOM file that the scan keeps, which the
   [signature bundle](./sbom.md) contains. An SBOM you export on demand does not have it. Write
   nothing there that must stay inside.
@@ -581,16 +587,22 @@ libraries claim. Its state says what to do:
 
 | State | Meaning |
 |---|---|
-| **To decide** | A person should look at it: its license is copyleft or not known, several libraries claim the file, no single version has all of its files, a larger part of a file matches, or whole files match and the library is not in the SBOM (the match adds a library from two files on, so one that matches a single file needs **This library** to join it) |
+| **To decide** | A person should look at it: its license is copyleft or not known, several libraries claim the file, no single version has all of its files, a larger part of a file matches, or whole files match and the library is not in the SBOM |
 | **Check again** | An earlier decision is not used any more, because what it was made about changed |
 | **Decided** | A decision is saved. It counts once it is confirmed and the branch is scanned again |
-| **Added** | Whole files match, the library is in the SBOM and nothing above applies. No decision was needed to put it there, and you can still decide about it |
+| **Added** | Whole files match, the library is in the SBOM (a declared package of the same name counts) and nothing above applies. No decision was needed to put it there, and you can still decide about it |
 | **For reference** | Some files match only in small parts, and nothing above applies. No decision is needed |
 
+The matching engine adds a library to the SBOM when at least two files match it (its default,
+`SCANOSS_MIN_FILES`). A library that matches a single file is therefore not in the SBOM unless
+somebody decides **This library**, or the project declares a package of that name.
+
 The **Decision** column and the opened match show a decision saved on this scan. Otherwise they
-show the confirmed decision that the next scan takes, say whether it was confirmed on this branch
-or on the default branch, and say **Not used in this scan** when this scan does not have it, for
-example because it [could not be applied](#source-match-not-used).
+show the confirmed decision that the next scan takes and where it was confirmed: on this branch
+or ref, for uploaded source, or on the default branch. When this scan does not have it, they say
+**Not used in this scan**, with the reason where it is known: the decisions were held back or
+[could not be applied](#source-match-not-used), or the decision was confirmed after the scan.
+Scan again once the cause is resolved.
 
 1. Open a match, choose what it is and **Save the decision**. The names of its files help to
    tell; the portal never shows what is in them.

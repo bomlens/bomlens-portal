@@ -97,6 +97,9 @@ export interface ReviewItem {
         branch: string | null;
         from_default_branch: boolean;
         used: boolean;
+        /** Why not, where that is known. */
+        unused_because: "held" | "failed" | "confirmed_after" | null;
+        confirmed_at: string | null;
       })
     | null;
 }

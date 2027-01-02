@@ -1171,7 +1171,8 @@ async def test_a_later_scan_says_the_confirmed_decision(api: Api) -> None:
     assert (await _alpha(api))["confirmed"] is None
     await api.case.confirm(bundle_id)
     # Confirmed after this scan, which therefore does not have it.
-    assert (await _alpha(api))["confirmed"]["used"] is False
+    said = (await _alpha(api))["confirmed"]
+    assert (said["used"], said["unused_because"]) == (False, "confirmed_after")
 
     await api.case.scan(hour=1)
     alpha = await _alpha(api)
@@ -1179,6 +1180,7 @@ async def test_a_later_scan_says_the_confirmed_decision(api: Api) -> None:
     said = alpha["confirmed"]
     assert (said["decision"], said["reason"]) == ("ours", alpha["decision"]["reason"])
     assert (said["branch"], said["from_default_branch"], said["used"]) == ("main", False, True)
+    assert said["unused_because"] is None
 
 
 async def test_a_scan_that_could_not_apply_it_says_the_confirmed_decision(
@@ -1195,6 +1197,7 @@ async def test_a_scan_that_could_not_apply_it_says_the_confirmed_decision(
     alpha = await _alpha(api)
     assert alpha["state"] != "decided"
     assert (alpha["confirmed"]["decision"], alpha["confirmed"]["used"]) == ("ours", False)
+    assert alpha["confirmed"]["unused_because"] == "failed"
 
     # Another branch has none of its own: those of the default branch are meant.
     branch = await api.case.scan(ref="feature", hour=2)
@@ -1212,6 +1215,7 @@ async def test_a_scan_that_holds_the_decision_says_it_was_not_used(api: Api) -> 
     assert (await api("developer", "GET", "/items")).json()["outcome"] == "held"
     alpha = await _alpha(api)
     assert (alpha["state"], alpha["confirmed"]["used"]) == ("recheck", False)
+    assert alpha["confirmed"]["unused_because"] == "held"
 
 
 async def test_a_suggestion_is_not_said_twice(api: Api) -> None:

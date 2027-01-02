@@ -77,6 +77,9 @@ the CI output and the pull request comment name those libraries, the reason and 
 | A decision put the library in, and the scan could not use the decision | The same exceptions | Preview the decisions again and confirm them, or take that decision back, and scan again |
 | Matching is off | The same exceptions, or a group administrator releases the evidence in the project's settings | Not needed |
 
+- The **Identification** tab lists these libraries under **Libraries of earlier matches**. For
+  one that a decision took out, the gate judges only the licenses and vulnerabilities that the
+  decision did not take out.
 - An exception covers one version. It has to be added again when the match gives another.
 - A verdict on a Critical CVE works only if the project's vulnerabilities list that CVE.
   EPSS, KEV and vulnerability exceptions are not applied to the CVEs of an earlier match.

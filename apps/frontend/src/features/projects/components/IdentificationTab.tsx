@@ -186,13 +186,18 @@ function ScanResult({
           title={t("identification.libraries.title")}
           count={result.library_count}
           shown={result.libraries.length}
-          description={t(
+          description={
             result.evidence_state === "released"
-              ? "identification.libraries.released"
-              : result.status === "verified"
-                ? "identification.libraries.carried"
-                : "identification.libraries.description",
-          )}
+              ? t("identification.libraries.released")
+              : [
+                  result.status === "verified"
+                    ? "identification.libraries.carried"
+                    : "identification.libraries.description",
+                  "identification.libraries.taken_out",
+                ]
+                  .map((key) => t(key))
+                  .join(" ")
+          }
           columns={["library", "licenses", "found", "why"]}
         >
           {result.libraries.map((library) => (

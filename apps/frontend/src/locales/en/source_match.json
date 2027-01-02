@@ -121,7 +121,7 @@
     "why": {
       "name_declared": "A package of the same name is declared",
       "declared_otherwise": "Its package is declared with other licenses",
-      "excluded_by_decision": "A decision took it out",
+      "excluded_by_decision": "A decision took it out of the SBOM",
       "decision_not_applied": "A decision put it in, and this scan did not use the decision",
       "not_confirmed": "This scan's match is not verified"
     },
@@ -134,9 +134,10 @@
     },
     "libraries": {
       "title": "Libraries of earlier matches",
-      "description": "The build gate judges these until a match is verified. For one a decision took out, it counts only what the decision did not cover.",
-      "carried": "These are not among the components of this scan. The build gate still judges them. For one a decision took out, it counts only what the decision did not cover.",
-      "released": "These were released. The build gate does not judge them any more."
+      "description": "The build gate judges these until a match is verified.",
+      "carried": "These are not among the components of this scan. The build gate still judges them.",
+      "released": "These were released. The build gate does not judge them any more.",
+      "taken_out": "For a library that a decision took out, the gate judges only the licenses and vulnerabilities that the decision did not take out."
     },
     "differs": {
       "title": "Declared packages with other licenses",
@@ -250,7 +251,11 @@
       "files_help": "Only names are shown, never what is in a file.",
       "files_failed": "Could not load the files.",
       "weaker": "Another candidate has stricter license terms.",
-      "unranked": "Its license terms are not known here, so they are not compared."
+      "unranked": "Its license terms are not known here, so they are not compared.",
+      "reason": "Reason",
+      "from": "Confirmed where",
+      "saved_at": "Saved",
+      "confirmed_at": "Confirmed"
     },
     "form": {
       "legend": "What is it?",
@@ -448,9 +453,21 @@
     "blocked_next": "If the library blocks the build, a group administrator can add a license exception on the Compliance tab. Otherwise take the files out of the repository and scan again.",
     "in_force": {
       "branch": "Confirmed on this branch",
+      "ref": "Confirmed on this ref",
       "upload": "Confirmed for uploaded source",
       "default": "Confirmed on the default branch {{branch}}",
-      "unused": "Not used in this scan"
+      "none": "No decision",
+      "unused": "Not used in this scan. Scan again.",
+      "unused_because": {
+        "held": "Not used in this scan: the confirmed decisions were held back. Do what the message above the list says, then scan again.",
+        "failed": "Not used in this scan: the decisions could not be worked out. Scan again.",
+        "confirmed_after": "Not used in this scan: it was confirmed after the scan. Scan again."
+      }
+    },
+    "unknown": {
+      "why": "Another reason",
+      "decision": "Another decision",
+      "rule": "Another problem"
     }
   }
 }
