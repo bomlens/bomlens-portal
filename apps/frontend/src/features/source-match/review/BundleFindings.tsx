@@ -121,11 +121,7 @@ export function EffectLists({
             title={t("review.bundle.unchecked", { count: uncheckedCount })}
             total={uncheckedCount}
           >
-            {unchecked.map((entry, index) => (
-              <li key={index} className="break-words">
-                {entry.purl}
-              </li>
-            ))}
+            {lines(unchecked)}
           </Listed>
           <p className="text-xs text-muted-foreground" data-testid="source-match-unchecked-help">
             {t("review.bundle.unchecked_help")}

@@ -939,7 +939,9 @@ describe("a preview", () => {
     ]);
     const unchecked = within(drawer).getByTestId("source-match-unchecked");
     expect(unchecked).toHaveTextContent("cannot be looked up (2)");
-    expect(unchecked).toHaveTextContent("pkg:github/acme/beta@2.0");
+    expect(unchecked).toHaveTextContent(
+      "pkg:github/acme/beta@2.0: its vulnerabilities cannot be looked up",
+    );
     expect(unchecked).toHaveTextContent("first 1 of 2");
     expect(within(drawer).getByTestId("source-match-unchecked-help")).toBeVisible();
     expect(decisions[0]).toHaveTextContent("another version: 3.0");

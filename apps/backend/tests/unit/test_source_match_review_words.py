@@ -102,6 +102,18 @@ def test_every_code_has_a_text_and_no_text_is_left_over(language: str, group: st
 
 
 @pytest.mark.parametrize("language", ["en", "ko"])
+def test_a_scan_is_not_said_to_be_asked_for_again(language: str) -> None:
+    """A preview is asked for again and a scan is run again, so what both can end with has
+    a text for each."""
+    words = _words(language)
+    again = {"en": "Ask for it again", "ko": "다시 요청하"}[language]
+    of_preview = {code for code, text in words["failure"].items() if again in text}
+    # Only a preview waits to be started.
+    assert set(words["scan_failure"]) == of_preview - {"not_started"}
+    assert not any(again in text for text in words["scan_failure"].values())
+
+
+@pytest.mark.parametrize("language", ["en", "ko"])
 def test_every_state_of_a_preview_has_a_text(language: str) -> None:
     assert set(_words(language)["bundles"]["state"]) == set(model.BUNDLE_STATES)
     assert set(get_args(BundleState)) == set(model.BUNDLE_STATES)
