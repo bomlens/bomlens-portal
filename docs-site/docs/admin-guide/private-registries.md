@@ -56,7 +56,7 @@ cannot become an arbitrary-file-read: nothing about a project or a scan
 request chooses what gets mounted there, only the operator's deployment
 configuration does.
 
-Before 0.27.0 the path was `/etc/trusca/registry`. The compose file in 0.32.0
+Before 0.27.0 the path was `/etc/trusca/registry`. The compose file in 0.33.0
 still mounts the directory at both paths, so `MVN_ARGS`,
 `NPM_CONFIG_USERCONFIG` and `PIP_CONFIG_FILE` values that still name the old
 path keep working. The worker logs `registry_config_path_deprecated` for each

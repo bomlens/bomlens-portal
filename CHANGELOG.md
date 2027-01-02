@@ -7,8 +7,35 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.33.0] - 2027-01-02
+
 ### Upgrade notes
 
+- Migrations `0156` to `0164` run in one transaction, and `0161` replaces a constraint on
+  security findings and their history inside it. Until the whole upgrade commits, reads
+  and writes wait on `security_findings`, `security_finding_episodes`, `change_requests`,
+  `operator_alert_notices` and `gate_verdicts`, and writes wait on `scans`, `projects`,
+  `groups` and `users`. On Kubernetes, where the previous release keeps serving during a
+  rolling upgrade, its vulnerability screens, `gate-result`, CI verdict requests and
+  changes to scans, projects and users wait: upgrade when no scan is running and CI is not
+  asking for verdicts. Docker Compose upgrades with `scripts/upgrade.sh` are not affected,
+  because it stops the stack before migrating.
+- Source matching is off, and nothing is sent, until a super admin registers a match
+  service.
+- Pull requests are now scanned as their branch. Scans of a pull request or merge request
+  from the same repository were kept under `pr-<number>` or `mr-<number>` and are now kept
+  under the branch name, so the first scan after the upgrade does not replace the old one.
+  The last scan of each old `pr-<number>` or `mr-<number>` ref stays as that ref's live
+  snapshot until you delete it; retention does not remove it. In `exit_code` mode the GitHub action
+  now checks the code of the pull request's branch, not the result of merging it. Problems
+  that only appear after the merge are found by the scan of the target branch, so keep
+  running the action on pushes to it. Where package registry logins are set up, builds of
+  pull requests from the same repository now receive them too.
+- If you copied the Jenkins example or the GitLab CI template, update it. The new ones
+  send the full ref name, which approved source match decisions need, and the Jenkins
+  example scans a pull request as `refs/pull/<number>/head` unless
+  `TRUSTEDOSS_PR_AS_BRANCH` is `'true'`
+  ([pull requests as their branch](https://bomlens.github.io/bomlens-portal/docs/ci-integration/jenkins#pr-as-branch)).
 - If `SCAN_BOMLENS_IMAGE` or `SCAN_BOMLENS_DEEP_LICENSE_IMAGE` is set, as on a
   mirror or an air-gapped install, copy the 1.19.2 images and the
   [stage 1 images](https://bomlens.github.io/bomlens-portal/docs/admin-guide/offline-install#bomlens-stage1-images),
@@ -50,18 +77,31 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
     test and the projects to match; a project's **Settings** turn it on or off.
     On Kubernetes the address and the key come from a Secret you name.
   - When the service does not answer, the scan finishes and the build gate judges
-    it on what the last confirmed match found. A block that is left after matching
+    it on what the last confirmed match found, which `gate-result` reports in
+    `source_match`. A block that is left after matching
     is turned off is released in the project's settings, with a second person when
     the organization asks for one.
   - Licenses that only the match gives are marked as not reviewed on the Compliance
     tab and in the NOTICE file. Most libraries found by source matching are not
     checked for vulnerabilities, and the Vulnerabilities tab says so.
   - Developers decide on the **Identification** tab which matches are not the
-    library, for example because the files are their own. A preview says what the
-    decisions change; once confirmed, with a second person when the organization
-    asks for one, they apply from the next scan of the branch.
+    library, for example because the files are their own, that a matched library is
+    there, that it is there in another version, or which library a shared file came
+    from. A preview says what the decisions change and lists the added or changed
+    libraries whose vulnerabilities cannot be looked up; once confirmed, with a
+    second person when the organization asks for one, they apply from the next scan
+    of the branch. A confirmed decision whose evidence changed says to decide again.
+    Another branch takes a decision that brings in such a library only after an
+    approval. Whoever asked for a request that a newer one replaces is told.
   - Super admins get an alert when matching is paused because the service kept
     failing.
+- `POST /v1/projects/{project_id}/gate-verdicts` takes an optional full `ref`
+  (`refs/heads/main`). A commit asked for as several refs is judged for each of them and
+  the worst result is posted; the answer gains `asked_refs`. At most 64 refs are kept,
+  and a commit asked for as more does not pass. Group admins can clear the list with
+  `POST .../gate-verdicts/{verdict_id}/clear-refs`. See
+  [Gate verdicts](https://bomlens.github.io/bomlens-portal/docs/reference/gate-verdicts-api).
+- Scan responses carry `commit_sha`, the commit a source scan reads.
 - `GET /v1/components/{id}` takes an optional `project_id` and `scan_id` and reads the
   component as that project or that scan has it. The project must be one you can open.
   Without them it answers as before. The answer gains `project_name`, `scan_id`,
@@ -71,6 +111,23 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Changed
 
+- Pull request and merge request webhooks from the same repository or project scan and
+  judge the source branch (`refs/heads/<branch>`) instead of the merge ref, and the
+  GitHub action sends the branch too. A pull request from a fork on GitHub is scanned as
+  `refs/pull/<n>/head`.
+- When a scan of the same ref is already running, the GitHub action and the CI templates
+  attach to it only if it is for the same commit; otherwise they wait and try again
+  until their timeout. A pull request job fails when its ref could not be fetched and
+  the default branch was scanned instead.
+- A gate verdict requested with a full `ref` counts the source match decisions approved
+  for that ref. Without one, no approved decision counts, and a `scan_id` without a full
+  `ref` has to be the newest scan of the commit. The GitLab CI template, the GitHub
+  action and the Jenkins example send the full ref name.
+- The worker image has Gradle 8.14.9, cosign 3.1.7 and, for npm and cdxgen, tar 7.5.24.
+- The malicious package list and the end-of-life dates are from 2027-01-02. The list
+  has 123 more packages than the one of 2026-12-29. A listed version is flagged at the
+  next scan or weekly refresh, and the build gate blocks it unless you turned that
+  condition off.
 - A license exception added to a team without a license policy of its own is kept with
   the team. The policy of the parent group or the organization stays in effect for
   everything else, the exception applies in addition to it, and removing it restores
@@ -101,8 +158,6 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
     reads the manifests only and the Overview shows SBOM generation as degraded
     with `npmrc-refused`, or the scan fails when the manifests give no
     component. Findings of the packages that are missing then disappear.
-  - A manifest that a symbolic link places outside the scanned folder is not
-    read.
   - A Poetry project without a `poetry.lock` can be locked during the scan. The
     preserved source then shows the generated `poetry.lock`, which is not in the
     repository.

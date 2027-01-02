@@ -15,6 +15,7 @@ Dates are the day the GitHub Release was published (UTC). Container images and g
 
 | Version | Date | Database migration | Notes |
 |---|---|---|---|
+| [0.33.0](./v0.33.0.md) | 2027-01-02 | Yes, `0156` to `0164` | Source matching (off until set up), pull requests scanned as their branch, gate verdicts per ref and scan engine 1.19.2. Read [Before you upgrade](./v0.33.0.md#before) first. |
 | [0.32.0](./v0.32.0.md) | 2026-12-30 | Yes, `0146` to `0152`, `0154` and `0155` | One gate verdict on every screen, approval of policy changes in new organizations and new administration screens. Several defaults change. Read [Before you upgrade](./v0.32.0.md#before) first. |
 | [0.31.2](./v0.31.2.md) | 2026-12-29 | No | Build tools of scans run in a container of their own, and repositories that get comments are listed. Read [Before you upgrade](./v0.31.2.md#before) first. Fixes GHSA-pq2c-xqhx-pxqv, GHSA-h37j-rrrv-m9px and GHSA-586j-mpch-jg36. |
 | [0.31.1](./v0.31.1.md) | 2026-12-28 | No | GitLab merged results, scan engine 1.19.0 and package registries for the engine. Several defaults change. Read [Before you upgrade](./v0.31.1.md#before) first. Fixes GHSA-99c6-24c4-f966, GHSA-wf2g-52rg-vc7q and GHSA-744q-cw76-gj68. |

@@ -33,7 +33,7 @@ Clone the repository and create your env file:
 ```bash
 git clone https://github.com/bomlens/bomlens-portal.git
 cd bomlens-portal
-git checkout v0.32.0
+git checkout v0.33.0
 cp .env.example .env
 ```
 

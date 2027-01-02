@@ -17,7 +17,7 @@ a maturity level per project and evidence for ISO/IEC 18974
 ([DevSecOps checks](./user-guide/devsecops.md)).
 
 :::note Release
-These pages describe the main branch, which can be ahead of the latest release. The latest release is **0.32.0**.
+These pages describe the main branch, which can be ahead of the latest release. The latest release is **0.33.0**.
 :::
 
 ## Where to start

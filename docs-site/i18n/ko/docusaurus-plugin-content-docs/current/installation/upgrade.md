@@ -49,10 +49,11 @@ grep '^IMAGE_TAG=' .env
 
 | 지금 쓰는 버전 | 아래 단계 외에 읽을 곳 |
 |---|---|
-| 0.30.2 이하 | [0.31.0으로 올릴 때](#upgrade-0-31-0), [0.31.1로 올릴 때](#upgrade-0-31-1), [0.31.2로 올릴 때](#upgrade-0-31-2), [0.32.0으로 올릴 때](#upgrade-0-32-0). 0.21.0 미만이면 [컨테이너 스캔 식별자 교정](#container-scan-identity)도 읽습니다 |
-| 0.31.0 | [0.31.1로 올릴 때](#upgrade-0-31-1), [0.31.2로 올릴 때](#upgrade-0-31-2), [0.32.0으로 올릴 때](#upgrade-0-32-0) |
-| 0.31.1 | [0.31.2로 올릴 때](#upgrade-0-31-2)와 [0.32.0으로 올릴 때](#upgrade-0-32-0) |
-| 0.31.2 | [0.32.0으로 올릴 때](#upgrade-0-32-0) |
+| 0.30.2 이하 | [0.31.0으로 올릴 때](#upgrade-0-31-0), [0.31.1로 올릴 때](#upgrade-0-31-1), [0.31.2로 올릴 때](#upgrade-0-31-2), [0.32.0으로 올릴 때](#upgrade-0-32-0), [0.33.0으로 올릴 때](#upgrade-0-33-0). 0.21.0 미만이면 [컨테이너 스캔 식별자 교정](#container-scan-identity)도 읽습니다 |
+| 0.31.0 | [0.31.1로 올릴 때](#upgrade-0-31-1), [0.31.2로 올릴 때](#upgrade-0-31-2), [0.32.0으로 올릴 때](#upgrade-0-32-0), [0.33.0으로 올릴 때](#upgrade-0-33-0) |
+| 0.31.1 | [0.31.2로 올릴 때](#upgrade-0-31-2), [0.32.0으로 올릴 때](#upgrade-0-32-0), [0.33.0으로 올릴 때](#upgrade-0-33-0) |
+| 0.31.2 | [0.32.0으로 올릴 때](#upgrade-0-32-0)와 [0.33.0으로 올릴 때](#upgrade-0-33-0) |
+| 0.32.0 | [0.33.0으로 올릴 때](#upgrade-0-33-0) |
 
 ## 2단계 — 업그레이드 래퍼 실행
 
@@ -177,6 +178,56 @@ docker-compose up -d
 메이저 점프는 래퍼 호출 전에 릴리스 노트의 "Migration steps" 섹션을 따르세요.
 
 건너뛸 수 없는 릴리스도 있습니다. [0.30.1](#sca-verdict-cutover-required)이 그렇고, [0.31.0이 이를 확인합니다](#sca-verdict-contract).
+
+## 0.33.0으로 올릴 때 {#upgrade-0-33-0}
+
+0.33.0은 마이그레이션 `0156`부터 `0164`까지를 실행합니다. 소스 매칭, 그룹의 라이선스 예외, 삭제된 ref(`source_match_deleted_refs`, `0164`)를 위한 테이블을 추가하고 기존 테이블에 열을 추가합니다. `0163`은 `gate_verdicts`에 NULL을 허용하는 열 하나와 검사 제약, GIN 인덱스를 추가합니다. 기존 행은 고치지 않습니다. 마이그레이션이 잠금을 10초 넘게 기다리면 멈추며, 이때는 업그레이드를 다시 실행하면 됩니다. 새로 생기는 컨테이너는 없습니다.
+
+:::caution 마이그레이션 중의 잠금
+마이그레이션은 한 트랜잭션으로 실행되며, 그 안에서 `0161`이 취약점 결과와 그 이력의 제약을 교체합니다. 업그레이드 전체가 커밋될 때까지 `security_findings`, `security_finding_episodes`, `change_requests`, `operator_alert_notices`, `gate_verdicts`는 읽기와 쓰기가 모두 기다리고, `scans`, `projects`, `groups`, `users`는 쓰기가 기다립니다.
+
+Helm에서는 이전 릴리스의 파드가 서비스를 계속하는 동안 마이그레이션 Job이 실행됩니다. 그 파드의 취약점 화면, `gate-result`, CI 판정 요청, 스캔, 프로젝트, 사용자 변경은 Job이 끝날 때까지 기다립니다. 실행 중인 스캔이 없고 CI가 판정을 요청하지 않을 때 업그레이드하십시오. `scripts/upgrade.sh`로 올리는 Docker Compose 설치는 마이그레이션 전에 스택을 중지하므로 해당하지 않습니다.
+:::
+
+해당하는 항목을 업그레이드 전에 처리하십시오.
+
+| 해당하는 경우 | 업그레이드 전에 할 일 |
+|---|---|
+| `SCAN_BOMLENS_IMAGE`, `SCAN_BOMLENS_DEEP_LICENSE_IMAGE`, `SCAN_BOMLENS_STAGE1_IMAGE_PREFIX`를 설정함 | [새 엔진 이미지를 복사합니다](#engine-1-19-2) |
+| lock 파일이 없는 프로젝트의 `.npmrc`에 프록시, CA, `strict-ssl`, `prefix` 값이 있음 | [lock 파일을 커밋하거나 프록시를 설정합니다](#engine-1-19-2) |
+| `worker-engine`의 메모리가 1 GB보다 작거나 `/tmp`에 직접 만든 볼륨을 연결함 | 이제 `/tmp`를 메모리에 두며 최대 256 MB이고 메모리 한도에 포함됩니다. 직접 만든 볼륨은 제거합니다 |
+| Jenkins 예시나 GitLab CI 템플릿을 복사해 씀 | [새 버전으로 바꿉니다](#pull-requests-as-branch) |
+| 스크립트가 라이선스 식에 예외를 추가하거나, CycloneDX 내보내기의 `license.id`만 읽음 | [고칩니다](#license-reading-0-33-0) |
+
+슈퍼 관리자가 [매칭 서비스를 등록](../admin-guide/source-matching.md#register)하기 전에는 소스 매칭이 꺼져 있고 아무것도 보내지 않습니다.
+
+## 0.33.0으로 올릴 때: 스캔 엔진 1.19.2 {#engine-1-19-2}
+
+BomLens 엔진이 1.19.0에서 1.19.2로, cdxgen 이미지가 13.8.0에서 13.9.0으로 올라갑니다.
+
+- **직접 지정한 이미지.** 미러나 폐쇄망 설치처럼 `SCAN_BOMLENS_IMAGE`나 `SCAN_BOMLENS_DEEP_LICENSE_IMAGE`를 설정했다면 1.19.2 이미지와 `13.9.0` 태그의 [stage 1 이미지](../admin-guide/offline-install.md#bomlens-stage1-images)를 복사하고 업그레이드할 때 두 값을 바꾸십시오. 그러지 않으면 이전 엔진이 계속 실행됩니다. `SCAN_BOMLENS_STAGE1_IMAGE_PREFIX`만 설정했다면 `13.9.0` stage 1 이미지를 먼저 복사하십시오. 미러에 없으면 소스 스캔이 실패합니다.
+- **`.npmrc` 설정.** lock 파일이 없는 프로젝트는 이제 자체 `.npmrc`의 프록시와 TLS 설정으로 의존성을 해석하지 않습니다. npm 프로젝트는 엔진의 설정으로 해석하며, 그 값으로만 레지스트리에 접속할 수 있는 프로젝트는 직접 의존성이 버전 없이 표시되어 취약점이 발견되지 않습니다. yarn과 pnpm, 또는 레지스트리나 scope 하나에 대한 설정이면 엔진이 매니페스트만 읽거나 스캔이 실패합니다. 개요 탭에 불완전한 스캔으로 표시되며, `GATE_INCOMPLETE_SCAN_ENABLED=true`가 아니면 빌드 게이트를 통과합니다. lock 파일을 커밋하거나 `worker-engine`에 `HTTPS_PROXY`, `HTTP_PROXY`를 설정하고 yarn과 pnpm은 `.npmrc`의 설정을 제거하십시오. [프록시와 TLS 설정](../admin-guide/scan-engine.md#engine-project-npmrc)을 참고하십시오.
+- **그 밖의 결과.** `poetry.lock`이 없는 Poetry 프로젝트는 스캔 중에 lock 파일이 만들어질 수 있고, 보관한 소스에 그 파일이 보입니다. C 프로젝트와 이름이 같은 언어 패키지에는 이제 그 프로젝트의 CPE와 라이선스가 붙지 않습니다.
+
+## 0.33.0으로 올릴 때: 풀 리퀘스트를 브랜치로 스캔 {#pull-requests-as-branch}
+
+같은 저장소에서 연 풀 리퀘스트나 머지 요청의 스캔은 `pr-<number>`나 `mr-<number>`로 보관했으며, 이제 브랜치 이름으로 보관합니다. 따라서 업그레이드 후 첫 스캔은 이전 스캔을 대체하지 않습니다. 이전 `pr-<number>`와 `mr-<number>` ref의 마지막 스캔은 직접 삭제하기 전까지 그 ref의 live 스냅샷으로 남으며, 보관 정책은 지우지 않습니다.
+
+- 이 요청의 웹훅 스캔은 브랜치 이름으로 나열됩니다.
+- `exit_code` 모드의 GitHub Action은 이제 병합 결과가 아니라 풀 리퀘스트 브랜치의 코드를 확인합니다. 병합한 뒤에야 나타나는 문제는 대상 브랜치의 스캔이 찾으므로, 대상 브랜치에 푸시할 때도 Action을 계속 실행하십시오.
+- 패키지 레지스트리 로그인을 설정했다면 같은 저장소의 풀 리퀘스트 빌드도 이제 그 로그인을 받습니다.
+- 같은 ref의 다른 커밋을 스캔하는 중이면 Action과 템플릿은 그 결과를 쓰지 않고 poll 제한 시간까지 기다립니다. 풀 리퀘스트 ref를 가져올 수 없어 기본 브랜치를 스캔한 경우 풀 리퀘스트 작업은 실패합니다.
+- Jenkins 예시는 풀 리퀘스트를 `refs/pull/<number>/head`로 스캔합니다. 브랜치로 스캔하려면 [풀 리퀘스트를 브랜치로 스캔하기](../ci-integration/jenkins.md#pr-as-branch)의 확인을 마친 뒤 `TRUSTEDOSS_PR_AS_BRANCH = 'true'`를 설정하십시오.
+- 새 Jenkins 예시와 GitLab CI 템플릿은 전체 ref 이름을 보냅니다. [승인된 소스 매칭 결정](../reference/gate-verdicts-api.md#refs)이 적용되려면 이 이름이 필요합니다.
+
+## 0.33.0으로 올릴 때: 라이선스를 더 엄격하게 읽음 {#license-reading-0-33-0}
+
+저장된 스캔의 라이선스와 판정은 프로젝트를 다시 스캔할 때까지 그대로이며, 백그라운드 작업이 바꾸지 않습니다.
+
+- `GPL-2.0-only, MIT`나 `LGPL/MIT`처럼 여러 라이선스를 나열한 이름은 각각 기록하고 가장 엄격한 것이 분류를 정합니다. 여러 라이선스를 적은 식은 이제 패키지 레지스트리의 답으로 바꾸지 않으며, 64자를 넘는 `AND` 식은 라이선스별로 기록합니다. 금지 라이선스는 빌드 게이트가 막고, 값이 바뀐 컴포넌트의 이미 결정된 승인은 한 번 다시 요청됩니다.
+- `GNU Library General Public License v2`와 `GNU Lesser General Public License v2`는 이제 `LGPL-2.0`, `LGPL-2.1`입니다. `GPLv2 with classpath exception`처럼 Classpath 예외만 붙은 GPL 이름은 unknown에서 금지로 바뀝니다.
+- 새 라이선스 예외는 라이선스 하나를 가리키며, 식에 대한 예외는 `422`로 응답합니다. 자체 라이선스 정책이 없는 그룹에 추가한 예외는 그 그룹에 저장됩니다([그룹의 예외](../reference/license-policies.md#group-exceptions)).
+- CycloneDX 내보내기는 모두 적용되는 라이선스를 `AND` 식 하나로 씁니다. `license.id`나 `license.name`만 읽는 도구는 `expression`도 읽어야 합니다.
 
 ## 0.32.0으로 올릴 때 {#upgrade-0-32-0}
 
