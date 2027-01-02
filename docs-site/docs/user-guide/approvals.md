@@ -226,10 +226,13 @@ block a build now and why.
 
 A request to use [decisions about a source match](./components-and-licenses.md#source-match-decide)
 shows what leaves the SBOM, joins it or gets another version, the problems that go away, the new
-ones, and each decision with its reason. It marks a version that the match did not find, and a
-file given to a library with lighter license terms than another candidate. It also says when the branch was scanned again or more was decided
-since the preview, and which other branches and tags were scanned at the same commit, for which
-the approval does not count. A decision whose files or libraries change after the approval is not
+ones, the libraries whose vulnerabilities cannot be looked up, and each decision with its reason.
+It marks a version that the match did not find, and a file given to a library with lighter
+license terms than another candidate, or with a candidate whose terms are not known.
+
+It also says when the branch was scanned again or more was decided since the preview, and which
+other branches and tags were scanned at the same commit, for which the approval does not count.
+A decision whose files or libraries change after the approval is not
 used. Somebody in the group without the developer role sees only what the request itself names.
 
 Whoever made such a request, or a group administrator, can replace it with a newer preview. The

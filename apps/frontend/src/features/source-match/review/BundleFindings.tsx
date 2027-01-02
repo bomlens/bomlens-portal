@@ -66,11 +66,15 @@ function Library({ library, was }: { library: BundleLibrary; was?: string }) {
 export function EffectLists({
   allowed,
   allowedCount,
+  unchecked,
+  uncheckedCount,
   blocking,
   blockingCount,
 }: {
   allowed: EffectEntry[];
   allowedCount: number;
+  unchecked: EffectEntry[];
+  uncheckedCount: number;
   blocking: EffectEntry[];
   blockingCount: number;
 }) {
@@ -110,6 +114,24 @@ export function EffectLists({
           {t("review.bundle.effect_help")}
         </p>
       ) : null}
+      {uncheckedCount > 0 ? (
+        <>
+          <Listed
+            id="unchecked"
+            title={t("review.bundle.unchecked", { count: uncheckedCount })}
+            total={uncheckedCount}
+          >
+            {unchecked.map((entry, index) => (
+              <li key={index} className="break-words">
+                {entry.purl}
+              </li>
+            ))}
+          </Listed>
+          <p className="text-xs text-muted-foreground" data-testid="source-match-unchecked-help">
+            {t("review.bundle.unchecked_help")}
+          </p>
+        </>
+      ) : null}
     </>
   );
 }
@@ -139,7 +161,7 @@ export function BundleNotes({ bundle }: { bundle: Bundle }) {
 }
 
 /** What a reader has to know about a decision before it is confirmed. */
-const MARKS = ["already_declared", "unlisted_version", "weaker_choice"] as const;
+const MARKS = ["already_declared", "unlisted_version", "weaker_choice", "unranked_choice"] as const;
 
 export function BundleFindings({ bundle }: { bundle: Bundle }) {
   const { t } = useTranslation("source_match");
@@ -191,6 +213,8 @@ export function BundleFindings({ bundle }: { bundle: Bundle }) {
       <EffectLists
         allowed={bundle.allowed}
         allowedCount={bundle.allowed_count}
+        unchecked={bundle.unchecked}
+        uncheckedCount={bundle.unchecked_count}
         blocking={bundle.newly_blocking}
         blockingCount={bundle.newly_blocking_count}
       />

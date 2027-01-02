@@ -77,6 +77,7 @@ from integrations.bomlens.contract import (
     storable_text,
 )
 from integrations.bomlens.stage1_names import LicenseEntryNames
+from integrations.trivy import trivy_report_problem
 from models import Scan, ScanArtifact
 from models.source_match import REVIEW_UNREADABLE
 from services import sbom_component_walk, scan_outcome, source_match
@@ -126,9 +127,6 @@ _UNKNOWN_VERSION: Final = "UNKNOWN"
 #: What the in-process pipeline records as ``raw_data.source`` for a component
 #: found by its files (``tasks.scan_source._SCANOSS_SOURCE``).
 _SCANOSS: Final = "scanoss"
-
-#: The only Trivy JSON report schema this reader accepts.
-_TRIVY_SCHEMA_VERSION: Final = 2
 
 #: Bound on any manifest string copied into ``scan_metadata``.
 _TEXT_MAX: Final = 200
@@ -382,31 +380,6 @@ def sbom_for_persistence(
     kept, dropped = _filter_components(components, container_image=container_image)
     document["components"] = kept
     return document, dropped + targets
-
-
-def trivy_report_problem(report: dict[str, Any], *, sbom_has_components: bool) -> str | None:
-    """Why ``report`` is not a vulnerability result, or ``None`` when it is one.
-
-    An empty ``Results`` list is a real answer ("Trivy matched nothing") only
-    when the rest of the report says Trivy ran over this SBOM: schema 2, a
-    ``Results`` list of objects, and ``ArtifactType`` ``cyclonedx`` whenever
-    there were components to match. ``{}``, ``{"SchemaVersion": 2}`` or a
-    report about some other artifact would otherwise persist as zero CVEs and
-    pass the build gate.
-    """
-    # The engine reports a Trivy ScanError as a failed step; this is the same
-    # check on the report itself, so a manifest that missed it still cannot
-    # turn "the scan did not run" into "no findings".
-    if report.get("ScanError"):
-        return "the Trivy report carries a scan error"
-    if report.get("SchemaVersion") != _TRIVY_SCHEMA_VERSION:
-        return "the Trivy report is not schema version 2"
-    results = report.get("Results")
-    if not isinstance(results, list) or not all(isinstance(r, dict) for r in results):
-        return "the Trivy report has no Results list"
-    if sbom_has_components and report.get("ArtifactType") != "cyclonedx":
-        return "the Trivy report is not about the CycloneDX SBOM"
-    return None
 
 
 def _keep_verified(artifact_dir: Path, verified: VerifiedOutput) -> Path:

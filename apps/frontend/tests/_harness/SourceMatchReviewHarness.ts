@@ -207,6 +207,7 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
         weaker_choice: item.candidates.some(
           ({ library, weaker }) => weaker && library === item.decision?.choice,
         ),
+        unranked_choice: false,
         already_declared: false,
         recheck_reason: null,
       })),
@@ -233,6 +234,8 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
         purl: purl(item),
         value: "GPL-3.0-only",
       })),
+      unchecked_count: 0,
+      unchecked: [],
       newly_blocking_count: 0,
       newly_blocking: [],
     };
@@ -412,6 +415,7 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
       versions: ["1.2"],
       licenses: [license],
       weaker: library === "light",
+      unranked: false,
     });
     this.items.push(
       found({

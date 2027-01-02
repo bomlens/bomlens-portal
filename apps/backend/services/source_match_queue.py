@@ -68,8 +68,12 @@ from services.source_match_access import (
 )
 from services.source_match_confirm import reach_bundle
 from services.source_match_decisions import decisions_tag, in_force, last_sequence, of_place
-from services.source_match_effect import approval_needed, hits_in
-from services.source_match_premises import chosen_candidate, weaker_than_another
+from services.source_match_effect import approval_needed, hits_in, split_unchecked
+from services.source_match_premises import (
+    chosen_candidate,
+    unranked,
+    weaker_than_another,
+)
 from services.source_match_preview import bundles_of_place
 
 _MAX_FILE_COUNT: Final = 2**31 - 1
@@ -307,6 +311,7 @@ async def items_page(
                             **{key: c[key] for key in ("name", "purls", "versions", "licenses")},
                             "library": c["name_key"],
                             "weaker": weaker_than_another(c, item.candidates),
+                            "unranked": unranked(c),
                         }
                         for c in item.candidates
                     ],
@@ -437,29 +442,58 @@ def _compared(
     gone = dict(before)
     for key in after:
         gone.pop(key, None)
-    #: Of a library whose version was corrected, by its name and new address.
-    replaced = {
-        (x["purl"], part["name"]): x["replaces"]
-        for x in decided
-        if x.get("replaces")
-        for part in (x, *(x.get("also") or ()))
-    }
+    #: By the addresses the match gives them, as either list can have a corrected one.
+    now_at = _places(decided)
+    earlier = {place: key for key, of in _places(libraries).items() for place in of}
     added, changed = [], []
     for key in sorted(after):
         part = after[key]
-        was = before.get(key) or next(
-            (
-                gone.pop((purl, part["name"]))
-                for purl in replaced.get(key, ())
-                if (purl, part["name"]) in gone
-            ),
-            None,
-        )
+        was = before.get(key)
+        if was is None:
+            places = sorted(now_at[key])
+            of = next((earlier[x] for x in places if earlier.get(x) in gone), None)
+            was = gone.pop(of) if of is not None else None
         if was is None:
             added.append(part)
         elif was["version"] != part["version"]:
             changed.append({**part, "previous_version": was["version"]})
     return {"removed": [gone[key] for key in sorted(gone)], "added": added, "changed": changed}
+
+
+def _places(
+    libraries: Iterable[Mapping[str, Any]],
+) -> dict[tuple[str, str], set[tuple[str, str]]]:
+    """Of each library its address now and those before its version was corrected."""
+    return {
+        (x["purl"], part["name"]): {
+            (purl, part["name"]) for purl in (x["purl"], *(x.get("replaces") or ()))
+        }
+        for x in libraries
+        for part in (x, *(x.get("also") or ()))
+    }
+
+
+def _all_compared(
+    before: Sequence[Mapping[str, Any]],
+    base: Sequence[Mapping[str, Any]],
+    decided: Sequence[Mapping[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Against the scan without any decision, and what that leaves out: against the
+    decisions in force, where one that is taken back changes something too."""
+    found, other = _compared(before, decided), _compared(base, decided)
+    at = {**_places(decided), **_places(base)}
+
+    def key(entry: Mapping[str, Any]) -> tuple[str, str]:
+        return (entry["purl"], entry["name"])
+
+    # Each library is named once, also one that is in another version in the two.
+    out = {key(x) for x in found["removed"]}
+    there = {key(x) for kind in ("added", "changed") for x in found[kind]}
+    more = {
+        "removed": [x for x in other["removed"] if not at[key(x)] & out],
+        **{kind: [x for x in other[kind] if key(x) not in there] for kind in ("added", "changed")},
+    }
+    return {name: sorted([*found[name], *more[name]], key=key) for name in found}
 
 
 def _already_declared(libraries: Iterable[Mapping[str, Any]]) -> set[str]:
@@ -484,6 +518,7 @@ def _marked(
         and about is not None
         and entry["version"] not in about["versions"],
         "weaker_choice": chosen is not None and weaker_than_another(chosen, candidates),
+        "unranked_choice": chosen is not None and any(map(unranked, candidates)),
         "already_declared": about is not None and str(about["name_key"]) in declared,
     }
 
@@ -551,10 +586,13 @@ def _described(
 ) -> dict[str, Any]:
     recheck = {entry["index"]: entry["reason"] for entry in found.recheck or ()}
     after = found.after_libraries or ()
+    before = found.before_libraries or ()
     declared = _already_declared(after)
+    allowed, unchecked = split_unchecked(found.allowed or ())
     lists: dict[str, Sequence[dict[str, Any]]] = {
-        **_compared(found.before_libraries or (), after),
-        "allowed": found.allowed or [],
+        **_all_compared(before, found.base_libraries or before, after),
+        "allowed": allowed,
+        "unchecked": unchecked,
         "newly_blocking": found.newly_blocking or [],
     }
     described: dict[str, Any] = {
@@ -626,6 +664,7 @@ async def bundle_view(
                     case((computed, part)).label(part.key)
                     for part in (
                         row.before_libraries,
+                        row.base_libraries,
                         row.after_libraries,
                         row.allowed,
                         row.newly_blocking,

@@ -241,6 +241,50 @@ async def test_what_the_policy_of_the_project_adds(
     assert "check_cve" not in {x["rule"] for x in effect.allowed}
 
 
+async def test_what_the_lists_say_takes_the_place_of_what_the_scan_found(
+    db_factory: Any, world: MatchWorld
+) -> None:
+    """An exception that is in force now holds for it too, and so does what the scan
+    found out about a CVE that both have."""
+    scan_id = _scan(world, "matched")
+    purl = _purls(world, scan_id)["openssl"]
+    both, before_only = (_finding(scan_id, purl, severity="critical") for _ in range(2))
+    closed = _finding(scan_id, purl, severity="critical", status="not_affected")
+    other = _finding(scan_id, _purls(world, scan_id)["named"])
+    with sync_session_scope() as session:
+        session.execute(
+            sa.update(VulnerabilityFinding)
+            .where(
+                VulnerabilityFinding.scan_id == scan_id,
+                VulnerabilityFinding.vulnerability_id
+                == select(Vulnerability.id)
+                .where(Vulnerability.external_id == both)
+                .scalar_subquery(),
+            )
+            .values(reachable=False)
+        )
+        session.commit()
+    before, _ = _lists(world, scan_id)
+    said = [[both, "critical"], [closed, "critical"], ["CVE-2099-1", "high"]]
+    listed = [{**x, "cves": said} if x["purl"] == purl else x for x in before]
+    async with db_factory() as session:
+        facts = await load(
+            session,
+            project_id=world.project_id,
+            scan_id=scan_id,
+            lists=[listed],
+            now=datetime.now(UTC),
+        )
+    assert {(f.cve, f.reachable) for f in facts.of_lists} == {
+        (both, False),
+        ("CVE-2099-1", None),
+    }
+    assert {f.cve for f in facts.replaced} == {before_only}
+    mine = {both, before_only, closed, other}
+    assert {f.cve for f in facts.findings} & mine == {other}
+    assert {f.cve for f in facts.stored} & mine == {both, before_only, other}
+
+
 @pytest.mark.parametrize("synced", [None, "before", "after"])
 async def test_a_cve_counts_as_checked_for_kev_after_a_sync(
     db_factory: Any, world: MatchWorld, synced: str | None

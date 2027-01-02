@@ -723,6 +723,8 @@ def _audit(
                         "sequence": row.sequence,
                         "item": row.item_name[:200],
                         "decision": row.decision,
+                        **({"version": row.version} if row.version else {}),
+                        **({"choice": row.choice} if row.choice else {}),
                     }
                     for row in added
                 ],

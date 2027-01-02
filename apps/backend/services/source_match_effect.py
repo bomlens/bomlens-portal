@@ -23,7 +23,10 @@ A library is compared by its package URL, never by its name. One whose version a
 decision corrects has another one: what is held against it in the new version as in
 the old is the same thing (``replaces``). About a package URL the scan does not have
 without decisions, the lists themselves say which CVEs there are (``cves``,
-:mod:`tasks.source_match_trivy`). A library of the
+:mod:`tasks.source_match_trivy`), and what is new is judged by those alone: both
+sides come from one answer. What goes is also all the scan itself has found. A
+library whose CVEs cannot be looked up (``unchecked``) is among what has to be
+allowed. A library of the
 evidence that is only carried on counts too. Nothing is cut to a number, and nothing
 is written.
 
@@ -95,6 +98,8 @@ OPEN_VULNERABILITY: Final = "open_vulnerability"
 END_OF_LIFE: Final = "end_of_life"
 #: A package URL the scan did not have, so nothing is known about its CVEs.
 NOT_MATCHED: Final = "not_matched"
+#: A library that is there by a decision and whose CVEs Trivy cannot look up.
+UNCHECKED: Final = "unchecked"
 RULES: Final = (
     FORBIDDEN_LICENSE,
     MALICIOUS,
@@ -108,6 +113,7 @@ RULES: Final = (
     COMPONENT_APPROVAL,
     OPEN_VULNERABILITY,
     NOT_MATCHED,
+    UNCHECKED,
 )
 #: Verdicts that close a vulnerability as decisions do: it does not apply here.
 _NOT_APPLICABLE: Final = frozenset({"not_affected", "false_positive"})
@@ -188,11 +194,16 @@ class Facts:
 
     rules: Rules
     record: MatchRecord
+    #: Of the package URLs the lists say nothing about themselves.
     findings: Sequence[Finding] = ()
+    #: All the scan had without decisions.
+    stored: Sequence[Finding] = ()
     #: The package URLs the lists have CVEs of, and those with any the scan has only
     #: by decisions. They count for a list that has the package URL.
     asked: Collection[str] = frozenset()
     of_lists: Sequence[Finding] = ()
+    #: What the scan found of those package URLs and the lists do not say.
+    replaced: Sequence[Finding] = ()
     licenses: Sequence[LicenseRow] = ()
     #: The category of each licence of the lists, for one the scan does not have.
     categories: Mapping[str, str] = field(default_factory=dict)
@@ -245,6 +256,17 @@ def approval_needed(gone: Collection[Hit], policy_change_approval: str) -> bool:
     only among them where closing one needs an approval."""
     rules = {hit.rule for hit in gone}
     return OPEN_VULNERABILITY in rules or needs_request(policy_change_approval, bool(rules))
+
+
+def split_unchecked(
+    allowed: Iterable[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The ``allowed`` of a bundle as people read it: what is not held against the
+    project any more, and the libraries whose CVEs cannot be looked up."""
+    parts: tuple[list[dict[str, Any]], list[dict[str, Any]]] = ([], [])
+    for entry in allowed:
+        parts[entry["rule"] == UNCHECKED].append(entry)
+    return parts
 
 
 def hits_in(allowed: Iterable[Mapping[str, Any]]) -> set[Hit]:
@@ -634,25 +656,36 @@ async def load(
     catalogue = await _known_cves(
         session, {cve for found in (taken_out, of_lists) for of in found.values() for cve in of}
     )
-    findings = [row for row in stored_rows if row.purl not in new]
-    findings += _open(
+    had = [row for row in stored_rows if row.purl not in new]
+    had += _open(
         (
             (purl, cve, catalogue[cve], reachable, tier)
             for purl, of_purl in taken_out.items()
             for cve, (reachable, tier) in of_purl.items()
             if cve in catalogue
         ),
-        findings,
+        had,
         closed,
     )
-    by_decisions = [row for row in stored_rows if row.purl in new]
+    # What no vulnerability database says of a CVE the scan has as well.
+    marks = {
+        (row.purl, row.cve): (row.reachable, row.priority) for row in (*stored_rows, *had)
+    }
+    by_decisions = [
+        row for row in stored_rows if row.purl in new and row.purl not in of_lists
+    ]
     by_decisions += _open(
         (
-            (purl, cve, catalogue.get(cve, _Known(said, None, False, False)), None, None)
+            (
+                purl,
+                cve,
+                catalogue.get(cve, _Known(said, None, False, False)),
+                *marks.get((purl, cve), (None, None)),
+            )
             for purl, of_purl in of_lists.items()
             for cve, said in of_purl.items()
         ),
-        [*findings, *by_decisions],
+        (),
         closed,
     )
     rows = await _licenses(session, scan_id, purls)
@@ -668,9 +701,15 @@ async def load(
     return Facts(
         rules=rules,
         record=record,
-        findings=findings,
+        findings=[row for row in had if row.purl not in of_lists],
+        stored=had,
         asked=frozenset(of_lists),
         of_lists=by_decisions,
+        replaced=[
+            row
+            for row in {(x.purl, x.cve): x for x in (*had, *stored_rows)}.values()
+            if row.purl in of_lists and row.cve not in of_lists[row.purl]
+        ],
         licenses=rows,
         categories=stored,
         libraries=known,
@@ -726,11 +765,30 @@ def differences(
 ) -> tuple[set[Hit], set[Hit]]:
     """What ``after`` allows and what it starts to block. Something that only the
     base blocks is allowed by it too, and what the base has allowed already has to
-    be allowed again."""
-    first, second, third = (
-        _Held(hits_of(x, before, facts), x) for x in (before, base, after)
-    )
-    return first.beyond(third) | second.beyond(third), third.beyond(second)
+    be allowed again. That is so of libraries nobody can check as well."""
+    had = _with_replaced(facts)
+    first, second, third = (_Held(hits_of(x, before, had), x) for x in (before, base, after))
+    allowed = first.beyond(third) | second.beyond(third) | unchecked(before, after)
+    was, now = (_Held(hits_of(x, before, facts), x) for x in (base, after))
+    return allowed, now.beyond(was)
+
+
+def _with_replaced(facts: Facts) -> Facts:
+    """With what the gate holds against the scan, whether or not it is found again."""
+    return replace(facts, of_lists=[*facts.of_lists, *facts.replaced])
+
+
+def unchecked(
+    before: Sequence[dict[str, Any]], after: Sequence[dict[str, Any]]
+) -> set[Hit]:
+    """The libraries of ``after`` whose CVEs cannot be looked up, and that the scan does
+    not have without decisions."""
+    known = {x["purl"] for x in _counted(before)}
+    return {
+        Hit(UNCHECKED, x["purl"], None)
+        for x in _counted(after)
+        if x.get("unchecked") and x["purl"] not in known
+    }
 
 
 @dataclass(frozen=True)
@@ -742,15 +800,17 @@ class _Held:
 
     def beyond(self, other: _Held) -> set[Hit]:
         """Those that ``other`` has not, neither as they are nor of the library in
-        another version."""
-        there = {form for forms in other._forms().values() for form in forms}
-        return {hit for hit, forms in self._forms().items() if not forms & there}
+        another version. What both have as it is stands for itself alone: of two
+        libraries with one package URL, one can stay there."""
+        there = {form for forms in other._forms(self.hits).values() for form in forms}
+        return {hit for hit, forms in self._forms(other.hits).items() if not forms & there}
 
-    def _forms(self) -> dict[Hit, set[Hit]]:
+    def _forms(self, same: Collection[Hit]) -> dict[Hit, set[Hit]]:
+        """Each hit that is not among the ``same``, in every version it is of."""
         replaces = {x["purl"]: x["replaces"] for x in self.libraries if "replaces" in x}
         return {
             hit: {hit, *(hit._replace(purl=purl) for purl in replaces.get(hit.purl, ()))}
-            for hit in self.hits
+            for hit in self.hits.difference(same)
         }
 
 
@@ -759,7 +819,8 @@ def let_go(
 ) -> tuple[set[Hit], set[str]]:
     """What is no longer held against the scan with ``after``, and the package URLs
     nothing is known of."""
-    first, second = (_Held(hits_of(x, before, facts), x) for x in (before, after))
+    had = _with_replaced(facts)
+    first, second = (_Held(hits_of(x, before, had), x) for x in (before, after))
     unknown = {hit.purl or "" for hit in second.hits if hit.rule == NOT_MATCHED}
     return first.beyond(second), unknown
 
@@ -798,6 +859,7 @@ __all__ = [
     "NOT_MATCHED",
     "OPEN_VULNERABILITY",
     "RULES",
+    "UNCHECKED",
     "Effect",
     "Facts",
     "Finding",
@@ -814,4 +876,6 @@ __all__ = [
     "kept_findings",
     "let_go",
     "load",
+    "split_unchecked",
+    "unchecked",
 ]

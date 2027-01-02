@@ -28503,6 +28503,11 @@
             "title": "Unlisted Version",
             "type": "boolean"
           },
+          "unranked_choice": {
+            "description": "The license terms of the libraries that claim the file could not all be compared.",
+            "title": "Unranked Choice",
+            "type": "boolean"
+          },
           "version": {
             "anyOf": [
               {
@@ -28532,6 +28537,7 @@
           "choice",
           "unlisted_version",
           "weaker_choice",
+          "unranked_choice",
           "already_declared",
           "recheck_reason"
         ],
@@ -28785,6 +28791,18 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "unchecked": {
+            "description": "Libraries that decisions bring in and whose vulnerabilities cannot be looked up. To accept one counts as letting something go.",
+            "items": {
+              "$ref": "#/components/schemas/SourceMatchEffectEntry"
+            },
+            "title": "Unchecked",
+            "type": "array"
+          },
+          "unchecked_count": {
+            "title": "Unchecked Count",
+            "type": "integer"
           }
         },
         "required": [
@@ -28814,6 +28832,8 @@
           "changed",
           "allowed_count",
           "allowed",
+          "unchecked_count",
+          "unchecked",
           "newly_blocking_count",
           "newly_blocking"
         ],
@@ -28846,6 +28866,11 @@
             "title": "Purls",
             "type": "array"
           },
+          "unranked": {
+            "description": "It names no license, or one the portal cannot compare with others.",
+            "title": "Unranked",
+            "type": "boolean"
+          },
           "versions": {
             "items": {
               "type": "string"
@@ -28854,7 +28879,7 @@
             "type": "array"
           },
           "weaker": {
-            "description": "Another library that claims the file has stricter license terms.",
+            "description": "Another library that claims the file has stricter license terms, by the portal's own classes of licenses.",
             "title": "Weaker",
             "type": "boolean"
           }
@@ -28865,7 +28890,8 @@
           "purls",
           "versions",
           "licenses",
-          "weaker"
+          "weaker",
+          "unranked"
         ],
         "title": "SourceMatchCandidate",
         "type": "object"

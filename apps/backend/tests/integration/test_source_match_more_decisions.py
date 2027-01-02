@@ -252,6 +252,76 @@ async def test_a_version_without_cves_is_something_to_allow(
     assert strict.source_match is not None
 
 
+async def test_both_versions_are_judged_by_the_same_answer(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    trivy: Trivy,
+) -> None:
+    """The scan found a CVE in the library that Trivy now has for the new version only:
+    what it found before does not make it an old one."""
+    cve = _cve()
+    first = await _scan(world, "matched", cve=(OPENSSL, cve))
+    assert (OPENSSL, cve) in _stored(first)["findings"]
+    trivy.known = {NEWER: [(cve, "CRITICAL")]}
+    bundle_id = await _confirmed(db_factory, world, first, ("openssl", "version", "3.0.9"))
+    bundle = _bundle(bundle_id)
+    assert bundle.allowed == []
+    assert _said(bundle.newly_blocking) == _critical(NEWER, cve)
+
+    second = await _scan(world, "matched", hour=1, cve=(OPENSSL, cve))
+    result = world.result(second)
+    assert result is not None and result.review_outcome == "applied"
+    # What the scan had without the decision is kept as the scan had it.
+    assert [x[0] for x in _evidence(world, second)["open_findings"][OPENSSL]] == [cve]
+
+
+async def test_what_nobody_can_check_needs_an_approval(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    trivy: Trivy,
+) -> None:
+    trivy.unread = {SINGLE}
+    _organization(world, "loosening_only")
+    first = await _scan(world, "matched")
+    bundle_id = await _confirmed(db_factory, world, first, ("single", "add", None), approved=False)
+    unchecked = ("unchecked", SINGLE, None)
+    assert _said(_bundle(bundle_id).allowed) == {unchecked}
+    for approved, outcome in ((False, "held"), (True, "applied")):
+        _set(bundle_id, approved=approved)
+        scan_id = await _scan(world, "matched", hour=1 + approved)
+        result = world.result(scan_id)
+        assert result is not None and result.review_outcome == outcome
+        assert (SINGLE in _purls(scan_id)) is approved
+    # Another branch gets it without asking again: nothing is let go of there.
+    branch = await _scan(world, "matched", "topic", hour=3)
+    result = world.result(branch)
+    assert result is not None and result.review_outcome == "applied"
+    assert SINGLE in _purls(branch)
+
+
+async def test_what_could_be_checked_when_it_was_confirmed(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    trivy: Trivy,
+) -> None:
+    first = await _scan(world, "matched")
+    await _confirmed(db_factory, world, first, ("single", "add", None))
+    trivy.unread = {SINGLE}
+    second = await _scan(world, "matched", hour=1)
+    result = world.result(second)
+    assert result is not None and result.review_outcome == "held"
+    assert result.review_detail == {
+        "reason": "not_allowed",
+        "beyond": [{"rule": "unchecked", "purl": SINGLE, "value": None}],
+    }
+
+
 async def test_a_new_version_is_looked_up_in_the_catalogs(
     db_factory: Any,
     world: MatchWorld,

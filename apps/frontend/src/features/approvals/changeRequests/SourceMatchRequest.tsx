@@ -52,6 +52,8 @@ export function SourceMatchRequest({ request }: { request: ChangeRequest }) {
           <EffectLists
             allowed={entries(payload.allowed)}
             allowedCount={Number(payload.allowed_count ?? 0)}
+            unchecked={entries(payload.unchecked)}
+            uncheckedCount={Number(payload.unchecked_count ?? 0)}
             blocking={entries(payload.newly_blocking)}
             blockingCount={Number(payload.newly_blocking_count ?? 0)}
           />

@@ -248,7 +248,8 @@
       "files": "Files ({{count}})",
       "files_help": "Only names are shown, never what is in a file.",
       "files_failed": "Could not load the files.",
-      "weaker": "Another candidate has stricter license terms."
+      "weaker": "Another candidate has stricter license terms.",
+      "unranked": "Its license terms are not known here, so they are not compared."
     },
     "form": {
       "legend": "What is it?",
@@ -260,7 +261,7 @@
       "declared_help": "It is part of a package the SBOM already has under another name. The library is taken out of the SBOM, and that package stays as it is declared.",
       "later_help": "The match waits for a decision again.",
       "reason": "Reason",
-      "reason_help": "It is part of the SBOMs you export.",
+      "reason_help": "It can be in the SBOM file that the scan keeps and that the signature bundle contains. Write nothing here that must stay inside.",
       "name": "Name of the declared package",
       "name_help": "As it is in the SBOM.",
       "version": "Version",
@@ -328,7 +329,10 @@
       "rejected": "The second person rejected the request, so nothing changed. The decisions are still saved. Change them if needed and ask for a new preview.",
       "cancelled": "The request was withdrawn, so nothing changed. The decisions are still saved. To use them, ask for a new preview.",
       "expired": "The time to confirm or approve this ran out, so nothing changed. The decisions are still saved. To use them, ask for a new preview.",
-      "effect_help": "Problems are what the build gate and the SCA (software composition analysis) check look at, components that need approval, and open vulnerabilities."
+      "effect_help": "Problems are what the build gate and the SCA (software composition analysis) check look at, components that need approval, and open vulnerabilities.",
+      "unranked_choice": "The license terms of a library that claims this file are not known here. Check them yourself.",
+      "unchecked": "Libraries whose vulnerabilities cannot be looked up ({{count}})",
+      "unchecked_help": "The vulnerability database has no data for their package URL or version. That does not mean they have none, so these count like a problem that goes away."
     },
     "failure": {
       "not_started": "The preview could not be started. Ask for it again.",
@@ -340,12 +344,19 @@
       "engine_differs": "The scan engine changed other libraries than the decisions name, so this preview cannot be used. Ask for it again, and tell an administrator if it happens again.",
       "vulnerabilities_failed": "The vulnerabilities of the changed libraries could not be looked up. Ask for it again, and tell an administrator if it happens again.",
       "internal_error": "The preview failed. Ask for it again, and tell an administrator if it fails again.",
-      "no_time_left": "The scan had no time left for it.",
-      "evidence_too_large": "There are more libraries than can be kept.",
+      "no_time_left": "The scan had no time left for it. Scan again. If it happens again, tell an administrator, who can give scans more time.",
+      "evidence_too_large": "There are more libraries than can be kept. Take back decisions you do not need, preview and confirm the rest again, and scan again.",
       "changed_meanwhile": "The decisions changed while the scan ran. Scan again.",
-      "not_allowed": "More would go away than was confirmed. Preview the decisions again.",
-      "needs_approval": "They now need the approval of a second person. Preview and confirm them again.",
-      "new_address": "The result would have a package address whose vulnerabilities are not known."
+      "not_allowed": "More would go away than was confirmed. Preview and confirm the decisions again, and scan again.",
+      "needs_approval": "They now need the approval of a second person. Preview the decisions again, ask for approval, and scan again once it is given.",
+      "new_address": "The result would have a library under a package URL that was not in the preview, so its vulnerabilities were not looked up. Preview and confirm the decisions again, and scan again."
+    },
+    "scan_failure": {
+      "engine_failed": "The engine could not work them out. Scan again, and tell an administrator if it happens again.",
+      "engine_differs": "The scan engine changed other libraries than the decisions name. Scan again, and tell an administrator if it happens again.",
+      "vulnerabilities_failed": "The vulnerabilities of the changed libraries could not be looked up. Scan again, and tell an administrator if it happens again.",
+      "stopped": "The scan was stopped before they were worked out. Scan again.",
+      "internal_error": "Something failed while they were worked out. Scan again, and tell an administrator if it happens again."
     },
     "rule": {
       "forbidden_license": "forbidden license {{value}}",
@@ -416,7 +427,7 @@
       "change_requests_disabled": "This needs the approval of a second person, but change requests are switched off in this installation.",
       "reason": "Say why, in 2,000 characters or fewer and without control characters.",
       "declared_as": "The SBOM has no declared package of this name.",
-      "version": "Enter a version without spaces or control characters, in 200 characters or fewer.",
+      "version": "Enter a version without spaces or control characters, in 200 characters or fewer. \"unknown\" is not a version.",
       "choice": "This library cannot be chosen: it does not claim the file, or it shares its package URL with another one.",
       "justification": "Use 2,000 characters or fewer, without control characters.",
       "input_too_large": "The match result and its decisions are together over 20 MiB, which is too large for a preview. Take back decisions you do not need. If the match result alone is that large, use license exceptions instead."

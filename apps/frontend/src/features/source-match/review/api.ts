@@ -60,6 +60,8 @@ export interface Candidate {
   licenses: string[];
   /** Another library that claims the file has stricter license terms. */
   weaker: boolean;
+  /** Its license terms could not be compared. */
+  unranked: boolean;
 }
 
 export interface BundleLibrary {
@@ -146,6 +148,7 @@ export interface Bundle {
     /** The match found no file in the version that was entered. */
     unlisted_version: boolean;
     weaker_choice: boolean;
+    unranked_choice: boolean;
     /** The project declares the library, which stays as it is. */
     already_declared: boolean;
     recheck_reason: string | null;
@@ -158,6 +161,9 @@ export interface Bundle {
   changed: (BundleLibrary & { previous_version: string | null })[];
   allowed_count: number;
   allowed: EffectEntry[];
+  /** Libraries whose vulnerabilities cannot be looked up. */
+  unchecked_count: number;
+  unchecked: EffectEntry[];
   newly_blocking_count: number;
   newly_blocking: EffectEntry[];
 }

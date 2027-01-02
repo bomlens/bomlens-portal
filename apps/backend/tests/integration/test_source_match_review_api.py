@@ -637,11 +637,21 @@ async def test_a_library_that_joins(api: Api) -> None:
 
 
 @pytest.mark.usefixtures("_no_cves")
+async def test_a_library_that_joined_leaves_when_its_decision_is_taken_back(api: Api) -> None:
+    await api.case.scan("matched")
+    _, seen = await _decided(api, "single", {"decision": "add"})
+    _set(uuid.UUID(seen["id"]), state="effective", approval_settings={})
+    _, back = await _decided(api, "single", {"decision": "later"})
+    assert [x["name"] for x in back["removed"]] == ["single"]
+    assert (back["removed_count"], back["added"], back["changed"]) == (1, [], [])
+
+
+@pytest.mark.usefixtures("_no_cves")
 async def test_the_library_a_file_came_from(api: Api) -> None:
     await api.case.scan("contest-copies")
     [item] = (await api("developer", "GET", "/items")).json()["items"]
-    claims = {x["library"]: x["weaker"] for x in item["candidates"]}
-    assert claims == {"alpha": False, "beta": True}
+    claims = {x["library"]: (x["weaker"], x["unranked"]) for x in item["candidates"]}
+    assert claims == {"alpha": (False, False), "beta": (True, False)}
     item, seen = await _decided(api, item["name"], {"decision": "origin", "choice": "beta"})
     assert item["decision"]["choice"] == "pkg:github/example/beta"
     assert [x["name"] for x in seen["removed"]] == ["alpha"]
@@ -655,6 +665,30 @@ async def test_the_library_a_file_came_from(api: Api) -> None:
 
 
 GOOD = {"item_number": "x", "decision": "ours", "reason": "r"}
+
+
+@pytest.mark.parametrize("who", [name for name, refused in WHO.items() if refused])
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"decision": "add"},
+        {"decision": "version", "version": "unknown"},
+        {"decision": "origin", "reason": "r", "choice": "nobody"},
+    ],
+)
+async def test_a_decision_says_who_before_what(
+    api: Api, who: str, entry: dict[str, Any]
+) -> None:
+    """Each of them is refused to a developer, for what it says."""
+    await api.case.scan("matched")
+    [item, *_] = (await api("developer", "GET", "/items")).json()["items"]
+    body = {
+        "review_id": str(api.case.review_id),
+        "decisions": [{"item_number": item["item_number"], **entry}],
+    }
+    assert (await api(who, "POST", "/decisions", body, "1.0")).status_code == WHO[who]
+    assert (await api(who, "POST", "/decisions", body, "9.9")).status_code == WHO[who]
+    assert (await api("developer", "POST", "/decisions", body, "1.0")).status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -829,6 +863,7 @@ async def test_what_reading_a_preview_reads(api: Api) -> None:
                 "added",
                 "changed",
                 "allowed",
+                "unchecked",
                 "newly_blocking",
             ):
                 assert (seen[name], seen[f"{name}_count"]) == ([], 0)
@@ -847,6 +882,19 @@ async def test_what_reading_a_preview_reads(api: Api) -> None:
     assert not any(
         re.search(r"(document|premises)( AS \w+)?(,|\s+FROM)", x) for x in statements
     ), statements
+
+
+async def test_what_nobody_can_check_is_listed_apart(api: Api) -> None:
+    await api.case.scan()
+    bundle_id = await api.case.preview(*GROUP)
+    await api.case.person("developer")
+    other = {"rule": "critical_cve", "purl": "pkg:npm/a@1", "value": "CVE-1"}
+    unchecked = {"rule": "unchecked", "purl": "pkg:github/o/r@1", "value": None}
+    _set(bundle_id, allowed=[unchecked, other])
+    seen = (await api("developer", "GET", f"/bundles/{bundle_id}")).json()
+    for name, entry in (("allowed", other), ("unchecked", unchecked)):
+        assert [x["rule"] for x in seen[name]] == [entry["rule"]]
+        assert (seen[name][0]["purl"], seen[f"{name}_count"]) == (entry["purl"], 1)
 
 
 async def test_the_limits_are_on(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:

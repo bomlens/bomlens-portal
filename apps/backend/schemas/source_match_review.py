@@ -53,7 +53,11 @@ class SourceMatchCandidate(BaseModel):
     versions: list[str]
     licenses: list[str]
     weaker: bool = Field(
-        description="Another library that claims the file has stricter license terms."
+        description="Another library that claims the file has stricter license terms, by "
+        "the portal's own classes of licenses."
+    )
+    unranked: bool = Field(
+        description="It names no license, or one the portal cannot compare with others."
     )
 
 
@@ -197,6 +201,10 @@ class SourceMatchBundleDecision(BaseModel):
     weaker_choice: bool = Field(
         description="Another library that claims the file has stricter license terms."
     )
+    unranked_choice: bool = Field(
+        description="The license terms of the libraries that claim the file could not all "
+        "be compared."
+    )
     already_declared: bool = Field(
         description="The project declares the library, which stays as it is declared."
     )
@@ -257,6 +265,11 @@ class SourceMatchBundleOut(BaseModel):
     allowed_count: int
     allowed: list[SourceMatchEffectEntry] = Field(
         description="What is no longer held against the project."
+    )
+    unchecked_count: int
+    unchecked: list[SourceMatchEffectEntry] = Field(
+        description="Libraries that decisions bring in and whose vulnerabilities cannot be "
+        "looked up. To accept one counts as letting something go."
     )
     newly_blocking_count: int
     newly_blocking: list[SourceMatchEffectEntry]

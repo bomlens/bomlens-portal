@@ -256,7 +256,7 @@ def chosen_candidate(
 
 
 #: Strictest first, as the engine compares the candidates of a file (its
-#: ``license_class``). Not the classes a policy gives.
+#: ``license_class``).
 _LICENSE_CLASSES: Final = (
     (2, re.compile("LGPL|MPL|EPL|CDDL|CLASSPATH|GCC-EXCEPTION|LINKING-EXCEPTION")),
     (3, re.compile("GPL|SSPL|EUPL|OSL")),
@@ -269,23 +269,40 @@ _LICENSE_CLASSES: Final = (
 )
 
 
+_CATEGORY_RANKS: Final = {"forbidden": 3, "conditional": 2, "allowed": 1}
+
+
 def license_rank(licenses: Iterable[str]) -> int:
-    """How strict the strictest is: 3 strong copyleft, 2 weak, 1 permissive, 0 unknown."""
-    return max(
-        (
-            next((rank for rank, known in _LICENSE_CLASSES if known.search(text.upper())), 0)
-            for text in licenses
-        ),
-        default=0,
+    """How strict the strictest is: 3 strong copyleft, 2 weak, 1 permissive, 0 unknown.
+    One the engine has no class for is as strict as the portal's catalog says. What a
+    policy of the organization says is not looked at."""
+    return max(map(_rank, licenses), default=0)
+
+
+def _rank(text: str) -> int:
+    # Loaded when it is needed, as elsewhere: the task module is large.
+    from tasks.scan_source import _classify_license_category
+
+    return next(
+        (rank for rank, known in _LICENSE_CLASSES if known.search(text.upper())),
+        _CATEGORY_RANKS.get(_classify_license_category(text), 0),
     )
+
+
+def unranked(candidate: Mapping[str, Any]) -> bool:
+    """Whether nobody can say how strict its licences are: it names none, or one that
+    is in no catalog."""
+    licenses = candidate["licenses"]
+    return not licenses or any(_rank(text) == 0 for text in licenses)
 
 
 def weaker_than_another(
     candidate: Mapping[str, Any], candidates: Iterable[Mapping[str, Any]]
 ) -> bool:
-    """Whether another library that claims the file has stricter licences."""
+    """Whether another library that claims the file has stricter licences. Of one whose
+    licences are not known that cannot be said (:func:`unranked`)."""
     own = license_rank(candidate["licenses"])
-    return any(license_rank(other["licenses"]) > own for other in candidates)
+    return own > 0 and any(license_rank(other["licenses"]) > own for other in candidates)
 
 
 def accepted_library(

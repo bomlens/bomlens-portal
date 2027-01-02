@@ -240,6 +240,20 @@ with a single administrator needs a super admin to approve it.
   screen says so. Take back decisions that are not needed, or use
   [license exceptions](../user-guide/merge-gates.md#source-match).
 
+### Looking up vulnerabilities for a preview {#vulnerability-lookup}
+
+When decisions give a library a new package URL, the worker looks up its vulnerabilities with
+Trivy, in the preview and in each scan that uses the decisions. If that fails, the preview
+fails, or the scan goes on without the decisions. Check these:
+
+- **No Trivy database on the worker**, for example because it was never downloaded. The
+  [System Health page](./disk-and-health.md#health) shows its state.
+- **No time.** The lookup may take two minutes. In a scan it also needs the scan to have more
+  than ten minutes left, which `SCAN_SOFT_TIME_LIMIT_SECONDS` sets.
+- **Too large an answer.** More than 32 MiB is not read. Use fewer decisions at a time.
+
+The worker log has the scan and the reason under `source_match_decisions_not_applied`.
+
 ## Status codes {#api}
 
 Every route takes a signed-in user's access token and answers `401` to an API key. A

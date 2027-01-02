@@ -27,6 +27,17 @@ export function reviewErrorMessage(err: unknown, t: TFunction): string {
   return said || sourceMatchErrorMessage(err, t);
 }
 
+/** Why a scan does not have the confirmed decisions, and what to do about it. */
+export function outcomeText(reason: string, t: TFunction): string {
+  // Some reasons are those of a preview too, which is asked for again and not scanned.
+  const ofScan = "source_match:review.scan_failure";
+  return (
+    t(`${ofScan}.${reason}`, { defaultValue: "" }) ||
+    t(`source_match:review.failure.${reason}`, { defaultValue: "" }) ||
+    t(`${ofScan}.internal_error`)
+  );
+}
+
 /** Matching was switched off: what it left is kept and not shown. */
 export function isOff(err: unknown): boolean {
   return refusalOf(err) === "matching_off";
