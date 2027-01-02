@@ -53,6 +53,7 @@ from models.source_match import (
     REASON_MERGE_FAILED,
     REVIEW_TOO_LARGE,
     REVIEW_UNREADABLE,
+    TIER_DECIDE,
 )
 from services import sbom_component_walk
 from services.dependency_scope import EXCLUDED_SCOPE
@@ -100,6 +101,9 @@ MAX_QUEUE_BYTES: Final = 32 * 1024 * 1024
 #: The engine step that matches. ``vendored-subprojects`` and
 #: ``vendored-upstream`` share its Portal stage and ask no service.
 MATCH_STEP: Final = "vendored"
+#: Of an item of the review: whole files match, and no library of it is in the SBOM.
+REASON_NOT_IN_SBOM: Final = "not_in_sbom"
+_TIER_AUTO: Final = "auto"
 _STATUS_PROPERTY: Final = "bomlens:scanoss:status"
 _FILES_PROPERTY: Final = "bomlens:scanoss:files"
 _IDENTIFIED_BY: Final = "bomlens:identifiedBy"
@@ -552,12 +556,16 @@ def read_matched(
     answers = service_answers(result, output_dir)
     queue = _review_queue(result, output_dir)
     review, digests = _review_items(result, queue, source_dir)
+    names = tuple(names)
+    completed = complete_libraries(libraries, listed, answers, declared, names)
+    review, outside = _outside_sbom(review, completed, names)
+    count = _review_count(queue)
     return MatchedLibraries(
-        complete_libraries(libraries, listed, answers, declared, names),
+        completed,
         listed,
         answers,
         None if review.problem else queue,
-        _review_count(queue),
+        None if count is None else count + outside,
         review,
         digests,
     )
@@ -580,6 +588,33 @@ def _review_items(
     except Exception as exc:  # noqa: BLE001 - a review must not fail the scan
         log.warning("source_match_items_not_read", error=type(exc).__name__)
         return ReviewItems(problem=REVIEW_UNREADABLE), {}
+
+
+def _outside_sbom(
+    review: ReviewItems, libraries: Iterable[MatchedLibrary], names: Iterable[Any]
+) -> tuple[ReviewItems, int]:
+    """``review`` with each ``auto`` item of which no library is in the SBOM as
+    one to decide about, and how many those are. The engine's ``auto`` says that
+    whole files match, not that the library was added: one of a single file is not.
+    A declared package of the name is the library too, and ``add`` would do nothing.
+    """
+    present = {
+        storable_text(name.lower())
+        for library in libraries
+        if library.absent is None
+        for name in library.names
+    } | {storable_text(name.lower()) for name in names if isinstance(name, str)}
+    outside = [
+        item.tier == _TIER_AUTO and not present & {c["name_key"] for c in item.candidates}
+        for item in review.items
+    ]
+    items = tuple(
+        replace(item, tier=TIER_DECIDE, reasons=(*item.reasons, REASON_NOT_IN_SBOM))
+        if out
+        else item
+        for item, out in zip(review.items, outside, strict=True)
+    )
+    return replace(review, items=items), sum(outside)
 
 
 def complete_libraries(

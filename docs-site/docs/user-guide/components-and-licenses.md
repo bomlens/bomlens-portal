@@ -581,11 +581,16 @@ libraries claim. Its state says what to do:
 
 | State | Meaning |
 |---|---|
-| **To decide** | A person should look at it: its license is copyleft or not known, several libraries claim the file, no single version has all of its files, or a larger part of a file matches |
+| **To decide** | A person should look at it: its license is copyleft or not known, several libraries claim the file, no single version has all of its files, a larger part of a file matches, or whole files match and the library is not in the SBOM (the match adds a library from two files on, so one that matches a single file needs **This library** to join it) |
 | **Check again** | An earlier decision is not used any more, because what it was made about changed |
 | **Decided** | A decision is saved. It counts once it is confirmed and the branch is scanned again |
-| **Added** | Whole files match and nothing above applies. It is in the SBOM without a decision, and you can still decide about it |
+| **Added** | Whole files match, the library is in the SBOM and nothing above applies. No decision was needed to put it there, and you can still decide about it |
 | **For reference** | Some files match only in small parts, and nothing above applies. No decision is needed |
+
+The **Decision** column and the opened match show a decision saved on this scan. Otherwise they
+show the confirmed decision that the next scan takes, say whether it was confirmed on this branch
+or on the default branch, and say **Not used in this scan** when this scan does not have it, for
+example because it [could not be applied](#source-match-not-used).
 
 1. Open a match, choose what it is and **Save the decision**. The names of its files help to
    tell; the portal never shows what is in them.

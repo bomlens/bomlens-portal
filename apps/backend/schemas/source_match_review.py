@@ -74,6 +74,25 @@ class SourceMatchLastDecision(BaseModel):
     on_this_scan: bool = Field(description="Made on this scan, not on an earlier one.")
 
 
+class SourceMatchConfirmedDecision(BaseModel):
+    """The confirmed decision about an item: the next scan takes it."""
+
+    sequence: int
+    decision: str
+    reason: str | None
+    declared_as: str | None
+    version: str | None
+    choice: str | None
+    branch: str | None = Field(
+        description="The branch it was confirmed for. Null for uploaded source."
+    )
+    from_default_branch: bool = Field(
+        description="The scan's own branch has no confirmed decisions, so these of the "
+        "default branch are taken."
+    )
+    used: bool = Field(description="This scan has it. False also when it was confirmed later.")
+
+
 class SourceMatchProposal(BaseModel):
     """What was decided about the item on the default branch."""
 
@@ -109,6 +128,7 @@ class SourceMatchItemOut(BaseModel):
         description="That decision, while it is in force there."
     )
     decision: SourceMatchLastDecision | None
+    confirmed: SourceMatchConfirmedDecision | None
 
 
 class SourceMatchPreviewOut(BaseModel):

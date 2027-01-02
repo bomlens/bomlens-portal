@@ -145,6 +145,7 @@ test.describe("@critical source matching", () => {
       await match.gotoProjectDetail(project);
       await match.openReview();
       await match.expectStates({ all: 3, decide: 2, recheck: 1, decided: 0 });
+      await match.expectConfirmedAndUnused("changed");
       await expectNoAxeViolations(page);
 
       // A decision of one's own, and one suggested by the default branch.

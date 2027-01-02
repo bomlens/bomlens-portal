@@ -134,8 +134,8 @@
     },
     "libraries": {
       "title": "Libraries of earlier matches",
-      "description": "The build gate judges these until a match is verified.",
-      "carried": "The match found these again and did not add them. The build gate still judges them.",
+      "description": "The build gate judges these until a match is verified. For one a decision took out, it counts only what the decision did not cover.",
+      "carried": "These are not among the components of this scan. The build gate still judges them. For one a decision took out, it counts only what the decision did not cover.",
       "released": "These were released. The build gate does not judge them any more."
     },
     "differs": {
@@ -199,7 +199,8 @@
       "contest": "Several libraries claim it",
       "license": "The match names no license",
       "versions": "No single version has all of its files",
-      "partial": "Part of a file matches"
+      "partial": "Part of a file matches",
+      "not_in_sbom": "It is not in the SBOM yet"
     },
     "blocked": {
       "no_key": "A file of it cannot be identified, so nobody can decide about it.",
@@ -444,6 +445,12 @@
       "unread": "Somebody else decided about this scan, and the match could not be read again. Nothing was saved."
     },
     "empty_all": "This scan has no match to decide about.",
-    "blocked_next": "If the library blocks the build, a group administrator can add a license exception on the Compliance tab. Otherwise take the files out of the repository and scan again."
+    "blocked_next": "If the library blocks the build, a group administrator can add a license exception on the Compliance tab. Otherwise take the files out of the repository and scan again.",
+    "in_force": {
+      "branch": "Confirmed on this branch",
+      "upload": "Confirmed for uploaded source",
+      "default": "Confirmed on the default branch {{branch}}",
+      "unused": "Not used in this scan"
+    }
   }
 }

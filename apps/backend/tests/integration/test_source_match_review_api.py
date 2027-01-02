@@ -40,7 +40,7 @@ from models.source_match_registration import (
 )
 from services import source_match_decisions
 from services.api_key_service import issue_api_key
-from tasks import source_match_trivy
+from tasks import source_match_apply, source_match_trivy
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -1153,3 +1153,73 @@ async def test_an_open_request_can_be_replaced(api: Api) -> None:
             )
         ).all()
     assert sorted(states) == ["cancelled", "pending"]
+
+
+# ---------------------------------------------------------------------------
+# The decision in force
+# ---------------------------------------------------------------------------
+
+
+async def _alpha(api: Api) -> dict[str, Any]:
+    page = (await api("developer", "GET", "/items")).json()
+    return next(x for x in page["items"] if x["name"] == "alpha")
+
+
+async def test_a_later_scan_says_the_confirmed_decision(api: Api) -> None:
+    await api.case.scan()
+    bundle_id = await api.case.preview(*GROUP)
+    assert (await _alpha(api))["confirmed"] is None
+    await api.case.confirm(bundle_id)
+    # Confirmed after this scan, which therefore does not have it.
+    assert (await _alpha(api))["confirmed"]["used"] is False
+
+    await api.case.scan(hour=1)
+    alpha = await _alpha(api)
+    assert (alpha["state"], alpha["decision"]["on_this_scan"]) == ("decided", False)
+    said = alpha["confirmed"]
+    assert (said["decision"], said["reason"]) == ("ours", alpha["decision"]["reason"])
+    assert (said["branch"], said["from_default_branch"], said["used"]) == ("main", False, True)
+
+
+async def test_a_scan_that_could_not_apply_it_says_the_confirmed_decision(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await api.case.scan()
+    await api.case.confirm(await api.case.preview(*GROUP))
+
+    def broken(*_given: Any) -> Any:
+        raise RuntimeError
+
+    monkeypatch.setattr(source_match_apply, "_work_out", broken)
+    await api.case.scan(hour=1)
+    alpha = await _alpha(api)
+    assert alpha["state"] != "decided"
+    assert (alpha["confirmed"]["decision"], alpha["confirmed"]["used"]) == ("ours", False)
+
+    # Another branch has none of its own: those of the default branch are meant.
+    branch = await api.case.scan(ref="feature", hour=2)
+    page = (await api("developer", "GET", f"/items?scan={branch}")).json()
+    said = next(x for x in page["items"] if x["name"] == "alpha")["confirmed"]
+    assert (said["branch"], said["from_default_branch"], said["used"]) == ("main", True, False)
+
+
+async def test_a_scan_that_holds_the_decision_says_it_was_not_used(api: Api) -> None:
+    await api.case.scan()
+    await api.case.confirm(await api.case.preview(*GROUP))
+    # An approval is needed by now, and nobody has given one.
+    _organization(api.case.world, policy_change_approval="loosening_only")
+    await api.case.scan(hour=1)
+    assert (await api("developer", "GET", "/items")).json()["outcome"] == "held"
+    alpha = await _alpha(api)
+    assert (alpha["state"], alpha["confirmed"]["used"]) == ("recheck", False)
+
+
+async def test_a_suggestion_is_not_said_twice(api: Api) -> None:
+    """What the default branch's decision would let go is shown as a suggestion."""
+    await api.case.scan()
+    await api.case.confirm(await api.case.preview(*GROUP))
+    branch = await api.case.scan(ref="feature", hour=1)
+    page = (await api("developer", "GET", f"/items?scan={branch}")).json()
+    alpha = next(x for x in page["items"] if x["name"] == "alpha")
+    assert alpha["proposed"] is True and alpha["proposal"] is not None
+    assert alpha["confirmed"] is None

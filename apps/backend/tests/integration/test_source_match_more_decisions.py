@@ -28,6 +28,7 @@ from integrations.bomlens.engine import BomLensEngineError
 from integrations.trivy import TrivyFailed
 from models import LicensePolicy, Project, ScanComponent, Team
 from models.source_match import SourceMatchDecision
+from services import source_match_view
 from services.eol import eol_catalog
 from services.malicious import malicious_catalog
 from services.source_match_access import SourceMatchInvalid
@@ -793,3 +794,42 @@ async def test_a_branch_gets_what_puts_something_in_and_not_what_takes_a_cve(
     assert NEWER not in _purls(branch)
     assert len((result.review_detail or {})["proposals"]) == 1
 
+
+
+async def _libraries(db_factory: Any, world: MatchWorld, scan_id: uuid.UUID) -> tuple[int, Any]:
+    async with db_factory() as session:
+        found = await source_match_view._result(session, world.project_id, scan_id, with_host=False)
+    assert found is not None
+    return found.library_count, {x.name: x for x in found.libraries}
+
+
+@pytest.mark.parametrize("decision", ["version", "ours"])
+async def test_the_libraries_listed_are_those_the_gate_judges(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    trivy: Trivy,
+    decision: str,
+) -> None:
+    """A corrected version is among the components, so its old one is not listed. A
+    library that is taken out is, as found by the scan that took it out."""
+    # Something to allow for the old address, so the evidence keeps an entry of it.
+    trivy.known = {OPENSSL: [(_cve(), "CRITICAL")]}
+    first = await _scan(world, "matched")
+    version = "3.0.9" if decision == "version" else None
+    await _confirmed(db_factory, world, first, ("openssl", decision, version))
+    second = await _scan(world, "matched", hour=1)
+
+    stored = world.result(second)
+    assert stored is not None
+    assert [x["name"] for x in (stored.evidence or {})["excluded"]] == ["openssl"]
+    count, libraries = await _libraries(db_factory, world, second)
+
+    assert count == len(libraries)
+    if decision == "version":
+        assert "openssl" not in libraries
+    else:
+        entry = libraries["openssl"]
+        assert entry.hidden_by == "excluded_by_decision"
+        assert entry.scan_id == second and entry.scan_created_at is not None

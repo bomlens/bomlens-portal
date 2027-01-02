@@ -42,7 +42,7 @@ export type BundleState =
   | "expired"
   | "failed";
 
-interface Decided {
+export interface Decided {
   decision: string;
   reason: string | null;
   declared_as: string | null;
@@ -90,6 +90,15 @@ export interface ReviewItem {
   proposed: boolean;
   proposal: Decided | null;
   decision: (Decided & { sequence: number; decided_at: string; on_this_scan: boolean }) | null;
+  /** The confirmed decision, which the next scan takes. */
+  confirmed:
+    | (Decided & {
+        sequence: number;
+        branch: string | null;
+        from_default_branch: boolean;
+        used: boolean;
+      })
+    | null;
 }
 
 export interface ReviewPage {

@@ -35,7 +35,8 @@ import {
   type ReviewItem,
   type ReviewPage,
 } from "./api";
-import { decisionText, ITEM_TONE, recheckText, refusalOf, reviewErrorMessage } from "./reviewText";
+import { DecisionInForce } from "./DecisionInForce";
+import { decisionText, inForce, ITEM_TONE, recheckText, refusalOf, reviewErrorMessage } from "./reviewText";
 
 const REASON_MAX = 2000;
 const NAME_MAX = 500;
@@ -148,12 +149,11 @@ export function ItemDrawer({
               </dd>
             </>
           ) : null}
-          {item.decision?.on_this_scan ? (
+          {inForce(item) ? (
             <>
               <dt className={fact}>{t("review.column.decision")}</dt>
               <dd className="break-words" data-testid="source-match-item-decision">
-                {decisionText(item.decision, t)}
-                <Reason text={item.decision.reason} />
+                <DecisionInForce item={item} origin={review.origin} reasons />
               </dd>
             </>
           ) : null}

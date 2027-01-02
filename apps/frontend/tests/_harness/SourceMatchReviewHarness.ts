@@ -43,6 +43,7 @@ function found(values: Partial<ReviewItem> & Pick<ReviewItem, "id" | "name">): R
     recheck_reason: null,
     proposed: false,
     proposal: null,
+    confirmed: null,
     decision: null,
     ...values,
   };
@@ -78,6 +79,18 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
         choice: null,
         decided_at: AT,
         on_this_scan: false,
+      },
+      // Confirmed on the branch, and this scan could not use it.
+      confirmed: {
+        sequence: 1,
+        decision: "coincidence",
+        reason: "generated from a template",
+        declared_as: null,
+        version: null,
+        choice: null,
+        branch: "main",
+        from_default_branch: false,
+        used: false,
       },
     }),
     found({
@@ -398,6 +411,11 @@ export class SourceMatchReviewHarness extends SourceMatchHarness {
         String(count),
       );
     }
+  }
+
+  /** A confirmed decision is shown with where it is from, and that this scan lacks it. */
+  async expectConfirmedAndUnused(name: string): Promise<void> {
+    await expect(this.item(name).getByTestId("source-match-decision-from")).toHaveCount(2);
   }
 
   async openItem(name: string): Promise<void> {

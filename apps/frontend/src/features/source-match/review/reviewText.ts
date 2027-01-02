@@ -8,7 +8,7 @@ import { sourceMatchErrorMessage } from "@/features/source-match/sourceMatchErro
 import "@/features/source-match/sourceMatchLocale";
 import { ProblemError } from "@/lib/problem";
 
-import type { BundleState, EffectEntry, ItemState } from "./api";
+import type { BundleState, EffectEntry, ItemState, ReviewItem } from "./api";
 
 export function refusalOf(err: unknown): string | null {
   if (!(err instanceof ProblemError)) return null;
@@ -98,3 +98,8 @@ export const BUNDLE_TONE: Record<BundleState, StatusPillTone> = {
   expired: "neutral",
   failed: "danger",
 };
+
+/** Whether a match has a decision that holds (`DecisionInForce`). */
+export function inForce(item: ReviewItem): boolean {
+  return Boolean(item.decision?.on_this_scan || item.confirmed);
+}

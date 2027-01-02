@@ -41,6 +41,7 @@ function item(values: Partial<ReviewItem> = {}): ReviewItem {
     recheck_reason: null,
     proposed: false,
     proposal: null,
+    confirmed: null,
     decision: null,
     ...values,
   };
@@ -766,6 +767,52 @@ describe("a decision", () => {
     await userEvent.click(screen.getByTestId("source-match-earlier-use"));
     expect(screen.getByTestId("source-match-decide-coincidence")).toBeChecked();
     expect(screen.getByTestId("source-match-decide-later")).toBeVisible();
+  });
+
+  it.each([
+    [{ used: true }, ["Confirmed on this branch"]],
+    [{ used: false }, ["Confirmed on this branch", "Not used in this scan"]],
+    [
+      { used: false, from_default_branch: true, branch: "main" },
+      ["Confirmed on the default branch main", "Not used in this scan"],
+    ],
+  ] as const)("shows the confirmed decision of an earlier scan: %o", async (where, said) => {
+    const decided = {
+      sequence: 1,
+      decision: "coincidence" as const,
+      reason: "a template",
+      declared_as: null,
+      version: null,
+      choice: null,
+    };
+    review = () =>
+      page({
+        items: [
+          item({
+            state: "decided",
+            decision: { ...decided, decided_at: AT, on_this_scan: false },
+            confirmed: {
+              ...decided,
+              branch: "feature",
+              from_default_branch: false,
+              ...where,
+            },
+          }),
+        ],
+      });
+    show();
+    const cell = await screen.findByTestId("source-match-row-decision");
+    expect(cell).toHaveTextContent("Coincidental match");
+    expect(
+      within(cell)
+        .getAllByTestId("source-match-decision-from")
+        .map((line) => line.textContent),
+    ).toEqual(said);
+    await openItem();
+    const drawn = screen.getByTestId("source-match-item-decision");
+    expect(drawn).toHaveTextContent("Coincidental match");
+    expect(drawn).toHaveTextContent("a template");
+    expect(drawn).toHaveTextContent(said[said.length - 1]);
   });
 
   it("shows the names of the files only", async () => {
