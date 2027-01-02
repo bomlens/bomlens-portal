@@ -777,7 +777,12 @@ describe("a decision", () => {
     [
       "branch",
       { used: false },
-      ["Confirmed on this branch", "Not used in this scan. Scan again."],
+      ["Confirmed on this branch", "Not used in this scan."],
+    ],
+    [
+      "branch",
+      { used: false, unused_because: "recheck" },
+      ["Confirmed on this branch", "Not used in this scan: the evidence changed. Decide again."],
     ],
     [
       "branch",

@@ -457,11 +457,12 @@
       "upload": "Confirmed for uploaded source",
       "default": "Confirmed on the default branch {{branch}}",
       "none": "No decision",
-      "unused": "Not used in this scan. Scan again.",
+      "unused": "Not used in this scan.",
       "unused_because": {
         "held": "Not used in this scan: the confirmed decisions were held back. Do what the message above the list says, then scan again.",
         "failed": "Not used in this scan: the decisions could not be worked out. Scan again.",
-        "confirmed_after": "Not used in this scan: it was confirmed after the scan. Scan again."
+        "confirmed_after": "Not used in this scan: it was confirmed after the scan. Scan again.",
+        "recheck": "Not used in this scan: the evidence changed. Decide again."
       }
     },
     "unknown": {
