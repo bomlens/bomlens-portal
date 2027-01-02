@@ -602,7 +602,8 @@ show the confirmed decision that the next scan takes and where it was confirmed:
 or ref, for uploaded source, or on the default branch. When this scan does not have it, they say
 **Not used in this scan**, with the reason where it is known: the decisions were held back or
 [could not be applied](#source-match-not-used), or the decision was confirmed after the scan.
-Scan again once the cause is resolved.
+Scan again once the cause is resolved. When the reason is that the evidence changed, another
+scan of the same source ends the same way: decide again.
 
 1. Open a match, choose what it is and **Save the decision**. The names of its files help to
    tell; the portal never shows what is in them.

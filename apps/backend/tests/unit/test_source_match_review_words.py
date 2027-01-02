@@ -13,7 +13,12 @@ from typing import Any, get_args
 import pytest
 
 from models import source_match as model
-from schemas.source_match_review import AcceptedDecision, BundleState, ItemState
+from schemas.source_match_review import (
+    AcceptedDecision,
+    BundleState,
+    ItemState,
+    UnusedBecause,
+)
 from services import source_match_confirm, source_match_premises
 from services.source_match_effect import COMPONENT_APPROVAL, RULES
 from services.source_match_preview import FAILURE_REASONS, INPUT_TOO_LARGE
@@ -99,6 +104,11 @@ CODES: dict[str, Iterable[str]] = {
 @pytest.mark.parametrize("group", CODES)
 def test_every_code_has_a_text_and_no_text_is_left_over(language: str, group: str) -> None:
     assert set(_words(language)[group]) == set(CODES[group])
+
+
+@pytest.mark.parametrize("language", ["en", "ko"])
+def test_every_reason_a_decision_is_not_used_has_a_text(language: str) -> None:
+    assert set(_words(language)["in_force"]["unused_because"]) == set(get_args(UnusedBecause))
 
 
 @pytest.mark.parametrize("language", ["en", "ko"])

@@ -17,6 +17,7 @@ MAX_ITEM_NUMBER = 1_000
 MAX_BUNDLE_ENTRIES = 1_000
 
 ItemState = Literal["decide", "recheck", "decided", "auto", "reference"]
+UnusedBecause = Literal["held", "failed", "confirmed_after", "recheck"]
 AcceptedDecision = Literal[
     "add", "version", "origin", "ours", "coincidence", "declared", "later"
 ]
@@ -91,7 +92,7 @@ class SourceMatchConfirmedDecision(BaseModel):
         "decisions, or the scan was of a commit the ref did not hold."
     )
     used: bool = Field(description="This scan has it. False also when it was confirmed later.")
-    unused_because: Literal["held", "failed", "confirmed_after"] | None = Field(
+    unused_because: UnusedBecause | None = Field(
         description="Why this scan does not have it. Null when it has it, or where "
         "that is not known."
     )

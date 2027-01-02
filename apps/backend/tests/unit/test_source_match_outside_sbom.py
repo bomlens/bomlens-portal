@@ -58,3 +58,18 @@ def test_a_name_is_compared_as_the_engine_compares_it() -> None:
     )
 
     assert (outside, judged.items[0].tier) == (0, "auto")
+
+
+def test_the_name_of_a_library_is_compared_the_same_way() -> None:
+    result = load_manifest(RUN)
+    output = result.output(ROLE_SBOM_CYCLONEDX)
+    assert output is not None
+    rest, libraries = split_matched(read_output(RUN, output).document)
+    review = read_matched(result, RUN, libraries, rest, declared_names(rest)).review
+    item = next(x for x in review.items if x.name == "keeper")
+    named = replace(item, candidates=({**item.candidates[0], "name_key": "\u00dcber-lib"},))
+    library = replace(libraries[0], name="\u00dcber-LIB", also=(), absent=None)
+
+    judged, outside = _outside_sbom(replace(review, items=(named,)), [library], [])
+
+    assert (outside, judged.items[0].tier) == (0, "auto")
