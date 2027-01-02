@@ -113,6 +113,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const { t: translate } = useTranslation("common");
   const [items, setItems] = useState<ToastItem[]>([]);
   const seq = useRef(0);
+  // Pending auto-dismiss timers by toast id.
+  const timers = useRef(new Map<number, number>());
 
   const regionRef = useRef<HTMLDivElement>(null);
   // Where focus was before it entered the toast stack, so closing the last
@@ -120,7 +122,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
   const dismiss = useCallback((id: number) => {
+    window.clearTimeout(timers.current.get(id));
+    timers.current.delete(id);
     setItems((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // A timer that outlives the provider would update state after unmount.
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      pending.forEach((timer) => window.clearTimeout(timer));
+      pending.clear();
+    };
   }, []);
 
   const onRegionFocus = useCallback((event: FocusEvent<HTMLDivElement>) => {
@@ -202,7 +215,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       const ttl =
         options?.ttlMs ?? (item.tone === "error" ? null : DEFAULT_TTL_MS);
       if (ttl !== null) {
-        window.setTimeout(() => dismiss(id), ttl);
+        timers.current.set(
+          id,
+          window.setTimeout(() => dismiss(id), ttl),
+        );
       }
     },
     [dismiss],

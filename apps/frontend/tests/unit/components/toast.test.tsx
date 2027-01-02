@@ -291,6 +291,31 @@ describe("ToastProvider / useToast", () => {
     expect(screen.queryByTestId("admin-toast")).not.toBeInTheDocument();
   });
 
+  it("leaves no timer behind once the toast is closed or the provider unmounts", () => {
+    const { unmount } = render(
+      <ToastProvider>
+        <Trigger text="saved" toastKey="s" />
+      </ToastProvider>,
+    );
+    const idle = vi.getTimerCount();
+    const fire = () =>
+      act(() => {
+        fireEvent.click(screen.getByTestId("fire-saved"));
+      });
+
+    fire();
+    expect(vi.getTimerCount()).toBe(idle + 1);
+    act(() => {
+      fireEvent.click(screen.getByTestId("toast-dismiss"));
+    });
+    expect(vi.getTimerCount()).toBe(idle);
+
+    fire();
+    fire();
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("replaces a repeated error with the same key instead of stacking it", () => {
     render(
       <ToastProvider>
