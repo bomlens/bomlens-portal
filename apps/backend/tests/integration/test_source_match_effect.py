@@ -27,6 +27,7 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
+from models.source_match import SourceMatchResult
 from services.component_approval_service import _group_license_sets, _license_set_select
 from services.policy_gate import evaluate_gate
 from services.source_match_effect import Effect, compare, hits_of, load
@@ -283,6 +284,29 @@ async def test_what_the_lists_say_takes_the_place_of_what_the_scan_found(
     mine = {both, before_only, closed, other}
     assert {f.cve for f in facts.findings} & mine == {other}
     assert {f.cve for f in facts.stored} & mine == {both, before_only, other}
+
+
+async def test_what_the_scan_has_only_by_decisions_is_not_what_it_had(
+    db_factory: Any, world: MatchWorld
+) -> None:
+    scan_id = _scan(world, "matched")
+    purls = _purls(world, scan_id)
+    mine = {name: _finding(scan_id, purls[name]) for name in ("openssl", "named")}
+    with sync_session_scope() as session:
+        result = session.get_one(SourceMatchResult, scan_id)
+        result.evidence = {**(result.evidence or {}), "new_purls": [purls["openssl"]]}
+        session.commit()
+    before, _ = _lists(world, scan_id, "openssl")
+    async with db_factory() as session:
+        facts = await load(
+            session,
+            project_id=world.project_id,
+            scan_id=scan_id,
+            lists=[before],
+            now=datetime.now(UTC),
+        )
+    for rows in (facts.findings, facts.stored):
+        assert {f.cve for f in rows} & set(mine.values()) == {mine["named"]}
 
 
 @pytest.mark.parametrize("synced", [None, "before", "after"])

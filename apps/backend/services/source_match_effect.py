@@ -198,8 +198,8 @@ class Facts:
     findings: Sequence[Finding] = ()
     #: All the scan had without decisions.
     stored: Sequence[Finding] = ()
-    #: The package URLs the lists have CVEs of, and those with any the scan has only
-    #: by decisions. They count for a list that has the package URL.
+    #: The package URLs the lists have CVEs of: all that are new to the scan are among
+    #: them. Those CVEs count for a list that has the package URL.
     asked: Collection[str] = frozenset()
     of_lists: Sequence[Finding] = ()
     #: What the scan found of those package URLs and the lists do not say.
@@ -671,10 +671,7 @@ async def load(
     marks = {
         (row.purl, row.cve): (row.reachable, row.priority) for row in (*stored_rows, *had)
     }
-    by_decisions = [
-        row for row in stored_rows if row.purl in new and row.purl not in of_lists
-    ]
-    by_decisions += _open(
+    by_decisions = _open(
         (
             (
                 purl,

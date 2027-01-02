@@ -137,9 +137,9 @@ def _results(report: Any, refs: Mapping[str, str]) -> list[dict[str, Any]]:
     Trivy writes some of them in another form."""
     if not isinstance(report, dict):
         raise ComputeFailed(VULNERABILITIES_FAILED)
-    if not any(_type(purl) in _READ for purl in refs.values()):
-        # Trivy writes no ``Results`` at all when it has read no package.
-        report = {"Results": [], **report}
+    # Trivy writes no ``Results`` at all when it has read no package. Whether it should
+    # have read one is asked of each library (``_unchecked``).
+    report = {"Results": [], **report}
     if trivy_report_problem(report, sbom_has_components=True) is not None:
         raise ComputeFailed(VULNERABILITIES_FAILED)
     found = []
