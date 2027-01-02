@@ -11,16 +11,22 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Upgrade notes
 
-- Migrations `0156` to `0164` run in one transaction. `0161` validates two constraints on
-  security findings and their history, so those tables stay locked until the whole
-  upgrade has finished. On Kubernetes, where the previous release keeps serving during a
-  rolling upgrade, its writes to them wait until then: upgrade when no scan is running.
+- Migrations `0156` to `0164` run in one transaction, and `0161` replaces a constraint on
+  security findings and their history inside it. Until the whole upgrade commits, reads
+  and writes wait on `security_findings`, `security_finding_episodes`, `change_requests`,
+  `operator_alert_notices` and `gate_verdicts`, and writes wait on `scans`, `projects`,
+  `groups` and `users`. On Kubernetes, where the previous release keeps serving during a
+  rolling upgrade, its vulnerability screens, `gate-result`, CI verdict requests and
+  changes to scans, projects and users wait: upgrade when no scan is running and CI is not
+  asking for verdicts. Docker Compose upgrades with `scripts/upgrade.sh` are not affected,
+  because it stops the stack before migrating.
 - Source matching is off, and nothing is sent, until a super admin registers a match
   service.
 - Pull requests are now scanned as their branch. Scans of a pull request or merge request
   from the same repository were kept under `pr-<number>` or `mr-<number>` and are now kept
   under the branch name, so the first scan after the upgrade does not replace the old one.
-  The old scans stay until retention removes them. In `exit_code` mode the GitHub action
+  The last scan of each old `pr-<number>` or `mr-<number>` ref stays as that ref's live
+  snapshot until you delete it; retention does not remove it. In `exit_code` mode the GitHub action
   now checks the code of the pull request's branch, not the result of merging it. Problems
   that only appear after the merge are found by the scan of the target branch, so keep
   running the action on pushes to it. Where package registry logins are set up, builds of
@@ -151,8 +157,6 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
     reads the manifests only and the Overview shows SBOM generation as degraded
     with `npmrc-refused`, or the scan fails when the manifests give no
     component. Findings of the packages that are missing then disappear.
-  - A manifest that a symbolic link places outside the scanned folder is not
-    read.
   - A Poetry project without a `poetry.lock` can be locked during the scan. The
     preserved source then shows the generated `poetry.lock`, which is not in the
     repository.

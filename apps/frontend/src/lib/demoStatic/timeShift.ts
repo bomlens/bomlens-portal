@@ -26,6 +26,7 @@ export const SHIFTED_KEYS: ReadonlySet<string> = new Set([
   "effective_due_date",
   "end_date",
   "evaluated_at",
+  "evidence_scan_created_at",
   "expires_at",
   "finished_at",
   "first_detected_at",

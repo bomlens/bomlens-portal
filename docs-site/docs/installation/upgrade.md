@@ -182,7 +182,9 @@ Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verd
 0.33.0 runs migrations `0156` to `0164`. They add tables for source matching, group license exceptions and deleted refs (`source_match_deleted_refs`, `0164`), and columns to existing tables. `0163` adds a nullable column to `gate_verdicts` with a check constraint and a GIN index. No existing row is rewritten. A migration that waits more than 10 seconds for a lock stops, and you can run the upgrade again. There is no new container.
 
 :::caution Locks during the migrations
-The migrations run in one transaction. `0161` validates two constraints, so `security_findings` and `security_finding_episodes` stay locked until the whole upgrade is committed. With Helm the migration Job runs while the pods of the earlier release still serve, and their writes to these tables wait until it ends. Upgrade when no scan is running.
+The migrations run in one transaction, and `0161` replaces a constraint on the security findings and their history inside it. Until the whole upgrade commits, reads and writes wait on `security_findings`, `security_finding_episodes`, `change_requests`, `operator_alert_notices` and `gate_verdicts`, and writes wait on `scans`, `projects`, `groups` and `users`.
+
+With Helm the migration Job runs while the pods of the earlier release still serve. Their vulnerability screens, `gate-result`, CI verdict requests and changes to scans, projects and users wait until it ends. Upgrade when no scan is running and CI is not asking for verdicts. Docker Compose upgrades with `scripts/upgrade.sh` are not affected, because it stops the stack before migrating.
 :::
 
 Do these before the upgrade, where they apply:
@@ -203,11 +205,11 @@ The BomLens engine moves from 1.19.0 to 1.19.2, and its cdxgen images from 13.8.
 
 - **Your own images.** If `SCAN_BOMLENS_IMAGE` or `SCAN_BOMLENS_DEEP_LICENSE_IMAGE` is set, as on a mirror or an air-gapped install, copy the 1.19.2 images and the [stage 1 images](../admin-guide/offline-install.md#bomlens-stage1-images), now tagged `13.9.0`, and change both values with the upgrade. Otherwise the old engine keeps running. If only `SCAN_BOMLENS_STAGE1_IMAGE_PREFIX` is set, copy the `13.9.0` stage 1 images first, or source scans fail.
 - **`.npmrc` settings.** Proxy and TLS settings in a project's own `.npmrc` are no longer used to resolve a project without a lock file. An npm project is resolved with the engine's settings, and one that reaches the registry only through those values lists its direct dependencies without versions, so no vulnerability is found in them. For yarn and pnpm, or a setting made for one registry or scope, the engine reads the manifests only, or the scan fails. The Overview shows an incomplete scan, and it passes the build gate unless `GATE_INCOMPLETE_SCAN_ENABLED=true`. Commit the lock file, or set `HTTPS_PROXY` and `HTTP_PROXY` on `worker-engine` and, for yarn and pnpm, remove the setting from `.npmrc`. See [proxy and TLS settings](../admin-guide/scan-engine.md#engine-project-npmrc).
-- **Other results.** A manifest that a symbolic link places outside the scanned folder is not read. A Poetry project without a `poetry.lock` can be locked during the scan, and the preserved source then shows that file. Language packages that share a name with a C project no longer carry its CPE or license.
+- **Other results.** A Poetry project without a `poetry.lock` can be locked during the scan, and the preserved source then shows that file. Language packages that share a name with a C project no longer carry its CPE or license.
 
 ## Upgrading to 0.33.0: pull requests are scanned as their branch {#pull-requests-as-branch}
 
-A scan of a pull request or merge request from the same repository was kept under `pr-<number>` or `mr-<number>` and is now kept under the branch name. The first scan after the upgrade therefore does not replace the old one, which stays until retention removes it.
+A scan of a pull request or merge request from the same repository was kept under `pr-<number>` or `mr-<number>` and is now kept under the branch name. The first scan after the upgrade therefore does not replace the old one. The last scan of each old `pr-<number>` or `mr-<number>` ref stays as that ref's live snapshot until you delete it; retention does not remove it.
 
 - Webhook scans of these requests are listed under the branch name.
 - In `exit_code` mode the GitHub action now checks the code of the pull request's branch, not the result of merging it. Problems that appear only after the merge are found by the scan of the target branch, so keep running the action on pushes to it.
