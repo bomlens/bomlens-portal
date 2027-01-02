@@ -71,7 +71,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
     test and the projects to match; a project's **Settings** turn it on or off.
     On Kubernetes the address and the key come from a Secret you name.
   - When the service does not answer, the scan finishes and the build gate judges
-    it on what the last confirmed match found. A block that is left after matching
+    it on what the last confirmed match found, which `gate-result` reports in
+    `source_match`. A block that is left after matching
     is turned off is released in the project's settings, with a second person when
     the organization asks for one.
   - Licenses that only the match gives are marked as not reviewed on the Compliance
