@@ -1058,14 +1058,22 @@ describe("what is held against the project", () => {
       { rule: "component_approval", purl: "pkg:npm/a", value: ["MPL-2.0", "EPL-2.0"], decided: true },
       { rule: "epss_no_data", purl: null, value: null },
     ];
-    render(<EffectLists allowed={entries} allowedCount={5} unchecked={[]}
-            uncheckedCount={0}
-            blocking={[]} blockingCount={0} />);
+    render(
+      <EffectLists
+        allowed={entries}
+        allowedCount={5}
+        unchecked={[]}
+        uncheckedCount={0}
+        blocking={[]}
+        blockingCount={0}
+      />,
+    );
     const lines = screen.getAllByRole("listitem").map((line) => line.textContent);
     expect(lines).toEqual([
       "pkg:npm/a: approval for MPL-2.0, EPL-2.0, decided before",
       "Whole scan: EPSS data (the predicted chance of exploitation) is missing",
     ]);
     expect(screen.getByTestId("source-match-allowed-cut")).toHaveTextContent("first 2 of 5");
+    expect(screen.queryByTestId("source-match-unchecked")).toBeNull();
   });
 });
