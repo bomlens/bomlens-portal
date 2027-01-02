@@ -494,7 +494,7 @@ git ls-remote https://github.com/bomlens/bomlens-portal 'refs/tags/<tag>^{}'
 ```
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@21ce1c1025cea6f964652ca72ff38f9da26862af  # v0.32.0
+- uses: bomlens/bomlens-portal/actions/scan@<commit-sha>  # v0.32.0
 ```
 
 ## What the ref does {#how-the-ref-becomes-a-retention-key}

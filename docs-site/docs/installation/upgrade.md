@@ -49,10 +49,11 @@ grep '^IMAGE_TAG=' .env
 
 | You run | Read, besides the steps below |
 |---|---|
-| 0.30.2 or older | [Upgrading to 0.31.0](#upgrade-0-31-0), [to 0.31.1](#upgrade-0-31-1), [to 0.31.2](#upgrade-0-31-2) and [to 0.32.0](#upgrade-0-32-0). Before 0.21.0, also [the container-scan identity fix](#container-scan-identity) |
-| 0.31.0 | [Upgrading to 0.31.1](#upgrade-0-31-1), [to 0.31.2](#upgrade-0-31-2) and [to 0.32.0](#upgrade-0-32-0) |
-| 0.31.1 | [Upgrading to 0.31.2](#upgrade-0-31-2) and [to 0.32.0](#upgrade-0-32-0) |
-| 0.31.2 | [Upgrading to 0.32.0](#upgrade-0-32-0) |
+| 0.30.2 or older | [Upgrading to 0.31.0](#upgrade-0-31-0), [to 0.31.1](#upgrade-0-31-1), [to 0.31.2](#upgrade-0-31-2), [to 0.32.0](#upgrade-0-32-0) and [to 0.33.0](#upgrade-0-33-0). Before 0.21.0, also [the container-scan identity fix](#container-scan-identity) |
+| 0.31.0 | [Upgrading to 0.31.1](#upgrade-0-31-1), [to 0.31.2](#upgrade-0-31-2), [to 0.32.0](#upgrade-0-32-0) and [to 0.33.0](#upgrade-0-33-0) |
+| 0.31.1 | [Upgrading to 0.31.2](#upgrade-0-31-2), [to 0.32.0](#upgrade-0-32-0) and [to 0.33.0](#upgrade-0-33-0) |
+| 0.31.2 | [Upgrading to 0.32.0](#upgrade-0-32-0) and [to 0.33.0](#upgrade-0-33-0) |
+| 0.32.0 | [Upgrading to 0.33.0](#upgrade-0-33-0) |
 
 ## Step 2 — Run the upgrade wrapper
 
@@ -175,6 +176,54 @@ Both checks compare the running backend container's image tag against the `IMAGE
 For major-version hops, follow the release-notes "Migration steps" section before invoking the wrapper.
 
 Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verdict-cutover-required) is one, and [0.31.0 checks for it](#sca-verdict-contract).
+
+## Upgrading to 0.33.0 {#upgrade-0-33-0}
+
+0.33.0 runs migrations `0156` to `0164`. They add tables for source matching, group license exceptions and deleted refs (`source_match_deleted_refs`, `0164`), and columns to existing tables. `0163` adds a nullable column to `gate_verdicts` with a check constraint and a GIN index. No existing row is rewritten. A migration that waits more than 10 seconds for a lock stops, and you can run the upgrade again. There is no new container.
+
+:::caution Locks during the migrations
+The migrations run in one transaction. `0161` validates two constraints, so `security_findings` and `security_finding_episodes` stay locked until the whole upgrade is committed. With Helm the migration Job runs while the pods of the earlier release still serve, and their writes to these tables wait until it ends. Upgrade when no scan is running.
+:::
+
+Do these before the upgrade, where they apply:
+
+| If this applies | Before the upgrade |
+|---|---|
+| `SCAN_BOMLENS_IMAGE`, `SCAN_BOMLENS_DEEP_LICENSE_IMAGE` or `SCAN_BOMLENS_STAGE1_IMAGE_PREFIX` is set | [Copy the new engine images](#engine-1-19-2) |
+| A project without a lock file has proxy, CA, `strict-ssl` or `prefix` values in `.npmrc` | [Commit the lock file or set a proxy](#engine-1-19-2) |
+| `worker-engine` runs with less than 1 GB of memory, or you mount a volume of your own on its `/tmp` | It keeps `/tmp` in memory now, up to 256 MB, which counts towards the memory limit. Remove your volume |
+| You copied the Jenkins example or the GitLab CI template | [Update it](#pull-requests-as-branch) |
+| A script adds license exceptions for expressions, or reads only `license.id` of a CycloneDX export | [Change it](#license-reading-0-33-0) |
+
+Source matching is off, and nothing is sent, until a super admin [registers a match service](../admin-guide/source-matching.md#register).
+
+## Upgrading to 0.33.0: scan engine 1.19.2 {#engine-1-19-2}
+
+The BomLens engine moves from 1.19.0 to 1.19.2, and its cdxgen images from 13.8.0 to 13.9.0.
+
+- **Your own images.** If `SCAN_BOMLENS_IMAGE` or `SCAN_BOMLENS_DEEP_LICENSE_IMAGE` is set, as on a mirror or an air-gapped install, copy the 1.19.2 images and the [stage 1 images](../admin-guide/offline-install.md#bomlens-stage1-images), now tagged `13.9.0`, and change both values with the upgrade. Otherwise the old engine keeps running. If only `SCAN_BOMLENS_STAGE1_IMAGE_PREFIX` is set, copy the `13.9.0` stage 1 images first, or source scans fail.
+- **`.npmrc` settings.** Proxy and TLS settings in a project's own `.npmrc` are no longer used to resolve a project without a lock file. An npm project is resolved with the engine's settings, and one that reaches the registry only through those values lists its direct dependencies without versions, so no vulnerability is found in them. For yarn and pnpm, or a setting made for one registry or scope, the engine reads the manifests only, or the scan fails. The Overview shows an incomplete scan, and it passes the build gate unless `GATE_INCOMPLETE_SCAN_ENABLED=true`. Commit the lock file, or set `HTTPS_PROXY` and `HTTP_PROXY` on `worker-engine` and, for yarn and pnpm, remove the setting from `.npmrc`. See [proxy and TLS settings](../admin-guide/scan-engine.md#engine-project-npmrc).
+- **Other results.** A manifest that a symbolic link places outside the scanned folder is not read. A Poetry project without a `poetry.lock` can be locked during the scan, and the preserved source then shows that file. Language packages that share a name with a C project no longer carry its CPE or license.
+
+## Upgrading to 0.33.0: pull requests are scanned as their branch {#pull-requests-as-branch}
+
+A scan of a pull request or merge request from the same repository was kept under `pr-<number>` or `mr-<number>` and is now kept under the branch name. The first scan after the upgrade therefore does not replace the old one, which stays until retention removes it.
+
+- Webhook scans of these requests are listed under the branch name.
+- In `exit_code` mode the GitHub action now checks the code of the pull request's branch, not the result of merging it. Problems that appear only after the merge are found by the scan of the target branch, so keep running the action on pushes to it.
+- Where package registry logins are set up, builds of pull requests from the same repository now receive them too.
+- While a scan of another commit of the same ref runs, the action and the templates wait for it instead of taking its result, for at most the poll timeout. A pull request job fails when its ref could not be fetched and the default branch was scanned.
+- The Jenkins example scans a pull request as `refs/pull/<number>/head`. To scan it as its branch, set `TRUSTEDOSS_PR_AS_BRANCH = 'true'` after the check in [pull requests as their branch](../ci-integration/jenkins.md#pr-as-branch).
+- The updated Jenkins example and GitLab CI template send the full ref name, which [approved source match decisions](../reference/gate-verdicts-api.md#refs) need.
+
+## Upgrading to 0.33.0: licenses are read more strictly {#license-reading-0-33-0}
+
+Stored scans keep their licenses and verdicts until the project is scanned again; no background job changes them.
+
+- A license name that lists several, such as `GPL-2.0-only, MIT` or `LGPL/MIT`, is recorded as each of them, and the strictest decides the tier. The package registry's answer no longer replaces an expression that names several licenses, and an `AND` expression longer than 64 characters is recorded license by license. A forbidden license fails the build gate, and an approval already decided for a changed component is asked for once more.
+- `GNU Library General Public License v2` and `GNU Lesser General Public License v2` are now `LGPL-2.0` and `LGPL-2.1`. A GPL name with only the Classpath exception, such as `GPLv2 with classpath exception`, changes from unknown to forbidden.
+- A new license exception names one license; one for an expression answers `422`. An exception added to a group without its own license policy is kept with the group ([exceptions of a group](../reference/license-policies.md#group-exceptions)).
+- A CycloneDX export writes licenses that all apply as one `AND` expression. A tool that reads only `license.id` or `license.name` needs to read `expression` too.
 
 ## Upgrading to 0.32.0 {#upgrade-0-32-0}
 
