@@ -59,7 +59,7 @@ Replace `<your-host>` with the address of your portal.
 ```yaml
 # .gitlab-ci.yml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.32.0/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.33.0/templates/gitlab-ci.yml'
 
 variables:
   TRUSTEDOSS_API_URL: 'https://<your-host>'
@@ -167,7 +167,7 @@ The gate result's `gate` is `pass` or `fail`. Any other value stops the job with
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.32.0/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.33.0/templates/gitlab-ci.yml'
 
 variables:
   TRUSTEDOSS_API_URL: 'https://<your-host>'
@@ -188,7 +188,7 @@ Override the rules of the included job. The job still needs a job that extends i
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.32.0/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.33.0/templates/gitlab-ci.yml'
 
 sca:
   extends: .trustedoss-sca
@@ -203,7 +203,7 @@ The second rule runs the scan in every merge request pipeline as well. Drop it t
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.32.0/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.33.0/templates/gitlab-ci.yml'
 
 trustedoss:scan-container:
   extends: .trustedoss-sca
@@ -216,7 +216,7 @@ trustedoss:scan-container:
 
 ### Pin to a tag
 
-Pin the `include` URL to a release tag (`v0.32.0`) instead of `main` for reproducible pipelines.
+Pin the `include` URL to a release tag (`v0.33.0`) instead of `main` for reproducible pipelines.
 
 ## Anatomy of the template (advanced)
 
