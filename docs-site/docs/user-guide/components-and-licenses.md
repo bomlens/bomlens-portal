@@ -608,9 +608,18 @@ libraries named after a source repository (`pkg:github/…`) cannot be looked up
 them apart. That does not mean that they have no vulnerabilities, so such a library counts like a
 problem that goes away: it needs approval where your organization asks for one.
 
-- **Each branch on its own.** A decision of the default branch shows as **Suggested** on
-  another one and fills in the form there, but counts for nothing until it is confirmed on
-  that branch.
+- **Each branch on its own.** A branch with confirmed decisions of its own uses only those.
+  The scans of any other branch use the confirmed decisions of the default branch that fit what
+  was matched there, except:
+  - one that would make a problem go away there
+  - one that brings in a library whose vulnerabilities cannot be looked up, unless an
+    administrator approved the decisions on the default branch. Where your organization does not
+    ask for approvals, nothing is approved, so confirm such a library on each branch
+  - any that is linked to one of these
+  - all of them, where your organization asks for an approval of all changes
+
+  A decision left out this way shows as **Suggested** and fills in the form there. It counts on
+  that branch once it is confirmed there.
 - **A decision ends with what it was made about.** When the files, the possible libraries or
   the declared package change, the match moves to **Check again**, and the earlier decision is
   not used until somebody repeats it.
