@@ -144,3 +144,5 @@ Please do not open a public issue for an unpatched vulnerability. See [`SECURITY
 ## License
 
 Apache License 2.0 — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+
+Maintainer: [Haksung Jang (장학성)](https://haksungjang.github.io/)
