@@ -64,7 +64,12 @@ from tasks.source_match_result import MatchedLibrary
 
 
 class ComputeFailed(Exception):
-    """With one of ``FAILURE_REASONS``."""
+    """With one of ``FAILURE_REASONS``. The ``cause`` is for the log: of a reason that
+    can have several, which one it was."""
+
+    def __init__(self, reason: str, *, cause: str | None = None) -> None:
+        super().__init__(reason)
+        self.cause = cause
 
 
 @dataclass(frozen=True)

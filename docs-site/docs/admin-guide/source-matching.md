@@ -220,9 +220,9 @@ with a single administrator needs a super admin to approve it.
 - **Few vulnerabilities.** Most libraries found this way are named after a source
   repository, which the vulnerability data does not cover, so their vulnerabilities are not
   checked. An empty list does not mean that they have none. The Vulnerabilities tab says so.
-- **No other version.** People can say that a match is
-  [not the library](../user-guide/components-and-licenses.md#source-match-decide). They cannot
-  add a library or correct its version.
+- **Only what the service named.** People can
+  [confirm a match, correct its version or refuse it](../user-guide/components-and-licenses.md#source-match-decide).
+  They cannot add a library that the service did not find.
 - **A declared package wins.** A library with the name of a declared package is shown on
   the Identification tab and not counted. If it was counted before the declaration, the
   earlier evidence keeps counting, also after the copy's version or license changed.
@@ -239,6 +239,24 @@ with a single administrator needs a super admin to approve it.
   20 MiB together. So a result can be listed and still be too large for a preview; the
   screen says so. Take back decisions that are not needed, or use
   [license exceptions](../user-guide/merge-gates.md#source-match).
+
+### Looking up vulnerabilities for a preview {#vulnerability-lookup}
+
+When decisions give a library a new package URL, the worker looks up its vulnerabilities with
+Trivy, in the preview and in each scan that uses the decisions. If that fails, the preview
+fails, or the scan goes on without the decisions.
+
+The worker log says so under `source_match_preview_not_computed` with the `bundle_id` of the
+preview, or under `source_match_decisions_not_applied` with the `scan_id`. The `reason` is
+`vulnerabilities_failed`, and `cause` is one of these:
+
+| `cause` | Meaning | What to do |
+|---|---|---|
+| `no_database` | The worker has no Trivy database, for example because it was never downloaded | See its state on the [System Health page](./disk-and-health.md#health) |
+| `no_time` | The lookup takes two minutes at most. In a scan it also needs the scan to have more than ten minutes left | Try again. If it stays, raise `SCAN_SOFT_TIME_LIMIT_SECONDS` for scans |
+| `report_too_large` | The answer is over 32 MiB, which is not read | Use fewer decisions at a time |
+| `unusable_report` | The answer is not complete or cannot be read | Try again. If it stays, report it with the log |
+| `trivy_failed` | Trivy ended with an error | See `trivy_sbom_failed` just before it in the log |
 
 ## Status codes {#api}
 

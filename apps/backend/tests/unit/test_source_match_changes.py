@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from integrations.trivy import TrivyError, TrivyFailed
+from integrations.trivy import TrivyError, TrivyFailed, TrivyTimeout
 from services.source_match_premises import Changes
 from services.trivy_component_types import name_matched_libraries
 from tasks import source_match_trivy
@@ -320,13 +320,14 @@ def test_a_library_trivy_cannot_look_up_is_said_to_be_one(
 ) -> None:
     trivy.unread = {GITHUB}
     nameless = _library("pkg:npm/b", version=None)
-    conda = _library("pkg:conda/numpy@1")
-    assert _noted(tmp_path, _library(NEW), _library(GITHUB), nameless, conda) == {
+    listed = ["pkg:conda/numpy@1", "pkg:julia/Example@1", "pkg:of-a-later-trivy/a@1"]
+    others = [_library(purl) for purl in listed]
+    assert _noted(tmp_path, _library(NEW), _library(GITHUB), nameless, *others) == {
         NEW: False,
         GITHUB: True,
-        # There is no version to compare, and no advisory for conda.
+        # There is no version to compare, and no advisory for the others.
         "pkg:npm/b": True,
-        "pkg:conda/numpy@1": True,
+        **dict.fromkeys(listed, True),
     }
 
 
@@ -371,8 +372,9 @@ def test_it_gets_no_more_time_than_there_is(
 
 
 def test_without_time_it_is_not_asked(tmp_path: Path, trivy: Trivy) -> None:
-    with pytest.raises(ComputeFailed, match="vulnerabilities_failed"):
+    with pytest.raises(ComputeFailed, match="vulnerabilities_failed") as failed:
         source_match_trivy.ask(tmp_path, [], [[_library(NEW)]], seconds=0.5)
+    assert failed.value.cause == "no_time"
     assert trivy.asked == []
 
 
@@ -409,8 +411,40 @@ def test_what_the_program_writes_can_be_no_report(
     monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
     # Without the limit the large one would be an answer.
     library = _library(GITHUB if written and '"Results": []' in written else NEW)
-    with pytest.raises(ComputeFailed, match="vulnerabilities_failed"):
+    with pytest.raises(ComputeFailed, match="vulnerabilities_failed") as failed:
         source_match_trivy.ask(tmp_path, [], [[library]])
+    large = report.exists() and report.stat().st_size > 1000
+    assert failed.value.cause == ("report_too_large" if large else "unusable_report")
+
+
+@pytest.mark.parametrize(
+    ("error", "database", "cause"),
+    [
+        (TrivyTimeout("slow"), True, "no_time"),
+        (TrivyTimeout("slow"), False, "no_time"),
+        (TrivyFailed("x"), False, "no_database"),
+        (TrivyFailed("x"), True, "trivy_failed"),
+        (OSError("x"), False, "unusable_report"),
+    ],
+)
+def test_the_log_gets_the_cause(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    database: bool,
+    cause: str,
+) -> None:
+    def fails(*_args: Any, **_given: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(source_match_trivy, "run_trivy_sbom", fails)
+    monkeypatch.setenv("TRIVY_CACHE_DIR", str(tmp_path / "cache"))
+    if database:
+        (tmp_path / "cache" / "db").mkdir(parents=True)
+        (tmp_path / "cache" / "db" / "trivy.db").touch()
+    with pytest.raises(ComputeFailed, match="vulnerabilities_failed") as failed:
+        source_match_trivy.ask(tmp_path, [], [[_library(NEW)]])
+    assert failed.value.cause == cause
 
 
 @pytest.mark.parametrize(

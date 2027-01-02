@@ -93,6 +93,7 @@ import type {
   SortOrder,
 } from "@/features/projects/api/complianceApi";
 import { CONFLICT_VERDICT_VALUES } from "@/features/projects/api/licensesApi";
+import { sourceMatchKey } from "@/features/projects/sourceMatchKey";
 import type { NoticeFormat } from "@/features/projects/api/obligationsApi";
 import { useCompliance } from "@/features/projects/api/useCompliance";
 import {
@@ -1250,7 +1251,7 @@ function ComplianceGridRow({
                   data-testid="compliance-row-affected-badge"
                   title={
                     c.source_match
-                      ? `${c.name}@${c.version}: ${t("licenses.drawer.affected.source_match")}`
+                      ? `${c.name}@${c.version}: ${t(sourceMatchKey(c))}`
                       : `${c.name}@${c.version}`
                   }
                 >
@@ -1261,7 +1262,7 @@ function ComplianceGridRow({
                     >
                       <FileCodeIcon size={12} aria-hidden="true" />
                       <span className="sr-only">
-                        {t("licenses.drawer.affected.source_match")}
+                        {t(sourceMatchKey(c))}
                       </span>
                     </span>
                   ) : null}

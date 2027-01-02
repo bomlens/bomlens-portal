@@ -24,9 +24,10 @@ from models.source_match import (
 )
 from services import source_match_items as items_module
 from services.source_match_decisions import (
-    ACCEPTED_DECISIONS,
+    MAX_CHOICE,
     MAX_DECLARED_AS,
     MAX_REASON,
+    MAX_VERSION,
 )
 from services.source_match_items import (
     MAX_HASHED_BYTES,
@@ -344,11 +345,13 @@ def test_the_words_are_the_engines() -> None:
     decisions = json.loads((MATCH / "capture" / "match-decisions-1.json").read_text("utf-8"))
     entry = decisions["$defs"]["decision"]["properties"]
     assert set(SOURCE_MATCH_DECISIONS) == set(entry["decision"]["enum"])
-    assert set(ACCEPTED_DECISIONS) < set(SOURCE_MATCH_DECISIONS)
-    assert (MAX_REASON, MAX_DECLARED_AS) == (
-        entry["reason"]["maxLength"],
-        entry["declared_as"]["maxLength"],
-    )
+    for limit, of in (
+        (MAX_REASON, "reason"),
+        (MAX_DECLARED_AS, "declared_as"),
+        (MAX_VERSION, "version"),
+        (MAX_CHOICE, "choice"),
+    ):
+        assert limit == entry[of]["maxLength"], of
     assert entry["files"]["maxItems"] == MAX_ITEM_FILES
     review = json.loads((MATCH / "capture" / "match-review-1.json").read_text("utf-8"))
     item = review["$defs"]["queue_item"]["properties"]

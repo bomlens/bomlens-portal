@@ -69,8 +69,15 @@ class ComplianceAffectedComponent(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
         description=(
-            "True when only a source match says that the component has this license, which "
-            "nobody has reviewed. Absent otherwise."
+            "True when only a source match says that the component has this license. "
+            "Absent otherwise."
+        ),
+    )
+    source_match_reviewed: bool | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "True when a person has confirmed that library (`source_match`). Absent otherwise."
         ),
     )
 

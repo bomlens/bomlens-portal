@@ -17,8 +17,9 @@ MAX_ITEM_NUMBER = 1_000
 MAX_BUNDLE_ENTRIES = 1_000
 
 ItemState = Literal["decide", "recheck", "decided", "auto", "reference"]
-#: More have names in the database: those that change a version are not taken yet.
-AcceptedDecision = Literal["ours", "coincidence", "declared", "later"]
+AcceptedDecision = Literal[
+    "add", "version", "origin", "ours", "coincidence", "declared", "later"
+]
 BundleState = Literal[
     "queued",
     "computing",
@@ -46,10 +47,18 @@ Text = Annotated[str, AfterValidator(_storable)]
 class SourceMatchCandidate(BaseModel):
     """A library the files may be of."""
 
+    library: str = Field(description="Names it in the `choice` of a decision.")
     name: str
     purls: list[str]
     versions: list[str]
     licenses: list[str]
+    weaker: bool = Field(
+        description="Another library that claims the file has stricter license terms, by "
+        "the portal's own classes of licenses."
+    )
+    unranked: bool = Field(
+        description="It names no license, or one the portal cannot compare with others."
+    )
 
 
 class SourceMatchLastDecision(BaseModel):
@@ -57,6 +66,10 @@ class SourceMatchLastDecision(BaseModel):
     decision: str
     reason: str | None
     declared_as: str | None
+    version: str | None
+    choice: str | None = Field(
+        description="The library a file came from: one of its `purls`, or its `library`."
+    )
     decided_at: datetime
     on_this_scan: bool = Field(description="Made on this scan, not on an earlier one.")
 
@@ -67,6 +80,8 @@ class SourceMatchProposal(BaseModel):
     decision: str
     reason: str | None
     declared_as: str | None
+    version: str | None
+    choice: str | None
 
 
 class SourceMatchItemOut(BaseModel):
@@ -146,6 +161,10 @@ class SourceMatchDecisionIn(BaseModel):
     # The service counts them once cleaned, so there is some room here.
     reason: Text | None = Field(default=None, max_length=4_000)
     declared_as: Text | None = Field(default=None, max_length=1_000)
+    version: Text | None = Field(default=None, max_length=400)
+    choice: Text | None = Field(
+        default=None, max_length=2_000, description="The `library` of a candidate."
+    )
 
 
 class SourceMatchDecisionsIn(BaseModel):
@@ -174,6 +193,21 @@ class SourceMatchBundleDecision(BaseModel):
     decision: str
     reason: str | None
     declared_as: str | None
+    version: str | None
+    choice: str | None
+    unlisted_version: bool = Field(
+        description="The match found no file in the version that was entered."
+    )
+    weaker_choice: bool = Field(
+        description="Another library that claims the file has stricter license terms."
+    )
+    unranked_choice: bool = Field(
+        description="The license terms of the libraries that claim the file could not all "
+        "be compared."
+    )
+    already_declared: bool = Field(
+        description="The project declares the library, which stays as it is declared."
+    )
     recheck_reason: str | None = Field(description="Why it is not applied.")
 
 
@@ -182,6 +216,10 @@ class SourceMatchBundleLibrary(BaseModel):
     name: str
     version: str | None
     licenses: list[str]
+
+
+class SourceMatchBundleChange(SourceMatchBundleLibrary):
+    previous_version: str | None
 
 
 class SourceMatchEffectEntry(BaseModel):
@@ -218,6 +256,12 @@ class SourceMatchBundleOut(BaseModel):
     )
     removed_count: int
     removed: list[SourceMatchBundleLibrary]
+    added_count: int
+    added: list[SourceMatchBundleLibrary]
+    changed_count: int
+    changed: list[SourceMatchBundleChange] = Field(
+        description="Libraries that get another version."
+    )
     allowed_count: int
     allowed: list[SourceMatchEffectEntry] = Field(
         description="What is no longer held against the project."

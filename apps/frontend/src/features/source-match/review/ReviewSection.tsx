@@ -33,7 +33,14 @@ import {
 } from "./api";
 import { BundleDrawer } from "./BundleDrawer";
 import { ItemDrawer } from "./ItemDrawer";
-import { BUNDLE_TONE, decisionText, isOff, ITEM_TONE, reviewErrorMessage } from "./reviewText";
+import {
+  BUNDLE_TONE,
+  decisionText,
+  isOff,
+  ITEM_TONE,
+  outcomeText,
+  reviewErrorMessage,
+} from "./reviewText";
 
 export interface ReviewSectionProps {
   projectId: string;
@@ -131,7 +138,7 @@ export function ReviewSection({ projectId, scanId, pinned }: ReviewSectionProps)
         >
           {t(`review.outcome.${review.outcome}`)}
           {review.outcome_reason
-            ? ` ${t(`review.failure.${review.outcome_reason}`, { defaultValue: "" })}`
+            ? ` ${outcomeText(review.outcome_reason, t)}`
             : null}
         </Notice>
       ) : null}

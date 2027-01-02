@@ -93,9 +93,19 @@ function bundle(values: Partial<Bundle> = {}): Bundle {
         decision: "ours",
         reason: "we wrote it",
         declared_as: null,
+        version: null,
+        choice: null,
+        unlisted_version: false,
+        weaker_choice: false,
+        unranked_choice: false,
+        already_declared: false,
         recheck_reason: null,
       },
     ],
+    added_count: 0,
+    added: [],
+    changed_count: 0,
+    changed: [],
     removed_count: 1,
     removed: [
       { purl: "pkg:github/acme/alpha@1.0", name: "alpha", version: "1.0", licenses: ["GPL-3.0-only"] },
@@ -104,6 +114,8 @@ function bundle(values: Partial<Bundle> = {}): Bundle {
     allowed: [
       { rule: "forbidden_license", purl: "pkg:github/acme/alpha@1.0", value: "GPL-3.0-only" },
     ],
+    unchecked_count: 0,
+    unchecked: [],
     newly_blocking_count: 0,
     newly_blocking: [],
     ...values,
@@ -313,6 +325,19 @@ describe("the matches of a scan", () => {
 });
 
 describe("a decision", () => {
+  it.each([
+    ["vulnerabilities_failed", "could not be looked up. Scan again"],
+    ["new_address", "was not in the preview"],
+    ["rescan_needed", "Scan again"],
+    ["a reason of a later release", "Something failed"],
+  ])("says what to do about a scan without the decisions: %s", async (reason, text) => {
+    review = () => page({ outcome: "failed", outcome_reason: reason });
+    show();
+    const outcome = await screen.findByTestId("source-match-outcome");
+    expect(outcome).toHaveTextContent(text);
+    expect(outcome).not.toHaveTextContent("Ask for it again");
+  });
+
   it("needs a reason, and is sent for the version the reader saw", async () => {
     show();
     await openItem();
@@ -320,7 +345,7 @@ describe("a decision", () => {
     expect(screen.queryByTestId("source-match-decide-later")).toBeNull();
     await userEvent.click(screen.getByTestId("source-match-decide-ours"));
     expect(screen.getByTestId("source-match-decide-save")).toBeDisabled();
-    expect(screen.getByText("It is part of the SBOMs you export.")).toBeVisible();
+    expect(screen.getByText(/the signature bundle contains/)).toBeVisible();
     await userEvent.type(screen.getByTestId("source-match-decide-reason"), " we wrote it ");
     await userEvent.click(screen.getByTestId("source-match-decide-save"));
     await waitFor(() => expect(screen.queryByTestId("source-match-item")).toBeNull());
@@ -357,11 +382,167 @@ describe("a decision", () => {
     expect(screen.queryByTestId("source-match-decide-declared")).toBeNull();
   });
 
+  const CLAIMS = [
+    {
+      library: "strict",
+      name: "strict",
+      purls: ["pkg:github/acme/strict"],
+      versions: ["1.0"],
+      licenses: ["GPL-3.0-only"],
+      weaker: false,
+      unranked: false,
+    },
+    {
+      library: "light",
+      name: "light",
+      purls: ["pkg:github/acme/light"],
+      versions: ["2.0"],
+      licenses: ["MIT"],
+      weaker: true,
+      unranked: false,
+    },
+  ];
+
+  it.each([
+    ["add", "need_reason", "source-match-decide-reason", "checked", { reason: "checked" }],
+    ["version", "need_version", "source-match-decide-version-value", "3.0.9", { version: "3.0.9" }],
+  ] as const)("says that it is the library: %s", async (decision, _, field, text, sent) => {
+    show();
+    await openItem();
+    expect(screen.queryByTestId("source-match-decide-origin")).toBeNull();
+    await userEvent.click(screen.getByTestId(`source-match-decide-${decision}`));
+    expect(screen.getByTestId("source-match-decide-save")).toBeDisabled();
+    await userEvent.type(screen.getByTestId(field), text);
+    await userEvent.click(screen.getByTestId("source-match-decide-save"));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].body).toEqual({
+      review_id: "r1",
+      decisions: [{ item_number: "group:alpha", decision, ...sent }],
+    });
+  });
+
+  it("names the library a file came from, and says where another is stricter", async () => {
+    review = () => page({ items: [item({ kind: "contest", candidates: CLAIMS })] });
+    show();
+    await openItem();
+    for (const other of ["add", "version", "declared"]) {
+      expect(screen.queryByTestId(`source-match-decide-${other}`)).toBeNull();
+    }
+    expect(screen.getAllByTestId("source-match-weaker")).toHaveLength(1);
+    await userEvent.click(screen.getByTestId("source-match-decide-origin"));
+    await userEvent.type(screen.getByTestId("source-match-decide-reason"), "from its site");
+    expect(screen.getByTestId("source-match-decide-missing")).toHaveTextContent(
+      "Choose the library",
+    );
+    await userEvent.click(screen.getByRole("radio", { name: "pkg:github/acme/light (MIT)" }));
+    await userEvent.click(screen.getByTestId("source-match-decide-save"));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].body).toMatchObject({
+      decisions: [{ decision: "origin", choice: "light", reason: "from its site" }],
+    });
+  });
+
+  it("says whose license terms are not known", async () => {
+    const candidates = [CLAIMS[0], { ...CLAIMS[1], weaker: false, unranked: true }];
+    review = () => page({ items: [item({ kind: "contest", candidates })] });
+    show();
+    await openItem();
+    expect(screen.queryByTestId("source-match-weaker")).toBeNull();
+    expect(screen.getAllByTestId("source-match-unranked")).toHaveLength(1);
+    await userEvent.click(screen.getByTestId("source-match-decide-origin"));
+    const group = screen.getByRole("radiogroup", { name: "Which library did the file come from?" });
+    expect(group).toBeRequired();
+    const [first, second] = within(group).getAllByRole("radio");
+    expect(first).toBeRequired();
+    expect(first).not.toHaveAccessibleDescription();
+    expect(second).toHaveAccessibleDescription(/not known here/);
+  });
+
+  it("marks the field the server refused until it is changed", async () => {
+    answer = () => problem(422, { field: "version" });
+    show();
+    await openItem();
+    await userEvent.click(screen.getByTestId("source-match-decide-version"));
+    const field = screen.getByTestId("source-match-decide-version-value");
+    await userEvent.type(field, "1.0");
+    expect(field).toBeValid();
+    await userEvent.click(screen.getByTestId("source-match-decide-save"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter a version without spaces");
+    expect(field).toBeInvalid();
+    expect(field).toHaveAccessibleDescription(/Enter a version without spaces.*As the library/);
+    expect(screen.getByLabelText("Version")).toBe(field);
+    expect(screen.getByTestId("source-match-decide-reason")).toBeValid();
+    await userEvent.type(field, "1");
+    expect(field).toBeValid();
+    expect(screen.queryByTestId("source-match-decide-error")).toBeNull();
+  });
+
+  it("marks the libraries where the chosen one is refused", async () => {
+    answer = () => problem(422, { field: "choice" });
+    review = () => page({ items: [item({ kind: "contest", candidates: CLAIMS })] });
+    show();
+    await openItem();
+    await userEvent.click(screen.getByTestId("source-match-decide-origin"));
+    await userEvent.type(screen.getByTestId("source-match-decide-reason"), "x");
+    await userEvent.click(screen.getByRole("radio", { name: "pkg:github/acme/light (MIT)" }));
+    await userEvent.click(screen.getByTestId("source-match-decide-save"));
+    await screen.findByTestId("source-match-decide-error");
+    const group = screen.getByTestId("source-match-decide-libraries");
+    expect(group).toBeInvalid();
+    expect(group).toHaveAccessibleDescription(/cannot be chosen/);
+  });
+
+  it.each(["1. 0", "Unknown"])("does not send what is no version: %s", async (version) => {
+    show();
+    await openItem();
+    await userEvent.click(screen.getByTestId("source-match-decide-version"));
+    const field = screen.getByTestId("source-match-decide-version-value");
+    await userEvent.type(field, version);
+    expect(field).toBeInvalid();
+    expect(field).toHaveAccessibleDescription(/is not a version/);
+    expect(screen.getByTestId("source-match-decide-save")).toBeDisabled();
+    await userEvent.type(field, "{Enter}");
+    expect(posts).toEqual([]);
+  });
+
+  it.each([
+    ["pkg:github/acme/light", true],
+    ["pkg:github/acme/gone", false],
+  ])("fills in the library of a suggestion while it is a candidate: %s", async (choice, known) => {
+    review = () =>
+      page({
+        items: [
+          item({
+            kind: "contest",
+            candidates: CLAIMS,
+            proposed: true,
+            proposal: {
+              decision: "origin",
+              reason: "from its site",
+              declared_as: null,
+              version: null,
+              choice,
+            },
+          }),
+        ],
+      });
+    show();
+    await openItem();
+    expect(screen.getByTestId("source-match-proposal")).toHaveTextContent(choice);
+    await userEvent.click(screen.getByTestId("source-match-proposal-use"));
+    const chosen = screen.getByRole("radio", { name: "pkg:github/acme/light (MIT)" });
+    if (known) expect(chosen).toBeChecked();
+    else expect(chosen).not.toBeChecked();
+    expect(screen.getByTestId("source-match-decide-save")).toHaveProperty("disabled", !known);
+  });
+
   const theirs = {
     sequence: 9,
     decision: "coincidence",
     reason: "a <b>template</b>",
     declared_as: null,
+    version: null,
+    choice: null,
     decided_at: AT,
     on_this_scan: true,
   };
@@ -507,7 +688,7 @@ describe("a decision", () => {
         items: [
           item({
             proposed: true,
-            proposal: { decision: "ours", reason: "<img src=x>", declared_as: null },
+            proposal: { decision: "ours", reason: "<img src=x>", declared_as: null, version: null, choice: null },
           }),
         ],
       });
@@ -536,12 +717,14 @@ describe("a decision", () => {
           item({
             state: "decided",
             proposed: true,
-            proposal: { decision: "ours", reason: "r", declared_as: null },
+            proposal: { decision: "ours", reason: "r", declared_as: null, version: null, choice: null },
             decision: {
               sequence: 2,
               decision: "ours",
               reason: "r",
               declared_as: null,
+              version: null,
+              choice: null,
               decided_at: AT,
               on_this_scan: true,
             },
@@ -568,6 +751,8 @@ describe("a decision", () => {
               decision: "coincidence",
               reason: "a template",
               declared_as: null,
+              version: null,
+              choice: null,
               decided_at: AT,
               on_this_scan: false,
             },
@@ -707,6 +892,62 @@ describe("a preview", () => {
     expect(screen.queryByTestId("source-match-confirm-form")).toBeNull();
   });
 
+  it("says what joins, what gets another version and what to look at", async () => {
+    const library = { purl: "pkg:github/acme/beta@2.0", name: "beta", licenses: ["MIT"] };
+    const decided = bundle().decisions[0];
+    found = () =>
+      bundle({
+        added_count: 1,
+        added: [{ ...library, version: "2.0" }],
+        changed_count: 2,
+        changed: [
+          { ...library, name: "one", version: "3.0", previous_version: "1.0" },
+          { ...library, name: "two", version: "3.0", previous_version: null },
+        ],
+        decisions_count: 2,
+        decisions: [
+          { ...decided, decision: "version", version: "3.0", unlisted_version: true },
+          {
+            ...decided,
+            sequence: 2,
+            decision: "origin",
+            choice: "pkg:github/acme/beta",
+            weaker_choice: true,
+            unranked_choice: true,
+            already_declared: true,
+          },
+        ],
+        unchecked_count: 2,
+        unchecked: [{ rule: "unchecked", purl: "pkg:github/acme/beta@2.0", value: null }],
+      });
+    const drawer = await open();
+    expect(await within(drawer).findByTestId("source-match-added")).toHaveTextContent(
+      "beta 2.0 (MIT)",
+    );
+    const changed = within(drawer).getByTestId("source-match-changed");
+    expect(changed).toHaveTextContent("one 3.0 (MIT)Before: 1.0");
+    expect(changed).toHaveTextContent("two 3.0 (MIT)Before: no version");
+    const decisions = within(drawer).getAllByTestId("source-match-decision");
+    const marks = decisions.map((row) =>
+      within(row)
+        .getAllByTestId("source-match-decision-mark")
+        .map((mark) => mark.dataset.mark),
+    );
+    expect(marks).toEqual([
+      ["unlisted_version"],
+      ["already_declared", "weaker_choice", "unranked_choice"],
+    ]);
+    const unchecked = within(drawer).getByTestId("source-match-unchecked");
+    expect(unchecked).toHaveTextContent("cannot be looked up (2)");
+    expect(unchecked).toHaveTextContent(
+      "pkg:github/acme/beta@2.0: its vulnerabilities cannot be looked up",
+    );
+    expect(unchecked).toHaveTextContent("first 1 of 2");
+    expect(within(drawer).getByTestId("source-match-unchecked-help")).toBeVisible();
+    expect(decisions[0]).toHaveTextContent("another version: 3.0");
+    expect(decisions[1]).toHaveTextContent("Copied from one library: pkg:github/acme/beta");
+  });
+
   it("is shown as it is now once it turns out closed", async () => {
     const drawer = await open();
     await within(drawer).findByTestId("source-match-confirm-form");
@@ -819,12 +1060,22 @@ describe("what is held against the project", () => {
       { rule: "component_approval", purl: "pkg:npm/a", value: ["MPL-2.0", "EPL-2.0"], decided: true },
       { rule: "epss_no_data", purl: null, value: null },
     ];
-    render(<EffectLists allowed={entries} allowedCount={5} blocking={[]} blockingCount={0} />);
+    render(
+      <EffectLists
+        allowed={entries}
+        allowedCount={5}
+        unchecked={[]}
+        uncheckedCount={0}
+        blocking={[]}
+        blockingCount={0}
+      />,
+    );
     const lines = screen.getAllByRole("listitem").map((line) => line.textContent);
     expect(lines).toEqual([
       "pkg:npm/a: approval for MPL-2.0, EPL-2.0, decided before",
       "Whole scan: EPSS data (the predicted chance of exploitation) is missing",
     ]);
     expect(screen.getByTestId("source-match-allowed-cut")).toHaveTextContent("first 2 of 5");
+    expect(screen.queryByTestId("source-match-unchecked")).toBeNull();
   });
 });

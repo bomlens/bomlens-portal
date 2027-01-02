@@ -291,9 +291,11 @@ def _harmless(
     kept: Before,
     before: list[dict[str, Any]],
     answer: Answer,
+    approved: bool,
 ) -> list[int]:
     """The decisions that let nothing go: all, or as many as can be found in time,
-    always with those they depend on."""
+    always with those they depend on. Without an approval, none that brings in a
+    library whose CVEs cannot be looked up."""
 
     def libraries(places: Sequence[int]) -> list[dict[str, Any]]:
         return answer.noted(with_decisions(inputs, given, places, files, kept).libraries)
@@ -301,7 +303,10 @@ def _harmless(
     facts = _facts(inputs.project_id, inputs.scan_id, (before, libraries(valid)))
 
     def lets_go(places: Sequence[int]) -> bool:
-        return any(let_go(before, libraries(places), facts))
+        after = libraries(places)
+        if not approved and unchecked(before, after):
+            return True
+        return any(let_go(before, after, facts))
 
     if not lets_go(valid):
         return list(valid)
@@ -335,7 +340,9 @@ def _work_out(
         answer = ask(folder, before, [applied.libraries], seconds=seconds)
         before = answer.noted(before)
         if not given.own and places:
-            places = _harmless(inputs, decisions, places, files, kept, before, answer)
+            places = _harmless(
+                inputs, decisions, places, files, kept, before, answer, given.approved
+            )
             applied = with_decisions(inputs, decisions, places, files, kept)
         reviewed = reviewed_by_engine(
             inputs, decisions, places, applied.changes, files, folders
@@ -640,9 +647,14 @@ def _saved(scan_uuid: uuid.UUID, worked: _Worked) -> bool | None:
         return result.review_outcome in (OUTCOME_APPLIED, OUTCOME_NONE) and worked.changed
 
 
-def _failed(scan_uuid: uuid.UUID, reason: str) -> bool:
+def _failed(scan_uuid: uuid.UUID, reason: str, cause: str | None) -> bool:
     """Say why nothing was applied. ``False``: something was."""
-    log.warning("source_match_decisions_not_applied", scan_id=str(scan_uuid), reason=reason)
+    log.warning(
+        "source_match_decisions_not_applied",
+        scan_id=str(scan_uuid),
+        reason=reason,
+        cause=cause,
+    )
     with sync_session_scope() as session:
         noted = session.scalar(
             update(SourceMatchResult)
@@ -686,6 +698,7 @@ def _try(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
 def apply_decisions(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
     """Apply what was decided to the scan. ``None``: it is as it was stored."""
     unanswered: _Worked | None = None
+    cause: str | None = None
     try:
         try:
             return _try(scan_uuid, swap)
@@ -694,7 +707,7 @@ def apply_decisions(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
     except (SoftTimeLimitExceeded, ScanSaveDeferred):
         raise
     except ComputeFailed as exc:
-        reason = str(exc)
+        reason, cause = str(exc), exc.cause
     except _Changed:
         reason = CHANGED
     except EvidenceTooLarge:
@@ -709,7 +722,7 @@ def apply_decisions(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
         # The message can quote file names and licences of the source.
         log.error("source_match_apply_failed", error=type(exc).__name__)
         reason = INTERNAL_ERROR
-    if not _failed(scan_uuid, reason) and unanswered is not None:
+    if not _failed(scan_uuid, reason, cause) and unanswered is not None:
         return unanswered.chosen if _saved(scan_uuid, unanswered) else None
     return None
 

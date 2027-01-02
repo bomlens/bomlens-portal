@@ -39,6 +39,14 @@ import { decisionText, ITEM_TONE, recheckText, refusalOf, reviewErrorMessage } f
 
 const REASON_MAX = 2000;
 const NAME_MAX = 500;
+const VERSION_MAX = 200;
+/** What a decision names, and the ones that need a reason. */
+const NAMES: Partial<Record<Decision, "name" | "version" | "library">> = {
+  declared: "name",
+  version: "version",
+  origin: "library",
+};
+const NEEDS_REASON: readonly Decision[] = ["ours", "coincidence", "add", "origin"];
 
 interface Seen {
   item: ReviewItem;
@@ -118,6 +126,22 @@ export function ItemDrawer({
                       {candidate.licenses.length > 0
                         ? ` (${candidate.licenses.join(", ")})`
                         : null}
+                      {candidate.weaker ? (
+                        <span
+                          className="block text-xs text-muted-foreground"
+                          data-testid="source-match-weaker"
+                        >
+                          {t("review.drawer.weaker")}
+                        </span>
+                      ) : null}
+                      {candidate.unranked ? (
+                        <span
+                          className="block text-xs text-muted-foreground"
+                          data-testid="source-match-unranked"
+                        >
+                          {t("review.drawer.unranked")}
+                        </span>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
@@ -169,7 +193,23 @@ interface Draft {
   decision: Decision | null;
   reason: string;
   name: string;
+  version: string;
+  /** The `library` of a candidate. */
+  library: string;
 }
+
+/** The field of the form that the server names in a refusal. */
+const REFUSED: Record<string, keyof Draft> = {
+  reason: "reason",
+  declared_as: "name",
+  version: "version",
+  choice: "library",
+};
+
+/** As the server reads it: a version the engine writes where it found none is no version. */
+const isVersion = (text: string) => !/\s/.test(text) && text.toLowerCase() !== "unknown";
+
+const EMPTY: Draft = { decision: null, reason: "", name: "", version: "", library: "" };
 
 function DecisionForm({
   projectId,
@@ -190,43 +230,79 @@ function DecisionForm({
   const refresh = useRefreshReview(projectId);
   const keepEtag = useKeepEtag(projectId);
   const id = useId();
-  const [draft, setDraft] = useState<Draft>({ decision: null, reason: "", name: "" });
+  const [draft, setDraft] = useState<Draft>(EMPTY);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refused, setRefused] = useState<keyof Draft | null>(null);
   // Somebody was faster. Until the match is read again nothing can be saved.
   const [conflict, setConflict] = useState<"unread" | "changed" | "same" | null>(null);
 
   const choices = DECISIONS.filter(
     (decision) =>
-      // A file that several libraries claim is no package of its own.
-      (decision !== "declared" || item.kind === "group") &&
+      // A file that several libraries claim is no package of its own, and only it
+      // came from one of them.
+      (decision === "origin"
+        ? item.kind === "contest"
+        : !["add", "version", "declared"].includes(decision) || item.kind === "group") &&
       (decision !== "later" || item.decision !== null),
   );
   const { decision } = draft;
-  const ready =
-    conflict !== "unread" &&
-    // The one to take back may have been taken back.
-    decision !== null &&
-    choices.includes(decision) &&
-    (decision === "later" ||
-      (decision === "declared" ? draft.name.trim() !== "" : draft.reason.trim() !== ""));
-  // What keeps the button off, said next to it.
+  const names = decision === null ? undefined : NAMES[decision];
+  // What keeps the button off, said next to it. The decision to take back may have
+  // been taken back, and a library may not be a candidate any more.
   const missing =
-    conflict === "unread"
-      ? null
-      : decision === null || !choices.includes(decision)
-        ? "need_choice"
-        : ready
-          ? null
-          : decision === "declared"
-            ? "need_name"
-            : "need_reason";
+    decision === null || !choices.includes(decision)
+      ? "need_choice"
+      : names !== undefined &&
+          (names === "library"
+            ? !item.candidates.some((candidate) => candidate.library === draft.library)
+            : draft[names].trim() === "")
+        ? `need_${names}`
+        : NEEDS_REASON.includes(decision) && draft.reason.trim() === ""
+          ? "need_reason"
+          : null;
+  const version = draft.version.trim();
+  const badVersion = decision === "version" && version !== "" && !isVersion(version);
+  const ready = conflict !== "unread" && missing === null && !badVersion;
+  const said = conflict === "unread" ? null : missing;
+
+  /** What a field needs beside its help where it is the one that is wrong. */
+  function wrong(field: keyof Draft, help?: string) {
+    const at =
+      field === "version" && badVersion
+        ? `${id}-version-wrong`
+        : refused === field
+          ? `${id}-error`
+          : null;
+    return {
+      "aria-invalid": at !== null || undefined,
+      "aria-describedby": [at, help].filter(Boolean).join(" ") || undefined,
+    };
+  }
+
+  function change(values: Partial<Draft>) {
+    setDraft({ ...draft, ...values });
+    if (refused !== null && (refused in values || "decision" in values)) {
+      setRefused(null);
+      setError(null);
+    }
+  }
   const earlier = item.state === "recheck" ? item.decision : null;
 
-  function fill(from: { decision: string; reason: string | null; declared_as: string | null }) {
+  function fill(from: NonNullable<ReviewItem["proposal"]>) {
     const known = choices.find((choice) => choice === from.decision);
     if (!known) return;
-    setDraft({ decision: known, reason: from.reason ?? "", name: from.declared_as ?? "" });
+    const chosen = item.candidates.find(
+      ({ purls, library }) =>
+        from.choice !== null && (purls.length > 0 ? purls : [library]).includes(from.choice),
+    );
+    setDraft({
+      decision: known,
+      reason: from.reason ?? "",
+      name: from.declared_as ?? "",
+      version: from.version ?? "",
+      library: chosen?.library ?? "",
+    });
   }
 
   async function readAgain() {
@@ -251,6 +327,7 @@ function DecisionForm({
     if (decision === null) return;
     setPending(true);
     setError(null);
+    setRefused(null);
     setConflict(null);
     try {
       const saved = await saveDecision(projectId, reviewId, etag, {
@@ -258,6 +335,8 @@ function DecisionForm({
         decision,
         ...(decision !== "later" && draft.reason.trim() ? { reason: draft.reason.trim() } : {}),
         ...(decision === "declared" ? { declared_as: draft.name.trim() } : {}),
+        ...(decision === "version" ? { version: draft.version.trim() } : {}),
+        ...(decision === "origin" ? { choice: draft.library } : {}),
       });
       keepEtag(reviewId, etag, saved.etag);
       toast(t("review.form.saved"), { tone: "success", key: "source-match-decision" });
@@ -267,6 +346,7 @@ function DecisionForm({
         await readAgain();
       } else {
         setError(reviewErrorMessage(err, t));
+        setRefused(REFUSED[refusalOf(err) ?? ""] ?? null);
         setPending(false);
       }
     }
@@ -338,7 +418,7 @@ function DecisionForm({
               name={`${id}-decision`}
               value={choice}
               checked={decision === choice}
-              onChange={() => setDraft({ ...draft, decision: choice })}
+              onChange={() => change({ decision: choice })}
               aria-describedby={`${id}-${choice}-help`}
               data-testid={`source-match-decide-${choice}`}
             />
@@ -361,11 +441,86 @@ function DecisionForm({
             value={draft.name}
             required
             maxLength={NAME_MAX}
-            aria-describedby={`${id}-name-help`}
-            onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+            {...wrong("name", `${id}-name-help`)}
+            onChange={(event) => change({ name: event.target.value })}
             data-testid="source-match-decide-name"
           />
         </Field>
+      ) : null}
+      {decision === "version" ? (
+        <Field
+          id={`${id}-version-value`}
+          label={t("review.form.version")}
+          help={t("review.form.version_field_help")}
+        >
+          <Input
+            id={`${id}-version-value`}
+            value={draft.version}
+            required
+            maxLength={VERSION_MAX}
+            {...wrong("version", `${id}-version-value-help`)}
+            onChange={(event) => change({ version: event.target.value })}
+            data-testid="source-match-decide-version-value"
+          />
+          {badVersion ? (
+            <p
+              id={`${id}-version-wrong`}
+              role="alert"
+              className="text-xs text-status-danger-foreground"
+              data-testid="source-match-decide-version-wrong"
+            >
+              {t("review.errors.version")}
+            </p>
+          ) : null}
+        </Field>
+      ) : null}
+      {decision === "origin" ? (
+        <fieldset
+          role="radiogroup"
+          aria-required="true"
+          {...wrong("library")}
+          className="space-y-2"
+          data-testid="source-match-decide-libraries"
+        >
+          <legend className="text-sm font-semibold">{t("review.form.library")}</legend>
+          {item.candidates.map((candidate, index) => (
+            <div key={candidate.library} className="flex items-start gap-2">
+              <Radio
+                id={`${id}-library-${index}`}
+                name={`${id}-library`}
+                value={candidate.library}
+                checked={draft.library === candidate.library}
+                required
+                onChange={() => change({ library: candidate.library })}
+                aria-describedby={
+                  candidate.weaker || candidate.unranked
+                    ? `${id}-library-${index}-terms`
+                    : undefined
+                }
+                data-testid="source-match-decide-library"
+              />
+              <div>
+                <Label htmlFor={`${id}-library-${index}`} className="break-all font-normal">
+                  {candidate.purls[0] ?? candidate.name}
+                  {candidate.licenses.length > 0 ? ` (${candidate.licenses.join(", ")})` : null}
+                </Label>
+                {candidate.weaker || candidate.unranked ? (
+                  <p
+                    id={`${id}-library-${index}-terms`}
+                    className="text-xs text-muted-foreground"
+                  >
+                    {[
+                      candidate.weaker && t("review.drawer.weaker"),
+                      candidate.unranked && t("review.drawer.unranked"),
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          ))}
+        </fieldset>
       ) : null}
       {decision !== null && decision !== "later" ? (
         <Field
@@ -378,16 +533,16 @@ function DecisionForm({
             rows={3}
             block
             value={draft.reason}
-            required={decision !== "declared"}
+            required={NEEDS_REASON.includes(decision)}
             maxLength={REASON_MAX}
-            aria-describedby={`${id}-reason-help`}
-            onChange={(event) => setDraft({ ...draft, reason: event.target.value })}
+            {...wrong("reason", `${id}-reason-help`)}
+            onChange={(event) => change({ reason: event.target.value })}
             data-testid="source-match-decide-reason"
           />
         </Field>
       ) : null}
       {error ? (
-        <Notice tone="error" data-testid="source-match-decide-error">
+        <Notice tone="error" id={`${id}-error`} data-testid="source-match-decide-error">
           {error}
           {conflict === "unread" ? (
             <span className="mt-2 block">
@@ -425,7 +580,7 @@ function DecisionForm({
       <Button
         type="submit"
         disabled={!ready || pending}
-        aria-describedby={missing ? `${id}-missing` : undefined}
+        aria-describedby={said ? `${id}-missing` : undefined}
         data-testid="source-match-decide-save"
       >
         {t(
@@ -434,13 +589,13 @@ function DecisionForm({
             : "review.form.save",
         )}
       </Button>
-      {missing ? (
+      {said ? (
         <p
           id={`${id}-missing`}
           className="text-xs text-muted-foreground"
           data-testid="source-match-decide-missing"
         >
-          {t(`review.form.${missing}`)}
+          {t(`review.form.${said}`)}
         </p>
       ) : null}
       <p className="text-xs text-muted-foreground" data-testid="source-match-exception-note">

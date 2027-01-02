@@ -21,13 +21,13 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from structlog.testing import capture_logs
 
 from core.db import sync_session_scope
 from integrations.bomlens.engine import BomLensEngineError
 from integrations.trivy import TrivyFailed
 from models import LicensePolicy, Project, ScanComponent, Team
 from models.source_match import SourceMatchDecision
-from services import source_match_decisions
 from services.eol import eol_catalog
 from services.malicious import malicious_catalog
 from services.source_match_access import SourceMatchInvalid
@@ -70,7 +70,6 @@ from tests.integration.test_source_match_preview import (
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("one_registration")]
 
-ALL = ("ours", "coincidence", "declared", "later", "add", "version", "origin")
 SINGLE = "pkg:github/example/single@3.0.0"
 NEWER = OPENSSL.replace("1.1.1w", "3.0.9")
 COPIED, LIGHTER = "pkg:github/example/alpha@1.0.0", "pkg:github/example/beta@1.0.0"
@@ -79,11 +78,6 @@ COPIED, LIGHTER = "pkg:github/example/alpha@1.0.0", "pkg:github/example/beta@1.0
 @pytest.fixture(scope="module", autouse=True)
 def _migrate_once() -> None:
     migrate_to_head()
-
-
-@pytest.fixture(autouse=True)
-def _accepted(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(source_match_decisions, "ACCEPTED_DECISIONS", ALL)
 
 
 @pytest.fixture
@@ -105,7 +99,7 @@ async def registered(db_factory: Any) -> None:
 @pytest.fixture
 def trivy(monkeypatch: pytest.MonkeyPatch) -> Trivy:
     fake = Trivy({})
-    monkeypatch.setattr(source_match_trivy, "run_trivy_sbom", fake)
+    fake.install(monkeypatch)
     return fake
 
 
@@ -332,6 +326,43 @@ async def test_what_nobody_can_check_needs_an_approval(
     assert SINGLE in _purls(branch)
 
 
+@pytest.mark.parametrize("mode", ["off", "loosening_only"])
+@pytest.mark.parametrize(
+    ("approved", "unread", "there"),
+    [(False, True, False), (False, False, True), (True, True, True)],
+)
+async def test_another_branch_gets_what_nobody_can_check_only_with_an_approval(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    trivy: Trivy,
+    mode: str,
+    approved: bool,
+    unread: bool,
+    there: bool,
+) -> None:
+    """It could be looked up when it was confirmed."""
+    first = await _scan(world, "matched")
+    await _confirmed(
+        db_factory,
+        world,
+        first,
+        ("single", "add", None),
+        ("openssl", "version", "3.0.9"),
+        approved=approved,
+    )
+    _organization(world, mode)
+    trivy.unread = {SINGLE} if unread else set()
+    branch = await _scan(world, "matched", "topic", hour=1)
+    result = world.result(branch)
+    assert result is not None and result.review_outcome == "applied"
+    purls = _purls(branch)
+    assert (SINGLE in purls) is there
+    # The other decision does not depend on it.
+    assert NEWER in purls and OPENSSL not in purls
+
+
 async def test_what_could_be_checked_when_it_was_confirmed(
     db_factory: Any,
     world: MatchWorld,
@@ -435,6 +466,7 @@ async def test_an_exception_is_for_the_version_it_names(
 
 
 async def test_what_trivy_does_not_say_is_no_result(
+    tmp_path: Path,
     db_factory: Any,
     world: MatchWorld,
     recorded: Engine,  # noqa: F811
@@ -445,7 +477,12 @@ async def test_what_trivy_does_not_say_is_no_result(
     first = await _scan(world, "matched")
     await _confirmed(db_factory, world, first, ("openssl", "version", "3.0.9"))
     monkeypatch.setattr(source_match_trivy, "run_trivy_sbom", _raise(TrivyFailed("no")))
-    second = await _scan(world, "matched", hour=1)
+    monkeypatch.setenv("TRIVY_CACHE_DIR", str(tmp_path / "no-database"))
+    with capture_logs() as logs:
+        second = await _scan(world, "matched", hour=1)
+    why = {"reason": "vulnerabilities_failed", "cause": "no_database"}
+    [said] = [x for x in logs if x["event"] == "source_match_decisions_not_applied"]
+    assert said.items() >= {"scan_id": str(second), **why}.items()
     result = world.result(second)
     assert result is not None
     assert (result.review_outcome, result.review_detail) == (
@@ -456,7 +493,10 @@ async def test_what_trivy_does_not_say_is_no_result(
 
     review_id = _review(world, second)
     again = await _request(db_factory, world, review_id, decisions_tag(1, _last(world)))
-    assert await _run(again) == "vulnerabilities_failed"
+    with capture_logs() as logs:
+        assert await _run(again) == "vulnerabilities_failed"
+    [said] = [x for x in logs if x["event"] == "source_match_preview_not_computed"]
+    assert said.items() >= {"bundle_id": str(again), **why}.items()
     assert _bundle(again).failure_reason == "vulnerabilities_failed"
 
 

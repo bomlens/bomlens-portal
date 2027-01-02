@@ -286,6 +286,12 @@ def _run(bundle_id: uuid.UUID, attempt: int) -> str:
         }
         computed = inputs
     except ComputeFailed as exc:
+        log.warning(
+            "source_match_preview_not_computed",
+            bundle_id=str(bundle_id),
+            reason=str(exc),
+            cause=exc.cause,
+        )
         values = {"state": BUNDLE_FAILED, "failure_reason": str(exc)}
     except SoftTimeLimitExceeded:
         values = {"state": BUNDLE_FAILED, "failure_reason": STOPPED}

@@ -27,6 +27,17 @@ export function reviewErrorMessage(err: unknown, t: TFunction): string {
   return said || sourceMatchErrorMessage(err, t);
 }
 
+/** Why a scan does not have the confirmed decisions, and what to do about it. */
+export function outcomeText(reason: string, t: TFunction): string {
+  // Some reasons are those of a preview too, which is asked for again and not scanned.
+  const ofScan = "source_match:review.scan_failure";
+  return (
+    t(`${ofScan}.${reason}`, { defaultValue: "" }) ||
+    t(`source_match:review.failure.${reason}`, { defaultValue: "" }) ||
+    t(`${ofScan}.internal_error`)
+  );
+}
+
 /** Matching was switched off: what it left is kept and not shown. */
 export function isOff(err: unknown): boolean {
   return refusalOf(err) === "matching_off";
@@ -40,15 +51,19 @@ export function recheckText(reason: string, t: TFunction): string {
 }
 
 export function decisionText(
-  decided: { decision: string; declared_as: string | null },
+  decided: {
+    decision: string;
+    declared_as: string | null;
+    version: string | null;
+    choice: string | null;
+  },
   t: TFunction,
 ): string {
   const said = t(`source_match:review.decision.${decided.decision}`, {
     defaultValue: decided.decision,
   });
-  return decided.declared_as
-    ? `${said}: ${decided.declared_as}`
-    : said;
+  const names = decided.declared_as ?? decided.version ?? decided.choice;
+  return names ? `${said}: ${names}` : said;
 }
 
 /** One entry of what is, or is no longer, held against the project. */

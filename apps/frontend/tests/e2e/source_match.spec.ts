@@ -210,6 +210,53 @@ test.describe("@critical source matching", () => {
       ]);
     });
   }
+
+  test("say where a file came from and correct a version", async ({ page }) => {
+    test.setTimeout(90_000);
+    const seed = seedE2eUser({
+      projectNames: ["source-match-origin"],
+      superAdmin: true,
+      withScan: true,
+    });
+    const [project] = seed.project_ids;
+    const match = new SourceMatchReviewHarness(page);
+    match.addContest("shared.c");
+    await match.stubSourceMatch();
+    await match.stubReview(project);
+    match.scanEnds("verified");
+    const auth = new AuthHarness(page);
+    await auth.gotoLogin();
+    await auth.login(seed.email, seed.password);
+    await match.gotoProjectDetail(project);
+    await match.openReview();
+
+    await match.openItem("shared.c");
+    await match.decideOrigin("pkg:github/acme/light", "from its release");
+    await expectNoAxeViolations(page);
+    await match.saveDecision();
+    expect(match.writes.at(-1)).toMatchObject({
+      body: {
+        decisions: [
+          {
+            item_number: "contest:shared.c",
+            decision: "origin",
+            choice: "light",
+            reason: "from its release",
+          },
+        ],
+      },
+    });
+    await match.openItem("copied");
+    await match.decideVersion("3.0.9");
+    expect(match.writes.at(-1)).toMatchObject({
+      body: { decisions: [{ decision: "version", version: "3.0.9" }] },
+    });
+
+    await match.openPreview();
+    await match.expectChanged("copied 3.0.9");
+    await match.expectMarks(["weaker_choice", "unlisted_version"]);
+    await expectNoAxeViolations(page);
+  });
 });
 
 function inDays(days: number): string {

@@ -80,7 +80,7 @@ from services.license_translations import license_summary
 from services.project_detail_service import _license_rank_case
 from services.project_service import ProjectError, ProjectForbidden, ProjectNotFound
 from services.scan_resolution import resolve_snapshot_scan_id
-from services.source_match_view import found_by_match
+from services.source_match_view import found_by_match, reviewed_in_scan
 
 log = structlog.get_logger("license.service")
 
@@ -727,6 +727,7 @@ async def _load_affected_components(
             cast(LicenseFinding.kind, String).label("kind"),
             func.min(LicenseFinding.source_path).label("source_path"),
             found_by_match(scan_id).label("source_match"),
+            reviewed_in_scan(scan_id).label("reviewed"),
         )
         .select_from(LicenseFinding)
         .join(ComponentVersion, ComponentVersion.id == LicenseFinding.component_version_id)
@@ -752,6 +753,7 @@ async def _load_affected_components(
             "kind": r.kind,
             "source_path": r.source_path,
             "source_match": r.source_match or None,
+            "source_match_reviewed": (r.source_match and r.reviewed) or None,
         }
         for r in rows[:cap]
     ]

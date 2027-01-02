@@ -24,7 +24,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from integrations.trivy import TrivyError, run_trivy_sbom, trivy_report_problem
+from integrations.trivy import (
+    TrivyError,
+    TrivyReportTooLarge,
+    TrivyTimeout,
+    run_trivy_sbom,
+    trivy_cache_dir,
+    trivy_report_problem,
+)
 from services.source_match_preview import VULNERABILITIES_FAILED
 from services.vulnerability_matching import _normalize_severity
 from tasks._trivy_input import prepare_trivy_sbom
@@ -61,6 +68,17 @@ _NOT_ASKED: Final = frozenset(("alpm", "apk", "deb", "rpm"))
 #: A few hundred small components take seconds; the database is there.
 MAX_SECONDS: Final = 120.0
 _MAX_REPORT_BYTES: Final = 32 * 1024 * 1024
+
+#: Why there is no answer, as the log has it (``cause``).
+NO_DATABASE: Final = "no_database"
+NO_TIME: Final = "no_time"
+TOO_LARGE: Final = "report_too_large"
+BAD_REPORT: Final = "unusable_report"
+TRIVY_FAILED: Final = "trivy_failed"
+
+
+def _failed(cause: str) -> ComputeFailed:
+    return ComputeFailed(VULNERABILITIES_FAILED, cause=cause)
 
 
 @dataclass(frozen=True)
@@ -136,12 +154,12 @@ def _results(report: Any, refs: Mapping[str, str]) -> list[dict[str, Any]]:
     """The entries about the components ``refs``, each with its package URL as asked:
     Trivy writes some of them in another form."""
     if not isinstance(report, dict):
-        raise ComputeFailed(VULNERABILITIES_FAILED)
+        raise _failed(BAD_REPORT)
     # Trivy writes no ``Results`` at all when it has read no package. Whether it should
     # have read one is asked of each library (``_unchecked``).
     report = {"Results": [], **report}
     if trivy_report_problem(report, sbom_has_components=True) is not None:
-        raise ComputeFailed(VULNERABILITIES_FAILED)
+        raise _failed(BAD_REPORT)
     found = []
     for block in report["Results"]:
         kept = dict(block)
@@ -151,7 +169,7 @@ def _results(report: Any, refs: Mapping[str, str]) -> list[dict[str, Any]]:
                 kept.pop(key, None)
                 continue
             if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
-                raise ComputeFailed(VULNERABILITIES_FAILED)
+                raise _failed(BAD_REPORT)
             own = "Identifier" if key == "Packages" else "PkgIdentifier"
             kept[key] = []
             for entry in entries:
@@ -161,7 +179,7 @@ def _results(report: Any, refs: Mapping[str, str]) -> list[dict[str, Any]]:
                     key == "Vulnerabilities" and not (isinstance(number, str) and number)
                 ):
                     # A CVE of nobody knows what is not a library without one.
-                    raise ComputeFailed(VULNERABILITIES_FAILED)
+                    raise _failed(BAD_REPORT)
                 kept[key].append({**entry, own: {**_identifier(entry, key), "PURL": purl}})
         found.append(kept)
     return found
@@ -176,12 +194,12 @@ def _unchecked(
         entry["Identifier"]["PURL"] for block in results for entry in block.get("Packages", ())
     }
     if any(_type(purl) in _READ for purl in asked.keys() - listed):
-        raise ComputeFailed(VULNERABILITIES_FAILED)
+        raise _failed(BAD_REPORT)
     return frozenset(
         purl
         for purl, entry in asked.items()
-        # It lists those of conda too, and has no advisories for them.
-        if purl not in listed or not entry["version"] or _type(purl) == "conda"
+        # It lists some of other types too, as those of conda, and has no advisories.
+        if purl not in listed or not entry["version"] or _type(purl) not in _READ
     )
 
 
@@ -214,7 +232,7 @@ def _run(
     seconds: float,
 ) -> list[dict[str, Any]]:
     if seconds < 1:
-        raise ComputeFailed(VULNERABILITIES_FAILED)
+        raise _failed(NO_TIME)
     document = {
         "bomFormat": "CycloneDX",
         "specVersion": "1.6",
@@ -242,9 +260,17 @@ def _run(
             timeout_seconds=int(seconds),
             max_report_bytes=_MAX_REPORT_BYTES,
         ).report
-    # The others are a report that is missing, is no JSON or has another form.
-    except (TrivyError, OSError, ValueError, TypeError, AttributeError) as exc:
-        raise ComputeFailed(VULNERABILITIES_FAILED) from exc
+    except TrivyTimeout as exc:
+        raise _failed(NO_TIME) from exc
+    except TrivyReportTooLarge as exc:
+        raise _failed(TOO_LARGE) from exc
+    except TrivyError as exc:
+        # It fails for other reasons too, and says which in words alone.
+        there = (trivy_cache_dir() / "db" / "trivy.db").is_file()
+        raise _failed(TRIVY_FAILED if there else NO_DATABASE) from exc
+    # A report that is missing, is no JSON or has another form.
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        raise _failed(BAD_REPORT) from exc
     return _results(report, refs)
 
 

@@ -444,8 +444,6 @@ async def test_two_places_with_other_libraries(db_factory: Any, world: MatchWorl
 @pytest.mark.parametrize(
     ("entry", "field"),
     [
-        (DecisionInput(OPENSSL, "add", "x"), "decision"),
-        (DecisionInput(OPENSSL, "version", "x"), "decision"),
         (DecisionInput(OPENSSL, "origin", "x"), "decision"),
         (DecisionInput(OPENSSL, "other", "x"), "decision"),
         (DecisionInput(OPENSSL, "ours"), "reason"),
@@ -874,6 +872,31 @@ async def test_who_decided_is_in_the_audit_log_without_the_keys(
     assert (row.action, row.actor_user_id) == ("source_match.decided", actor.id)
     assert row.diff["decisions"] == [{"sequence": 1, "item": "alpha", "decision": "ours"}]
     assert _rows(world)[0].files[0][0] not in json.dumps(row.diff)
+
+
+async def test_the_audit_log_says_which_version_and_library(
+    db_factory: Any, world: MatchWorld
+) -> None:
+    review_id = _review(world, _scan(world, "contest"))
+    async with db_factory() as session:
+        await _register(session)
+        actor = await _person(session, world, "developer")
+        first = DecisionInput(ALPHA, "version", version="2.0")
+        contest = _items(review_id)["src/shared/x.c"].item_number
+        second = DecisionInput(contest, "origin", reason="a secret", choice="beta")
+        await _save(session, actor, world, review_id, first, second)
+        [diff] = await session.scalars(
+            select(AuditLog.diff).where(
+                AuditLog.action == "source_match.decided",
+                AuditLog.target_id == str(world.project_id),
+            )
+        )
+    found = [{k: x.get(k) for k in ("decision", "version", "choice")} for x in diff["decisions"]]
+    assert found == [
+        {"decision": "version", "version": "2.0", "choice": None},
+        {"decision": "origin", "version": None, "choice": "pkg:github/example/beta"},
+    ]
+    assert "a secret" not in json.dumps(diff)
 
 
 async def _decided(db_factory: Any, world: MatchWorld) -> tuple[uuid.UUID, uuid.UUID]:

@@ -262,16 +262,22 @@ describe("LicenseDrawer", () => {
   });
 
   it("says which component has the license from a source match only", async () => {
-    const component = (id: string, source_match?: true) => ({
+    const component = (id: string, marks: object = {}) => ({
       component_version_id: id,
       component_name: id,
       version: "1.0.0",
       kind: "concluded" as const,
       source_path: null,
-      ...(source_match ? { source_match } : {}),
+      ...marks,
     });
     mockedGet.mockResolvedValueOnce(
-      detail({ affected_components: [component("matched", true), component("declared")] }),
+      detail({
+        affected_components: [
+          component("matched", { source_match: true }),
+          component("declared"),
+          component("confirmed", { source_match: true, source_match_reviewed: true }),
+        ],
+      }),
     );
     renderDrawer("00000000-0000-0000-0000-licfind00001", true, vi.fn(), ["/projects/p1"]);
     const rows = await screen.findAllByTestId("license-drawer-affected-row");
@@ -280,6 +286,7 @@ describe("LicenseDrawer", () => {
     );
     expect(marks[0]).toHaveTextContent(/not reviewed/);
     expect(marks[1]).toBeNull();
+    expect(marks[2]).toHaveTextContent("source matching, reviewed");
   });
 
   it("lists affected components and pivots to ComponentDrawer on click", async () => {

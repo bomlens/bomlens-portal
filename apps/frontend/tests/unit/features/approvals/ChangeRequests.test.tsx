@@ -371,13 +371,25 @@ describe("Change requests on /approvals", () => {
           decision: "ours",
           reason: '=HYPERLINK("x") <b>bold</b>',
           declared_as: null,
+          version: null,
+          choice: null,
+          unlisted_version: false,
+          weaker_choice: true,
+          unranked_choice: false,
+          already_declared: false,
           recheck_reason: null,
         },
       ],
+      added_count: 0,
+      added: [],
+      changed_count: 0,
+      changed: [],
       removed_count: 1,
       removed: [{ purl: "pkg:github/a/alpha@1", name: "alpha", version: "1", licenses: [] }],
       allowed_count: 1,
       allowed: [{ rule: "malicious", purl: "pkg:github/a/alpha@1", value: null }],
+      unchecked_count: 0,
+      unchecked: [],
       newly_blocking_count: 0,
       newly_blocking: [],
     };
@@ -391,6 +403,8 @@ describe("Change requests on /approvals", () => {
       allowed: [{ rule: "critical_cve", purl: "pkg:github/a/alpha@1", value: "CVE-2026-1" }],
       newly_blocking_count: 1,
       newly_blocking: [{ rule: "malicious", purl: "pkg:github/a/beta@1", value: null }],
+      unchecked_count: 1,
+      unchecked: [{ rule: "unchecked", purl: "pkg:github/a/gamma@1", value: null }],
     };
 
     function serve(answer: () => unknown, extra: Partial<ChangeRequest> = {}) {
@@ -408,6 +422,9 @@ describe("Change requests on /approvals", () => {
       expect(screen.getByTestId("source-match-newer-scan")).toBeVisible();
       expect(screen.getByTestId("source-match-same-commit")).toHaveTextContent("release");
       expect(screen.getByTestId("source-match-removed")).toHaveTextContent("alpha 1");
+      expect(screen.getByTestId("source-match-decision-mark")).toHaveTextContent(
+        "stricter license terms",
+      );
       expect(screen.getByTestId("source-match-allowed")).toHaveTextContent("known-malicious");
       expect(screen.getByTestId("change-request-source-match-after")).toHaveTextContent("drops out");
       const decision = screen.getByTestId("source-match-decision");
@@ -431,6 +448,7 @@ describe("Change requests on /approvals", () => {
       expect(screen.getByTestId("source-match-allowed")).toHaveAttribute("data-total", "7");
       expect(screen.getByTestId("source-match-allowed-cut")).toHaveTextContent("first 1 of 7");
       expect(screen.getByTestId("source-match-newly-blocking")).toHaveTextContent("beta");
+      expect(screen.getByTestId("source-match-unchecked")).toHaveTextContent("gamma");
     });
 
     it("says that matching is off, and shows what the request names", async () => {

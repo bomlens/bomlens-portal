@@ -20,7 +20,7 @@ from models import Organization, Project, Team
 from schemas.source_match import MAX_LISTED
 from services.source_match import AlsoDeclared, LeftOut
 from services.source_match_projects import project_view, release_evidence
-from services.source_match_view import project_source_match
+from services.source_match_view import project_source_match, reviewed_in_scan
 from tests._db_required import migrate_to_head
 from tests._helpers import make_membership, make_user, principal_for
 from tests._source_match_settings import one_registration  # noqa: F401 - a fixture
@@ -316,6 +316,19 @@ async def test_the_address_is_for_who_can_turn_the_match_on(
         assert (await project_view(session, key, world.project_id)).host is None
 
 
+def _reviewed(scan_id: uuid.UUID, mark: dict[str, Any]) -> None:
+    from models import ComponentVersion, ScanComponent
+
+    with sync_session_scope() as session:
+        row = session.scalars(
+            select(ScanComponent)
+            .join(ComponentVersion, ComponentVersion.id == ScanComponent.component_version_id)
+            .where(ScanComponent.scan_id == scan_id, ComponentVersion.purl_with_version == LODASH)
+        ).one()
+        row.raw_data = {**(row.raw_data or {}), **mark}
+        session.commit()
+
+
 def _licensed_by_the_match(scan_id: uuid.UUID, *, also: str | None = None) -> str:
     """Store a library with a licence as the match does; ``also`` is another source
     that says the same. Returns the licence."""
@@ -344,19 +357,63 @@ def _licensed_by_the_match(scan_id: uuid.UUID, *, also: str | None = None) -> st
     return spdx_id
 
 
+def test_only_the_library_that_was_reviewed_is(world: MatchWorld) -> None:
+    from models import Component, ComponentVersion, ScanComponent
+
+    name = f"other-{uuid.uuid4().hex[:8]}"
+    other = f"pkg:github/acme/{name}@1.0"
+    scan = world.scan(verified(LODASH, other))
+    _reviewed(scan, {"reviewed": True})
+    with sync_session_scope() as session:
+        component = Component(purl=other.partition("@")[0], name=name, package_type="github")
+        session.add(component)
+        session.flush()
+        version = ComponentVersion(
+            component_id=component.id, version="1.0", purl_with_version=other
+        )
+        session.add(version)
+        session.flush()
+        session.add(
+            ScanComponent(scan_id=scan, component_version_id=version.id, raw_data={})
+        )
+        session.commit()
+        found = session.scalars(
+            select(ComponentVersion.purl_with_version).where(
+                ComponentVersion.purl_with_version.in_([LODASH, other]), reviewed_in_scan(scan)
+            )
+        ).all()
+    assert found == [LODASH]
+
+
 @pytest.mark.parametrize(
-    ("matched", "also", "marked"),
-    [(True, None, True), (True, "scancode", False), (False, None, False)],
+    ("matched", "also", "marked", "reviewed"),
+    [
+        (True, None, True, None),
+        (True, None, True, {"reviewed": True}),
+        # A package the project declares, which the match found too.
+        (True, None, True, {"fingerprint_match": {"reviewed": True}}),
+        (True, "scancode", False, {"reviewed": True}),
+        (False, None, False, None),
+    ],
 )
 async def test_a_licence_only_the_match_gives_is_marked(
-    world: MatchWorld, api: Caller, matched: bool, also: str | None, marked: bool
+    world: MatchWorld,
+    api: Caller,
+    matched: bool,
+    also: str | None,
+    marked: bool,
+    reviewed: dict[str, Any] | None,
 ) -> None:
     scan = world.scan(verified(LODASH) if matched else None)
     spdx_id = _licensed_by_the_match(scan, also=also)
+    if reviewed is not None:
+        _reviewed(scan, reviewed)
+    said = (marked and reviewed is not None) or None
 
     grid = (await api.get("viewer", "/compliance", limit=200)).json()
     row = next(item for item in grid["items"] if item["spdx_id"] == spdx_id)
     assert {c.get("source_match") for c in row["affected_components"]} == {marked or None}
+    assert {c.get("source_match_reviewed") for c in row["affected_components"]} == {said}
     drawer = await api.http.get(
         f"/v1/license_findings/{row['license_finding_id']}",
         headers={"Authorization": f"Bearer {api.tokens['viewer']}"},
@@ -364,8 +421,9 @@ async def test_a_licence_only_the_match_gives_is_marked(
     (component,) = drawer.json()["affected_components"]
     assert component.get("source_match") == (marked or None)
     assert ("source_match" in component) is marked
+    assert component.get("source_match_reviewed") == said
 
-    tag = "[identified by source matching, not reviewed]"
+    tag = f"[identified by source matching, {'reviewed' if said else 'not reviewed'}]"
     for form in ("text", "markdown", "html"):
         notice = await api.get("viewer", "/notice", format=form)
         assert notice.status_code == 200, notice.text

@@ -672,6 +672,7 @@ def persist_matched_components(
                         "matched_files": library.matched_files,
                         "licenses": list(library.all_licenses),
                         "differs_from_declared": library.differs_from_declared,
+                        **({"reviewed": True} if is_reviewed(library) else {}),
                     },
                 }
                 if row.dependency_scope == EXCLUDED_SCOPE:

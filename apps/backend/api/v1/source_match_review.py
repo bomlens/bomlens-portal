@@ -183,6 +183,8 @@ async def decide_source_match_items(
                     decision=entry.decision,
                     reason=entry.reason,
                     declared_as=entry.declared_as,
+                    version=entry.version,
+                    choice=entry.choice,
                 )
                 for entry in body.decisions
             ],
