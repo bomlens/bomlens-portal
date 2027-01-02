@@ -42,7 +42,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 import structlog
 
@@ -73,6 +73,9 @@ _DEFAULT_TIMEOUT_SECONDS = 30 * 60
 # ``json.load`` so we cannot stream-validate; bounding the file size is the
 # only safe gate.
 _MAX_REPORT_SIZE_BYTES = 256 * 1024 * 1024  # 256 MiB
+
+#: The only JSON report schema that is read.
+_REPORT_SCHEMA_VERSION: Final = 2
 
 
 # ---------------------------------------------------------------------------
@@ -326,6 +329,7 @@ def run_trivy_sbom(
     backend: str | None = None,
     line_callback: LineCallback | None = None,
     verbose: bool = False,
+    max_report_bytes: int | None = None,
 ) -> TrivyResult:
     """
     Match CVEs against a CycloneDX SBOM produced by cdxgen.
@@ -367,6 +371,9 @@ def run_trivy_sbom(
             ``mock`` directly; production callers leave this as ``None`` and
             let ``scan_backend_mode()`` resolve from the env at call time
             (per CLAUDE.md core rule #11 — no module-level caching).
+        max_report_bytes: A lower limit for the report than
+            :data:`_MAX_REPORT_SIZE_BYTES`, for a caller that asks about few
+            components.
 
     Returns:
         A ``TrivyResult`` whose ``report`` field is the parsed JSON dict.
@@ -476,7 +483,7 @@ def run_trivy_sbom(
             safe_detail=f"Vulnerability scan failed for SBOM {sbom_path.name}",
         )
 
-    report = _load_json(report_path)
+    report = _load_json(report_path, max_report_bytes or _MAX_REPORT_SIZE_BYTES)
     vuln_count = sum(len(r.get("Vulnerabilities", []) or []) for r in report.get("Results", []))
     log.info("trivy_sbom_succeeded", sbom=str(sbom_path), vulnerabilities=vuln_count)
     return TrivyResult(report_path=report_path, report=report)
@@ -491,7 +498,7 @@ def _decoded(output: bytes) -> str:
     return output.decode("utf-8", errors="replace")
 
 
-def _load_json(path: Path) -> dict[str, Any]:
+def _load_json(path: Path, cap: int = _MAX_REPORT_SIZE_BYTES) -> dict[str, Any]:
     """Load a Trivy JSON report from disk.
 
     Enforces a 256 MiB size cap on the file before reading it into memory
@@ -502,25 +509,50 @@ def _load_json(path: Path) -> dict[str, Any]:
     deserialise into adversarial nested structures, so we refuse instead.
 
     Raises:
-        TrivyFailed: file size exceeds :data:`_MAX_REPORT_SIZE_BYTES`.
+        TrivyFailed: file size exceeds ``cap``.
     """
     size = path.stat().st_size
-    if size > _MAX_REPORT_SIZE_BYTES:
+    if size > cap:
         log.error(
             "trivy_report_oversize",
             path=str(path),
             size=size,
-            cap=_MAX_REPORT_SIZE_BYTES,
+            cap=cap,
         )
         raise TrivyFailed(
             f"trivy output too large: {size} bytes > "
-            f"{_MAX_REPORT_SIZE_BYTES} cap (corrupt or fault-injected at "
+            f"{cap} cap (corrupt or fault-injected at "
             f"{path})",
             safe_detail="Vulnerability scan produced an oversized report",
         )
     with path.open("r", encoding="utf-8") as fh:
         data: dict[str, Any] = json.load(fh)
     return data
+
+
+def trivy_report_problem(report: dict[str, Any], *, sbom_has_components: bool) -> str | None:
+    """Why ``report`` is not a vulnerability result, or ``None`` when it is one.
+
+    An empty ``Results`` list is a real answer ("Trivy matched nothing") only
+    when the rest of the report says Trivy ran over this SBOM: schema 2, a
+    ``Results`` list of objects, and ``ArtifactType`` ``cyclonedx`` whenever
+    there were components to match. ``{}``, ``{"SchemaVersion": 2}`` or a
+    report about some other artifact would otherwise persist as zero CVEs and
+    pass the build gate.
+    """
+    # The engine reports a Trivy ScanError as a failed step; this is the same
+    # check on the report itself, so a manifest that missed it still cannot
+    # turn "the scan did not run" into "no findings".
+    if report.get("ScanError"):
+        return "the Trivy report carries a scan error"
+    if report.get("SchemaVersion") != _REPORT_SCHEMA_VERSION:
+        return "the Trivy report is not schema version 2"
+    results = report.get("Results")
+    if not isinstance(results, list) or not all(isinstance(r, dict) for r in results):
+        return "the Trivy report has no Results list"
+    if sbom_has_components and report.get("ArtifactType") != "cyclonedx":
+        return "the Trivy report is not about the CycloneDX SBOM"
+    return None
 
 
 def _write_mock_report(path: Path, *, image_ref: str) -> TrivyResult:
@@ -1049,4 +1081,5 @@ __all__ = [
     "trivy_db_downloaded_at",
     "trivy_db_refresh_interval_hours",
     "trivy_db_repository",
+    "trivy_report_problem",
 ]

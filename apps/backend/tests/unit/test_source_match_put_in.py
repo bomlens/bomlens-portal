@@ -93,6 +93,7 @@ def test_missing_data_is_of_the_cves_of_both_lists() -> None:
     facts: Any = SimpleNamespace(
         findings=[_finding(OLD, "CVE-1")],
         of_lists=[_finding(NEW, "CVE-2"), _finding(OTHER, "CVE-3")],
+        replaced=[_finding(NEW, "CVE-4")],
     )
     found = source_match_apply._without_data(
         facts, {OLD, NEW}, [Hit("epss_no_data", None, None), Hit("malicious", OLD, None)]
@@ -100,6 +101,7 @@ def test_missing_data_is_of_the_cves_of_both_lists() -> None:
     assert [(x["rule"], x["purl"], x["value"]) for x in found] == [
         ("epss_no_data", OLD, "CVE-1"),
         ("epss_no_data", NEW, "CVE-2"),
+        ("epss_no_data", NEW, "CVE-4"),
     ]
 
 

@@ -78,6 +78,7 @@ from services.source_match_effect import (
     kept_findings,
     let_go,
     load,
+    unchecked,
 )
 from services.source_match_premises import connected
 from services.source_match_preview import ENGINE_FAILED, INTERNAL_ERROR, effective_bundle
@@ -109,6 +110,8 @@ log = structlog.get_logger("source_match.apply")
 #: Seconds the scan has to have left: two runs of the engine at their limit, and the
 #: steps after this one.
 MIN_SECONDS_LEFT: Final = 900.0
+#: Of that, what the steps after Trivy need, and its own end when it is stuck.
+_SECONDS_AFTER_TRIVY: Final = 600.0
 #: How long to look for decisions of the default branch that let nothing go, where
 #: all of them together do.
 _CHOOSING_SECONDS: Final = 60.0
@@ -314,7 +317,9 @@ def _harmless(
     return sorted(chosen)
 
 
-def _work_out(given: _Given, inputs: Inputs, mode: str) -> _Worked:
+def _work_out(
+    given: _Given, inputs: Inputs, mode: str, left: Callable[[], float]
+) -> _Worked:
     decisions = given.decisions
     with workspace() as folder:
         folders = ReviewFolders(work=folder, inputs=folder / "inputs")
@@ -326,7 +331,8 @@ def _work_out(given: _Given, inputs: Inputs, mode: str) -> _Worked:
         # Under ``all`` every confirmation needs an approval, and this one has none.
         places = [] if not given.own and mode == "all" else valid
         applied = with_decisions(inputs, decisions, places, files, kept)
-        answer = ask(folder, before, [applied.libraries])
+        seconds = left() - _SECONDS_AFTER_TRIVY
+        answer = ask(folder, before, [applied.libraries], seconds=seconds)
         before = answer.noted(before)
         if not given.own and places:
             places = _harmless(inputs, decisions, places, files, kept, before, answer)
@@ -378,7 +384,7 @@ def _without_data(
     return [
         {"rule": rule, "purl": row.purl, "value": row.cve}
         for rule in rules
-        for row in (*facts.findings, *facts.of_lists)
+        for row in (*facts.findings, *facts.of_lists, *facts.replaced)
         if row.purl in gone
     ]
 
@@ -505,6 +511,7 @@ def _judge(
     if not worked.given.own:
         # Chosen because nothing went. A policy has changed since.
         return {"reason": NOT_ALLOWED, "beyond": entries(gone)} if gone else None
+    gone = gone | unchecked(worked.before, worked.chosen.applied.libraries)
     beyond = gone - hits_in(worked.given.allowed)
     if beyond:
         return {"reason": NOT_ALLOWED, "beyond": entries(beyond)}
@@ -608,7 +615,7 @@ def _note(
         seen=seen,
         kept=kept,
         excluded=excluded,
-        open_findings=kept_findings(facts.findings, gone),
+        open_findings=kept_findings(facts.stored, gone),
         new_purls=sorted(worked.chosen.new_purls),
     )
     result.included_count = sum(not x.declared for x in outcome.components)
@@ -653,9 +660,10 @@ def _try(scan_uuid: uuid.UUID, swap: Swap) -> Chosen | None:
     loaded = _load(scan_uuid)
     if loaded is None:
         return None
-    if seconds_left(scan_uuid)() < MIN_SECONDS_LEFT:
+    left = seconds_left(scan_uuid)
+    if left() < MIN_SECONDS_LEFT:
         raise ComputeFailed(NO_TIME_LEFT)
-    worked = _work_out(*loaded)
+    worked = _work_out(*loaded, left)
     try:
         changed = run_save_step(scan_uuid, lambda: _save(scan_uuid, worked, swap))
     except (SoftTimeLimitExceeded, ScanSaveDeferred, _Changed):

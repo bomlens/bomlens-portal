@@ -7,6 +7,7 @@ Trivy is asked about them. The files are those of the published engine
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -198,7 +199,7 @@ def test_a_real_answer_is_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         (FIXTURES.parent / "trivy" / "matched-libraries-sbom-report.json").read_text()
     )
     monkeypatch.setattr(
-        source_match_trivy, "run_trivy_sbom", lambda *_: SimpleNamespace(report=report)
+        source_match_trivy, "run_trivy_sbom", lambda *_, **__: SimpleNamespace(report=report)
     )
     openssl, lodash = "pkg:github/openssl/openssl@", "pkg:npm/lodash@"
     angular = "pkg:npm/%40angular/core@10.0.0"
@@ -212,6 +213,12 @@ def test_a_real_answer_is_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         lodash + "4.17.20": 4,
         lodash + "4.17.21": 2,
         angular: 8,
+    }
+    # It lists no package of GitHub, which is not the same as one without CVEs.
+    noted = [*answer.noted(before), *answer.noted(after)]
+    assert {x["purl"] for x in noted if "unchecked" in x} == {
+        openssl + "1.1.1w",
+        openssl + "3.0.9",
     }
     [block] = answer.report_of([angular])
     # A scan stores an entry with these, under the address it has.
@@ -250,6 +257,10 @@ def _no_ref(report: dict[str, Any]) -> None:
     report["Results"][0]["Vulnerabilities"][0]["PkgIdentifier"].pop("BOMRef")
 
 
+def _block(**change: Any) -> Callable[[dict[str, Any]], None]:
+    return lambda report: report["Results"][0].update(change)
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -257,7 +268,23 @@ def _no_ref(report: dict[str, Any]) -> None:
         _no_ref,
         lambda report: report.update(Results=[None]),
         lambda report: report.update(Results={"a": 1}),
-        lambda report: report["Results"][0].update(Vulnerabilities=["CVE-1"]),
+        _block(Vulnerabilities=["CVE-1"]),
+        # It says that it did not finish, with an answer or without one.
+        lambda report: report.update(ScanError="database"),
+        lambda report: report.pop("Results"),
+        lambda report: report.update(Results=None),
+        lambda report: report.update(Results=""),
+        lambda report: report.update(Results=[]),
+        lambda report: report.update(Results=[{}]),
+        lambda report: report.pop("SchemaVersion"),
+        lambda report: report.update(ArtifactType="container_image"),
+        # About one of the two libraries, or about none.
+        lambda report: report["Results"][0]["Packages"].pop(),
+        _block(Packages=None),
+        # A vulnerability without a number.
+        lambda report: report["Results"][0]["Vulnerabilities"][0].update(VulnerabilityID=None),
+        lambda report: report["Results"][0]["Vulnerabilities"][0].pop("VulnerabilityID"),
+        lambda report: report["Results"][0]["Vulnerabilities"][0].update(VulnerabilityID=""),
     ],
 )
 def test_an_answer_that_cannot_be_read_is_none(
@@ -271,13 +298,119 @@ def test_an_answer_that_cannot_be_read_is_none(
 def test_a_run_that_fails_is_no_answer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fails(*_: Any) -> None:
+    def fails(*_: Any, **__: Any) -> None:
         raise TrivyFailed("no database")
 
     monkeypatch.setattr(source_match_trivy, "run_trivy_sbom", fails)
     assert issubclass(TrivyFailed, TrivyError)
     with pytest.raises(ComputeFailed, match="vulnerabilities_failed"):
         source_match_trivy.ask(tmp_path, [], [[_library(NEW)]])
+
+
+GITHUB = "pkg:github/o/r@1"
+
+
+def _noted(tmp_path: Path, *libraries: dict[str, Any]) -> dict[str, bool]:
+    answer = source_match_trivy.ask(tmp_path, [], [libraries])
+    return {x["purl"]: x.get("unchecked", False) for x in answer.noted(libraries)}
+
+
+def test_a_library_trivy_cannot_look_up_is_said_to_be_one(
+    tmp_path: Path, trivy: Trivy
+) -> None:
+    trivy.unread = {GITHUB}
+    nameless = _library("pkg:npm/b", version=None)
+    conda = _library("pkg:conda/numpy@1")
+    assert _noted(tmp_path, _library(NEW), _library(GITHUB), nameless, conda) == {
+        NEW: False,
+        GITHUB: True,
+        # There is no version to compare, and no advisory for conda.
+        "pkg:npm/b": True,
+        "pkg:conda/numpy@1": True,
+    }
+
+
+@pytest.mark.parametrize("change", [lambda r: r.pop("Results"), lambda r: r.update(Results=[])])
+def test_a_report_about_such_libraries_alone_lists_nothing(
+    tmp_path: Path, trivy: Trivy, change: Callable[[dict[str, Any]], None]
+) -> None:
+    """``trivy sbom`` leaves ``Results`` out then."""
+    trivy.change = change
+    assert _noted(tmp_path, _library(GITHUB)) == {GITHUB: True}
+
+
+@pytest.mark.parametrize(
+    "change", [lambda r: r.update(Results=None), lambda r: r.update(ScanError="database")]
+)
+def test_also_about_those_a_run_has_to_finish(
+    tmp_path: Path, trivy: Trivy, change: Callable[[dict[str, Any]], None]
+) -> None:
+    trivy.change = change
+    with pytest.raises(ComputeFailed, match="vulnerabilities_failed"):
+        _noted(tmp_path, _library(GITHUB))
+
+
+def test_packages_of_a_system_are_not_asked_about(tmp_path: Path, trivy: Trivy) -> None:
+    """Of two systems they fail a run, and with it the answer about all others."""
+    system = ["pkg:deb/debian/openssl@1", "pkg:rpm/centos/openssl@1", "pkg:apk/alpine/o@1"]
+    found = _noted(tmp_path, _library(NEW), *map(_library, system))
+    assert found == {NEW: False, **dict.fromkeys(system, True)}
+    assert [[c["purl"] for c in asked] for asked in trivy.asked] == [[NEW]]
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    assert _noted(alone, _library(system[0])) == {system[0]: True}
+    assert len(trivy.asked) == 1
+
+
+@pytest.mark.parametrize(("left", "given"), [(30.9, 30), (5000.0, 120)])
+def test_it_gets_no_more_time_than_there_is(
+    tmp_path: Path, trivy: Trivy, left: float, given: int
+) -> None:
+    source_match_trivy.ask(tmp_path, [], [[_library(NEW)]], seconds=left)
+    assert trivy.given == {"timeout_seconds": given, "max_report_bytes": 32 * 1024 * 1024}
+
+
+def test_without_time_it_is_not_asked(tmp_path: Path, trivy: Trivy) -> None:
+    with pytest.raises(ComputeFailed, match="vulnerabilities_failed"):
+        source_match_trivy.ask(tmp_path, [], [[_library(NEW)]], seconds=0.5)
+    assert trivy.asked == []
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        None,
+        "{",
+        "[]",
+        '{"SchemaVersion": 2, "ArtifactType": "cyclonedx", "Results": null}',
+        '{"SchemaVersion": 2, "ArtifactType": "cyclonedx", "Results": [null]}',
+        "large",
+    ],
+)
+def test_what_the_program_writes_can_be_no_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: str | None
+) -> None:
+    """Through the adapter itself, with a program that ends well."""
+    report = tmp_path / "report"
+    if written == "large":
+        monkeypatch.setattr(source_match_trivy, "_MAX_REPORT_BYTES", 1000)
+        good = {"SchemaVersion": 2, "ArtifactType": "cyclonedx", "Results": []}
+        written = json.dumps(good) + " " * 1000
+    program = tmp_path / "bin" / "trivy"
+    program.parent.mkdir()
+    lines = ["#!/bin/sh", 'while [ "$1" != "--output" ]; do shift; done']
+    if written is not None:
+        report.write_text(written)
+        lines.append(f'cp "{report}" "$2"')
+    program.write_text("\n".join(lines) + "\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{program.parent}:{os.environ['PATH']}")
+    monkeypatch.setenv("TRUSTEDOSS_SCAN_BACKEND", "real")
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+    # Without the limit the large one would be an answer.
+    library = _library(GITHUB if written and '"Results": []' in written else NEW)
+    with pytest.raises(ComputeFailed, match="vulnerabilities_failed"):
+        source_match_trivy.ask(tmp_path, [], [[library]])
 
 
 @pytest.mark.parametrize(

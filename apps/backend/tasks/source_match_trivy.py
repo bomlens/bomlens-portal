@@ -7,6 +7,11 @@ one with another version. Nothing is known about it then. So Trivy is asked abou
 every library that is in one list and not in another, all of them in one run: what
 the lists are compared by comes from one vulnerability database.
 
+An answer counts only when it is about every library that was asked. Trivy lists the
+packages it has read, and it reads no packages of some ecosystems (``pkg:github`` is
+the usual one of a match). Of those nobody knows the CVEs: they are ``unchecked``,
+which is not the same as without any.
+
 The answer is kept with the libraries (``cves``), where
 :mod:`services.source_match_effect` reads it, and what it says about a library the
 scan gets is stored with the scan's own findings (:meth:`Answer.report_of`)."""
@@ -17,9 +22,9 @@ import json
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
-from integrations.trivy import TrivyError, run_trivy_sbom
+from integrations.trivy import TrivyError, run_trivy_sbom, trivy_report_problem
 from services.source_match_preview import VULNERABILITIES_FAILED
 from services.vulnerability_matching import _normalize_severity
 from tasks._trivy_input import prepare_trivy_sbom
@@ -29,12 +34,42 @@ from tasks.source_match_rebuild import MATCHED_PROPERTY
 Entries = Sequence[dict[str, Any]]
 _LISTS = ("Packages", "Vulnerabilities")
 
+#: The package URL types Trivy reads from a CycloneDX SBOM as libraries and has
+#: advisories for. It lists each of them, whatever the version looks like.
+_READ: Final = frozenset(
+    (
+        "bitnami",
+        "cargo",
+        "cocoapods",
+        "composer",
+        "conan",
+        "gem",
+        "golang",
+        "hex",
+        "maven",
+        "npm",
+        "nuget",
+        "pub",
+        "pypi",
+        "swift",
+    )
+)
+#: Packages of an operating system: the release is not known here, without which there
+#: are no advisories, and Trivy fails the run over packages of two systems.
+_NOT_ASKED: Final = frozenset(("alpm", "apk", "deb", "rpm"))
+
+#: A few hundred small components take seconds; the database is there.
+MAX_SECONDS: Final = 120.0
+_MAX_REPORT_BYTES: Final = 32 * 1024 * 1024
+
 
 @dataclass(frozen=True)
 class Answer:
     """What Trivy said about the package URLs it was ``asked`` about."""
 
     asked: frozenset[str] = frozenset()
+    #: Those of them it cannot say anything about.
+    unchecked: frozenset[str] = frozenset()
     #: The ``Results`` of its report, each entry under the package URL as asked.
     results: Sequence[dict[str, Any]] = ()
 
@@ -43,17 +78,21 @@ class Answer:
         found: dict[str, dict[str, str]] = {purl: {} for purl in self.asked}
         for block in self.results:
             for entry in block.get("Vulnerabilities", ()):
-                number = entry.get("VulnerabilityID")
-                if isinstance(number, str) and number:
-                    severity = _normalize_severity(entry.get("Severity"))
-                    found[entry["PkgIdentifier"]["PURL"]].setdefault(number, severity)
+                severity = _normalize_severity(entry.get("Severity"))
+                found[entry["PkgIdentifier"]["PURL"]].setdefault(
+                    entry["VulnerabilityID"], severity
+                )
         return {purl: [list(x) for x in sorted(of.items())] for purl, of in found.items()}
 
     def noted(self, entries: Entries) -> list[dict[str, Any]]:
         """``entries`` with what was found about each."""
         found = self.cves()
         return [
-            {**entry, "cves": found[entry["purl"]]}
+            {
+                **entry,
+                "cves": found[entry["purl"]],
+                **({"unchecked": True} if entry["purl"] in self.unchecked else {}),
+            }
             if _asks(entry) and entry["purl"] in found
             else entry
             for entry in entries
@@ -89,16 +128,22 @@ def new_purls(before: Entries, lists: Sequence[Entries]) -> set[str]:
     return {x["purl"] for entries in lists for x in entries if _asks(x)} - known
 
 
-def _results(report: dict[str, Any], refs: Mapping[str, str]) -> list[dict[str, Any]]:
+def _type(purl: str) -> str:
+    return purl.removeprefix("pkg:").partition("/")[0].lower()
+
+
+def _results(report: Any, refs: Mapping[str, str]) -> list[dict[str, Any]]:
     """The entries about the components ``refs``, each with its package URL as asked:
     Trivy writes some of them in another form."""
-    results = report.get("Results") or []
-    if not isinstance(results, list):
+    if not isinstance(report, dict):
+        raise ComputeFailed(VULNERABILITIES_FAILED)
+    if not any(_type(purl) in _READ for purl in refs.values()):
+        # Trivy writes no ``Results`` at all when it has read no package.
+        report = {"Results": [], **report}
+    if trivy_report_problem(report, sbom_has_components=True) is not None:
         raise ComputeFailed(VULNERABILITIES_FAILED)
     found = []
-    for block in results:
-        if not isinstance(block, dict):
-            raise ComputeFailed(VULNERABILITIES_FAILED)
+    for block in report["Results"]:
         kept = dict(block)
         for key in _LISTS:
             entries = block.get(key)
@@ -110,8 +155,11 @@ def _results(report: dict[str, Any], refs: Mapping[str, str]) -> list[dict[str, 
             own = "Identifier" if key == "Packages" else "PkgIdentifier"
             kept[key] = []
             for entry in entries:
-                purl = refs.get(_identifier(entry, key).get("BOMRef", ""))
-                if purl is None:
+                purl = refs.get(str(_identifier(entry, key).get("BOMRef")))
+                number = entry.get("VulnerabilityID")
+                if purl is None or (
+                    key == "Vulnerabilities" and not (isinstance(number, str) and number)
+                ):
                     # A CVE of nobody knows what is not a library without one.
                     raise ComputeFailed(VULNERABILITIES_FAILED)
                 kept[key].append({**entry, own: {**_identifier(entry, key), "PURL": purl}})
@@ -119,9 +167,30 @@ def _results(report: dict[str, Any], refs: Mapping[str, str]) -> list[dict[str, 
     return found
 
 
-def ask(folder: Path, before: Entries, lists: Sequence[Entries]) -> Answer:
+def _unchecked(
+    asked: Mapping[str, Mapping[str, Any]], results: Sequence[Mapping[str, Any]]
+) -> frozenset[str]:
+    """Those Trivy has not read, or has read without a version to compare. One that it
+    reads otherwise has to be there."""
+    listed = {
+        entry["Identifier"]["PURL"] for block in results for entry in block.get("Packages", ())
+    }
+    if any(_type(purl) in _READ for purl in asked.keys() - listed):
+        raise ComputeFailed(VULNERABILITIES_FAILED)
+    return frozenset(
+        purl
+        for purl, entry in asked.items()
+        # It lists those of conda too, and has no advisories for them.
+        if purl not in listed or not entry["version"] or _type(purl) == "conda"
+    )
+
+
+def ask(
+    folder: Path, before: Entries, lists: Sequence[Entries], *, seconds: float = MAX_SECONDS
+) -> Answer:
     """What Trivy knows of the libraries that are not in every list. Nothing is asked
-    when ``lists`` have no package URL that the scan does not have without decisions."""
+    when ``lists`` have no package URL that the scan does not have without decisions.
+    It gets ``seconds``, and never more than :data:`MAX_SECONDS`."""
     if not new_purls(before, lists):
         return Answer()
     parts = [{x["purl"]: x for x in entries if _asks(x)} for entries in (before, *lists)]
@@ -129,7 +198,23 @@ def ask(folder: Path, before: Entries, lists: Sequence[Entries]) -> Answer:
     asked = {
         purl: entry for part in parts for purl, entry in part.items() if purl not in everywhere
     }
-    refs = {f"library-{place}": purl for place, purl in enumerate(sorted(asked))}
+    refs = {
+        f"library-{place}": purl
+        for place, purl in enumerate(sorted(asked))
+        if _type(purl) not in _NOT_ASKED
+    }
+    results = _run(folder, asked, refs, min(seconds, MAX_SECONDS)) if refs else []
+    return Answer(frozenset(asked), _unchecked(asked, results), results)
+
+
+def _run(
+    folder: Path,
+    asked: Mapping[str, Mapping[str, Any]],
+    refs: Mapping[str, str],
+    seconds: float,
+) -> list[dict[str, Any]]:
+    if seconds < 1:
+        raise ComputeFailed(VULNERABILITIES_FAILED)
     document = {
         "bomFormat": "CycloneDX",
         "specVersion": "1.6",
@@ -151,10 +236,16 @@ def ask(folder: Path, before: Entries, lists: Sequence[Entries]) -> Answer:
     sbom = place / "libraries.cdx.json"
     sbom.write_text(json.dumps(document), encoding="utf-8")
     try:
-        report = run_trivy_sbom(prepare_trivy_sbom(sbom, workspace=place), place).report
-    except TrivyError as exc:
+        report = run_trivy_sbom(
+            prepare_trivy_sbom(sbom, workspace=place),
+            place,
+            timeout_seconds=int(seconds),
+            max_report_bytes=_MAX_REPORT_BYTES,
+        ).report
+    # The others are a report that is missing, is no JSON or has another form.
+    except (TrivyError, OSError, ValueError, TypeError, AttributeError) as exc:
         raise ComputeFailed(VULNERABILITIES_FAILED) from exc
-    return Answer(frozenset(asked), _results(report, refs))
+    return _results(report, refs)
 
 
-__all__ = ["Answer", "ask", "new_purls"]
+__all__ = ["MAX_SECONDS", "Answer", "ask", "new_purls"]

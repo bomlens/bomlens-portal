@@ -18,9 +18,13 @@ from services.source_match_effect import (
     Hit,
     LicenseRow,
     Rules,
+    approval_needed,
     differences,
+    entries,
     hits_of,
     let_go,
+    split_unchecked,
+    unchecked,
 )
 from services.source_match_gate import LibraryFacts, MatchRecord
 
@@ -366,6 +370,56 @@ def test_a_version_without_the_cve_lets_it_go() -> None:
     assert let_go(before, after, facts) == ({gone}, set())
     # And back, as when the decision is taken back.
     assert differences(before, after, before, facts) == (set(), {gone})
+
+
+def test_of_two_libraries_with_one_address_one_can_stay() -> None:
+    """The CVE of the one that stays says nothing about the one that moves."""
+    before = [_library("a")]
+    after = [_library("a"), _moved("a")]
+    new = after[1]["purl"]
+    facts = _facts(
+        asked=frozenset({_purl("a"), new}),
+        of_lists=[_cve("a", "CVE-1"), _cve("a", "CVE-1", purl=new)],
+    )
+    also = Hit("critical_cve", new, "CVE-1")
+    assert differences(before, before, after, facts) == (set(), {also})
+    # Taken back, it is only on the address that both have.
+    assert differences(before, after, before, facts) == ({also}, set())
+    # Where nothing stays there, it is the same thing.
+    assert differences(before, before, after[1:], facts) == (set(), set())
+
+
+def test_what_only_the_scan_found_goes_and_makes_nothing_old() -> None:
+    before, after = [_library("a")], [_moved("a")]
+    new = after[0]["purl"]
+    facts = _facts(
+        asked=frozenset({_purl("a"), new}),
+        of_lists=[_cve("a", "CVE-1", purl=new)],
+        replaced=[_cve("a", "CVE-1"), _cve("a", "CVE-2")],
+    )
+    gone = Hit("critical_cve", _purl("a"), "CVE-2")
+    came = Hit("critical_cve", new, "CVE-1")
+    assert differences(before, before, after, facts) == ({gone}, {came})
+    assert let_go(before, after, facts) == ({gone}, set())
+    # It stays with its library.
+    assert differences(before, [], before, facts) == (set(), set())
+
+
+def test_a_library_nobody_can_check_has_to_be_allowed() -> None:
+    before, there = [_library("a")], _library("b", unchecked=True)
+    facts = _facts(asked=frozenset({_purl("b")}))
+    hit = Hit("unchecked", _purl("b"), None)
+    assert differences(before, before, [*before, there], facts) == ({hit}, set())
+    # Again where it is in force already, and not when it goes.
+    assert differences(before, [*before, there], [*before, there], facts) == ({hit}, set())
+    assert differences(before, [*before, there], before, facts) == (set(), set())
+    # The scan has it without decisions, or does not get it.
+    assert unchecked([there], [there]) == set()
+    assert unchecked([], [_library("b", unchecked=True, absent="name_declared")]) == set()
+    assert approval_needed({hit}, "loosening_only")
+    [entry] = entries({hit})
+    other = {"rule": "critical_cve", "purl": "p", "value": "CVE-1"}
+    assert split_unchecked([other, entry]) == ([other], [entry])
 
 
 def test_what_stays_the_same_in_the_other_version() -> None:
