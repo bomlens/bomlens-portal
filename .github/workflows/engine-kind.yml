@@ -24,9 +24,9 @@ name: engine-kind
 # a source scan goes through the queue, worker-scan and worker-build, and a
 # project's build sees none of the portal's settings and reaches no datastore.
 #
-# A third job, upgrade-defaults-kind, upgrades a 0.31.2 install as the upgrade
-# guide says and checks the hook Jobs, the schema, the settings that are on by
-# default from 0.32.0 and what an existing organization keeps.
+# A third job, upgrade-defaults-kind, upgrades a 0.31.2 and a 0.32.0 install as
+# the upgrade guide says and checks the hook Jobs, the schema, the settings that
+# are on by default from 0.32.0 and what an existing organization keeps.
 #
 # Single-node kind: the claims are ReadWriteOnce there (local-path storage); a
 # real cluster needs ReadWriteMany (the chart's default).
@@ -605,15 +605,29 @@ jobs:
           df -h / || true
 
   upgrade-defaults-kind:
-    name: chart upgrade from 0.31.2 on kind
+    name: chart upgrade from ${{ matrix.previous }} on kind
     runs-on: ubuntu-latest
     timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # before: the four settings in the old release. organization: what an
+          # organization made before the upgrade has chosen.
+          - previous: 0.31.2
+            before: "false"
+            organization: "off|f"
+          - previous: 0.32.0
+            before: "true"
+            organization: "loosening_only|t"
     env:
       NS: bomlens-portal
       RELEASE: t
       VALUES: tests/e2e/engine-kind/inprocess.yaml
-      PREVIOUS: 0.31.2
-      # The chart settings that went from false to true after PREVIOUS.
+      PREVIOUS: ${{ matrix.previous }}
+      SETTINGS_BEFORE: ${{ matrix.before }}
+      ORGANIZATION_BEFORE: ${{ matrix.organization }}
+      # The chart settings that are on by default from 0.32.0.
       TURNED_ON: >-
         CHANGE_REQUESTS_ENABLED CHECK_POLICIES_WRITE_ENABLED
         GATE_CHECKS_ENABLED VCS_CONNECTIONS_ENABLED
@@ -673,13 +687,14 @@ jobs:
             --set image.backendRepository=ghcr.io/bomlens/bomlens-portal-backend \
             --timeout 20m
           kubectl -n "$NS" rollout status "deployment/$RELEASE-trustedoss-worker-scan" --timeout=600s
-          for name in $TURNED_ON; do same "$name before" false "$(setting "$name")"; done
+          for name in $TURNED_ON; do same "$name before" "$SETTINGS_BEFORE" "$(setting "$name")"; done
           sql "INSERT INTO organizations (name, slug) VALUES ('before', 'before')"
           sql 'SELECT version_num FROM alembic_version' | tee "$RUNNER_TEMP/schema-before"
 
       # --reuse-values keeps the values of the old chart, so the guide asks for
       # the other option. Rendered only.
       - name: With --reuse-values the settings stay off
+        if: matrix.before == 'false'
         run: |
           . "$RUNNER_TEMP/lib.sh"
           helm upgrade "$RELEASE" charts/trustedoss -n "$NS" --reuse-values \
@@ -742,7 +757,7 @@ jobs:
           same "schema" "$head" "$(sql 'SELECT version_num FROM alembic_version')"
           sql "INSERT INTO organizations (name, slug) VALUES ('after', 'after')"
           choices="SELECT policy_change_approval, gate_reflects_exceptions FROM organizations WHERE slug ="
-          same "organization from before" "off|f" "$(sql "$choices 'before'")"
+          same "organization from before" "$ORGANIZATION_BEFORE" "$(sql "$choices 'before'")"
           same "organization from after" "loosening_only|t" "$(sql "$choices 'after'")"
 
       - name: What the cluster looked like
