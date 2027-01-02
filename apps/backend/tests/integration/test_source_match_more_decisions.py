@@ -32,7 +32,7 @@ from services.eol import eol_catalog
 from services.malicious import malicious_catalog
 from services.source_match_access import SourceMatchInvalid
 from services.source_match_decisions import DecisionInput, decision_document, decisions_tag
-from tasks import source_match_trivy
+from tasks import source_match_apply, source_match_trivy
 from tests._db_required import migrate_to_head
 from tests._source_match_settings import one_registration  # noqa: F401
 from tests._source_match_trivy import Trivy
@@ -282,6 +282,28 @@ async def test_both_versions_are_judged_by_the_same_answer(
     assert result is not None and result.review_outcome == "applied"
     # What the scan had without the decision is kept as the scan had it.
     assert [x[0] for x in _evidence(world, second)["open_findings"][OPENSSL]] == [cve]
+
+
+@pytest.mark.parametrize(("later", "outcome"), [(650.0, "applied"), (600.0, "failed")])
+async def test_trivy_gets_the_time_that_is_left_then(
+    db_factory: Any,
+    world: MatchWorld,
+    recorded: Engine,  # noqa: F811
+    registered: None,
+    trivy: Trivy,
+    monkeypatch: pytest.MonkeyPatch,
+    later: float,
+    outcome: str,
+) -> None:
+    first = await _scan(world, "matched")
+    await _confirmed(db_factory, world, first, ("openssl", "version", "3.0.9"))
+    assert trivy.given["timeout_seconds"] == 120
+    left = iter((901.0,))
+    monkeypatch.setattr(source_match_apply, "seconds_left", lambda _scan: lambda: next(left, later))
+    second = await _scan(world, "matched", hour=1)
+    result = world.result(second)
+    assert result is not None and result.review_outcome == outcome
+    assert trivy.given["timeout_seconds"] == (50 if outcome == "applied" else 120)
 
 
 async def test_what_nobody_can_check_needs_an_approval(
